@@ -10,6 +10,7 @@ pnpm --filter '@lucidity/desktop^...' --filter '@lucidity/api^...' build
 ```sh
 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts baseline relay 1 0 10
 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts drop relay 8
+pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts precommit relay 8 1000000
 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts ack relay 8
 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts crash relay 8
 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts stale relay 8
@@ -21,9 +22,10 @@ The arguments are scenario, route, worktree count (1 or 8), synthetic event coun
 The sender calls the same `RemoteWorkbench.call('send')` operation as the Desktop composer. Two workbenches use independent RoomClients and real loopback WebSockets. The sender's FileDeliveryStore writes to a temporary directory with a plaintext test adapter for Electron secure storage. The API fixture runs `createRoomHandler` with stub account and computer storage and no push delivery. The daemon child uses `startRoomClient`, ordinary admission, the durable queue, actual fixture Git worktrees, and SQLite. Its Code handler emits one counted fake invocation and a delta, then waits for the driver to release it. Each scenario uses a temporary Git repository without a remote and a disposable daemon home with no inherited service credentials.
 
 - `drop` discards the first Code envelope before forwarding it. SQLite must have no run at the point of loss. Desktop closes and reopens the outbox, checks delivery status, and must replay the same request ID and body.
+- `precommit` waits for both clients to project the completed control worktrees, forwards one target normally through the relay and kills the daemon while it is paused immediately before the real SQLite admission call. The sender and observer stay connected to the relay. Before and after the kill, the target must have no run, event or queue row. After restart, the sender must receive an explicit missing receipt before replaying the same request, with exactly one commit and provider invocation.
 - `ack` discards the sender's turn frames after SQLite has accepted the request. Desktop must clear the outbox through delivery status with one send and one provider invocation.
 - `crash` sends SIGKILL after the fake provider's first persisted delta. Reopening the same SQLite file must preserve an `interrupted_unknown` result and surface review on both clients.
-- `stale` holds an observer history response until the durable terminal frame has been projected live, then releases the earlier response. Both projections must retain the terminal outcome.
+- `stale` holds an observer history response until the durable terminal frame has been projected live, then releases the earlier response. Both projections must retain the terminal outcome. This faults one of the submitted turns, including in the eight-worktree profile.
 
 The `direct` route forwards the same parsed Code request from Desktop's socket adapter straight to the daemon's existing room socket inside the test process. It skips the relay's controller and room-routing checks for that one envelope inside the fixture. It shares the daemon's socket admission and leaves presence, queries, replies and observer traffic on the ordinary relay. The comparison measures this bypass on loopback and does not model the additional savings or trust boundary of an authenticated local IPC implementation.
 

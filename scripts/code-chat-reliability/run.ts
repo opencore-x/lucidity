@@ -15,7 +15,7 @@ import { RemoteWorkbench } from '../../apps/desktop/src/workbench.js';
 import { seedHistory } from './history.js';
 import { report, statusStage, type Mark } from './report.js';
 
-type Scenario = 'baseline' | 'drop' | 'ack' | 'crash' | 'stale';
+type Scenario = 'baseline' | 'drop' | 'precommit' | 'ack' | 'crash' | 'stale';
 type Route = 'relay' | 'direct';
 
 const computer = 'fixture-computer';
@@ -44,12 +44,14 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   const count = (id: string, stage: string) => marks.filter(m => m.id === id && m.stage === stage).length;
   const idsByPrompt = new Map<string, string>();
   const requests = new Map<string, string>();
+  const deliveryErrors = new Map<string, string>();
   const statusQueries = new Map<string, string>();
   const historyReads = new Map<string, string>();
   const muted = new Set<string>();
   let heldScope: { workerId: string; requestId: string } | undefined;
   let delayed: (() => void) | undefined;
   let child: ReturnType<typeof fork> | undefined;
+  let armedWorkerId: string | undefined;
   let exited: Promise<void> | undefined;
   let relay: Awaited<ReturnType<typeof startRelay>> | undefined;
   let sender: ReturnType<typeof desktop> | undefined;
@@ -67,6 +69,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       if (delivery.request.kind === 'code') {
         const id = delivery.request.id;
         idsByPrompt.set(delivery.request.prompt, id);
+        if (delivery.error) deliveryErrors.set(id, delivery.error);
         mark(id, 'saved');
       }
     },
@@ -84,6 +87,9 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
           const request = wire.request ?? wire;
           if (request.kind !== 'code') return send(raw);
           const id: string = request.id;
+          if (scenario === 'precommit' && count(id, 'beforeCommitPaused')) {
+            assert.equal(count(id, 'statusMissing'), 1, 'the sender must see an explicit missing receipt before retrying');
+          }
           mark(id, 'attempt');
           const canonical = JSON.stringify(CodeRequestSchema.parse(request));
           if (requests.has(id)) assert.equal(canonical, requests.get(id), 'a retry must preserve the entire request');
@@ -105,7 +111,10 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     const bench = new RemoteWorkbench({
       client, subscribe: listener => client.subscribe(listener),
       get view(): ConnectionView {
-        return { auth: 'signed-in', connected: client.connected, presence: client.presence,
+        const presence = client.presence;
+        return { auth: 'signed-in', connected: client.connected, presence,
+          // DesktopConnection waits for the runtime announcement before starting work.
+          workReady: !presence?.daemonConnected || !!presence.runtime,
           account: { id: account, name: 'Fixture', email: 'fixture@example.invalid' } };
       },
     }, event => {
@@ -129,7 +138,10 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'empty-git-config'),
     }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
     exited = new Promise(resolve => child!.once('exit', () => resolve()));
-    child.on('message', (value: Mark) => marks.push(value));
+    child.on('message', (value: Mark | { armedWorkerId: string }) => {
+      if ('armedWorkerId' in value) armedWorkerId = value.armedWorkerId;
+      else marks.push(value);
+    });
   }
 
   async function stop(signal?: NodeJS.Signals) {
@@ -243,14 +255,66 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         await observer.bench.call('activate', { workspaceId });
       }
       const prompts = workspaceIds.map((_, lane) => `Synthetic turn ${round + 1}/${lane + 1}`);
-      const submitted = prompts.map(() => now());
-      await Promise.all(workspaceIds.map((workspaceId, index) => sender!.bench.call('send', { workspaceId, text: prompts[index] })));
-      const ids = prompts.map((prompt, index) => {
-        const id = idsByPrompt.get(prompt);
-        assert.ok(id, 'The workbench must persist each prompt');
-        marks.push({ id, stage: 'submit', ms: submitted[index]! });
-        return id;
-      });
+      async function submit(indices: number[]) {
+        return Promise.all(indices.map(async index => {
+          const prompt = prompts[index]!;
+          const submitted = now();
+          await sender!.bench.call('send', { workspaceId: workspaceIds[index], text: prompt });
+          const id = idsByPrompt.get(prompt);
+          assert.ok(id, 'The workbench must persist each prompt');
+          marks.push({ id, stage: 'submit', ms: submitted });
+          return id;
+        }));
+      }
+
+      function bothProjectOutcome(id: string, index: number) {
+        return [sender!, observer!].every(peer => {
+          const workspace = peer.bench.snapshot.workspaces.find(row => row.id === workspaceIds[index]);
+          if (!workspace?.messages.some(message => message.id === `${id}:user` && message.text === prompts[index])) return false;
+          return scenario === 'crash' ? workspace.reviewRequestId === id : workspace.messages.some(message =>
+            message.id === `${id}:reply` && message.text === 'Fixture reply' && !message.live);
+        });
+      }
+
+      const indices = workspaceIds.map((_, index) => index);
+      const ids = await submit(scenario === 'precommit' ? indices.slice(0, -1) : indices);
+      if (scenario === 'precommit') {
+        // Let the other lanes settle so the process kill interrupts exactly one admission.
+        if (ids.length) {
+          await until(() => ids.every(id => count(id, 'deltaSaved') === 1), 'deltas on the control lanes');
+          child!.send({ release: ids });
+          await until(() => ids.every(id => savedRun(id)?.terminal), 'terminal receipts on the control lanes');
+          await until(() => ids.every(bothProjectOutcome), 'both clients project the control lanes before the fault');
+          await until(async () => (await outbox.list(identity)).length === 0, 'control lanes clear the outbox');
+        }
+        const workerId = workerIds.at(-1)!;
+        child!.send({ pauseBeforeCommitWorkerId: workerId });
+        await until(() => armedWorkerId === workerId, 'the daemon arms the admission pause');
+        const [id] = await submit([indices.at(-1)!]);
+        assert.ok(id);
+        ids.push(id);
+        await until(() => count(id, 'beforeCommitPaused') === 1, 'relay delivery reaches the daemon admission pause');
+
+        assert.equal(count(id, 'relayIngress'), 1);
+        assert.equal(count(id, 'relayForward'), 1);
+        assert.equal(count(id, 'acceptBegin'), 1);
+        assert.equal(count(id, 'commit'), 0);
+        assert.equal(count(id, 'provider'), 0);
+        function assertUncommitted() {
+          assert.equal(savedRun(id!), undefined, 'there must be no durable run for the interrupted admission');
+          assert.equal(db!.prepare('SELECT 1 FROM events WHERE run_id=?').get(id), undefined);
+          assert.equal(db!.prepare("SELECT 1 FROM records WHERE bucket='queue' AND id=?").get(id), undefined);
+        }
+        assertUncommitted();
+        const interrupted = child!;
+        await stop('SIGKILL');
+        assert.equal(interrupted.signalCode, 'SIGKILL');
+        assertUncommitted();
+        await until(() => sender!.client.presence?.daemonConnected === false &&
+          observer!.client.presence?.daemonConnected === false, 'both clients see the daemon disconnect');
+        assert.deepEqual((await outbox.list(identity)).map(item => item.request.id), [id]);
+        boot();
+      }
       if (scenario === 'drop') {
         await until(() => ids.every(id => count(id, 'dropped') === 1), 'dropped first sends');
         sender.close();
@@ -258,7 +322,10 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
           'the dropped sends survive closing Desktop');
         sender = desktop('sender');
       }
-      await until(() => ids.every(id => count(id, 'deltaSaved') === 1), 'one fake provider delta per lane');
+      await until(() => ids.every(id => {
+        assert.equal(deliveryErrors.get(id), undefined, `Desktop keeps delivery ${id} for attention`);
+        return count(id, 'deltaSaved') === 1;
+      }), 'one fake provider delta per lane');
       if (scenario === 'ack') {
         await until(() => ids.every(id => count(id, 'lostAck') > 0), 'post-commit frame loss');
         await until(async () => (await outbox.list(identity)).length === 0, 'accepted status settles the outbox');
@@ -288,12 +355,20 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       for (let index = 0; index < ids.length; index++) {
         const id = ids[index]!;
         const terminal = JSON.parse(savedRun(id)!.terminal!);
-        assert.equal(count(id, 'attempt'), scenario === 'drop' ? 2 : 1);
-        if (scenario === 'drop') assert.equal(count(id, 'statusMissing'), 1);
+        const interruptedAdmission = scenario === 'precommit' && index === ids.length - 1;
+        const retried = scenario === 'drop' || interruptedAdmission;
+        assert.equal(count(id, 'attempt'), retried ? 2 : 1);
+        if (retried) assert.equal(count(id, 'statusMissing'), 1);
+        if (interruptedAdmission) {
+          assert.equal(count(id, 'acceptBegin'), 2);
+          const deliveryStages = marks.filter(mark => mark.id === id).map(mark => mark.stage);
+          assert.ok(deliveryStages.indexOf('beforeCommitPaused') < deliveryStages.indexOf('statusMissing'));
+          assert.ok(deliveryStages.indexOf('statusMissing') < deliveryStages.lastIndexOf('attempt'));
+        }
         assert.equal(count(id, 'provider'), 1);
         assert.equal(count(id, 'commit'), 1);
         for (const stage of ['relayIngress', 'relayForward']) {
-          assert.equal(count(id, stage), route === 'relay' ? 1 : 0);
+          assert.equal(count(id, stage), route === 'relay' ? (interruptedAdmission ? 2 : 1) : 0);
         }
         assert.equal(JSON.stringify(CodeRequestSchema.parse(JSON.parse(savedRun(id)!.command))), requests.get(id));
         const accepted = db.prepare("SELECT count(*) AS count FROM events WHERE run_id=? AND json_extract(frame, '$.type')='accepted'").get(id);
@@ -301,12 +376,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         assert.equal(scenario === 'crash' ? terminal.code : terminal.type,
           scenario === 'crash' ? 'interrupted_unknown' : 'done');
         mark(id, scenario === 'crash' ? 'reviewRequired' : 'completed');
-        await until(() => [sender!, observer!].every(peer => {
-          const workspace = peer.bench.snapshot.workspaces.find(row => row.id === workspaceIds[index]);
-          if (!workspace?.messages.some(message => message.id === `${id}:user` && message.text === prompts[index])) return false;
-          return scenario === 'crash' ? workspace.reviewRequestId === id : workspace.messages.some(message =>
-            message.id === `${id}:reply` && message.text === 'Fixture reply' && !message.live);
-        }), `both workbenches project the terminal outcome for ${id}`);
+        await until(() => bothProjectOutcome(id, index), `both workbenches project the terminal outcome for ${id}`);
         const [a, b]: [HarnessResponse, HarnessResponse] = await Promise.all([history(sender, workerIds[index]!), history(observer, workerIds[index]!)]);
         assert.equal(a.kind, 'workspaces');
         assert.equal(b.kind, 'workspaces');
@@ -346,8 +416,9 @@ async function main() {
   const rounds = Number(process.argv[6] ?? 1);
   const seedProfile = process.argv[7] ?? 'with-sessions';
   assert.ok(['with-sessions', 'sessionless'].includes(seedProfile));
-  assert.ok(['baseline', 'drop', 'ack', 'crash', 'stale'].includes(scenario));
+  assert.ok(['baseline', 'drop', 'precommit', 'ack', 'crash', 'stale'].includes(scenario));
   assert.ok(['relay', 'direct'].includes(route));
+  assert.ok(scenario !== 'precommit' || route === 'relay', 'Pre-commit disconnect requires real relay forwarding');
   assert.ok([1, 8].includes(lanes));
   assert.ok(Number.isSafeInteger(events) && events >= 0 && events <= 1_000_000);
   assert.ok(Number.isSafeInteger(rounds) && rounds >= 1 && rounds <= 50);

@@ -25,9 +25,17 @@ const mark = (id: string, stage: string) => process.send!({
   id, stage, process: `daemon:${process.pid}`, originMs: performance.timeOrigin,
   ms: performance.timeOrigin + performance.now(),
 });
+let pauseBeforeCommitWorkerId: string | undefined;
 const accept = logs.runtime.accept.bind(logs.runtime);
 logs.runtime.accept = (...args) => {
-  mark(args[0].id, 'acceptBegin');
+  const [request] = args;
+  mark(request.id, 'acceptBegin');
+  if (pauseBeforeCommitWorkerId && request.kind === 'code' && request.workerId === pauseBeforeCommitWorkerId) {
+    mark(request.id, 'beforeCommitPaused');
+    // accept() is synchronous. Hold its caller here until the fixture kills this process.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15_000);
+    return assert.fail('The fixture did not interrupt the daemon before admission');
+  }
   const result = accept(...args);
   if (!result.duplicate) mark(args[0].id, 'commit');
   return result;
@@ -50,7 +58,11 @@ const daemon = startRoomClient({
     send({ type: 'done', requestId: request.id, text: 'Fixture reply' });
   },
 });
-process.on('message', async (message: { release?: string[]; shutdown?: boolean }) => {
+process.on('message', async (message: { release?: string[]; shutdown?: boolean; pauseBeforeCommitWorkerId?: string }) => {
+  if (message.pauseBeforeCommitWorkerId) {
+    pauseBeforeCommitWorkerId = message.pauseBeforeCommitWorkerId;
+    process.send!({ armedWorkerId: pauseBeforeCommitWorkerId });
+  }
   for (const id of message.release ?? []) releases.get(id)?.();
   if (!message.shutdown) return;
   for (const release of releases.values()) release();
