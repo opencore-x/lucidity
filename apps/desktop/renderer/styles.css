@@ -2482,7 +2482,6 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 @media (max-width: 850px) {
   .workbench { --visible-explorer-width: 210px; }
   .workbench { --navigation-width: 180px; }
-  .mode-button .model-effort { display: none; }
   .titlebar .status-label { display: none; }
 }
 

@@ -25,6 +25,8 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   } });
   let pending;
   connection.client.request = input => {
+    if (input.kind === 'models' && input.provider === 'codex') return { kind: 'models', provider: 'codex',
+      models: [{ id: 'gpt-6.3-astra', label: 'Astra 6.3', efforts: ['high'], defaultEffort: 'high', isDefault: true }] };
     if (input.kind !== 'provider-accounts') return request(input);
     const scopes = input.command.workspaces;
     assert.ok(scopes.length <= 32 && scopes.every(scope => Object.keys(scope).every(k => ['repoId', 'workerId'].includes(k))));
@@ -55,12 +57,15 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
     assert.equal(await evaluate(disabled), true);
   };
   workbench.reconcile();
-  await until(() => evaluate(`${pin} === 'Using Work · Codex'`));
+  await until(() => evaluate(`${pin} === 'Work'`));
   assert.equal(await evaluate("document.querySelectorAll('.is-exclusive .workspace-row').length"), 2);
   assert.equal(await evaluate("!!document.querySelector('.is-exclusive .workspace-delegated')"), true);
   assert.equal(await evaluate("document.querySelectorAll('.is-exclusive').length"), 1);
   const main = workbench.snapshot.workspaces.find(w => w.id === workspaceId);
   assert.equal(main.provider, 'codex');
+  await until(() => evaluate("document.querySelector('.mode-button span')?.textContent === 'Codex · Astra 6.3'"));
+  assert.equal(await evaluate("document.querySelector('.mode-button .model-effort').textContent"), 'high');
+  assert.equal(await evaluate("document.querySelector('.mode-button').disabled"), false);
   assert.equal(main.canSend, true);
   await assert.rejects(workbench.call('steer', { workspaceId, text: draft, queueIfUnavailable: true }), /no running turn/);
   let dispatched;
@@ -83,7 +88,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   work.status = 'sign-in-needed';
   workbench.invalidateModelCatalogs();
   await until(() => evaluate(`${warning}?.includes('Start a new conversation')`));
-  assert.equal(await evaluate(pin), 'Required: Work · Codex');
+  assert.equal(await evaluate(pin), 'Work');
   assert.equal(await evaluate("document.querySelector('.exclusive-warning button').textContent"), 'New worktree');
   assert.equal(await evaluate("document.querySelector('.repository-lock').textContent"), 'Account restrictions');
   assert.equal(await evaluate("document.querySelectorAll('.is-exclusive .workspace-account-lock').length"), 1);
@@ -111,7 +116,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   workerState = 'exclusive';
   work.status = 'signed-in';
   await click('.is-exclusive .workspace-select');
-  await until(() => evaluate(`${pin} === 'Using Work · Codex'`));
+  await until(() => evaluate(`${pin} === 'Work'`));
   assert.equal(await evaluate("document.querySelector('.composer-editor').textContent"), draft);
   assert.deepEqual(reads.at(-1), [{ repoId }]);
 
@@ -146,7 +151,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   })`));
   await captureRestore('exclusive-unverified.png');
   await click('.exclusive-warning button');
-  await until(() => evaluate(`${pin} === 'Using Work · Codex' && !${disabled}`));
+  await until(() => evaluate(`${pin} === 'Work' && !${disabled}`));
   mainState = 'conflict';
   workbench.invalidateModelCatalogs();
   await until(() => evaluate(`${warning}?.includes('Start a new conversation')`));

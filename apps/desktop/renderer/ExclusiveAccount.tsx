@@ -4,14 +4,12 @@ import type { ExclusiveAccount } from '../src/exclusiveAccount';
 import { api } from './api';
 import './exclusiveAccount.css';
 
-export function AccountPin({ account, onModels }: { account: ExclusiveAccount; onModels: () => void }) {
-  if (!account.id && (account.state === 'checking' || account.state === 'unavailable')) return null;
-  const text = account.label ? `${account.state === 'ready' || account.state === 'checking' ? 'Using' : 'Required:'} ${account.label} · Codex`
-    : account.state === 'conflict' ? 'Account conflict' : account.state === 'checking' ? 'Checking account…' : 'Account required';
-  const content = <><LockKeyhole size={13} aria-hidden /><span>{text}</span></>;
-  return !account.id || account.state === 'conflict'
-    ? <span className="exclusive-pin" title={text}>{content}</span>
-    : <button className="exclusive-pin" type="button" title={text} onClick={onModels}>{content}</button>;
+export function AccountPin({ account }: { account: ExclusiveAccount }) {
+  if (!account.id && account.state !== 'conflict' && account.state !== 'unverified') return null;
+  const text = account.label || (account.state === 'conflict' ? 'Account conflict' : 'Account required');
+  return <span className="exclusive-pin" title={account.label ? `${text} · Codex only` : text}>
+    <LockKeyhole size={13} aria-hidden /><span>{text}</span>
+  </span>;
 }
 
 export function AccountRecovery({ account, computerId, offline, onAccounts, creating, onNew }: {

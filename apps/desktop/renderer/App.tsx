@@ -1776,9 +1776,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         onSend={steer => void send(steer && !!ws.hasActiveTurn)} onError={setError}
                       />
                       <div className={`composer-actions${ws.orchestrationMode ? ' has-orchestration' : ''}`}>
-                        {ws.exclusiveAccount
-                          ? <AccountPin account={ws.exclusiveAccount} onModels={() => setModal({ workspaceId: ws.id, refresh: false })} />
-                          : <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />}
+                        {ws.exclusiveAccount && <AccountPin account={ws.exclusiveAccount} />}
+                        <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />
                         {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
                         {fast.option && <ComposerFast provider={fast.option.provider} enabled={!!fast.input.fastMode} toggle={fast.toggle} />}
                         {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
@@ -1807,7 +1806,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           )}
                           <button
                             className="send-button"
-                            title={accountBlocked ? 'Verify the required account before sending' : shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
+                            title={ws.exclusiveAccount?.state === 'unavailable' || ws.exclusiveAccount?.state === 'checking' ? 'Waiting for your computer' : accountBlocked ? 'Verify the required account before sending' : shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
                             aria-label={
                               shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                             }
