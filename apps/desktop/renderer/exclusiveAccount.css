@@ -71,3 +71,5 @@
   max-width: 100%;
 }
 .exclusive-warning button:enabled:hover { background: #ffd49d25; }
+
+.route-retry { color: var(--muted); font-size: 12px; padding: 4px 8px; }

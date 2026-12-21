@@ -5,7 +5,8 @@ import { api } from './api';
 import './exclusiveAccount.css';
 
 export function AccountPin({ account, onModels }: { account: ExclusiveAccount; onModels: () => void }) {
-  const text = account.label ? `${account.state === 'ready' ? 'Using' : 'Required:'} ${account.label} · Codex`
+  if (!account.id && (account.state === 'checking' || account.state === 'unavailable')) return null;
+  const text = account.label ? `${account.state === 'ready' || account.state === 'checking' ? 'Using' : 'Required:'} ${account.label} · Codex`
     : account.state === 'conflict' ? 'Account conflict' : account.state === 'checking' ? 'Checking account…' : 'Account required';
   const content = <><LockKeyhole size={13} aria-hidden /><span>{text}</span></>;
   return !account.id || account.state === 'conflict'
@@ -28,9 +29,12 @@ export function AccountRecovery({ account, computerId, offline, onAccounts, crea
     </div>
     <button type="button" disabled={offline || creating} onClick={onNew}>New worktree</button>
   </div>;
+  if (state === 'unavailable') return <div className="route-retry" role="status">
+    {offline ? 'Waiting for your computer…' : 'Retrying connection to your computer…'}
+  </div>;
   const signedOut = state === 'signed-out';
   const repository = state === 'repository-unknown';
-  const refresh = repository || state === 'unavailable';
+  const refresh = repository;
   const open = !refresh && (failed || signedOut || !id || !computerId);
   async function recover() {
     if (open) return onAccounts();

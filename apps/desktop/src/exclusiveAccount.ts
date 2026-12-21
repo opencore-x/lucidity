@@ -47,19 +47,26 @@ export class AccountRoutes {
   private revision = -1;
   private generation = 0;
   private routes?: Map<string, Reading>;
-  private paused?: 'checking' | 'reconnecting' | 'unavailable';
+  private paused?: 'checking' | 'reconnecting' | 'unavailable' | 'retrying';
 
   get(target: RouteTarget): ExclusiveAccount | undefined {
-    if (this.paused) return { state: this.paused === 'reconnecting' ? 'checking' : this.paused };
-    if (!this.routes) return;
-    const reading = this.routes.get(target.id);
-    return reading && !reading.stale && matches(reading.target, target) ? reading.account : { state: 'checking' };
+    const reading = this.routes?.get(target.id);
+    const current = reading && matches(reading.target, target) ? reading : undefined;
+    if (this.paused === 'checking' || this.paused === 'unavailable') return { state: this.paused };
+    if (!this.paused && !this.routes) return;
+    if (!this.paused && current && !current.stale) return current.account;
+    // Retain a matching label during a refresh, never its permission to send.
+    const previous = current?.account;
+    return { ...(previous?.id && { id: previous.id, label: previous.label }),
+      state: this.paused === 'retrying' ? 'unavailable' : 'checking' };
   }
+
+  get needsRetry() { return this.paused === 'retrying' || this.paused === 'unavailable'; }
 
   // Previously ordinary conversations may still save locally. Dispatch always
   // uses get(), including when a rule or the repository changed while away.
   canSaveOrdinary(target: RouteTarget) {
-    if (this.paused && this.paused !== 'reconnecting') return false;
+    if (this.paused === 'checking' || this.paused === 'unavailable') return false;
     if (!this.routes) return this.revision >= 0;
     const reading = this.routes.get(target.id);
     return !!reading && !reading.account && matches(reading.target, target);
@@ -129,7 +136,11 @@ export class AccountRoutes {
       this.routes = next;
       this.paused = undefined;
     } catch {
-      if (generation === this.generation) this.paused = 'unavailable';
+      if (generation === this.generation) {
+        // Never carry ordinary outbox privileges across account changes or an initial read.
+        this.paused = this.paused === 'checking' || this.paused === 'unavailable' || this.revision < 0
+          ? 'unavailable' : 'retrying';
+      }
     }
   }
 }

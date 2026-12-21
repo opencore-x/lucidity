@@ -75,6 +75,7 @@ export class RemoteWorkbench {
   private identity?: string;
   private navigationGeneration = -1;
   private accountRoutes = new AccountRoutes();
+  private routeFailures = 0;
   private routeTimer?: ReturnType<typeof setTimeout>;
   private routeRead?: Promise<void>;
   /** What the computer last said it supports, for messages saved while it is away. */
@@ -752,7 +753,7 @@ export class RemoteWorkbench {
     if (item.unsent) {
       const account = this.exclusive(entry);
       // Do not upload or spend delivery retries while waiting for a fresh route.
-      if (account?.state === 'checking') return;
+      if (account?.state === 'checking' || account?.state === 'unavailable') return;
       if (account && (account.state !== 'ready' || item.request.provider !== 'codex')) {
         this.failDelivery(item, 'Check the required Codex account before sending. Your message is saved here.');
         return;
@@ -844,7 +845,7 @@ export class RemoteWorkbench {
       }
       const lock = this.exclusive(entry);
       if (lock && (lock.state !== 'ready' || latest.request.provider !== 'codex')) {
-        if (lock.state === 'checking') this.deliveryChecks.set(id, checks - 1);
+        if (lock.state === 'checking' || lock.state === 'unavailable') this.deliveryChecks.set(id, checks - 1);
         else this.failDelivery(latest, 'Check the required Codex account before sending. Your message is saved here.');
         return;
       }
@@ -1003,7 +1004,7 @@ export class RemoteWorkbench {
     return response.result;
   }
   private recheckingOrdinary(entry: Conversation, account?: ExclusiveAccount) {
-    return account?.state === 'checking' && this.accountRoutes.canSaveOrdinary(this.routeTarget(entry));
+    return (account?.state === 'checking' || account?.state === 'unavailable') && this.accountRoutes.canSaveOrdinary(this.routeTarget(entry));
   }
   /** Keep the local outbox available through reconnects and focus checks.
    * Only a loaded conversation with no pending decision qualifies. */
@@ -1076,6 +1077,16 @@ export class RemoteWorkbench {
     if (this.routeRead !== reading) return;
     this.routeRead = undefined;
     if (this.closed || !this.ready || routes !== this.accountRoutes) return;
+    if (routes.needsRetry) {
+      const wait = Math.min(30_000, 2000 * 2 ** Math.min(this.routeFailures++, 4));
+      this.routeTimer = setTimeout(() => {
+        this.routeTimer = undefined;
+        void this.refreshAccounts('poll');
+      }, wait);
+      this.publish();
+      return;
+    }
+    this.routeFailures = 0;
     if (routes.locked && [...this.entries.values()].some(entry => this.exclusive(entry)?.state === 'checking'))
       this.scheduleRoutes();
     for (const item of this.deliveries.values()) {

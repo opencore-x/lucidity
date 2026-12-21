@@ -71,6 +71,16 @@ test('only the same verified ordinary conversation can buffer a draft during rev
   assert.equal(routes.canSaveOrdinary(worker), false, 'account edits require fresh verification');
   await reset;
   await routes.refresh([main, worker], async () => { throw Error('unavailable'); }, 'poll');
+  assert.equal(routes.needsRetry, true);
+  assert.equal(routes.canSaveOrdinary(worker), true);
+  assert.equal(routes.canSaveOrdinary({ ...worker, session: 'changed' }), false);
+  assert.equal(routes.canSaveOrdinary(main), false);
+  assert.deepEqual(routes.get(main), { state: 'unavailable', id: 'current', label: 'Research' });
+  assert.equal(routes.get(worker)?.state, 'unavailable');
+  await routes.refresh([main, worker], list, 'poll');
+  assert.equal(routes.needsRetry, false);
+  assert.equal(routes.get(worker), undefined);
+  await routes.refresh([main, worker], async () => { throw Error('reset failed'); }, 'reset');
   assert.equal(routes.canSaveOrdinary(worker), false);
 });
 

@@ -56,7 +56,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
-  let accountRoutes: ((finish: (conflict?: boolean) => void) => void) | undefined;
+  let accountRoutes: ((finish: (conflict?: boolean) => void, fail: () => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -135,7 +135,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
             ...scope, revision: '0', ...(scope.repoId === 'unused' ? { state: 'exclusive', accountId: 'current' }
               : { state: conflict ? 'conflict' : 'ordinary' }),
           })),
-        } }));
+        } }), () => reply({ type: 'error', message: 'Connection interrupted' }));
         return;
       }
       if (request.kind === 'account-usage') {
@@ -697,6 +697,38 @@ test('switching back to an ordinary workspace keeps the outbox available only wi
     held.shift()!();
     await until(() => other().exclusiveAccount?.state === 'ready');
     assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('a failed route read keeps ordinary drafts local until automatic recovery', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  try {
+    f.onAccountRoutes(finish => finish());
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+    f.automaticControl();
+    await until(() => !!d.current()?.canSend);
+    const restricted = () => d.workbench.snapshot.workspaces.find(w => w.repoId === 'unused')!;
+    const original = d.current().id;
+    await d.workbench.call('activate', { workspaceId: restricted().id });
+    await until(() => restricted().exclusiveAccount?.state === 'ready');
+    await d.workbench.call('activate', { workspaceId: original });
+    await until(() => !!d.current().canSend);
+    let failures = 0;
+    f.onAccountRoutes((finish, fail) => failures++ ? finish() : fail());
+    f.daemonOffline();
+    await until(() => !d.workbench.snapshot.workReady);
+    f.daemonOnline();
+    await until(() => restricted().exclusiveAccount?.state === 'unavailable');
+    assert.equal(restricted().canQueue, false);
+    assert.equal(d.current().exclusiveAccount, undefined);
+    assert.equal(d.current().canQueue, true);
+    assert.equal(d.current().canSend, false);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Save until online' });
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    assert.equal(sent().length, 0);
+    await until(() => sent().length === 1, 600);
+    assert.equal(restricted().exclusiveAccount?.state, 'ready');
   } finally { await f.close(); }
 });
 
