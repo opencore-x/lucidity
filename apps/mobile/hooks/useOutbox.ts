@@ -121,7 +121,7 @@ export function dispatchSavedCode(input: {
       if (!client.getComputerPresence()?.runtime?.features.includes('durable-delivery'))
         throw new OutboxRejected('Update your computer to confirm this saved message before retrying.');
       return (await client.workspaces({ action: 'delivery-status', repoId: wire.repoId, workerId: wire.workerId,
-        checkout: wire.mode === 'in-place', requestId: wire.id })).delivery;
+        checkout: wire.mode === 'in-place', requestId: wire.id }))?.delivery;
     },
     send: wire => {
       client.forget(item.id);
