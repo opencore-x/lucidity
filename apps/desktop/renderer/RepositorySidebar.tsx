@@ -139,7 +139,10 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         const statusSummary = !expanded ? items.filter(item => item.status !== 'idle')
           .map(item => `${worktreeName(item)}: ${sidebarStatus(item)}`).join('; ') : '';
         const lock = main.exclusiveAccountDisplay ?? main.exclusiveAccount;
-        const uniform = lock?.id && items.every(item => (item.exclusiveAccountDisplay ?? item.exclusiveAccount)?.id === lock.id);
+        const uniform = lock?.id && items.every(item => {
+          const route = item.exclusiveAccountDisplay ?? item.exclusiveAccount;
+          return route?.id === lock.id && route?.label === lock.label;
+        });
         const mixed = !uniform && items.some(item => item.exclusiveAccountDisplay || item.exclusiveAccount?.id ||
           item.exclusiveAccount?.state === 'conflict' || item.exclusiveAccount?.state === 'unverified');
         const restriction = uniform ? `${lock.label} · Codex only` : mixed ? 'Account restrictions' : undefined;
@@ -183,8 +186,9 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
               const role = orchestrator ? 'Orchestrator' : parent ?
                 `${item.orchestrationMode === 'worker' ? 'Worker for' : 'Assigned by'} ${worktreeName(parent)}` : '';
               const account = item.exclusiveAccount;
-              const label = item.exclusiveAccountDisplay?.label ?? account?.label;
-              const rowLock = mixed && (label ? `${label} · Codex only` : account && (
+              const display = item.exclusiveAccountDisplay;
+              const rowLock = mixed && (display ? (display.id ? `${display.label} · Codex only` : display.label)
+                : account?.label ? `${account.label} · Codex only` : account && (
                 account.state === 'conflict' ? 'Account conflict' : 'Account verification required'));
               const orderProps = reorder.props(scope, item.id, siblings, worktreeName(item));
               return <div key={item.id} className={`workspace-motion ${motion.get(item.id) ? `workspace-${motion.get(item.id)}` : ''}${parent ? ' workspace-delegated' : ''}`}

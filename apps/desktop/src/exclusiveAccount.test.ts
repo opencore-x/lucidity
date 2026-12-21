@@ -111,6 +111,32 @@ test('the display label survives reconnects without authorizing an old or out-of
   assert.equal(routes.displayWhileChecking(main, false), undefined);
 });
 
+test('offline and checking labels retain failures without claiming prior verification', async () => {
+  const signedOut = view(exclusive);
+  signedOut.accounts[1]!.status = 'sign-in-needed';
+  const unverified = view(exclusive);
+  unverified.accounts[1]!.status = 'unknown';
+  const missingAccount = { ...view(exclusive), accounts: [] };
+  for (const [response, label, state] of [
+    [view({ ...exclusive, state: 'conflict' }), 'Research (account conflict)', 'conflict'],
+    [view({ ...exclusive, state: 'conflict', accountId: undefined }), 'Account conflict', 'conflict'],
+    [signedOut, 'Research (sign-in required)', 'signed-out'],
+    [unverified, 'Research (unverified)', 'unverified'],
+    [missingAccount, 'Account verification required', 'unverified'],
+  ] as const) {
+    const routes = new AccountRoutes();
+    await routes.refresh([main], async () => response, 'reset');
+    assert.equal(routes.get(main)?.state, state);
+    routes.disconnect();
+    assert.equal(routes.displayWhileChecking(main, false)?.label, label);
+    const pending = routes.refresh([main], async () => response, 'reconnect');
+    assert.deepEqual(routes.get(main), { state: 'checking' });
+    assert.equal(routes.displayWhileChecking(main, true)?.label, label);
+    assert.equal(routes.displayWhileChecking({ ...main, revision: '9' }, false), undefined);
+    await pending;
+  }
+});
+
 test('mask email labels, use Personal for the default and keep pin conflicts ahead of sign-in prompts', async () => {
   const routes = new AccountRoutes();
   const data = view(exclusive);
