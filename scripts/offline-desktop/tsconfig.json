@@ -1,0 +1,9 @@
+{
+  "extends": "../../apps/desktop/tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "types": ["node"],
+    "typeRoots": ["../../apps/daemon/node_modules/@types", "../../apps/desktop/node_modules/@types"]
+  },
+  "include": ["*.ts", "*.mts", "*.mjs"]
+}
