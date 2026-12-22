@@ -4,6 +4,7 @@ import { HarnessRequestSchema, HarnessResponseSchema } from './schemas/harness.j
 import type { HarnessRequestInput, HarnessResponse } from './types.js';
 import { WORKSPACE_IO_READ_ACTIONS } from './workspaceIO.js';
 import { interactiveRoomRequest, type DeviceActivity } from './deviceInteraction.js';
+import { ConnectionSupervisor } from './connectionSupervisor.js';
 
 function requestContext(input: HarnessRequestInput): { operation: string; readOnly: boolean } {
   if (input.kind === 'attachment-read' || input.kind === 'attachment-peer') return { operation: 'attachment', readOnly: true };
@@ -106,10 +107,10 @@ export class RoomClient {
   presence: ComputerPresence | null = null;
   private socket?: ClientSocket;
   private stopped = true;
-  private retry?: ReturnType<typeof setTimeout>;
+  private readonly supervisor = new ConnectionSupervisor(failures =>
+    Math.min(15_000, (this.options.retryMs ?? 500) * 2 ** Math.min(failures, 5)));
   private heartbeat?: ReturnType<typeof setInterval>;
   private opening?: ReturnType<typeof setTimeout>;
-  private retries = 0;
   private receivedAt = 0;
   private computerId?: string;
   private readonly listeners = new Set<(event: RoomClientEvent) => void>();
@@ -128,6 +129,18 @@ export class RoomClient {
   start(): void {
     if (!this.stopped) return;
     this.stopped = false;
+    this.connect(false);
+  }
+
+  /** An OS wake may arrive before the heartbeat interval has detected a retired link. */
+  resume(): void {
+    if (this.stopped || this.supervisor.dialing) return;
+    const socket = this.socket;
+    if (socket && this.connected && Date.now() - this.receivedAt <= 30_000) {
+      try { socket.send('{"t":"ka"}'); return; } catch { /* replace the failed link */ }
+    }
+    if (socket) this.disconnect('Connection interrupted.');
+    this.supervisor.cancelRetry();
     this.connect(false);
   }
 
@@ -223,7 +236,7 @@ export class RoomClient {
   }
 
   private disconnect(reason: string): void {
-    clearTimeout(this.retry);
+    this.supervisor.retire();
     clearTimeout(this.opening);
     clearInterval(this.heartbeat);
     const socket = this.socket;
@@ -244,6 +257,8 @@ export class RoomClient {
     if (this.stopped) return;
     const url = new URL(this.options.url);
     if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) throw new Error('Invalid relay URL.');
+    const epoch = this.supervisor.begin();
+    if (epoch === undefined) return;
     url.protocol = url.protocol === 'http:' || url.protocol === 'ws:' ? 'ws:' : 'wss:';
     url.searchParams.set('role', 'phone'); // Existing relay name for any UI client.
     url.searchParams.set('device', this.options.deviceId);
@@ -267,12 +282,15 @@ export class RoomClient {
     this.socket = socket;
     this.activityAnnounced = false;
     this.lastInputAt = -Infinity;
-    this.opening = setTimeout(() => this.reconnect('Connection timed out.'), 15_000);
+    this.opening = setTimeout(() => {
+      if (this.supervisor.current(epoch) && this.supervisor.dialing) this.reconnect('Connection timed out.');
+    }, 15_000);
     socket.onopen = () => {
-      if (this.socket !== socket) return;
+      if (this.socket !== socket || !this.supervisor.opened(epoch)) return;
       clearTimeout(this.opening);
       this.receivedAt = Date.now();
       this.heartbeat = setInterval(() => {
+        if (this.socket !== socket) return;
         if (Date.now() - this.receivedAt > 30_000) this.reconnect('Connection interrupted.');
         else try { socket.send('{"t":"ka"}'); } catch { this.reconnect('Connection interrupted.'); }
       }, 10_000);
@@ -299,9 +317,8 @@ export class RoomClient {
   private reconnect(reason: string): void {
     this.disconnect(reason);
     if (this.stopped) return;
-    const delay = Math.min(15_000, (this.options.retryMs ?? 500) * 2 ** Math.min(this.retries++, 5));
     // Reconnect as an observer even after takeover. Never steal control on retry.
-    this.retry = setTimeout(() => this.connect(false), delay);
+    this.supervisor.retryAfter(() => this.connect(false));
   }
 
   private receive(frame: RoomFrame): void {
@@ -320,7 +337,7 @@ export class RoomClient {
         this.activityAnnounced = true;
         this.activity(this.foreground ? 'foreground' : 'background');
       }
-      this.retries = 0;
+      this.supervisor.ready();
       this.emit({ type: 'connection', connected: true, presence: this.presence });
       if (!this.presence.daemonConnected) for (const turn of this.turns.values()) turn.pause();
       else if (!wasOnline) for (const turn of this.turns.values()) turn.recover();
