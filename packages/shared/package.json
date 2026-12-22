@@ -35,6 +35,10 @@
       "types": "./dist/deviceProofFile.d.ts",
       "default": "./dist/deviceProofFile.js"
     },
+    "./host-read-discovery": {
+      "types": "./dist/hostReadDiscovery.d.ts",
+      "default": "./dist/hostReadDiscovery.js"
+    },
     "./paired-lan-reads": {
       "types": "./dist/pairedLanReads.d.ts",
       "default": "./dist/pairedLanReads.js"

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { publishHostReadSocket } from '@lucidity/shared/host-read-discovery';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
 import { OfflineReadDenied, type ScopedComputerReads } from '../scopedReads.js';
 import type { HostReadGrants } from './grants.js';
@@ -50,6 +51,12 @@ export async function startHostReadIpc(grants: HostReadGrants, reads: ScopedComp
   }
   server.listen({ path: socketPath, readableAll: false, writableAll: false });
   await once(server, 'listening');
+  try { await publishHostReadSocket(grants.directory, socketPath); }
+  catch (error) {
+    server.close();
+    server.closeAllConnections();
+    throw error;
+  }
   let closing: Promise<void> | undefined;
   return {
     socketPath,
