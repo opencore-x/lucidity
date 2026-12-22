@@ -7,7 +7,8 @@ import { recoverOrSendCode } from '../../apps/mobile/lib/savedCodeDelivery.js';
 import { workerRunMessages } from '../../apps/mobile/lib/workerHistory.js';
 import type { OutboxItem } from '../../apps/mobile/lib/outbox.js';
 import { CodeRequestSchema, desktopToken, uuidv7, WebSocket, type RoomFrame } from '../../apps/api/test-fixtures/codeReliability.js';
-import { statusStage, type Mark } from './report.js';
+import type { Mark } from './report.js';
+import { scopedStatusStage } from './retryEvidence.js';
 import { assertWorkspaceIsolation } from './scope.js';
 
 type Fault = 'ack' | 'drop' | 'gap' | 'crash' | 'fifo';
@@ -20,6 +21,7 @@ export async function exerciseMobile(options: {
   workers: string[];
   mark(id: string, stage: string): void;
   count(id: string, stage: string): number;
+  assertRetryEvidence(id: string): void;
   wait(predicate: () => boolean | Promise<boolean>, label: string): Promise<void>;
   durable(id: string): Durable | undefined;
   acceptedEvents(id: string): number;
@@ -134,11 +136,15 @@ export async function exerciseMobile(options: {
       },
       async receipt(wire) {
         mark(wire.id, 'statusCheck');
-        const snapshot = await client.workspaces({ action: 'delivery-status', repoId: wire.repoId, workerId: worker, requestId: wire.id });
-        mark(wire.id, statusStage(wire.id, snapshot.delivery));
+        const query = { repoId: wire.repoId, workerId: worker, requestId: wire.id };
+        const snapshot = await client.workspaces({ action: 'delivery-status', ...query });
+        mark(wire.id, scopedStatusStage(wire, query, snapshot.delivery));
         return snapshot.delivery;
       },
-      send: wire => { client.sendCodeRequest(wire, outcome.cb); },
+      send: wire => {
+        if (known.get(wire.id)?.fault === 'drop' && count(wire.id, 'attempt')) options.assertRetryEvidence(wire.id);
+        client.sendCodeRequest(wire, outcome.cb);
+      },
       recover: wire => {
         mark(wire.id, 'mobileReceiptRecovery');
         client.pull(wire.id, 0, outcome.cb, {
@@ -249,7 +255,6 @@ export async function exerciseMobile(options: {
           assert.ok(count(id, 'mobilePull') > 0, 'out of order terminal needs scoped pull');
         }
         assert.equal(count(id, 'attempt'), fault === 'drop' ? 2 : 1);
-        if (fault === 'drop') assert.equal(count(id, 'statusMissing'), 1);
         if (fault === 'ack') assert.equal(count(id, 'statusAccepted'), 1);
         assert.equal(count(id, 'commit'), 1);
         assert.equal(count(id, 'provider'), 1);
