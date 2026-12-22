@@ -17,7 +17,8 @@ const input = z.discriminatedUnion('kind', [
 const historyReply = WorkspaceSnapshotSchema.pick({ workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true });
 
 export type OfflineReadPeer = { accountId: string; deviceId: string; computerId: string; protocol: number };
-export type OfflineHistoryScope = { repoId: string; workerId?: string; revision: string };
+export const OfflineHistoryScopeSchema = z.strictObject({ repoId, revision, workerId: z.uuidv7().optional() });
+export type OfflineHistoryScope = z.infer<typeof OfflineHistoryScopeSchema>;
 export type OfflineReadLease = OfflineReadPeer & {
   id: string;
   issuedAt: number;
