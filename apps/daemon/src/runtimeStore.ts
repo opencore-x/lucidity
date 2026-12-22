@@ -362,9 +362,9 @@ export class RuntimeStore {
       WHERE bucket='checkout-conversations' AND id=?`).get(conversation);
   }
 
-  /** Text-only reads for Find. Never hydrate command attachments or the event ledger. */
-  conversationSearchRows(conversation: string, after: string | undefined, limit: number,
-    position: { before?: string; around?: string }, textLimit: number): ConversationSearchRow[] {
+  /** Gather bounded positions before extracting message text one turn at a time. */
+  conversationSearchIds(conversation: string, after: string | undefined, limit: number,
+    position: { before?: string; around?: string }): string[] {
     const clearedSlot = after ? this.db.prepare('SELECT rowid AS slot FROM runs WHERE id=? AND conversation=?')
       .get(after, conversation)?.slot : undefined;
     if (after && clearedSlot === undefined) throw new Error('The saved history boundary is unavailable.');
@@ -373,20 +373,30 @@ export class RuntimeStore {
     const slot = id ? this.db.prepare('SELECT rowid AS slot FROM runs WHERE id=? AND conversation=? AND rowid>? AND command IS NOT NULL')
       .get(id, conversation, floor)?.slot : undefined;
     if (id && slot === undefined) throw new Error('That position is no longer in this conversation.');
-    const columns = `id, cursor, substr(CASE
-      WHEN json_extract(command, '$.scheduledTaskId') IS NOT NULL THEN 'Scheduled task ' || json_extract(command, '$.scheduledTaskId')
-      WHEN json_extract(command, '$.senderKind') = 'agent' THEN COALESCE(json_extract(command, '$.agentMessage.message'), json_extract(command, '$.prompt'))
-      ELSE COALESCE(json_extract(command, '$.teamRequest.prompt'), json_extract(command, '$.prompt'))
-      END, 1, ?) AS prompt, substr(json_extract(terminal, '$.text'), 1, ?) AS reply,
-      json_extract(terminal, '$.type') AS outcome, json_extract(terminal, '$.queueAction') AS queueAction`;
     const scope = 'FROM runs WHERE conversation=? AND rowid>? AND command IS NOT NULL';
-    const read = (range: string, bound: number | null) => this.db.prepare(`SELECT ${columns} ${scope} ${range} LIMIT ?`)
-      .all(textLimit + 1, textLimit + 1, conversation, floor, bound, limit) as ConversationSearchRow[];
+    const read = (range: string, bound: number | null): string[] => this.db.prepare(`SELECT id ${scope} ${range} LIMIT ?`)
+      .all(conversation, floor, bound, limit).map(({ id }: { id: string }) => id);
     if (position.around) return [
       ...read('AND rowid<=? ORDER BY rowid DESC', slot).reverse(),
       ...read('AND rowid>? ORDER BY rowid ASC', slot),
     ];
     return read('AND rowid<COALESCE(?, 9223372036854775807) ORDER BY rowid DESC', slot ?? null);
+  }
+
+  /** Find never hydrates command attachments or the event ledger. */
+  conversationSearchText(id: string, limit: number): ConversationSearchRow {
+    return this.db.prepare(`SELECT id, cursor, substr(CASE
+      WHEN json_extract(command, '$.scheduledTaskId') IS NOT NULL THEN 'Scheduled task ' || json_extract(command, '$.scheduledTaskId')
+      WHEN json_extract(command, '$.senderKind') = 'agent' THEN COALESCE(json_extract(command, '$.agentMessage.message'), json_extract(command, '$.prompt'))
+      ELSE COALESCE(json_extract(command, '$.teamRequest.prompt'), json_extract(command, '$.prompt'))
+      END, 1, ?) AS prompt, substr(json_extract(terminal, '$.text'), 1, ?) AS reply,
+      json_extract(terminal, '$.type') AS outcome, json_extract(terminal, '$.queueAction') AS queueAction
+      FROM runs WHERE id=?`).get(limit + 1, limit + 1, id);
+  }
+
+  conversationSearchRecord(bucket: string, id: string, limit: number): string | undefined {
+    return this.db.prepare('SELECT substr(value,1,?) AS prefix FROM records WHERE bucket=? AND id=?')
+      .get(limit + 1, bucket, id)?.prefix;
   }
 
   /** Only interrupted or steered turns need their streamed text. Bound both event visits and text. */
