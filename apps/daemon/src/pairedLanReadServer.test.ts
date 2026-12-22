@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import type { DaemonConfigView } from '@lucidity/shared';
+import { nodePairedLanReadClient } from '@lucidity/shared/paired-lan-node';
+import { PairedLanReadError, type PairedLanReadRequest } from '@lucidity/shared/paired-lan-reads';
+import { createPairedLanReadServer } from './pairedLanReadServer.js';
+import { OFFLINE_READ_LEASE_MS, ScopedComputerReads, type OfflineReadSession } from './scopedReads.js';
+
+const hostname = 'fixture.local';
+const scope = { repoId: 'fixture/main', revision: '1' };
+const id = '01900000-0000-7000-8000-000000000099';
+const configRequest = { id, kind: 'getConfig' } as const;
+const historyRequest = { id, kind: 'workspaces', command: { action: 'history', checkout: true, ...scope } } as const;
+const peer = { accountId: 'fixture-account', deviceId: 'fixture-client', computerId: 'fixture-host', protocol: 1 };
+const settings = {
+  apiKey: 'synthetic-secret', oauthToken: 'synthetic-token', apiUrl: 'https://fixture.invalid',
+  machineName: 'Fixture', briefingTime: '08:00', chatModel: 'sonnet', chatEffort: 'medium',
+  codeModel: 'sonnet', codeEffort: 'medium', delivery: 'stdout', vaultPath: '', shellCwd: '', reflect: false,
+  chatPort: 0, weeklyReview: false, weeklyReviewDay: 0, weeklyReviewTime: '18:00', repos: [], repoRoots: [], allowInPlace: true,
+  timezone: null, notesPath: null, workspaceRoot: null, hasOauthToken: true,
+  agentMode: 'off', capabilities: { tasks: false, memory: false, connected: false },
+} satisfies DaemonConfigView & { apiKey: string; oauthToken: string };
+
+function certificates(t: TestContext) {
+  const cwd = mkdtempSync(join(tmpdir(), 'lucidity-paired-lan-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const openssl = (...args: string[]) => execFileSync('openssl', args, { cwd, stdio: 'pipe' });
+  const read = (filename: string) => readFileSync(join(cwd, filename));
+  const newKey = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-pkeyopt', 'ec_param_enc:named_curve', '-nodes'];
+  function ca(name: string) {
+    writeFileSync(join(cwd, 'ca.cnf'), '[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n' +
+      '[ca]\nbasicConstraints=critical,CA:true\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n');
+    openssl('req', '-x509', '-sha256', ...newKey, '-days', '2',
+      '-config', 'ca.cnf', '-subj', `/CN=${name}`, '-keyout', `${name}.key`, '-out', `${name}.pem`);
+  }
+  function issue(name: string, purpose: 'serverAuth' | 'clientAuth', issuer = 'paired-ca') {
+    openssl('req', '-new', ...newKey,
+      '-subj', `/CN=${purpose === 'serverAuth' ? hostname : name}`, '-keyout', `${name}.key`, '-out', `${name}.csr`);
+    writeFileSync(join(cwd, 'extensions'), `basicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=${purpose}\n` +
+      (purpose === 'serverAuth' ? `subjectAltName=DNS:${hostname}\n` : ''));
+    openssl('x509', '-req', '-sha256', '-in', `${name}.csr`, '-CA', `${issuer}.pem`, '-CAkey', `${issuer}.key`,
+      '-CAcreateserial', '-days', '2', '-extfile', 'extensions', '-out', `${name}.pem`);
+    const cert = read(`${name}.pem`);
+    return { key: read(`${name}.key`), cert, fingerprint: new X509Certificate(cert).fingerprint256 };
+  }
+  ca('paired-ca');
+  ca('other-ca');
+  return { ca: read('paired-ca.pem'), server: issue('host', 'serverAuth'), wrongServer: issue('wrong-host', 'serverAuth'),
+    client: issue('client', 'clientAuth'), unknownClient: issue('unknown-client', 'clientAuth'),
+    untrustedClient: issue('untrusted-client', 'clientAuth', 'other-ca') };
+}
+
+test('mutually authenticated loopback reads and final denial behavior', async t => {
+  const certs = certificates(t);
+  let now = 1000;
+  const lease: OfflineReadSession['lease'] = {
+    ...peer, id: 'fixture-lease', issuedAt: now, expiresAt: now + OFFLINE_READ_LEASE_MS, settings: true, history: scope,
+  };
+  let enrolled = true;
+  let configReads = 0;
+  let historyReads = 0;
+  let held: { entered(): void; release: Promise<void> } | undefined;
+  const reads = new ScopedComputerReads({
+    authority: () => peer, now: () => now,
+    config: () => { configReads++; return settings; },
+    async history(target) {
+      assert.deepEqual(target, scope);
+      historyReads++;
+      held?.entered();
+      await held?.release;
+      return { workers: [], checkout: { ...target, conversationId: 'fixture-history' } };
+    },
+  });
+  async function serve(identity: typeof certs.server) {
+    const server = createPairedLanReadServer({
+      ...identity, clientCa: certs.ca, reads,
+      session: fingerprint => enrolled && fingerprint === certs.client.fingerprint
+        ? { peer, lease, compatible: true } : undefined,
+    });
+    server.listen(0, '127.0.0.1');
+    t.after(() => new Promise<void>((resolve, reject) => {
+      server.close(error => { if (error) reject(error); else resolve(); });
+      server.closeAllConnections();
+    }));
+    await once(server, 'listening');
+    return (server.address() as AddressInfo).port;
+  }
+  const port = await serve(certs.server);
+  const wrongPort = await serve(certs.wrongServer);
+  let addresses = ['127.0.0.1'];
+  const resolved: string[] = [];
+  const enrollment = { hostname, port, serverCa: certs.ca, serverFingerprint256: certs.server.fingerprint,
+    clientCert: certs.client.cert, clientKey: certs.client.key };
+  const resolveLocal = async (name: string) => { resolved.push(name); return addresses; };
+  const client = nodePairedLanReadClient(enrollment, resolveLocal);
+  const { signal } = new AbortController();
+
+  await t.test('paired identity survives address refresh and returns scoped history and redacted Settings', async () => {
+    const config = await client.read(configRequest, signal);
+    assert.equal(config.kind, 'config');
+    assert.equal(JSON.stringify(config).includes('synthetic-secret'), false);
+    assert.equal(JSON.stringify(config).includes('synthetic-token'), false);
+    const currentAddress: number[] = [];
+    const staleFirst: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      addresses = i % 2 ? ['127.0.0.2', '127.0.0.1'] : ['127.0.0.1'];
+      const started = performance.now();
+      const history = await client.read(historyRequest, signal);
+      (i % 2 ? staleFirst : currentAddress).push(performance.now() - started);
+      assert.deepEqual(history, { kind: 'workspaces', requestId: id,
+        snapshot: { workers: [], checkout: { ...scope, conversationId: 'fixture-history' } } });
+    }
+    assert.deepEqual(resolved, Array(21).fill(hostname));
+    for (const [label, samples] of [['current address', currentAddress], ['stale address first', staleFirst]] as const) {
+      samples.sort((a, b) => a - b);
+      t.diagnostic(`10 loopback reads, ${label}: p50 ${samples[4]!.toFixed(2)} ms, p95 ${samples[9]!.toFixed(2)} ms`);
+    }
+    addresses = ['127.0.0.1'];
+  });
+
+  function withRelayFallback(request: PairedLanReadRequest, route = client) {
+    return route.read(request, signal).catch(error => {
+      if (error instanceof PairedLanReadError && error.code === 'unreachable') return 'fixture relay';
+      throw error;
+    });
+  }
+
+  await t.test('isolated network permits relay fallback, certificate and authorization denials are final', async () => {
+    addresses = ['127.0.0.2'];
+    assert.equal(await withRelayFallback(configRequest), 'fixture relay');
+    addresses = [];
+    assert.equal(await withRelayFallback(configRequest), 'fixture relay');
+    addresses = ['127.0.0.1'];
+    const dial = (overrides: Partial<typeof enrollment>) => withRelayFallback(configRequest,
+      nodePairedLanReadClient({ ...enrollment, ...overrides }, resolveLocal));
+    await assert.rejects(dial({ port: wrongPort }), { code: 'denied' });
+    await assert.rejects(dial({ hostname: 'different.local' }), { code: 'denied' });
+    for (const unknown of [certs.unknownClient, certs.untrustedClient]) {
+      await assert.rejects(dial({ clientCert: unknown.cert, clientKey: unknown.key }), { code: 'denied' });
+    }
+    assert.equal(configReads, 1);
+    await assert.rejects(withRelayFallback({ ...historyRequest, command: { ...historyRequest.command, revision: 'wrong' } }), { code: 'denied' });
+    await assert.rejects(withRelayFallback({ id, kind: 'setConfig' } as unknown as PairedLanReadRequest), { code: 'denied' });
+    now = lease.expiresAt;
+    await assert.rejects(withRelayFallback(historyRequest), { code: 'denied' });
+    assert.equal(historyReads, 20);
+    now = lease.issuedAt;
+  });
+
+  await t.test('revocation during a read and cancellation reject delayed results', async () => {
+    for (const outcome of ['revocation', 'abort']) {
+      let release!: () => void;
+      let entered!: () => void;
+      const readStarted = new Promise<void>(resolve => { entered = resolve; });
+      held = { entered, release: new Promise(resolve => { release = resolve; }) };
+      const controller = new AbortController();
+      const abort = new Error('Fixture scope changed');
+      const pending = client.read(historyRequest, controller.signal);
+      await Promise.race([readStarted, pending.then(() => assert.fail('Read completed before the fixture released it'))]);
+      if (outcome === 'revocation') enrolled = false;
+      else controller.abort(abort);
+      release();
+      await assert.rejects(pending, outcome === 'revocation' ? { code: 'denied' } : error => error === abort);
+      held = undefined;
+      enrolled = true;
+    }
+  });
+});
