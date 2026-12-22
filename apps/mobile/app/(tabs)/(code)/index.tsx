@@ -587,7 +587,7 @@ export default function CodeScreen() {
             <DiagDot
               onPress={() => setDiagOpen(true)}
               getSnapshot={getSnapshot}
-              restoringWorkspaces={focused && connState === 'healthy' && worktrees.restoringWorkspaces}
+              restoringWorkspaces={focused && worktrees.restoringWorkspaces}
             />
           ),
           ...getOverviewHeaderOptions(activeRepo ? () => {
