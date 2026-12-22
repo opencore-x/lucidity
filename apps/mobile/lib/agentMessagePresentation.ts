@@ -54,7 +54,7 @@ export function agentCardContent(message: Pick<AskMessage, 'linkedAgentReply' | 
       const sender = (JSON.parse(notice[2]) as string).trim() || 'Worker';
       const status = notice[1] === 'Another agent replied' ? outcomes[0]
         : notice[1] === 'A request to another agent was cancelled' ? outcomes[1] : outcomes[2];
-      return { label: `${sender} · ${status}`, labelPrefix: 'Linked continuation', body: '' };
+      return { label: `Linked continuation · ${sender} · ${status}`, body: '' };
     } catch {
       // Keep an unfamiliar saved envelope readable as its original message.
     }

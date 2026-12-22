@@ -20,7 +20,7 @@ import * as historyGap from './historyGap';
 import * as turnRecovery from './turnRecovery';
 import { HistoryPages, type WorkspaceSnapshot } from '@lucidity/shared';
 import { checkoutMessages } from './checkoutHistory';
-import { workerHistory } from './workerHistory';
+import { workerHistory, workerRunMessages } from './workerHistory';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -100,7 +100,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       CodeSelectableText: ({ fitUserMessageWidth }: { fitUserMessageWidth?: boolean }) =>
         React.createElement('Selection', { fitUserMessageWidth, onReply: React.useContext(selectable)?.onReply }),
     },
-    './CodeAgentCard': { CodeAgentCard: 'CodeAgentCard' },
+    './CodeAgentCard': { CodeAgentCard: 'CodeAgentCard', CodeAgentBubble: 'CodeAgentBubble' },
     './AgentIdentity': { AgentIdentity: 'AgentIdentity' },
     './ExpandableAgentMessage': { ExpandableAgentMessage: 'ExpandableAgentMessage' },
     '@/components/tabbar/chrome': { useChromeInsets: () => ({ safeAreaExtra: 0 }) },
@@ -300,6 +300,30 @@ test('linked report cards appear above the single live orb in selectable and ord
     assert.deepEqual(rows.map(row => String(row.type)), ['MarkdownView', 'CodeAgentCard', 'ThinkingOrb']);
     assert.equal(rows[0]?.props.content, 'Working');
     assert.match(rows[1]?.props.content.body, /Checked\.$/);
+    await f.unmount();
+  }
+});
+
+test('iPhone Code gives a worker report and the linked reply the same bubble treatment', async t => {
+  const handoffId = '01900000-0000-7000-8000-000000000001';
+  const message = `Another agent replied: "Worker", request ${handoffId}.`;
+  const report = workerRunMessages({ requestId: 'report', prompt: '', terminated: true,
+    linkedCompletion: { handoffId }, frames: [{ seq: 1, type: 'done', text: 'Worker · Reply received\n\nReady.' }],
+  });
+  for (const frame of ['delta', 'done']) {
+    const continuation = workerRunMessages({ requestId: 'continuation', prompt: message, terminated: frame === 'done',
+      agentHandoff: { sender: 'Lucidity', message, continuationOf: handoffId },
+      frames: [{ seq: 1, type: frame, text: 'Reviewed and merged.' }],
+    });
+    const f = await mount(t, { messages: [...report, ...continuation,
+      { id: 'ordinary', role: 'lucid', text: 'Ordinary reply.', state: 'done' },
+    ] });
+    assert.deepEqual(f.transcript().findAll(isHost('CodeAgentCard')).map(card => card.props.content), [
+      { label: 'Worker · Reply received', body: 'Ready.' },
+      { label: 'Linked continuation · Worker · Reply received', body: '' },
+    ]);
+    const bubble = f.transcript().find(isHost('CodeAgentBubble'));
+    assert.equal(bubble.find(isHost('MarkdownView')).props.content, 'Reviewed and merged.');
     await f.unmount();
   }
 });

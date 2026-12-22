@@ -176,7 +176,7 @@ test('iPhone agent report card shows its robot, outcome, time and formatted coll
   assert.equal(root.root.findAllByType('Text')[0].props.children, 'Release review · Reply received · 2 min ago');
   const [bubble] = agentBubbles(root);
   assert.equal(agentBubbles(root).length, 1);
-  assert.deepEqual({ ...bubble.props.modifiers.find(modifier => modifier.name === 'padding').value }, { horizontal: 14, top: 12 });
+  assert.deepEqual({ ...bubble.props.modifiers.find(modifier => modifier.name === 'padding').value }, { horizontal: 14, top: 12, bottom: 0 });
   assert.equal(bubble.props.modifiers.find(modifier => modifier.name === 'background').value, '#C7A33E08');
   assert.equal(bubble.props.modifiers.find(modifier => modifier.name === 'strokeBorder').value.color, '#C7A33E80');
   assert.equal(bubble.findAllByType('Bot').length, 0);
@@ -239,16 +239,15 @@ test('short agent handoff keeps avatar and robot above the Markdown body on both
 
 test('metadata-only iPhone continuation shows attribution without an empty bubble', async t => {
   const { CodeAgentCard } = await renderer('ios');
-  const label = 'Release review · Reply received';
+  const label = 'Linked continuation · Release review · Reply received';
   let root;
   await act(() => { root = create(React.createElement(CodeAgentCard, { scheme: 'dark', selectable: true,
-    message: { requestId: '01900000-0000-7000-8000-000000000007' }, content: { body: '', label, labelPrefix: 'Linked continuation' },
+    message: { requestId: '01900000-0000-7000-8000-000000000007' }, content: { body: '', label },
   })); });
   t.after(() => act(() => root.unmount()));
-  const [attribution, prefix] = root.root.findAllByType('Text');
-  assert.equal(attribution.props.children[1], ` · ${label} · 2 min ago`);
-  assert.equal(prefix.props.children, 'Linked continuation');
-  assert.equal(prefix.props.modifiers.find(modifier => modifier.name === 'font').value.weight, 'semibold');
+  const attribution = root.root.findByType('Text');
+  assert.equal(attribution.props.children, `${label} · 2 min ago`);
+  assert.deepEqual({ ...attribution.props.modifiers.find(modifier => modifier.name === 'font').value }, { size: 12 });
   assert.equal(root.root.findAllByType('Bot').length, 1);
   assert.equal(root.root.findAllByType('Monogram').length, 0);
   assert.equal(root.root.findAllByType('Button').length, 0);

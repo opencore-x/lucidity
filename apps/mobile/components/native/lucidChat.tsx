@@ -6,7 +6,7 @@ import { codeTaskLinks } from '../../modules/composer-keyboard';
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
 import { codeReplyMessageId, quoteCodeSelection, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import { CodeSelectableText, CodeSelectionContext, shouldSelectCodeText } from './CodeSelectableText';
-import { CodeAgentCard } from './CodeAgentCard';
+import { CodeAgentBubble, CodeAgentCard } from './CodeAgentCard';
 import { agentCardContent, distinctAgentReports } from '@/lib/agentMessagePresentation';
 import type { ConversationSource } from '@lucidity/shared';
 import type { CodeMessageReply } from '@/hooks/useCodeMessageReply';
@@ -807,6 +807,7 @@ const LucidBubble = React.memo(function LucidBubble({
   replyToMessage,
   activity = 'inline',
   aggregateRecovery = false,
+  showAgentBubble = false,
 }: {
   msg: AskMessage;
   dark: boolean;
@@ -817,6 +818,7 @@ const LucidBubble = React.memo(function LucidBubble({
   onReview?: (requestId: string) => void;
   activity?: 'inline' | 'detached' | 'only';
   aggregateRecovery?: boolean;
+  showAgentBubble?: boolean;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length || !!msg.decisions?.length;
@@ -907,6 +909,12 @@ const LucidBubble = React.memo(function LucidBubble({
   }
   if (working && !hasBody) return liveStatus;
 
+  const replyBody = msg.text ? selectText ? (
+    <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
+      <MarkdownView content={msg.text} dark={dark} />
+    </CodeSelectionContext.Provider>
+  ) : <MarkdownView content={revealed} dark={dark} /> : null;
+
   return (
     <CopyContextMenu onReply={replyId && replyToMessage ? () => replyToMessage(msg, replyId) : undefined} separate={selectText} text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
@@ -926,11 +934,7 @@ const LucidBubble = React.memo(function LucidBubble({
             {msg.checkpointWarning}
           </UIText>
         ) : null}
-        {msg.text ? selectText ? (
-          <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
-            <MarkdownView content={msg.text} dark={dark} />
-          </CodeSelectionContext.Provider>
-        ) : <MarkdownView content={revealed} dark={dark} /> : null}
+        {showAgentBubble && replyBody ? <CodeAgentBubble dark={dark}>{replyBody}</CodeAgentBubble> : replyBody}
         {msg.decisions?.length ? <DecisionSummary sets={msg.decisions} scheme={dark ? 'dark' : 'light'} /> : null}
         {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments messageId={msg.id} attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
         {msg.artifacts?.length ? (
@@ -1641,7 +1645,8 @@ export function ChatSurface({
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
                     <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage}
-                      activity={trailingActivity?.id === m.id ? 'detached' : 'inline'} aggregateRecovery={aggregateRecovery} />
+                      activity={trailingActivity?.id === m.id ? 'detached' : 'inline'} aggregateRecovery={aggregateRecovery}
+                      showAgentBubble={iPhoneCode && !!m.agentHandoff?.continuationOf} />
                     {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
