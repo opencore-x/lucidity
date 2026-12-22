@@ -48,10 +48,11 @@ const runtime = computerRuntime({ config, workspaces: registry } as Parameters<t
 const grants = new Map(Object.values(devices).map(deviceId => [deviceId, seed.grants[deviceId]]));
 let address = firstAddress, now = 0, revoked = false, settingsOnly = false, incompatible = false;
 let held: Promise<void> | undefined, release: (() => void) | undefined;
+let historyOnly = false;
 let settingsReads = 0, historyReads = 0, denied = 0;
 const reads = new ScopedComputerReads({
   authority: () => ({ computerId, accountId: account.id, protocol: runtime.protocol }), now: () => now,
-  async config() { settingsReads++; const result = configView(config); await held; return result; },
+  async config() { settingsReads++; const result = configView(config); if (!historyOnly) await held; return result; },
   async history(scope) { historyReads++; const result = await registry.readScopedHistory(scope); await held; return result; },
 });
 let hostGrants: HostReadGrants | undefined;
@@ -101,8 +102,12 @@ async function handle(request: Request): Promise<unknown> {
       case 'expire': now = leaseMs; break;
       case 'settings-only': settingsOnly = true; break;
       case 'incompatible': incompatible = true; break;
-      case 'hold': held = new Promise<void>(done => { release = done; }); break;
-      case 'release': release?.(); held = undefined; break;
+      case 'hold':
+      case 'hold-history':
+        historyOnly = request.change === 'hold-history';
+        held = new Promise<void>(done => { release = done; });
+        break;
+      case 'release': release?.(); held = undefined; historyOnly = false; break;
       case 'reset': now = 0; revoked = settingsOnly = incompatible = false; break;
     }
     return true;
