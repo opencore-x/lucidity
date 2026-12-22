@@ -17,6 +17,12 @@ const deviceArt = asset('device-art.html');
 const previewForm = asset('preview-form.html');
 const earlyTemplate = asset('early-access.html');
 const earlyStyles = asset('early-access.css');
+const changelog = asset('changelog.html');
+const changelogStyles = asset('changelog.css');
+
+export function changelogPage(nonce: string): string {
+  return changelog.replace('{{assets}}', `<style nonce="${nonce}">${styles}\n${changelogStyles}</style>`);
+}
 
 export function earlyAccessPage(nonce: string): string {
   return earlyTemplate

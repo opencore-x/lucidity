@@ -5,6 +5,38 @@ import router from './publicInformation.js';
 const token = '0123456789abcdef0123456789abcdef';
 const tokenVariable = 'CLOUDFLARE_WEB_ANALYTICS_TOKEN';
 
+test('changelog is public and has stable release anchors and a current update path', async () => {
+  const response = await router.request('https://lucidity.build/changelog');
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Cache-Control') ?? '', /^public,/);
+  const html = await response.text();
+  assert.match(html, /<link rel="canonical" href="https:\/\/lucidity\.build\/changelog"/);
+  assert.match(html, /href="#update">Get updates/);
+  assert.match(html, /<aside id="update"[^>]+aria-labelledby="update-heading"/);
+  assert.match(html, /<article class="release-entry" id="2026-12-22"/);
+  assert.match(html, /href="#2026-12-22"[^>]*>\s*<time datetime="2026-12-22">December 22, 2026<\/time>/);
+  const homepage = await (await router.request('/about')).text();
+  assert.match(homepage, /href="\/changelog">Changelog/);
+  assert.match(homepage, /id="desktop-downloads"/);
+
+  const policy = response.headers.get('Content-Security-Policy') ?? '';
+  assert.match(policy, /default-src 'none'/);
+  const nonce = policy.match(/style-src 'nonce-([^']+)'/)?.[1];
+  assert.ok(nonce && html.includes(`<style nonce="${nonce}">`));
+  assert.doesNotMatch(html, /<script|\{\{assets\}\}/);
+});
+
+test('changelog offers npm 0.18.0 and keeps upcoming Desktop and mobile preview channels distinct', async () => {
+  const html = await (await router.request('/changelog')).text();
+  assert.match(html, /Desktop <span>0\.6\.0<\/span><\/h4>\s*<p>Coming soon<\/p>/);
+  assert.match(html, /href="\/#desktop-downloads">Current Desktop downloads/);
+  assert.match(html, /CLI &amp; daemon <span>0\.18\.0<\/span><\/h4>\s*<p>Available on npm<\/p>/);
+  assert.match(html, /<code>npm install -g @opencorelabs\/lucidity@0\.18\.0<\/code>/);
+  assert.match(html, /Mobile <span>0\.25\.0<\/span><\/h4>\s*<p>TestFlight and Google Play internal testing only<\/p>/);
+  assert.match(html, /href="\/early-access">Join the mobile preview/);
+  assert.doesNotMatch(html, /href="[^"]*(?:0\.6\.0|testflight\.apple\.com|play\.google\.com)|\.dmg|\.exe/);
+});
+
 test('early access is public, shares durable signup, and keeps volunteering optional', async () => {
   const response = await router.request('https://lucidity.build/early-access');
   assert.equal(response.status, 200);

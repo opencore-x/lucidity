@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
 import { setupPage } from '@lucidity/shared';
-import { earlyAccessPage, marketingPage } from './marketingPage.js';
+import { changelogPage, earlyAccessPage, marketingPage } from './marketingPage.js';
 
 const analyticsScript = 'https://static.cloudflareinsights.com/beacon.min.js';
 
@@ -10,6 +10,7 @@ const analyticsScript = 'https://static.cloudflareinsights.com/beacon.min.js';
 const pages = {
   about: { title: 'Plan the work. Build with context.', body: '' },
   'early-access': { title: 'Early access', body: '' },
+  changelog: { title: 'Changelog', body: '' },
   privacy: {
     title: 'Privacy policy',
     body: `<p class="fine">Updated 3 December 2026</p>
@@ -102,6 +103,7 @@ for (const [path, page] of Object.entries(pages)) {
       'Content-Security-Policy',
       `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'${scriptSource};${connectPolicy} font-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`,
     );
+    if (path === 'changelog') return c.html(changelogPage(nonce));
     const body = `<main class="frame public-info"><article class="content"><p class="eyebrow">Lucidity</p><h1>${page.title}</h1>${page.body}</article></main>`;
     const html = path === 'about' ? marketingPage(nonce) : path === 'early-access' ? earlyAccessPage(nonce) : setupPage(
       body,
