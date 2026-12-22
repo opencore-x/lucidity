@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { DaemonConfigView } from '@lucidity/shared';
+import { CodeReadRoutes, type CodeReadRequest } from '@lucidity/shared';
 import { nodePairedLanReadClient } from '@lucidity/shared/paired-lan-node';
-import { PairedLanReadError, type PairedLanReadRequest } from '@lucidity/shared/paired-lan-reads';
 import { createPairedLanReadServer } from './pairedLanReadServer.js';
 import { OFFLINE_READ_LEASE_MS, ScopedComputerReads, type OfflineReadSession } from './scopedReads.js';
 
@@ -59,7 +59,7 @@ function certificates(t: TestContext) {
 
 test('mutually authenticated loopback reads and final denial behavior', async t => {
   const certs = certificates(t);
-  let now = 1000;
+  let now = Date.now();
   const lease: OfflineReadSession['lease'] = {
     ...peer, id: 'fixture-lease', issuedAt: now, expiresAt: now + OFFLINE_READ_LEASE_MS, settings: true, history: scope,
   };
@@ -80,7 +80,7 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
   });
   async function serve(identity: typeof certs.server) {
     const server = createPairedLanReadServer({
-      ...identity, clientCa: certs.ca, reads,
+      ...identity, clientCa: certs.ca, reads, now: () => now,
       session: fingerprint => enrolled && fingerprint === certs.client.fingerprint
         ? { peer, lease, compatible: true } : undefined,
     });
@@ -90,10 +90,10 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
       server.closeAllConnections();
     }));
     await once(server, 'listening');
-    return (server.address() as AddressInfo).port;
+    return { server, port: (server.address() as AddressInfo).port };
   }
-  const port = await serve(certs.server);
-  const wrongPort = await serve(certs.wrongServer);
+  const { server, port } = await serve(certs.server);
+  const { port: wrongPort } = await serve(certs.wrongServer);
   let addresses = ['127.0.0.1'];
   const resolved: string[] = [];
   const enrollment = { hostname, port, serverCa: certs.ca, serverFingerprint256: certs.server.fingerprint,
@@ -101,16 +101,35 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
   const resolveLocal = async (name: string) => { resolved.push(name); return addresses; };
   const client = nodePairedLanReadClient(enrollment, resolveLocal);
   const { signal } = new AbortController();
+  const routes = new CodeReadRoutes(() => now);
+  routes.bind(peer);
+  const probe = () => routes.probe('lan', scope => client.probe(scope, signal));
+  let relayCalls = 0;
+  let relayAvailable = false;
+  const relay = { pair: () => relayAvailable ? peer : undefined, read: async (request: CodeReadRequest) => {
+    relayCalls++;
+    assert.equal(request.kind, 'getConfig');
+    return { state: 'ready' as const, value: { kind: 'config' as const, requestId: request.id, config: settings } };
+  } };
+  async function read(request: CodeReadRequest) {
+    const result = await routes.read(request, relay, signal);
+    assert.equal(result.state, 'ready');
+    return result.value;
+  }
 
   await t.test('paired identity survives address refresh and returns scoped history and redacted Settings', async () => {
     const expected = { kind: 'workspaces', requestId: id,
       snapshot: { workers: [], checkout: { ...scope, conversationId: 'fixture-history' } } };
     addresses = ['127.0.0.2', '127.0.0.1'];
+    const verifying = performance.now();
+    assert.equal((await probe()).state, 'ready');
+    assert.equal(historyReads + configReads, 0, 'proving the lease must not read private data');
+    t.diagnostic(`Cold supervisor verification with a stale address first: ${(performance.now() - verifying).toFixed(2)} ms`);
     const cold = performance.now();
-    assert.deepEqual(await client.read(historyRequest, signal), expected);
-    t.diagnostic(`Cold loopback history read with a stale address first: ${(performance.now() - cold).toFixed(2)} ms`);
+    assert.deepEqual(await read(historyRequest), expected);
+    t.diagnostic(`First supervised history read with a stale address first: ${(performance.now() - cold).toFixed(2)} ms`);
     addresses = ['127.0.0.1'];
-    const config = await client.read(configRequest, signal);
+    const config = await read(configRequest);
     assert.equal(config.kind, 'config');
     assert.equal(JSON.stringify(config).includes('synthetic-secret'), false);
     assert.equal(JSON.stringify(config).includes('synthetic-token'), false);
@@ -119,11 +138,12 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
     for (let i = 0; i < 20; i++) {
       addresses = i % 2 ? ['127.0.0.2', '127.0.0.1'] : ['127.0.0.1'];
       const started = performance.now();
-      const history = await client.read(historyRequest, signal);
+      const history = await read(historyRequest);
       (i % 2 ? staleFirst : currentAddress).push(performance.now() - started);
       assert.deepEqual(history, expected);
     }
-    assert.deepEqual(resolved, Array(22).fill(hostname));
+    assert.deepEqual(resolved, Array(23).fill(hostname));
+    assert.equal(relayCalls, 0);
     for (const [label, samples] of [['current address', currentAddress], ['stale address first', staleFirst]] as const) {
       samples.sort((a, b) => a - b);
       t.diagnostic(`10 loopback reads, ${label}: p50 ${samples[4]!.toFixed(2)} ms, p95 ${samples[9]!.toFixed(2)} ms`);
@@ -131,34 +151,53 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
     addresses = ['127.0.0.1'];
   });
 
-  function withRelayFallback(request: PairedLanReadRequest, route = client) {
-    return route.read(request, signal).catch(error => {
-      if (error instanceof PairedLanReadError && error.code === 'unreachable') return 'fixture relay';
-      throw error;
-    });
-  }
-
   await t.test('isolated network permits relay fallback, certificate and authorization denials are final', async () => {
     addresses = ['127.0.0.2', '127.0.0.3', '127.0.0.4', '127.0.0.5'];
     const unreachable = performance.now();
-    assert.equal(await withRelayFallback(configRequest), 'fixture relay');
+    relayAvailable = true;
+    assert.equal((await read(configRequest)).kind, 'config');
     t.diagnostic(`Four unreachable loopback addresses: ${(performance.now() - unreachable).toFixed(2)} ms`);
     addresses = [];
-    assert.equal(await withRelayFallback(configRequest), 'fixture relay');
+    relayAvailable = false;
+    assert.deepEqual(await routes.read(configRequest, relay), { state: 'unavailable' });
+    relayAvailable = true;
+    assert.equal((await read(configRequest)).kind, 'config');
     addresses = ['127.0.0.1'];
-    const dial = (overrides: Partial<typeof enrollment>) => withRelayFallback(configRequest,
-      nodePairedLanReadClient({ ...enrollment, ...overrides }, resolveLocal));
-    await assert.rejects(dial({ port: wrongPort }), { code: 'denied' });
-    await assert.rejects(dial({ hostname: 'different.local' }), { code: 'denied' });
+    assert.equal((await read(configRequest)).kind, 'config', 'rediscovery reuses the existing lease');
+    const deny = async (overrides: Partial<typeof enrollment>, scope = peer) => {
+      const candidate = nodePairedLanReadClient({ ...enrollment, ...overrides }, resolveLocal);
+      const attempted = new CodeReadRoutes(() => now);
+      attempted.bind(scope);
+      assert.equal((await attempted.probe('lan', expected => candidate.probe(expected, signal))).state, 'denied');
+      assert.equal((await attempted.read(configRequest, relay)).state, 'denied');
+    };
+    await deny({ port: wrongPort });
+    await deny({ hostname: 'different.local' });
+    await deny({}, { ...peer, protocol: peer.protocol + 1 });
     for (const unknown of [certs.unknownClient, certs.untrustedClient]) {
-      await assert.rejects(dial({ clientCert: unknown.cert, clientKey: unknown.key }), { code: 'denied' });
+      await deny({ clientCert: unknown.cert, clientKey: unknown.key });
     }
-    assert.equal(configReads, 1);
-    await assert.rejects(withRelayFallback({ ...historyRequest, command: { ...historyRequest.command, revision: 'wrong' } }), { code: 'denied' });
-    await assert.rejects(withRelayFallback({ id, kind: 'setConfig' } as unknown as PairedLanReadRequest), { code: 'denied' });
+    assert.equal(configReads, 2);
+    assert.equal((await routes.read({ ...historyRequest, command: { ...historyRequest.command, revision: 'wrong' } }, relay)).state, 'denied');
+    assert.equal((await routes.read({ id, kind: 'setConfig' } as unknown as CodeReadRequest, relay)).state, 'denied');
+    const previous = lease.id;
+    lease.id = 'replacement-grant';
+    assert.equal((await routes.read(historyRequest, relay)).state, 'denied');
+    lease.id = previous;
+    server.setSecureContext({ ...certs.wrongServer, ca: certs.ca, minVersion: 'TLSv1.3' });
+    try {
+      assert.equal((await routes.read(historyRequest, relay)).state, 'denied');
+    } finally {
+      server.setSecureContext({ ...certs.server, ca: certs.ca, minVersion: 'TLSv1.3' });
+    }
     now = lease.expiresAt;
-    await assert.rejects(withRelayFallback(historyRequest), { code: 'denied' });
+    assert.equal((await routes.read(historyRequest, relay)).state, 'denied');
+    const expired = new CodeReadRoutes(() => now);
+    expired.bind(peer);
+    assert.equal((await expired.probe('lan', scope => client.probe(scope, signal))).state, 'denied');
+    assert.equal((await expired.read(historyRequest, relay)).state, 'denied');
     assert.equal(historyReads, 21);
+    assert.equal(relayCalls, 2);
     now = lease.issuedAt;
   });
 
@@ -201,14 +240,16 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
       held = { entered, release: new Promise(resolve => { release = resolve; }) };
       const controller = new AbortController();
       const abort = new Error('Fixture scope changed');
-      const pending = client.read(historyRequest, controller.signal);
+      const pending = routes.read(historyRequest, relay, controller.signal);
       await Promise.race([readStarted, pending.then(() => assert.fail('Read completed before the fixture released it'))]);
       if (outcome === 'revocation') enrolled = false;
       else controller.abort(abort);
       release();
-      await assert.rejects(pending, outcome === 'revocation' ? { code: 'denied' } : error => error === abort);
+      if (outcome === 'revocation') assert.equal((await pending).state, 'denied');
+      else await assert.rejects(pending, error => error === abort);
       held = undefined;
       enrolled = true;
     }
+    assert.equal(relayCalls, 2);
   });
 });
