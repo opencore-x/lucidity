@@ -656,6 +656,7 @@ export class LucidRoomClient {
   private readonly codeReplays = new Map<string, TurnReplay<HarnessStreamEvent | null>>();
   private lastComputerId?: string;
   private computerEpoch = 0;
+  private verifiedPresenceEpoch?: number;
 
   codeDeliveryScope() {
     return { connection: this.supervisor.epoch, computer: this.computerEpoch, ready: this.status === 'open' && this.daemonConnected };
@@ -663,25 +664,33 @@ export class LucidRoomClient {
   readonly codeReadRoutes = new CodeReadRoutes();
   readCode(request: CodeReadRequest, signal?: AbortSignal) {
     if (this.closedByUser) return Promise.resolve({ state: 'denied', reason: 'The connection is closed.' } as const);
-    return this.codeReadRoutes.read(request, async read => {
-      if (this.status !== 'open' || !this.daemonConnected || this.isSocketLikelyDead()) return { state: 'unavailable' };
-      if (this.pending.has(read.id)) throw new Error('Request is already pending.');
-      let abort: (() => void) | undefined;
-      return new Promise<CodeReadResult>((resolve, reject) => {
-        abort = () => { this.finish(read.id); reject(signal?.reason); };
-        signal?.addEventListener('abort', abort, { once: true });
-        this.enqueue(read, {
-          onDelta: () => {}, onDone: () => {},
-          modelRequestFailure: 'Could not read from your computer.',
-          onError: message => reject(new Error(message)),
-          onInterrupted: message => reject(new Error(message)),
-          onGaveUp: () => reject(new Error('Could not read from your computer.')),
-          onConfig: (config, meta) => meta.error ? reject(new Error(meta.error)) :
-            resolve({ state: 'ready', value: { kind: 'config', requestId: read.id, config } }),
-          onWorkspaces: snapshot => resolve({ state: 'ready', value: { kind: 'workspaces', requestId: read.id, snapshot } }),
-        }, CODE_FIRST_TOKEN_TIMEOUT, read.id);
-      }).finally(() => { if (abort) signal?.removeEventListener('abort', abort); });
+    return this.codeReadRoutes.read(request, {
+      pair: () => {
+        if (this.status === 'open' && this.daemonConnected && this.verifiedPresenceEpoch === this.supervisor.epoch &&
+            !this.isSocketLikelyDead())
+          return { computerId: this.computerPresence?.computer?.id, protocol: this.computerPresence?.runtime?.protocol };
+      },
+      read: read => this.readCodeOverRelay(read, signal),
     }, signal);
+  }
+
+  private async readCodeOverRelay(read: CodeReadRequest, signal?: AbortSignal) {
+    if (this.pending.has(read.id)) throw new Error('Request is already pending.');
+    let abort: (() => void) | undefined;
+    return new Promise<CodeReadResult>((resolve, reject) => {
+      abort = () => { this.finish(read.id); reject(signal?.reason); };
+      signal?.addEventListener('abort', abort, { once: true });
+      this.enqueue(read, {
+        onDelta: () => {}, onDone: () => {},
+        modelRequestFailure: 'Could not read from your computer.',
+        onError: message => reject(new Error(message)),
+        onInterrupted: message => reject(new Error(message)),
+        onGaveUp: () => reject(new Error('Could not read from your computer.')),
+        onConfig: (config, meta) => meta.error ? reject(new Error(meta.error)) :
+          resolve({ state: 'ready', value: { kind: 'config', requestId: read.id, config } }),
+        onWorkspaces: snapshot => resolve({ state: 'ready', value: { kind: 'workspaces', requestId: read.id, snapshot } }),
+      }, CODE_FIRST_TOKEN_TIMEOUT, read.id);
+    }).finally(() => { if (abort) signal?.removeEventListener('abort', abort); });
   }
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   // Payloads kept so a request that lands while the daemon is mid-reconnect (room
@@ -1837,6 +1846,7 @@ export class LucidRoomClient {
     // Server-pushed daemon presence (not tied to a request).
     if (msg.type === 'presence') {
       const parsed = ComputerPresenceSchema.safeParse(msg);
+      this.verifiedPresenceEpoch = parsed.success ? this.supervisor.epoch : undefined;
       if (parsed.success) {
         const computerId = parsed.data.computer?.id;
         this.codeReadRoutes.observePair(computerId, parsed.data.runtime?.protocol);

@@ -69,7 +69,10 @@ export class CodeReadRoutes {
     return task;
   }
 
-  async read(input: CodeReadRequest, relay: (request: CodeReadRequest) => Promise<CodeReadResult>, signal?: AbortSignal): Promise<CodeReadResult> {
+  async read(input: CodeReadRequest, relay: {
+    pair(): { computerId?: string; protocol?: number } | undefined;
+    read(request: CodeReadRequest): Promise<CodeReadResult>;
+  }, signal?: AbortSignal): Promise<CodeReadResult> {
     const scope = this.scope, epoch = this.epoch;
     const parsed = requestSchema.safeParse(input);
     if (!scope || !parsed.success) return scopeChanged;
@@ -93,8 +96,17 @@ export class CodeReadRoutes {
       if (result.state !== 'unavailable') return correlated(result);
     }
     signal?.throwIfAborted();
-    const result = await relay(request);
+    const relayState = () => {
+      const pair = relay.pair();
+      if (!pair) return unavailable;
+      if ((pair.computerId && pair.computerId !== scope.computerId) ||
+          (pair.protocol !== undefined && pair.protocol !== scope.protocol)) return scopeChanged;
+      if (!pair.computerId || pair.protocol === undefined) return unavailable;
+    };
+    const blocked = relayState();
+    if (blocked) return blocked;
+    const result = await relay.read(request);
     signal?.throwIfAborted();
-    return epoch === this.epoch ? correlated(result) : scopeChanged;
+    return epoch === this.epoch ? relayState() ?? correlated(result) : scopeChanged;
   }
 }

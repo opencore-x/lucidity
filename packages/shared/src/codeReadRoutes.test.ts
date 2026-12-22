@@ -14,7 +14,7 @@ test('keeps relay reads during a pending upgrade, coalesces probes and promotes 
   const routes = new CodeReadRoutes(() => 100);
   routes.bind(scope);
   const reads: string[] = [];
-  const relay = async () => { reads.push('relay'); return ready; };
+  const relay = { pair: () => scope, read: async () => { reads.push('relay'); return ready; } };
   let verify!: (result: CodeReadResult<VerifiedReadSession>) => void;
   const verifying = new Promise<CodeReadResult<VerifiedReadSession>>(resolve => { verify = resolve; });
   const lan = routes.probe('lan', () => verifying);
@@ -34,7 +34,7 @@ test('refuses a denial, invalid session, mutation, expired lease or late respons
   let now = 100;
   const routes = new CodeReadRoutes(() => now);
   routes.bind(scope);
-  const relay = async () => assert.fail('must not fall back');
+  const relay = { pair: () => scope, read: async () => assert.fail('must not fall back') };
   const denied = { state: 'denied', reason: 'Lease does not cover this workspace.' } as const;
   const install = (read: VerifiedReadSession['read'], verifiedScope = scope) => routes.probe('same-host', async () =>
     ({ state: 'ready', value: { scope: verifiedScope, expiresAt: now + 10, read } }));
@@ -60,4 +60,24 @@ test('refuses a denial, invalid session, mutation, expired lease or late respons
   const stale = install(async () => ready);
   routes.observePair(scope.computerId, 2);
   assert.equal((await stale).state, 'denied');
+});
+
+test('relay fallback needs a matching live pair before and after the read', async () => {
+  const routes = new CodeReadRoutes(() => 100);
+  let pair: { computerId?: string; protocol?: number } | undefined = { ...scope, computerId: 'different' };
+  routes.bind(scope);
+  const relay = { pair: () => pair, read: async () => assert.fail('must not dispatch on this pair') };
+  assert.equal((await routes.read(request, relay)).state, 'denied');
+  pair = { ...scope, protocol: 2 };
+  assert.equal((await routes.read(request, relay)).state, 'denied');
+  pair = { computerId: scope.computerId };
+  assert.equal((await routes.read(request, relay)).state, 'unavailable');
+  pair = scope;
+  assert.equal((await routes.read(request, { ...relay, read: async () => {
+    pair = { ...scope, computerId: 'different' };
+    return ready;
+  } })).state, 'denied');
+  pair = undefined;
+  await routes.probe('same-host', async () => ({ state: 'ready', value: { scope, expiresAt: 200, read: async () => ready } }));
+  assert.deepEqual(await routes.read(request, relay), ready);
 });

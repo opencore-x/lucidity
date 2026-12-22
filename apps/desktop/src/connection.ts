@@ -224,11 +224,18 @@ export class DesktopConnection {
   readCode(request: CodeReadRequest, signal?: AbortSignal) {
     if (this.closed || this.auth.view.status !== 'signed-in')
       return Promise.resolve({ state: 'denied', reason: 'Sign in to read from your computer.' } as const);
-    return this.codeReadRoutes.read(request, async (read) => {
-      const client = this.client;
-      if (!client?.connected || !client.presence?.daemonConnected) return { state: 'unavailable' };
-      if (!this.view.workReady) return { state: 'denied', reason: 'The paired computer is not ready to serve this read.' };
-      return { state: 'ready', value: await client.request(read, signal) };
+    return this.codeReadRoutes.read(request, {
+      pair: () => {
+        const presence = this.client?.presence;
+        if (this.client?.connected && presence?.daemonConnected)
+          return { computerId: presence.computer?.id, protocol: presence.runtime?.protocol };
+      },
+      read: async read => {
+        const client = this.client;
+        if (!client) return { state: 'unavailable' };
+        if (!this.view.workReady) return { state: 'denied', reason: 'The paired computer is not ready to serve this read.' };
+        return { state: 'ready', value: await client.request(read, signal) };
+      },
     }, signal);
   }
 

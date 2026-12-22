@@ -2300,3 +2300,31 @@ test('a failed foreground activity frame produces one replacement dial', async t
   assert.equal(sockets.length, 2);
   assert.ok(old.closed);
 });
+
+test('a late binding cannot fall back to a different live pairing, and offline verified reads still work', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const runtime = client.getComputerPresence()!.runtime!;
+  const scope = { accountId: 'fixture', deviceId: 'device', computerId: 'c1', protocol: runtime.protocol };
+  const request = { id: '01900000-0000-7000-8000-000000000097', kind: 'workspaces',
+    command: { action: 'history', checkout: true, repoId: 'repo', revision: '6' } } as const;
+  const sent = socket().sent.length;
+  client.codeReadRoutes.bind({ ...scope, computerId: 'other' });
+  assert.equal((await client.readCode(request)).state, 'denied');
+  client.codeReadRoutes.bind({ ...scope, protocol: runtime.protocol + 1 });
+  assert.equal((await client.readCode(request)).state, 'denied');
+  client.codeReadRoutes.bind(scope);
+  socket().message({ type: 'presence', daemonConnected: true, computer: { id: 42 } });
+  assert.equal((await client.readCode(request)).state, 'unavailable');
+  assert.equal(socket().sent.length, sent);
+
+  socket().drop();
+  client.codeReadRoutes.bind(scope);
+  const value = { kind: 'workspaces' as const, requestId: request.id, snapshot: { workers: [] } };
+  await client.codeReadRoutes.probe('same-host', async () => ({
+    state: 'ready', value: { scope, expiresAt: Date.now() + 5000, read: async () => ({ state: 'ready', value }) },
+  }));
+  assert.deepEqual(await client.readCode(request), { state: 'ready', value });
+  assert.equal(socket().sent.length, sent);
+});
