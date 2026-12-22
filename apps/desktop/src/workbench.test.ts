@@ -861,7 +861,7 @@ test('an unknown ordinary route keeps saved messages and linked continuations qu
   } finally { await f.close(); }
 });
 
-test('a legacy account error rechecks the original saved request after an ordinary route is verified', async () => {
+for (const receipt of ['missing', 'accepted'] as const) test(`retrying a legacy account failure requires consent and checks the ${receipt} receipt`, async () => {
   const f = await fixture(true, false, undefined, false, true);
   const store = new MemoryDeliveryStore();
   const identity = JSON.stringify(['owner', 'host-one']);
@@ -877,22 +877,42 @@ test('a legacy account error rechecks the original saved request after an ordina
     const id = saved!.request.id;
     first.workbench.close(); first.client.close();
     await store.put({ ...saved!, error: 'Check the required Codex account before sending. Your message is saved here.' });
-    let release!: () => void;
-    f.onAccountRoutes(finish => { release = finish; });
+    f.onAccountRoutes(finish => finish(true));
     const d = f.desktop('owner', undefined, undefined, store);
-    await until(() => !!release && d.current()?.queue.some(prompt => prompt.delivery?.id === id && !prompt.delivery.retryable));
+    const delivery = () => d.current()?.queue.find(prompt => prompt.delivery?.id === id)?.delivery;
     const sent = () => f.requests.filter(request => request.kind === 'code');
-    assert.equal(sent().length, 0);
-    f.onAccountRoutes(finish => finish());
-    release();
-    f.automaticControl();
-    await until(() => sent().length === 1 && !d.current().queue.some(prompt => prompt.delivery?.id === id));
-    assert.equal(sent()[0]!.id, id);
-    assert.equal(sent()[0]!.prompt, saved!.request.kind === 'code' && saved!.request.prompt);
-    assert.ok(f.requests.some(request => {
+    const lookups = () => f.requests.filter(request => {
       const command = request.command as { action?: string; requestId?: string } | undefined;
       return request.kind === 'workspaces' && command?.action === 'delivery-status' && command.requestId === id;
-    }));
+    });
+    await until(() => d.current()?.exclusiveAccount?.state === 'conflict' && !!delivery()?.retryable);
+    d.setWorkReady(false);
+    f.onAccountRoutes(finish => finish());
+    d.setWorkReady(true);
+    await until(() => d.workbench.snapshot.workReady === true && !d.current().exclusiveAccount);
+    await assert.rejects(d.workbench.call('retryDelivery', { workspaceId, id }), /connection changed/i);
+
+    f.automaticControl();
+    await until(() => !!d.current().writable && !d.current().exclusiveAccount);
+    // Allow several outbox retry intervals after regaining control.
+    await new Promise(resolve => setTimeout(resolve, 120));
+    assert.equal(lookups().length, 0);
+    assert.equal(sent().length, 0);
+    assert.equal(delivery()?.retryable, true);
+    assert.equal(delivery()?.label, 'Review this saved message before trying again.');
+    assert.deepEqual(await store.list(identity), [{ ...saved!, error: 'Check the required Codex account before sending. Your message is saved here.' }]);
+
+    let release: (() => void) | undefined;
+    f.onDeliveryCheck(finish => { release = () => finish(receipt); });
+    const retry = d.workbench.call('retryDelivery', { workspaceId, id });
+    await until(() => !!release);
+    assert.equal(lookups().length, 1);
+    assert.equal(sent().length, 0);
+    release!();
+    await retry;
+    await until(() => !delivery());
+    assert.deepEqual(sent().map(request => [request.id, request.prompt]), receipt === 'missing'
+      ? [[id, saved!.request.kind === 'code' && saved!.request.prompt]] : []);
     assert.deepEqual(await store.list(identity), []);
   } finally { await f.close(); }
 });

@@ -589,10 +589,8 @@ export class RemoteWorkbench {
         frames: [], terminated: false, submittedWhileIdle: item.submittedWhileIdle ?? !request.afterRequestId }], [], entry.workspace.provider);
       const connected = this.online && this.ready && this.connection.view.presence?.readOnly === false;
       const waitingForRoute = checkingAccountRoute(account);
-      const recovering = item.error === LEGACY_ACCOUNT_DELIVERY_ERROR && this.canRecoverAccountDelivery(entry, item) &&
-        (waitingForRoute || this.accountRoutes.isVerifiedOrdinary(this.routeTarget(entry)));
-      const error = recovering ? undefined : item.error;
-      const removable = (!!item.unsent || (recovering && !this.deliveryBusy.has(request.id))) && !this.savingDeliveries.has(request.id);
+      const error = this.savedDeliveryError(entry, item);
+      const removable = !!item.unsent && !this.savingDeliveries.has(request.id);
       const delivery = { id: request.id, retryable: !!error, removable,
         ...(connected && !error && !waitingForRoute ? { transient: true } : {}),
         label: error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
@@ -760,8 +758,7 @@ export class RemoteWorkbench {
   }
   private scheduleDelivery(item: StoredDelivery, delay?: number) {
     const id = item.request.id;
-    if (this.closed || (item.error && (isShellDelivery(item) || item.error !== LEGACY_ACCOUNT_DELIVERY_ERROR)) ||
-        item.identity !== this.identity) return;
+    if (this.closed || item.error || item.identity !== this.identity) return;
     if (this.deliveryTimers.has(id)) {
       if (delay === undefined) return;
       clearTimeout(this.deliveryTimers.get(id));
@@ -798,28 +795,20 @@ export class RemoteWorkbench {
     void this.deliveryStore.put(failed).catch(() => {});
     this.publish();
   }
-  private canRecoverAccountDelivery(entry: Conversation, item: Delivery): boolean {
-    return entry.loaded && !!entry.workspace.writable && !this.archiving.has(entry) && item.identity === this.identity &&
-      (entry.revision ?? '0') === item.revision && entry.workspace.repoId === item.request.repoId &&
-      entry.workspace.workerId === item.request.workerId;
+  private savedDeliveryError(entry: Conversation, item: Delivery): string | undefined {
+    // The old message covered both an unknown route and genuine restrictions. LUCI-639 tracks this display fallback.
+    if (item.error === LEGACY_ACCOUNT_DELIVERY_ERROR && entry.loaded && item.identity === this.identity &&
+        (entry.revision ?? '0') === item.revision && entry.workspace.repoId === item.request.repoId &&
+        entry.workspace.workerId === item.request.workerId && this.accountRoutes.isVerifiedOrdinary(this.routeTarget(entry)))
+      return 'Review this saved message before trying again.';
+    return item.error;
   }
   private async deliver(item: StoredDelivery): Promise<void> {
     if (isShellDelivery(item)) return this.deliverShell(item);
     const id = item.request.id, entry = this.entries.get(item.workspaceId), epoch = this.epoch;
-    if (!entry || this.closed || this.savingDeliveries.has(id) || this.deliveries.get(id) !== item || item.identity !== this.identity) return;
+    if (item.error || !entry || this.closed || this.savingDeliveries.has(id) || this.deliveries.get(id) !== item || item.identity !== this.identity) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     if (!this.ready || this.earlierDelivery(item)) { this.scheduleDelivery(item); return; }
-    if (item.error) {
-      // Older clients persisted the same account error for an unknown route and
-      // an actual lock. Retry only once the exact saved conversation is ordinary.
-      if (item.error !== LEGACY_ACCOUNT_DELIVERY_ERROR || !this.accountRoutes.isVerifiedOrdinary(this.routeTarget(entry)) ||
-          !this.canRecoverAccountDelivery(entry, item)) return;
-      if (this.connection.view.presence?.readOnly !== false) { this.scheduleDelivery(item); return; }
-      this.firstSends.delete(id);
-      try { await this.call('retryDelivery', { workspaceId: item.workspaceId, id }); }
-      catch { /* Keep the saved item if the scope changed or storage is unavailable. */ }
-      return;
-    }
     const account = this.exclusive(entry);
     // Do not upload or spend delivery retries while waiting for a fresh route.
     if (checkingAccountRoute(account)) return;
@@ -2007,8 +1996,11 @@ export class RemoteWorkbench {
           await this.deliveryStore.remove(delivery.identity, id);
         }
         if (this.closed || this.deliveries.get(id) !== delivery) return this.snapshot;
-        if (retry) this.deliveries.set(id, retry);
-        else {
+        if (retry) {
+          // An explicit retry reconciles the original receipt before attempting another Code send.
+          if (!isShellDelivery(retry)) this.firstSends.delete(id);
+          this.deliveries.set(id, retry);
+        } else {
           this.deliveries.delete(id); this.firstSends.delete(id);
           this.deliveryChecks.delete(id);
           clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
