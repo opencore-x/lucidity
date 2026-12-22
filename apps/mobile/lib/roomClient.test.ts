@@ -2068,10 +2068,13 @@ for (const workerId of [undefined, '01900000-0000-7000-8000-000000000099']) {
     client.subscribeCodeHistory(value => history.push(value));
     let live = true;
     const code = { ...scope, computerId: 'c1', current: () => live };
-    client.pull(turnId, 1, NOOP, code);
+    const status: string[] = [];
+    client.pull(turnId, 1, { ...NOOP, onInterrupted: () => status.push('interrupted'),
+      onGaveUp: () => status.push('incomplete') }, code);
     socket().message(outOfOrderDeltas[1]);
     for (let i = 0; i < 3; i++) t.mock.timers.tick(5_000);
     assert.deepEqual(history, [{ kind: 'code', ...scope }]);
+    assert.deepEqual(status, ['interrupted', 'incomplete'], 'no live replay remains while history is pending');
     assert.equal(client.hasSubscription(turnId), false);
     const frames = () => socket().sent.map(line => JSON.parse(line));
     assert.deepEqual(frames().filter(frame => frame.kind === 'pull').map(frame => frame.sinceSeq), [1, 1, 1]);

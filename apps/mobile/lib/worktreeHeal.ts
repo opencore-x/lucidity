@@ -1,5 +1,5 @@
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { interruptTurn } from './chat-transcript';
+import { restoreCachedTurn } from './turnRecovery';
 import type { WorkerLane } from '@/hooks/useWorktrees';
 
 /**
@@ -33,7 +33,7 @@ export function queuedWorkerMessages(turns: QueuedWorkerTurn[] = []): AskMessage
   ]);
 }
 
-export function healLanes(workers: Record<string, WorkerLane>): Record<string, WorkerLane> {
+export function healLanes(workers: Record<string, WorkerLane>, now = Date.now()): Record<string, WorkerLane> {
   const out: Record<string, WorkerLane> = {};
   for (const [id, lane] of Object.entries(workers)) {
     // `queued` counts as running: the daemon owns it, it's waiting on a parallel-cap slot there,
@@ -46,7 +46,7 @@ export function healLanes(workers: Record<string, WorkerLane>): Record<string, W
     const messages = saved.flatMap((m) => {
       if (m.role !== 'lucid') return [m];
       if (m.requestId && ['sending', 'queued', 'streaming', 'interrupted'].includes(m.state ?? ''))
-        return [interruptTurn(m)];
+        return [restoreCachedTurn(m, now) ?? m];
       if (m.state === 'queued')
         return [
           {
@@ -58,7 +58,7 @@ export function healLanes(workers: Record<string, WorkerLane>): Record<string, W
       if (m.state !== 'streaming' && m.state !== 'interrupted') return [m];
       // Nothing was ever streamed into it, so there's no partial answer worth keeping and an
       // empty bubble would just sit there looking broken. The user turn above it stays.
-      const hasBody = !!m.text || !!m.tools?.length || !!m.artifacts?.length;
+      const hasBody = !!m.text || !!m.tools?.length || !!m.artifacts?.length || !!m.attachments?.length;
       if (!hasBody) return [];
       return [{ ...m, state: 'incomplete' as const, note: CUT_OFF_NOTE }];
     });

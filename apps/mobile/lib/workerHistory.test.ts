@@ -4,11 +4,44 @@ import { workerHistory, workerRunMessages } from './workerHistory';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { activityAfterLinkedReports, applyTranscriptTiming, createSendingTurn, interruptTurn, isQueuedTurn, settleQueuedMessage, transcriptMessages } from './chat-transcript';
 import { HistoryPages } from '@lucidity/shared';
+import { checkoutMessages } from './checkoutHistory';
+import { settleReplyRecovery, restoreCachedTurn } from './turnRecovery';
 
 const clock = 0x019000000000;
 const request = (tick: number) => `01900000-${tick.toString(16).padStart(4, '0')}-7000-8000-000000000001`;
 const linkedReport = (tick: number) => ({ requestId: request(tick), prompt: '', terminated: true,
   linkedCompletion: { handoffId: request(tick - 1) }, frames: [{ seq: 1, type: 'done', text: `Worker ${tick}` }] });
+
+for (const kind of ['Main', 'worker']) {
+  test(`${kind} keeps interrupted cached turns and linked replies until its delayed head arrives`, async () => {
+    const runs = [5, 15, 25, 35].map(tick => ({ requestId: request(tick), prompt: `Prompt ${tick}`, terminated: false,
+      frames: [{ seq: 1, type: 'delta', text: `Partial ${tick}`, at: clock + tick }] }));
+    const newer = { ...runs[3]!, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Newer answer', at: clock + 36 }] };
+    const checkout = { repoId: 'repo', conversationId: 'main', revision: '0' };
+    const context = { computerId: 'mac', revision: '0' };
+    const cachedSnapshot = { workers: [], checkout, runs: [runs[0]!, linkedReport(10), runs[1]!, linkedReport(20), runs[2]!, newer] };
+    const merge = (snapshot: typeof cachedSnapshot, cached: AskMessage[]) => kind === 'Main'
+      ? checkoutMessages(snapshot, cached, context, 'mac') : workerHistory(snapshot, cached, 'mac');
+    let cached = merge(cachedSnapshot, []).map(m => restoreCachedTurn(m, clock + 3 * 60 * 60_000)!);
+    const ids = cached.map(m => m.id);
+    assert.equal(cached.filter(m => m.state === 'interrupted').length, 3);
+    let applyHead!: (snapshot: typeof cachedSnapshot) => void;
+    const head = new Promise<typeof cachedSnapshot>(resolve => { applyHead = resolve; });
+    const applying = head.then(snapshot => { cached = merge(snapshot, cached); });
+    cached = cached.map(settleReplyRecovery);
+    assert.equal(cached.filter(m => m.state === 'incomplete').length, 3);
+    const complete = runs.slice(0, 3).map((run, i) => ({ ...run, terminated: true,
+      frames: [...run.frames, { seq: 2, type: 'done', text: `Answer ${i + 1}`, at: clock + 40 + i }] }));
+    applyHead({ ...cachedSnapshot, runs: [complete[0]!, linkedReport(10), complete[1]!, linkedReport(20), complete[2]!, newer] });
+    await applying;
+    cached = cached.map(settleReplyRecovery);
+    assert.deepEqual(cached.map(m => m.id), ids);
+    assert.deepEqual(cached.filter(m => m.role === 'lucid').map(m => [m.text, m.state]), [
+      ['Answer 1', 'done'], ['Worker 10', 'done'], ['Answer 2', 'done'],
+      ['Worker 20', 'done'], ['Answer 3', 'done'], ['Newer answer', 'done'],
+    ]);
+  });
+}
 
 test('reports delivered during a turn precede a promoted prompt and its answer before and after reconnect', () => {
   const followup = { requestId: request(12), prompt: 'Correction', terminated: false, frames: [

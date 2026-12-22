@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { appendTurnDeltas, canResendTurn } from './chat-transcript';
-import { needsReplyRecovery, prepareTurnReplay, restoreCachedTurn } from './turnRecovery';
+import { needsReplyRecovery, prepareTurnReplay, restoreCachedTurn, settleReplyRecovery } from './turnRecovery';
 
 const now = Date.UTC(2026, 10, 21);
 const partial: AskMessage = {
@@ -10,6 +10,15 @@ const partial: AskMessage = {
   text: 'I will check the changes', tools: [{ name: 'Shell', afterChars: 24 }],
   lastSeq: 8, startedAt: now - 60_000, state: 'incomplete',
 };
+
+test('a scoped replay timeout preserves a history-confirmed reply and linked reports', () => {
+  const interrupted = { ...partial, state: 'interrupted' as const };
+  assert.deepEqual(settleReplyRecovery(interrupted), partial);
+  const finished = { ...partial, state: 'done' as const, replySourceId: 'receipt:reply', text: '', tools: [] };
+  assert.equal(settleReplyRecovery(finished), finished);
+  assert.equal(needsReplyRecovery(finished, now), false);
+  assert.equal(needsReplyRecovery({ ...interrupted, linkedAgentReply: true }, now), false);
+});
 
 test('partial replies recover without offering to execute the prompt again', () => {
   assert.equal(needsReplyRecovery(partial, now), true);
