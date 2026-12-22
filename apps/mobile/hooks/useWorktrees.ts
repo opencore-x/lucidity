@@ -1,4 +1,4 @@
-import { hasTurnBody, needsReplyRecovery, prepareTurnReplay } from '@/lib/turnRecovery';
+import { hasSavedReplyOutcome, hasTurnBody, needsReplyRecovery, prepareTurnReplay, settleReplyRecovery } from '@/lib/turnRecovery';
 import { reconcileWorktrees, type WorktreeNotice } from '@/lib/worktree-sync';
 import type { WorkspaceSnapshot, WorktreeOperation } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
@@ -199,7 +199,7 @@ export function useWorktrees() {
           const lane = previous.workers[workerId];
           if (!lane) return previous;
           const at = lane.messages.findIndex((m) => m.id === messageId);
-          if (at < 0) return previous;
+          if (at < 0 || hasSavedReplyOutcome(lane.messages[at]!)) return previous;
           const messages = remove
             ? settleQueuedMessage(lane.messages, messageId, remove, receiptAt)
             : lane.messages.map((m) => (m.id === messageId ? fn(m) : m));
@@ -347,7 +347,7 @@ export function useWorktrees() {
         onInterrupted: (note) => patch((m) => interruptTurn(m, note)),
         onGaveUp: () => {
           settled();
-          patch((m) => ({ ...m, state: 'incomplete' }));
+          patch(settleReplyRecovery);
         },
         onError: (note, seq, errorCode, failure) => {
           settled();

@@ -102,6 +102,14 @@ test('a bubble that streamed nothing is dropped, and the prompt above it survive
   assert.deepEqual(out['w-1']!.messages, [{ id: 'a', role: 'user', text: 'add the export' }]);
 });
 
+test('worker restart retains expired receipts without reopening their short-lived output pulls', () => {
+  const now = Date.UTC(2026, 10, 21);
+  const message = { id: 'old', requestId: 'receipt', startedAt: now - 48 * 60 * 60_000,
+    role: 'lucid' as const, state: 'interrupted' as const, text: 'Saved partial', lastSeq: 3 };
+  const out = healLanes({ 'w-1': lane({ messages: [message] }) }, now);
+  assert.deepEqual(out['w-1']!.messages, [{ ...message, state: 'incomplete' }]);
+});
+
 test('a bubble with only tool calls is a body too', () => {
   const out = healLanes({
     'w-1': lane({

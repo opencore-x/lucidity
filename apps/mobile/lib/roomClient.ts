@@ -2093,8 +2093,7 @@ export class LucidRoomClient {
         this.diag('lost', 'pull unrecoverable', ev.requestId);
         this.recorder.gaveUp(ev.requestId, 'pull unrecoverable');
         this.maybeAutoIncident(ev.requestId, 'turn cut off'); // #314 step 5
-        this.finish(ev.requestId);
-        cb.onGaveUp?.();
+        this.finishReplyRecovery(ev.requestId, cb);
         return;
       }
       this.diag('error', ev.message, ev.requestId);
@@ -2268,8 +2267,7 @@ export class LucidRoomClient {
       if (recovery && !this.currentCodeRecovery(recovery)) { this.finish(id); return; }
       this.recorder.gaveUp(id, 'grace elapsed'); // no recovery in the window → cut off
       this.maybeAutoIncident(id, 'turn cut off'); // #314 step 5 — file before we forget it
-      this.finish(id);
-      cb.onGaveUp?.(); // grace elapsed with no recovery → settle as a cut-off reply
+      this.finishReplyRecovery(id, cb);
     }, graceMs);
     this.lostTimers.set(id, timer);
   }
@@ -2309,6 +2307,16 @@ export class LucidRoomClient {
       !!scope.repoId && (scope.mode !== 'in-place' || !scope.workerId) && scope.current();
   }
 
+  private finishReplyRecovery(id: string, cb?: AskCallbacks): void {
+    const recovery = this.codeRecoveryScopes.get(id);
+    const scope: TurnScope | undefined = recovery
+      ? { kind: 'code', repoId: recovery.repoId, workerId: recovery.workerId, mode: recovery.mode }
+      : this.turnScopes.get(id);
+    this.finish(id);
+    cb?.onGaveUp?.();
+    if (scope?.kind === 'code') for (const listener of this.codeHistoryListeners) listener(scope);
+  }
+
   private watchCode(id: string, sinceSeq: number): TurnReplay<HarnessStreamEvent | null> {
     this.rememberCodeComputer(id);
     const current = () => {
@@ -2338,14 +2346,9 @@ export class LucidRoomClient {
       },
       historyRequired: () => {
         if (!current()) return;
-        const cb = this.pending.get(id);
-        const recovery = this.codeRecoveryScopes.get(id);
-        const scope: TurnScope | undefined = recovery
-          ? { kind: 'code', repoId: recovery.repoId, workerId: recovery.workerId, mode: recovery.mode }
-          : this.turnScopes.get(id);
-        this.finish(id);
-        cb?.onInterrupted?.('The reply is missing saved output. Checking conversation history.');
-        if (scope?.kind === 'code') for (const listener of this.codeHistoryListeners) listener(scope);
+        // The replay and its grace timer are gone. Retain the partial reply
+        // until workspace history supplies authoritative output.
+        this.finishReplyRecovery(id, this.pending.get(id));
       },
     });
     this.codeReplays.set(id, replay);
