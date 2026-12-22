@@ -214,16 +214,18 @@ export function ConversationFind({ input, viewport, content, dock, dockHeight, o
   const step = (direction: number) => {
     const total = matches.current.length;
     if (archive.opening || (archive.searching && showingPreview)) return;
-    if (showingPreview) {
+    if (archive.preview) {
+      const occurrence = archive.preview.index + direction;
       const next = archive.page.hits[archivedPosition + direction];
-      if (next) archive.show(next);
+      if (occurrence >= 0 && occurrence < archive.preview.total) archive.show(archive.preview.turnId, occurrence);
+      else if (next) archive.show(next, direction > 0 ? 0 : 'last');
       else if (direction > 0 && archive.page.next) archive.nextPage();
       else if (direction < 0 && archive.page.previous.length) archive.previousPage();
       else archive.leavePreview();
       return;
     }
     if (archive.page.hits.length && (!total || active.current + direction < 0 || active.current + direction >= total)) {
-      archive.show(archive.page.hits[direction > 0 ? 0 : archive.page.hits.length - 1]);
+      archive.show(archive.page.hits[direction > 0 ? 0 : archive.page.hits.length - 1], direction > 0 ? 0 : 'last');
       return;
     }
     if (!total) return;
@@ -327,7 +329,7 @@ export function ConversationFind({ input, viewport, content, dock, dockHeight, o
 
   const matching = Boolean(query.trim());
   const ready = result.query === query;
-  const count = showingPreview ? `${archivedPosition + 1} of ${archive.page.hits.length}`
+  const count = archive.preview ? `${archive.preview.index + 1} of ${archive.preview.total}`
     : matching && ready ? result.total ? `${result.position} of ${result.total}`
       : earlier && archive.eligible ? 'No loaded matches' : 'No matches' : '';
   const archiveStatus = archive.opening ? 'Opening saved match…'
@@ -338,7 +340,7 @@ export function ConversationFind({ input, viewport, content, dock, dockHeight, o
     : saved?.availability === 'loading' ? 'Loading conversation…'
     : matching && !archive.eligible ? 'Loaded messages'
     : archive.page.partial ? 'Partial coverage · Some saved text is too long'
-    : archive.page.hits.length ? showingPreview ? 'Saved turns on this page' : 'Earlier matches in saved messages'
+    : archive.page.hits.length ? showingPreview ? 'Matches in this saved turn' : 'Earlier matches in saved messages'
     : matching ? 'No earlier matches in saved prompts or replies'
     : 'Loaded messages and saved prompts and replies';
   const canNavigate = ready && !archive.opening && !!(result.total || archive.page.hits.length || showingPreview);

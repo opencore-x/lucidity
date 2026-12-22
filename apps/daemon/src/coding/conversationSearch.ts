@@ -1,5 +1,5 @@
 import {
-  CONVERSATION_SEARCH_BATCH, CONVERSATION_SEARCH_HITS, conversationSearchExcerpt, conversationSearchHit,
+  CONVERSATION_SEARCH_BATCH, CONVERSATION_SEARCH_HITS, conversationSearchExcerpt, conversationSearchMatches,
   conversationSearchPattern, type ConversationSearchRequest, type ConversationSearchResult,
 } from '@lucidity/shared';
 import type { ConversationSearchRow, RuntimeStore } from '../runtimeStore.js';
@@ -70,28 +70,46 @@ function turnText(store: RuntimeStore, row: ConversationSearchRow) {
   return { messages, partial };
 }
 
-function matchingText({ role, text }: SavedText, pattern: RegExp) {
-  const literal = conversationSearchHit(text, pattern);
-  if (literal) return { role, text, match: literal };
-  // Find phrases spanning common inline Markdown, e.g. "**Trail** marker".
-  const plain = text.replace(/\*\*|__|~~|[\x60]/g, '');
-  return { role, text: plain, match: conversationSearchHit(plain, pattern) };
+function searchableText(text: string, query: string) {
+  // A phrase can span inline Markdown. Queries containing the delimiters
+  // search the original text so the delimiters themselves remain findable.
+  return /[~*_`]/.test(query) ? text : text.replace(/\*\*|__|~~|`/g, '');
+}
+
+function occurrenceContext(turn: SavedText[], query: string, pattern: RegExp, index: number | 'last') {
+  let total = 0;
+  let selected: { messageIndex: number; role: SavedText['role']; text: string; match: [number, number] } | undefined;
+  for (const [messageIndex, message] of turn.entries()) {
+    const text = searchableText(message.text, query);
+    for (const hit of conversationSearchMatches(text, pattern)) {
+      if (index === 'last' || index === total)
+        selected = { messageIndex, role: message.role, text, match: [hit.index, hit.index + hit[0].length] };
+      total++;
+    }
+  }
+  if (!selected) throw new Error('This turn changed during search. Try searching again.');
+  const first = Math.max(0, selected.messageIndex - 2);
+  const messages = turn.slice(first, selected.messageIndex + 3).map(({ role, text }, offset) =>
+    first + offset === selected.messageIndex
+      ? conversationSearchExcerpt(role, selected.text, selected.match)
+      : conversationSearchExcerpt(role, text));
+  return { messages, total, index: index === 'last' ? total - 1 : index };
 }
 
 export function searchConversation(store: RuntimeStore, conversation: string, revision: string, clearedThrough: string | undefined,
   input: ConversationSearchRequest): ConversationSearchResult {
   const pattern = conversationSearchPattern(input.query);
-  if (input.kind === 'context') {
+  if (input.kind === 'context' || input.kind === 'occurrence') {
     const ids = store.conversationSearchIds(conversation, clearedThrough, 2, { around: input.turnId });
-    const messages = ids.flatMap(id => {
-      const { messages } = turnText(store, store.conversationSearchText(id, TEXT_LIMIT));
-      if (id !== input.turnId) return messages.slice(-2).map(({ role, text }) => conversationSearchExcerpt(role, text));
-      const matches = messages.map(message => matchingText(message, pattern));
-      const index = matches.findIndex(message => message.match);
-      if (index < 0) throw new Error('This turn changed during search. Try searching again.');
-      return matches.slice(Math.max(0, index - 2), index + 3).map(({ role, text, match }) => conversationSearchExcerpt(role, text, match));
-    });
-    return { kind: 'context', revision, turnId: input.turnId, messages };
+    const idIndex = ids.indexOf(input.turnId);
+    const turn = (id: string) => turnText(store, store.conversationSearchText(id, TEXT_LIMIT)).messages;
+    const occurrence = occurrenceContext(turn(input.turnId), input.query, pattern, input.kind === 'occurrence' ? input.index : 0);
+    const neighbors = (id: string) => turn(id).slice(-2).map(({ role, text }) => conversationSearchExcerpt(role, text));
+    const messages = [
+      ...ids.slice(0, idIndex).flatMap(neighbors), ...occurrence.messages, ...ids.slice(idIndex + 1).flatMap(neighbors),
+    ];
+    return input.kind === 'context' ? { kind: 'context', revision, turnId: input.turnId, messages }
+      : { kind: 'occurrence', revision, turnId: input.turnId, messages, index: occurrence.index, total: occurrence.total };
   }
   const ids = store.conversationSearchIds(conversation, clearedThrough, CONVERSATION_SEARCH_BATCH + 1, { before: input.before });
   const hits: string[] = [];
@@ -102,7 +120,7 @@ export function searchConversation(store: RuntimeStore, conversation: string, re
     scanned++;
     const turn = turnText(store, store.conversationSearchText(id, TEXT_LIMIT));
     partial ||= turn.partial;
-    if (turn.messages.some(message => matchingText(message, pattern).match)) hits.push(id);
+    if (turn.messages.some(message => !conversationSearchMatches(searchableText(message.text, input.query), pattern).next().done)) hits.push(id);
     if (hits.length === CONVERSATION_SEARCH_HITS || performance.now() > deadline) break;
   }
   return { kind: 'scan', revision, hits, partial, nextBefore: scanned < ids.length ? ids[scanned - 1] : undefined };

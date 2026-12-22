@@ -6,10 +6,14 @@ export const CONVERSATION_SEARCH_QUERY_LIMIT = 512;
 export const CONVERSATION_SEARCH_PREVIEW = 1_600;
 
 const savedId = z.string().min(1).max(128);
+export const CONVERSATION_OCCURRENCE_SEARCH = 'conversation-search-occurrences';
+
+const occurrence = z.number().int().min(0).max(48_000);
 const query = z.string().trim().min(1).max(CONVERSATION_SEARCH_QUERY_LIMIT);
 export const ConversationSearchRequestSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('scan'), query, before: savedId.optional() }),
   z.object({ kind: z.literal('context'), query, turnId: savedId }),
+  z.object({ kind: z.literal('occurrence'), query, turnId: savedId, index: z.union([occurrence, z.literal('last')]) }),
 ]);
 export type ConversationSearchRequest = z.infer<typeof ConversationSearchRequestSchema>;
 
@@ -18,11 +22,12 @@ const preview = z.object({
   text: z.string().max(CONVERSATION_SEARCH_PREVIEW + 2),
   match: z.tuple([z.number().int().nonnegative(), z.number().int().positive()]).optional(),
 });
+const context = { revision: z.string(), turnId: savedId, messages: z.array(preview).max(15) };
 export const ConversationSearchResultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('scan'), revision: z.string(), nextBefore: savedId.optional(), partial: z.boolean(),
     hits: z.array(savedId).max(CONVERSATION_SEARCH_HITS) }),
-  z.object({ kind: z.literal('context'), revision: z.string(), turnId: savedId,
-    messages: z.array(preview).max(15) }),
+  z.object({ kind: z.literal('context'), ...context }),
+  z.object({ kind: z.literal('occurrence'), ...context, index: occurrence, total: occurrence.min(1) }),
 ]);
 export type ConversationSearchResult = z.infer<typeof ConversationSearchResultSchema>;
 
@@ -30,9 +35,8 @@ export function conversationSearchPattern(term: string) {
   return new RegExp(term.trim().replaceAll('\u00a0', ' ').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
 }
 
-export function conversationSearchHit(text: string, pattern: RegExp) {
-  const match = text.replaceAll('\u00a0', ' ').matchAll(pattern).next().value;
-  return match?.index === undefined ? undefined : [match.index, match.index + match[0].length] as [number, number];
+export function conversationSearchMatches(text: string, pattern: RegExp) {
+  return text.replaceAll('\u00a0', ' ').matchAll(pattern);
 }
 
 export function conversationSearchExcerpt(role: 'user' | 'assistant', text: string, match?: [number, number]): z.infer<typeof preview> {

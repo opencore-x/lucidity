@@ -38,6 +38,7 @@ function records(index, workerId) {
     prompt: `Review synthetic turn ${index}`,
     reply: index === 27 ? `The **archive** marker belongs to ${workerId ? 'the worktree' : 'Main'}.`
       : index === 44 ? 'The archive marker has a second result.'
+      : index === 57 ? 'repeat tag first ' + 'a'.repeat(2_000) + ' repeat tag final'
       : `Turn ${index} checked. The sample still reads clearly.`,
   };
 }
@@ -58,7 +59,7 @@ const list = () => ({ workers: registryWorkers, openedCheckouts: [repoId], ...(f
 const heads = [], older = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
   connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer', name: 'Fixture computer' },
-    ...(findMode ? { runtime: { protocol: 1, features: ['code', 'conversation-search'], permissions: ['coding'],
+    ...(findMode ? { runtime: { protocol: 1, features: ['code', 'conversation-search', 'conversation-search-occurrences'], permissions: ['coding'],
       defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } } } } : {}) } },
   subscribe(listener) { receive = listener; return () => {}; },
   client: { watchTurn() {}, unwatchTurn() {}, async request(request, signal) {
@@ -259,6 +260,22 @@ fixture: try {
     await until(() => evaluate(`!${preview} && document.activeElement === ${composer}`));
     assert.ok(Math.abs(await evaluate(`${scroll}.scrollTop`) - origin) <= 1, 'Escape restores the starting position');
     assert.equal(await evaluate(`${composer}.dataset.draft`), 'Keep this draft while finding history');
+
+    const markedSuffix = suffix => evaluate(`(() => {
+      const mark = ${preview}?.querySelector('mark');
+      return mark?.textContent === 'repeat tag' && mark.nextSibling?.textContent.trimStart().startsWith(${JSON.stringify(suffix)});
+    })()`);
+    await open(); await type('repeat tag'); await waitMatch(); await key('Enter', 13);
+    await until(() => markedSuffix('first'));
+    await key('Enter', 13);
+    await until(() => markedSuffix('final'));
+    assert.equal(await evaluate("document.querySelector('.conversation-find-count').textContent"), '2 of 2');
+    await capture('desktop-find-later-occurrence');
+    await key('Enter', 13, 8);
+    await until(() => markedSuffix('first'));
+    await key('Escape', 27);
+    await until(() => evaluate(`!${preview} && document.activeElement === ${composer}`));
+    assert.equal(older.length, loadedReads);
 
     assert.equal(await evaluate(`window.findFocusTrace = [];
       window.addEventListener('focusin', event => window.findFocusTrace.push(event.target.className), true);
