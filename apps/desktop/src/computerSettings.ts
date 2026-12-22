@@ -10,6 +10,7 @@ import {
 import type { WorkbenchConnection } from './workbench.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { settleLostReply } from './lostReply.js';
+import type { HostReadClient } from './hostReadClient.js';
 
 export interface ComputerSettingsState {
   computerId: string;
@@ -37,7 +38,10 @@ export const computerSettingsMethods = new Set(Object.keys(inputs));
 
 /** Uses the phone's redacted config protocol; no local config file or credentials cross IPC. */
 export class ComputerSettingsService {
-  constructor(private readonly connection: WorkbenchConnection) {}
+  constructor(
+    private readonly connection: WorkbenchConnection,
+    private readonly localReads?: Pick<HostReadClient, 'read'>,
+  ) {}
 
   private session(computerId?: string, write = false) {
     const { view, client } = this.connection;
@@ -55,6 +59,14 @@ export class ComputerSettingsService {
     if (!Object.hasOwn(inputs, method)) throw Error('Unsupported computer settings operation.');
     const key = method as keyof ComputerSettingsRequests;
     const input = inputs[key].parse(value);
+    if (key === 'computerSettings' && this.localReads) {
+      const local = await this.localReads.read({ id: uuidv7(), kind: 'getConfig' }, AbortSignal.timeout(3000));
+      if (local.status === 'denied') throw Error('Local computer access could not be verified. Reconnect to check access.');
+      if (local.status === 'ready') {
+        const result = ConfigResponseSchema.parse(local.response);
+        return { computerId: local.computerId, config: result.config } satisfies ComputerSettingsState;
+      }
+    }
     const write = key === 'saveComputerSettings' || (key === 'providerAccounts' && (input as ComputerSettingsRequests['providerAccounts']['input']).command.action !== 'list');
     const session = this.session(input?.computerId, write);
     const request = async (body: HarnessRequestInput) => {

@@ -43,3 +43,49 @@ The cold interval includes TSX, child startup and synthetic seeding. Read interv
 Before enabling host reads, bind issuance to the authenticated Desktop device and current account and daemon pairing. Store the bounded lease and its compatibility evidence through the platform credential store. Define how the daemon verifies expiry and invalidates leases on pairing replacement, known revocation or incompatible updates, including after a cold restart. Connect the read route to Desktop main with a typed distinction between an unavailable transport and an explicit denial. Only transport unavailability may choose the relay. Keep write, Terminal and approval paths on their existing control checks.
 
 Paired LAN reads also need a mutually authenticated transport using established device identity and a local address discovery mechanism. Cached addresses only locate the peer. Verify physical MacBook reconnects, Wi-Fi isolation, hosted fallback and the installed Desktop lifecycle before activation. The fixture keeps a controlled clock and one daemon authority, with no provider or hosted calls.
+
+## Same-host grant and UNIX socket (LUCI-641)
+
+The macOS-only case in `hostRead.test.ts` starts a private UNIX socket in each
+daemon fixture process. Desktop main uses `HostReadClient.read(request, signal)`
+and the Settings service over that socket. Only the enrolled bearer reaches
+`ScopedComputerReads`, with the same redacted config and SQLite history functions
+as the pipe fixture. The Node network block allows only the exact socket path
+published by the fixture. It still rejects every TCP connect and fetch. Cold
+samples include the child and TypeScript loader startup. The timed warm pairs
+each open two fresh UNIX connections.
+
+The fixture substitutes verified enrollment and current compatibility state,
+discovery over the child control pipe, and the Desktop credential encryption
+provider. The daemon generates a bearer and stores only its digest and bounded
+scope in an owner-private, synced record. A new process loads it against current
+authority. The test sees new config and history data under the same revision,
+withholds an in-flight reply after scope changes, and verifies revocation after
+another restart. The Desktop holder uses the existing credential encryption
+interface and checks its lifecycle before sending and before returning a reply.
+Only a missing endpoint or refused connection can select the relay. An explicit
+denial, expired grant, stale scope, invalid response or aborted read stops there.
+
+Production bootstrap and routing stay gated. To activate this path:
+
+1. Supply a relay-owned enrollment result derived from the authenticated
+   credential, active device registration and installation proof, canonical
+   computer registration, and ready verdict for the exact device release and
+   protocol. A normal forwarded request cannot carry enrollment authority. The
+   current installation link is roster metadata and a request's device ID is
+   client-supplied.
+2. Have the daemon accept enrollment from the authenticated relay control path.
+   Persist the verified pairing/release binding, including durable invalidation
+   on locally learned revocations and compatibility changes. Recheck the binding
+   on every read and after restart. A missing current binding denies access.
+   Cloud-side revocation learned only after reconnect can leave a grant usable
+   until its bounded expiry.
+3. Publish and verify the actual private endpoint under installer-established
+   directory ownership. Store the bearer using Electron safe storage and connect
+   target lookup to Desktop account/pairing/release epochs and sign-out. Keep
+   repository history pinned to the authorized revision. The same-OS-account
+   boundary assumes other processes running with that account are trusted.
+4. Exercise normal installed cold startup, the real keychain, Settings and
+   history request wiring, and update, repair and rollback before enabling it.
+   The existing pipe simulation covers paired address changes. Physical LAN and
+   discovery need a different transport and remain outstanding.

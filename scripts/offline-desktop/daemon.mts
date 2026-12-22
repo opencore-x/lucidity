@@ -5,6 +5,8 @@ import { dirname, join, resolve } from 'node:path';
 import { configView, type DaemonConfig } from '../../apps/daemon/src/config.js';
 import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
 import { ScopedComputerReads, type OfflineReadSession } from '../../apps/daemon/src/scopedReads.js';
+import { HostReadGrants } from '../../apps/daemon/src/hostReads/grants.js';
+import { startHostReadIpc } from '../../apps/daemon/src/hostReads/ipc.js';
 import { computerRuntime } from '../../apps/daemon/src/room/computer.js';
 import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
 import { account, computerId, devices, firstAddress, secondAddress, leaseMs, repoId, type Identity, type Request } from './fixture.js';
@@ -13,7 +15,10 @@ import { attempted } from './no-network.mjs';
 const root = process.argv[2]!;
 assert.ok(process.send && root);
 assert.equal(dirname(resolve(root)), resolve(process.env.LUCIDITY_OFFLINE_FIXTURE_ROOT!));
-const seed = JSON.parse(readFileSync(join(root, 'seed.json'), 'utf8')) as { generation: number; grants: Record<string, string> };
+const seed = JSON.parse(readFileSync(join(root, 'seed.json'), 'utf8')) as {
+  generation: number; revision?: string; grants: Record<string, string>;
+};
+const revision = seed.revision ?? String(seed.generation);
 const repo = { id: repoId, path: join(root, 'repo') };
 mkdirSync(join(repo.path, '.git'), { recursive: true });
 const config: DaemonConfig = {
@@ -30,7 +35,7 @@ const historyScope = { action: 'history', checkout: true, repoId } as const;
 const initial = await registry.command(historyScope);
 const conversation = initial.checkout!.conversationId;
 // Seed data through the real store. No provider is invoked and no Code request travels over the fixture transport.
-logs.runtime.set('checkout-conversations', conversation, { revision: String(seed.generation) });
+logs.runtime.set('checkout-conversations', conversation, { revision });
 const turnId = '01900000-0000-7000-8000-000000000001';
 logs.runtime.accept({ id: turnId, kind: 'code', senderKind: 'human', mode: 'in-place',
   repoId, prompt: 'Synthetic prompt', stream: true });
@@ -49,6 +54,8 @@ const reads = new ScopedComputerReads({
   async config() { settingsReads++; const result = configView(config); await held; return result; },
   async history(scope) { historyReads++; const result = await registry.readScopedHistory(scope); await held; return result; },
 });
+let hostGrants: HostReadGrants | undefined;
+let hostIpc: Awaited<ReturnType<typeof startHostReadIpc>> | undefined;
 function authorize(target: string, identity: Identity) {
   if (target !== address) throw Error('Fixture address unavailable');
   if (identity.accountId !== account.id || identity.computerId !== computerId ||
@@ -64,7 +71,22 @@ function session(target: string, identity: Identity): OfflineReadSession | undef
 }
 async function handle(request: Request): Promise<unknown> {
   if (request.kind === 'bootstrap') return { runtime };
-  if (request.kind === 'shutdown') { audit.close(); logs.runtime.close(); return true; }
+  if (request.kind === 'shutdown') { await hostIpc?.close(); audit.close(); logs.runtime.close(); return true; }
+  if (request.kind === 'host-read-start') {
+    assert.ok(!hostIpc && /^\/private\/tmp\/lucidity-host-read\.[^/]+$/.test(request.grantRoot));
+    const peer = { accountId: account.id, deviceId: devices.host, computerId, protocol: runtime.protocol };
+    const binding = 'synthetic installation and pairing';
+    hostGrants = await HostReadGrants.open({ root: request.grantRoot, now: () => now,
+      currentBinding: candidate => !incompatible && !revoked && candidate.accountId === peer.accountId &&
+        candidate.deviceId === peer.deviceId && candidate.computerId === peer.computerId && candidate.protocol === peer.protocol
+        ? binding : undefined,
+    });
+    const credential = request.enroll ? await hostGrants.issue({ peer, binding, validUntil: leaseMs },
+      { settings: true, history: { repoId, revision } }) : undefined;
+    hostIpc = await startHostReadIpc(hostGrants, reads);
+    return { socketPath: hostIpc.socketPath, credential };
+  }
+  if (request.kind === 'host-read-revoke') { assert.ok(hostGrants); await hostGrants.revoke(); return true; }
   if (request.kind === 'state') return {
     address, settingsReads, historyReads, denied, dataVersion: dataVersion.get().data_version, networkAttempts: [...attempted],
     opened: !!logs.runtime.get('opened-checkouts', conversation),
