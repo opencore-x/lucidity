@@ -253,6 +253,9 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   loadChatImage: { input: Requests['prepareChatAttachment']['input']; output: import('./chatImageDownload.js').ChatImageDownload };
   saveChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
   revealChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  quickLookAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  chatAttachmentFileMenu: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  dragChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
   copyChatImage: { input: Requests['prepareChatAttachment']['input']; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
   addRepositoryFolders: { input: void; output: { id: string; path: string }[] | null };

@@ -27,6 +27,7 @@ window.lucidityCode={platform:'darwin',subscribe(){return()=>{}},async request(m
   }
   if(window.failure)throw Error(window.failure);
   if(method==='revealChatAttachment')return window.revealAvailable;
+  if(['quickLookAttachment','chatAttachmentFileMenu','dragChatAttachment'].includes(method))return true;
   if(['exportMessageImage','saveChatAttachment','copyChatImage'].includes(method))return true;
   return window.imageUrl;
 }};
@@ -121,7 +122,7 @@ try {
   };
   const key = async (key, code) => {
     for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent',{
-      type,key,code:key,windowsVirtualKeyCode:code,text:key==='Enter' && type==='keyDown' ? '\r' : undefined,
+      type,key,code:key === ' ' ? 'Space' : key,windowsVirtualKeyCode:code,text:key==='Enter' && type==='keyDown' ? '\r' : undefined,
     });
   };
   const selector = (label) => 'button[aria-label='+JSON.stringify(label)+']';
@@ -238,5 +239,25 @@ try {
   await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.ariaLabel==='Show in Finder Reports.zip'`));
   await click('.chat-attachment-open');
   assert.equal(await evaluate('window.calls.at(-1)'),'revealChatAttachment');
-  console.log('PASS: no eager originals, thumbnail hover, viewer actions, bounded navigation, focus return, zoom/pan, offline retry, narrow layout, PDF/video previews, and save then reveal.');
+  await evaluate(`window.revealAvailable=true; window.renderAttachment({id:'generated-zip',name:'Build reports.zip',mediaType:'application/zip',origin:'generated'})`);
+  await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.ariaLabel==='Show in Finder Build reports.zip'`));
+  await click('.chat-attachment-open');
+  await until(() => evaluate("window.calls.at(-1)==='revealChatAttachment'"));
+  await click('button[title="File actions"]');
+  await until(() => evaluate("window.calls.at(-1)==='chatAttachmentFileMenu'"));
+  await evaluate(`document.querySelector('.chat-attachment-open').dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true}))`);
+  await until(() => evaluate("window.calls.at(-1)==='dragChatAttachment'"));
+  await evaluate('window.revealAvailable=false');
+  await click('.chat-attachment-open');
+  await until(() => evaluate(`document.querySelector('.chat-image-error')?.textContent.includes('original is unavailable')`));
+  await checkLayout();
+  await capture('attachment-local-source-changed.png');
+  await evaluate(`window.renderAttachment({id:'generated-report',name:'Field notes.txt',mediaType:'text/plain',origin:'generated'})`);
+  await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.getAttribute('aria-keyshortcuts')==='Space'`));
+  await evaluate(`document.querySelector('.chat-attachment-open').focus()`);
+  await key(' ',32);
+  await until(() => evaluate("window.calls.at(-1)==='quickLookAttachment'"));
+  assert.ok(await evaluate(`document.activeElement.matches('.chat-attachment-open') && !document.querySelector('dialog')`));
+  await capture('attachment-local-keyboard.png');
+  console.log('PASS: attachment viewer and narrow states, local file actions, Space dispatch with retained chip focus, and remote save then reveal.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

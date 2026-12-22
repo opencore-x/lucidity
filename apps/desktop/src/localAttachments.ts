@@ -1,12 +1,17 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { z } from 'zod';
 import {
   FileUploadReceiptSchema,
   AttachmentReadResultSchema,
   type FileUploadCommand,
   type AttachmentReadCommand,
 } from '@lucidity/shared';
+
+const AttachmentSourceSchema = z.object({ path: z.string(), dev: z.number(), ino: z.number(), birthtimeMs: z.number() });
+export type AttachmentSource = z.infer<typeof AttachmentSourceSchema>;
+type Route = 'upload' | 'read' | 'source';
 
 interface Endpoint {
   computerId: string;
@@ -27,7 +32,7 @@ export class LocalAttachments {
   constructor(
     private options: {
       identity(): string | undefined;
-      available?(route: 'upload' | 'read'): boolean;
+      available?(route: Route): boolean;
       mint(): Promise<Proof>;
       directory?: string;
       fetch?: typeof fetch;
@@ -87,11 +92,11 @@ export class LocalAttachments {
 
   private async request(
     computerId: string,
-    route: 'upload' | 'read',
+    route: Route,
     command: unknown
   ): Promise<unknown | undefined> {
     const identity = this.options.identity();
-    if (!identity || Date.now() < this.retryAt) return;
+    if (!identity || Date.now() < this.retryAt || this.options.available?.(route) === false) return;
     const endpoint = await this.endpoint();
     if (!endpoint || endpoint.computerId !== computerId) return;
     const check = () => {
@@ -118,9 +123,11 @@ export class LocalAttachments {
         }
       );
       check();
+      if (route === 'source' && [400, 404].includes(response.status)) return;
       if (!response.ok) throw Error('Local attachment transfer unavailable.');
       const value = await response.json();
       check();
+      if (this.options.available?.(route) === false) return;
       return value;
     } catch (error) {
       this.proof = undefined;
@@ -141,5 +148,9 @@ export class LocalAttachments {
   async read(computerId: string, command: AttachmentReadCommand) {
     const value = await this.request(computerId, 'read', command);
     return value === undefined ? undefined : AttachmentReadResultSchema.parse(value);
+  }
+  async source(computerId: string, command: Pick<AttachmentReadCommand, 'requestId' | 'attachmentId'>) {
+    const value = await this.request(computerId, 'source', command);
+    return z.object({ source: AttachmentSourceSchema.optional() }).safeParse(value).data?.source;
   }
 }

@@ -38,7 +38,7 @@ export class DesktopConnection {
     available: (route) => {
       const view = this.view;
       return view.connected && !!view.presence?.daemonConnected && view.workReady !== false &&
-        (route === 'read' || view.presence.readOnly === false);
+        (route !== 'upload' || view.presence.readOnly === false);
     },
     mint: async () => {
       if (!this.client) throw Error('Reconnect to your computer.');
@@ -211,6 +211,10 @@ export class DesktopConnection {
       this.peer = new PeerAttachments(client, computerId);
     }
     return this.peer.read(command);
+  }
+  async localAttachmentSource(computerId: string, command: Pick<AttachmentReadCommand, 'requestId' | 'attachmentId'>) {
+    if (this.view.presence?.computer?.id !== computerId || this.localComputerId !== computerId) return;
+    return this.attachments.source(computerId, command);
   }
   close(): void { this.closed = true; this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
 

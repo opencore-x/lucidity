@@ -233,6 +233,7 @@ export class RemoteWorkbench {
     return accountId === view.account.id && (!view.presence?.computer || view.presence.computer.id === computerId) ? this.identity : undefined;
   }
   get attachmentAccessEpoch(): number { return this.epoch; }
+  get activeAttachmentWorkspace(): string | undefined { return this.activeId; }
   assertChatAttachmentOwner(workspaceId: unknown, requestId: string) {
     const { runs } = this.entry(workspaceId);
     if (!runs.has(requestId) && ![...runs.values()].some(run => run.steering?.some(item => item.id === requestId)))
