@@ -1,4 +1,6 @@
-/** Exercise production Desktop history and scroll behavior against a loopback fixture. */
+/** Exercise production Desktop history against a loopback fixture.
+ * Set LUCIDITY_HISTORY_FIND=1 to exercise saved search through the same bridge.
+ */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -7,8 +9,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as workbenchModule from '../src/workbench.ts';
+import { RuntimeStore, conversationKey } from '../../daemon/src/runtimeStore.ts';
+import { searchConversation } from '../../daemon/src/coding/conversationSearch.ts';
 
 const { RemoteWorkbench } = workbenchModule.default ?? workbenchModule;
+const findMode = process.env.LUCIDITY_HISTORY_FIND === '1';
 const chrome = process.argv[2] ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', import.meta.url)));
 const output = path.resolve(process.argv[4] ?? fileURLToPath(new URL('../../../.context/history-check', import.meta.url)));
@@ -16,40 +21,90 @@ await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(tmpdir(), 'lucidity-history-chrome-'));
 const clients = new Set();
 const workerId = '01900000-0000-7000-8000-000000000065';
-const worker = { workerId, repoId: 'fixture/repo', title: 'Short worktree', state: 'ready', branch: 'fixture/short', path: '/fixture/short' };
+const worker = { workerId, repoId: 'fixture/repo', title: 'Short worktree', state: 'ready', branch: 'fixture/short', path: '/fixture/short',
+  workspaceId: workerId, conversationId: JSON.stringify(['code', 'fixture/repo', workerId]),
+  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
 const id = index => `01900000-${index.toString(16).padStart(4, '0')}-7000-8000-000000000001`;
-let receive, holdOlder, releaseOlder, failOlder = false, headEnd = 1000;
+const longWorkerId = '01900000-0000-7000-8000-000000000066';
+const longWorker = { ...worker, workerId: longWorkerId, title: 'Long worktree', workspaceId: longWorkerId,
+  conversationId: JSON.stringify(['code', worker.repoId, longWorkerId]) };
+const repoId = 'fixture/repo';
+const registryWorkers = findMode ? [worker, longWorker] : [worker];
+const searchStore = findMode ? new RuntimeStore(path.join(profile, 'fixture.sqlite')) : undefined;
+const archiveKey = workerId => conversationKey({ kind: 'code', repoId, workerId, mode: 'in-place' });
+function records(index, workerId) {
+  return {
+    id: id(index + (workerId === longWorkerId ? 2048 : 0)),
+    prompt: `Review synthetic turn ${index}`,
+    reply: index === 27 ? `The **archive** marker belongs to ${workerId ? 'the worktree' : 'Main'}.`
+      : index === 44 ? 'The archive marker has a second result.'
+      : `Turn ${index} checked. The sample still reads clearly.`,
+  };
+}
+for (const workerId of findMode ? [undefined, longWorkerId] : []) {
+  for (let index = 0; index < 1025; index++) {
+    const { id, prompt, reply } = records(index, workerId);
+    searchStore.accept({ id, kind: 'code', senderKind: 'human', mode: workerId ? 'worktree' : 'in-place',
+      repoId, workerId, prompt, stream: true });
+    searchStore.append(id, { type: 'done', text: reply });
+  }
+}
+let receive, holdOlder, releaseOlder, failOlder = false, headEnd = findMode ? 1025 : 1000;
+let searchHold, releaseSearch, clearedThrough, revision = '0', listRevision = 0;
+const searches = [];
+const list = () => ({ workers: registryWorkers, openedCheckouts: [repoId], ...(findMode ? {
+  scope: { repoIds: [repoId], revision: listRevision }, checkoutRevisions: revision === '0' ? [] : [{ repoId, revision }],
+} : {}) });
 const heads = [], older = [];
 const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 'Fixture', email: 'fixture@example.test' },
-  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer', name: 'Fixture computer' } } },
+  connected: true, presence: { daemonConnected: true, readOnly: false, computer: { id: 'fixture-computer', name: 'Fixture computer' },
+    ...(findMode ? { runtime: { protocol: 1, features: ['code', 'conversation-search'], permissions: ['coding'],
+      defaults: { chat: 'claude', code: 'claude' }, providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } } } } : {}) } },
   subscribe(listener) { receive = listener; return () => {}; },
-  client: { watchTurn() {}, unwatchTurn() {}, async request(request) {
+  client: { watchTurn() {}, unwatchTurn() {}, async request(request, signal) {
     if (request.kind === 'repos') return { kind: 'repos', repos: [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }] };
     if (request.kind === 'getConfig') return { kind: 'config', config: { codeProvider: 'claude', codeModel: 'sonnet', codeEffort: 'medium', allowInPlace: true, repos: [{ id: 'fixture/repo', path: '/fixture/repo' }] } };
     if (request.kind !== 'workspaces') throw new Error(`Unexpected fixture request: ${request.kind}`);
     const command = request.command;
-    if (command.action !== 'history') return { kind: 'workspaces', snapshot: { workers: [worker], openedCheckouts: ['fixture/repo'] } };
+    if (command.action === 'conversation-search') {
+      const { workerId, conversationSearch: input } = command;
+      const sentRevision = workerId ? '0' : revision;
+      assert.equal(command.revision, sentRevision);
+      const result = searchConversation(searchStore, archiveKey(workerId), sentRevision, workerId ? undefined : clearedThrough, input);
+      const record = { input, workerId, bytes: Buffer.byteLength(JSON.stringify(result)), signal };
+      searches.push(record);
+      // The fixture deliberately ignores cancellation until it sends its held reply.
+      if (searchHold === input.query) await new Promise(resolve => { releaseSearch = resolve; });
+      return { kind: 'workspaces', snapshot: { workers: [], conversationSearch: result } };
+    }
+    if (command.action !== 'history') return { kind: 'workspaces', snapshot: list() };
     if (command.before) {
       older.push(command.before);
       if (failOlder) { failOlder = false; throw new Error('Fixture archive unavailable'); }
       if (holdOlder) await new Promise(resolve => { releaseOlder = resolve; });
     } else heads.push(command.workerId ?? 'main');
-    const end = command.before ? parseInt(command.before.split('-')[1], 16) : command.workerId ? 2 : headEnd;
-    const start = Math.max(command.workerId && !command.before ? 1 : 0, end - 10);
+    const isLong = command.workerId === longWorkerId;
+    const offset = isLong ? 2048 : 0;
+    const end = command.before ? parseInt(command.before.split('-')[1], 16) - offset : isLong ? 1025 : command.workerId ? 2 : headEnd;
+    const start = Math.max(command.workerId === workerId && !command.before ? 1 : 0, end - 10);
     const runs = Array.from({ length: end - start }, (_, i) => {
       const index = start + i;
-      const active = !command.workerId && index === 999;
-      return { requestId: id(index), prompt: `Review synthetic turn ${index}`, terminated: !active,
+      const active = !command.workerId && index === (findMode ? 1024 : 999);
+      const { id: requestId, prompt, reply } = records(index, command.workerId);
+      return { requestId, prompt, terminated: !active,
         frames: active ? [{ seq: 1, type: 'queue_state', state: 'running' }, { seq: 2, type: 'delta', text: 'Checking the fixture.' }]
-          : [{ seq: 1, type: 'done', text: `Turn ${index} checked. The sample still reads clearly.` }] };
+          : [{ seq: 1, type: 'done', text: reply }] };
     });
-    return { kind: 'workspaces', snapshot: { workers: [worker], runs, nextBefore: start ? id(start) : undefined,
-      ...(command.workerId ? {} : { checkout: { repoId: 'fixture/repo', conversationId: 'main', revision: '0' } }) } };
+    const cleared = !command.workerId && !!clearedThrough;
+    return { kind: 'workspaces', snapshot: { workers: registryWorkers, runs: cleared ? [] : runs,
+      nextBefore: !cleared && start ? id(start + offset) : undefined,
+      ...(command.workerId ? {} : { checkout: { repoId, conversationId: 'main', revision } }) } };
   } },
 };
-const workbench = new RemoteWorkbench(connection, event => {
+const publish = event => {
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
-});
+};
+const workbench = new RemoteWorkbench(connection, publish);
 const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done');
 localStorage.setItem('workbench', JSON.stringify({left: false, right: false}));
 const listeners = new Set();
@@ -88,7 +143,7 @@ const until = async check => {
   }
   throw new Error('History fixture timed out.');
 };
-try {
+fixture: try {
   workbench.reconcile();
   await workbench.refresh();
   child = spawn(chrome, ['--headless=new', '--disable-background-networking', '--disable-smooth-scrolling', '--no-first-run',
@@ -117,7 +172,9 @@ try {
     await capture('desktop-history-failure');
     console.error({ heads, older });
     console.error(await evaluate(`JSON.stringify({ rows: document.querySelectorAll('[data-message-id]').length,
-      control: document.querySelector('.history-page-control')?.textContent, scrollTop: document.querySelector('.messages')?.scrollTop })`));
+      control: document.querySelector('.history-page-control')?.textContent, scrollTop: document.querySelector('.messages')?.scrollTop,
+      active: document.activeElement?.className, saved: !!document.querySelector('.conversation-find-preview'),
+      focusTrace: window.findFocusTrace })`));
   };
   const rows = "document.querySelectorAll('[data-message-id]')";
   const scroll = "document.querySelector('.messages')";
@@ -135,6 +192,153 @@ try {
   assert.deepEqual(older, []);
   assert.equal(await evaluate("!!document.querySelector('.history-page-control')"), false);
 
+  if (findMode) {
+    const main = workbench.snapshot.workspaces.find(item => !item.workerId);
+    const long = workbench.snapshot.workspaces.find(item => item.workerId === longWorkerId);
+    const findInput = "document.querySelector('.conversation-find input')";
+    const preview = "document.querySelector('.conversation-find-preview')";
+    const status = "document.querySelector('.conversation-find-scope')?.textContent";
+    const primary = await evaluate("navigator.platform.includes('Mac')") ? 4 : 2;
+    const key = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+      const fields = { key, windowsVirtualKeyCode, modifiers };
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', ...fields });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', ...fields });
+    };
+    const open = async () => {
+      await key('f', 70, primary);
+      await until(() => evaluate(`document.activeElement === ${findInput}`));
+    };
+    const type = async text => {
+      await evaluate(`${findInput}.focus(); ${findInput}.select()`);
+      await call('Input.insertText', { text });
+    };
+    const loadedReads = older.length;
+    const waitMatch = () => until(() => evaluate(`${status}?.includes('Earlier matches')`));
+    await workbench.call('activate', { workspaceId: main.id });
+    await until(() => evaluate(`${rows}.length >= 20`));
+    const loadedRows = await evaluate(`${rows}.length`);
+    const composer = "document.querySelector('.composer-editor')";
+    await evaluate(`${composer}.focus()`);
+    await call('Input.insertText', { text: 'Keep this draft while finding history' });
+    await evaluate(`${scroll}.scrollTop = 500`);
+    await until(() => evaluate(`${scroll}.style.overflowAnchor === 'auto'`));
+    const origin = await evaluate(`${scroll}.scrollTop`);
+    await open();
+    assert.equal(searches.length, 0, 'opening Find does not read saved history');
+    const heap = async () => {
+      await call('HeapProfiler.collectGarbage');
+      return (await call('Runtime.getHeapUsage')).usedSize;
+    };
+    const heapBefore = await heap();
+    const startSearch = performance.now();
+    await type('archive marker'); await waitMatch();
+    const findMs = Math.round(performance.now() - startSearch);
+    await key('Enter', 13);
+    await until(() => evaluate(`${preview}?.querySelector('mark')?.textContent.toLowerCase() === 'archive marker'`));
+    assert.ok(await evaluate(`${preview}.textContent.includes('Review synthetic turn 43')`), 'the match has neighboring turns');
+    assert.equal(await evaluate(`${rows}.length`), loadedRows, 'context never expands the loaded transcript');
+    assert.ok(await evaluate(`${preview}.querySelectorAll('article').length <= 15`), 'one bounded context is mounted');
+    const heapWithContext = await heap();
+    assert.equal(older.length, loadedReads, 'Find never walks the ordinary history API');
+    assert.ok(await evaluate(`(() => {
+      const view = ${preview}, prompt = view.querySelector('.message.user');
+      const mark = view.querySelector('mark').getBoundingClientRect();
+      const jump = document.querySelector('.chat-jump-anchor');
+      return prompt.offsetLeft >= 150 && mark.bottom < document.querySelector('.chat-dock').getBoundingClientRect().top &&
+        getComputedStyle(${scroll}).interactivity === 'inert' && (!jump || getComputedStyle(jump).display === 'none');
+    })()`), 'saved context uses the conversation gutter and leaves the match above the composer');
+    await capture('desktop-find-saved-main');
+    receive({ type: 'frame', frame: { requestId: id(1024), seq: 3, type: 'delta', text: ' Streaming during saved Find.' } });
+    await until(() => evaluate("document.querySelector('.message-streaming')?.textContent.includes('Streaming during saved Find')"));
+    assert.ok(await evaluate(`!!${preview}`), 'live output leaves the saved preview open');
+    await key('Enter', 13);
+    await until(() => evaluate(`${preview}?.textContent.includes('belongs to Main')`));
+    await key('Enter', 13, 8);
+    await until(() => evaluate(`${preview}?.textContent.includes('second result')`));
+    await key('Escape', 27);
+    await until(() => evaluate(`!${preview} && document.activeElement === ${composer}`));
+    assert.ok(Math.abs(await evaluate(`${scroll}.scrollTop`) - origin) <= 1, 'Escape restores the starting position');
+    assert.equal(await evaluate(`${composer}.dataset.draft`), 'Keep this draft while finding history');
+
+    assert.equal(await evaluate(`window.findFocusTrace = [];
+      window.addEventListener('focusin', event => window.findFocusTrace.push(event.target.className), true);
+      ${scroll}.focus(); document.activeElement === ${scroll}`), true);
+    await open(); await type('archive marker'); await waitMatch(); await key('Enter', 13);
+    await until(() => evaluate(`!!${preview}`));
+    await key('Escape', 27);
+    await until(() => evaluate(`document.activeElement === ${scroll}`));
+
+    await open(); await type('a phrase missing from the fixture');
+    await until(() => evaluate(`${status}?.includes('No earlier matches')`));
+    await capture('desktop-find-no-matches');
+
+    searchHold = 'archive marker';
+    releaseSearch = undefined;
+    await type(searchHold);
+    await until(() => !!releaseSearch);
+    const cancelled = searches.at(-1);
+    await type('newer query after cancel');
+    await until(() => cancelled.signal.aborted);
+    searchHold = undefined; releaseSearch();
+    await until(() => evaluate(`${status}?.includes('No earlier matches')`));
+    assert.equal(await evaluate(`!!${preview}`), false);
+
+    searchHold = 'archive marker'; releaseSearch = undefined;
+    await type(searchHold); await until(() => !!releaseSearch);
+    const switched = searches.at(-1);
+    await workbench.call('activate', { workspaceId: long.id });
+    assert.ok(switched.signal.aborted);
+    searchHold = undefined; releaseSearch();
+    await until(() => evaluate(`!${findInput} && ${rows}.length === 20`));
+    await open(); await type('archive marker'); await waitMatch();
+    await key('Enter', 13, 8);
+    await until(() => evaluate(`${preview}?.textContent.includes('belongs to the worktree')`));
+    await call('Emulation.setDeviceMetricsOverride', { width: 680, height: 720, deviceScaleFactor: 1, mobile: false });
+    await capture('desktop-find-saved-worktree');
+
+    connection.view.presence.daemonConnected = false; workbench.reconcile();
+    publish({ type: 'connection', connection: connection.view });
+    await until(() => evaluate(`!${preview} && ${status}?.includes('Offline')`));
+    await capture('desktop-find-offline');
+    const beforeReconnect = searches.length;
+    connection.view.presence.daemonConnected = true; workbench.reconcile();
+    publish({ type: 'connection', connection: connection.view });
+    await waitMatch();
+    assert.ok(searches.length > beforeReconnect);
+    await key('Escape', 27);
+    await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 760, deviceScaleFactor: 1, mobile: false });
+    await workbench.call('activate', { workspaceId: main.id });
+    await until(() => evaluate(`${composer}.dataset.draft === 'Keep this draft while finding history'`));
+    await open(); await type('archive marker'); await waitMatch(); await key('Enter', 13);
+    await until(() => evaluate(`!!${preview}`));
+    searchHold = 'archive marker'; releaseSearch = undefined;
+    await type('different before clear'); await type(searchHold); await until(() => !!releaseSearch);
+    const cleared = searches.at(-1);
+    revision = 'cleared-fixture'; clearedThrough = id(1024); listRevision++;
+    receive({ type: 'frame', frame: { kind: 'workspace-update', computerId: 'fixture-computer', snapshot: list() } });
+    assert.ok(cleared.signal.aborted, 'clear cancels a read for the previous revision');
+    searchHold = undefined; releaseSearch();
+    await until(() => evaluate(`!${findInput} && !${preview} && ${rows}.length === 0`));
+    assert.equal(await evaluate(`${composer}.dataset.draft`), 'Keep this draft while finding history');
+
+    await workbench.call('activate', { workspaceId: long.id });
+    await until(() => evaluate(`${rows}.length === 20`));
+    searchHold = 'archive marker'; releaseSearch = undefined;
+    await open(); await type(searchHold); await until(() => !!releaseSearch);
+    const signedOut = searches.at(-1);
+    connection.view.auth = 'signed-out'; workbench.reconcile();
+    publish({ type: 'connection', connection: connection.view });
+    assert.ok(signedOut.signal.aborted, 'sign-out cancels the active request');
+    searchHold = undefined; releaseSearch();
+    await until(() => evaluate(`!${findInput} && !${preview} && ${rows}.length === 0`));
+
+    const maxSearchReplyBytes = Math.max(...searches.map(request => request.bytes));
+    assert.ok(maxSearchReplyBytes < 100_000, 'search replies stay bounded');
+    console.log(JSON.stringify({ searchFixtureTurns: 1025, findMs, rendererRows: loadedRows,
+      searchRequests: searches.length, maxSearchReplyBytes, heapBefore, heapWithContext,
+      extraHistoryRequests: older.length - loadedReads }));
+    break fixture;
+  }
   holdOlder = true;
   await top();
   for (let burst = 0; burst < 5; burst++) await wheel();
@@ -216,5 +420,6 @@ try {
   await new Promise(resolve => server.close(resolve));
   workbench.close();
   if (child && child.exitCode === null && child.signalCode === null) await new Promise(resolve => child.once('exit', resolve));
+  searchStore?.close();
   await rm(profile, { recursive: true, force: true });
 }

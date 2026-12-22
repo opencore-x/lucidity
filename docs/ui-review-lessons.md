@@ -696,6 +696,8 @@ The 11 November desktop review found that the shared button hover rule replaced 
 
 The 11 November More-menu check found that closing Settings left keyboard focus on the document. Removing an open dialog did not restore its opener. Capture the focused element before showing a modal, close it during cleanup and restore focus to the connected opener. Exercise opening the dropdown, selecting an action and closing its dialog entirely from the keyboard.
 
+A saved conversation preview makes the live transcript inert. Remove the preview before restoring focus to the transcript. Restoring a selection inside a different editable field can move focus back to that field. Open and dismiss Find from both the transcript and composer to check the two focus paths.
+
 The interrupted-work review on the same day exposed a separate shared-modal gap: only forms supplied body padding, leaving explanations, errors and disclosures against the dialog edge. Give the shared modal a padded body and remove duplicate form insets. List-style pickers may keep their own row gutters. Check loading/error content, expanded evidence and the final action at normal and enlarged zoom, not just a form-only dialog.
 
 React's `autoFocus` can run while a dialog is still hidden. For Quick Open, focus the intended input after `showModal()`, and refocus it when the shortcut is invoked again. Verify immediate typing, repeated invocation and Escape focus restoration without clicking the input.

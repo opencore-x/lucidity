@@ -350,6 +350,9 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   chooseRepository: { input: void; output: Snapshot | null };
   activate: { input: { workspaceId: string }; output: Snapshot };
   olderHistory: { input: { workspaceId: string }; output: Snapshot };
+  conversationSearch: { input: { workspaceId: string; revision: string; token: string; search: import('@lucidity/shared').ConversationSearchRequest };
+    output: import('@lucidity/shared').ConversationSearchResult };
+  cancelConversationSearch: { input: { token: string }; output: void };
   newTask: { input: { workspaceId: string; asOrchestrator?: boolean }; output: Snapshot };
   archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
   renameWorkspace: { input: { workspaceId: string; title: string }; output: Snapshot };

@@ -515,7 +515,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const autoEarlier = () => !ws?.historyGapBefore && ws?.olderHistoryStatus === 'ready' && loadEarlier();
   const chatScroll = useChatScroll(wsId, active && content === 'conversation', followChat, chatDock, cacheKey,
     { request: autoEarlier, pending: () => !!olderRequest.current, revision: ws?.conversationRevision });
-  const find = useConversationFind(active && content === 'conversation' ? activityKey : undefined);
+  const findScope = active && ws && content === 'conversation' ? JSON.stringify([accountId, computerId, activityKey]) : undefined;
+  const find = useConversationFind(findScope);
   const olderLoading = ws?.olderHistoryStatus === 'loading';
   const olderFailed = ws?.olderHistoryStatus === 'error';
   const olderControl = (gap: boolean) => <div key="history-page-control" className="history-page-control">
@@ -1642,8 +1643,11 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                     <div ref={chatScroll.end} className="messages-end" aria-hidden="true" />
                   </div>
                 </div>
-                {find.open && <ConversationFind input={find.input} viewport={chatScroll.viewport} content={chatScroll.body} dock={chatDock}
-                  onClose={find.close} onFindMatch={chatScroll.holdFindMatch} earlier={!!ws.nextBefore} loading={!!(ws.historyLoading || olderLoading)} onLoad={loadEarlier} />}
+                {find.open && <ConversationFind key={findScope} input={find.input} viewport={chatScroll.viewport} content={chatScroll.body} dock={chatDock} dockHeight={chatDockHeight}
+                  onClose={find.close} onFindMatch={chatScroll.holdFindMatch} earlier={!!ws.nextBefore} loading={!!(ws.historyLoading || olderLoading)} onLoad={loadEarlier}
+                  saved={{ workspaceId: ws.id, revision: ws.conversationRevision ?? '0', connection: snapshot?.attachmentReconnect,
+                    availability: away || cached ? 'offline' : ws.historyLoading || snapshot?.workReady === false ? 'loading'
+                      : connection?.presence?.runtime?.features.includes('conversation-search') ? 'ready' : 'unavailable' }} />}
                 <div className="chat-dock" ref={chatDock}>
                   <div className="conversation-controls" hidden={!approval && !ws.queue.length}>
                     {approval && (
