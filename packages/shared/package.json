@@ -38,6 +38,10 @@
     "./paired-lan-reads": {
       "types": "./dist/pairedLanReads.d.ts",
       "default": "./dist/pairedLanReads.js"
+    },
+    "./paired-lan-node": {
+      "types": "./dist/pairedLanNode.d.ts",
+      "default": "./dist/pairedLanNode.js"
     }
   },
   "scripts": {
