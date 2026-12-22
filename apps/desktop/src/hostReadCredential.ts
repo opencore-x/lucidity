@@ -1,10 +1,23 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import { open, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { CredentialEncryption } from './auth.js';
-import { hostReadCredentialSchema, type HostReadCredential } from './hostReadClient.js';
+import { hostReadCredentialSchema } from './hostReadClient.js';
+import { z } from 'zod';
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
+const storedSchema = z.strictObject({
+  credential: hostReadCredentialSchema,
+  principal: z.string().regex(/^[a-f0-9]{64}$/),
+  release: z.string().min(1).max(256),
+});
+export type StoredHostRead = z.infer<typeof storedSchema>;
+
+/** A bearer can only resume with the same Desktop sign-in and exact build. */
+export function hostReadPrincipal(credential: string) {
+  return createHash('sha256').update(credential).digest('hex');
+}
 
 /** Main-process storage uses the existing OS-backed credential encryption.
  * Callers must invalidate their lifecycle before clearing persisted credentials.
@@ -18,16 +31,18 @@ export class HostReadCredentialFile {
 
   async load() {
     await this.writing;
-    const handle = await open(this.file, 'r').catch(error => { if (!missing(error)) throw error; });
+    const handle = await open(this.file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+      .catch(error => { if (!missing(error)) throw error; });
     if (!handle) return;
     try {
       const info = await handle.stat();
-      if (!info.isFile() || info.size > 16_384 || !await this.encryption.available())
+      if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0 ||
+          info.size > 16_384 || !await this.encryption.available())
         throw Error('Host read credential storage is unavailable.');
       const buffer = Buffer.alloc(info.size);
       if ((await handle.read(buffer, 0, buffer.length, 0)).bytesRead !== info.size)
         throw Error('Host read credential changed.');
-      return hostReadCredentialSchema.parse(JSON.parse(await this.encryption.decrypt(buffer)));
+      return storedSchema.parse(JSON.parse(await this.encryption.decrypt(buffer)));
     } finally { await handle.close(); }
   }
 
@@ -42,8 +57,8 @@ export class HostReadCredentialFile {
     try { await directory.sync(); } finally { await directory.close(); }
   }
 
-  save(credential: HostReadCredential) {
-    const validated = hostReadCredentialSchema.parse(credential);
+  save(enrollment: StoredHostRead) {
+    const validated = storedSchema.parse(enrollment);
     return this.change(async () => {
       if (!await this.encryption.available()) throw Error('Host read credential storage is unavailable.');
       const data = await this.encryption.encrypt(JSON.stringify(validated));
