@@ -18,6 +18,9 @@ import * as codeTaskLinks from './codeTaskLinks';
 import * as chatTranscript from './chat-transcript';
 import * as historyGap from './historyGap';
 import * as turnRecovery from './turnRecovery';
+import { HistoryPages, type WorkspaceSnapshot } from '@lucidity/shared';
+import { checkoutMessages } from './checkoutHistory';
+import { workerHistory } from './workerHistory';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -51,6 +54,7 @@ const { createViewModifierEventListener } = expoModifierModule<{
 
 type Modifier = { name: string; value: unknown };
 type Props = React.ComponentProps<typeof NativeChatSurface>;
+type PagingView = { pages: HistoryPages; scope: string; revision: string };
 const isHost = (name: string) => (node: ReactTestInstance) => String(node.type) === name;
 
 const keyboard = {} as typeof import('../modules/composer-keyboard');
@@ -59,8 +63,8 @@ new Function('exports', 'require', compile('../modules/composer-keyboard/index.t
 );
 
 async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false, isPad = false,
-  messages, android = false }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean;
-    messages?: Props['messages']; android?: boolean } = {}) {
+  messages, android = false, paging }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean;
+    messages?: Props['messages']; android?: boolean; paging?: PagingView } = {}) {
   const frames = new Map<number, () => void>();
   let frame = 0;
   const selectable = React.createContext<{ onReply?: (text: string) => void } | null>(null);
@@ -156,6 +160,15 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     (callback: () => void) => { frames.set(++frame, callback); return frame; },
     (id: number) => frames.delete(id),
   );
+  const history = {} as typeof import('./historyPages');
+  new Function('exports', 'require', compile('./historyPages.ts'))(history, (name: string) =>
+    name === 'expo-router' ? { useFocusEffect: (effect: React.EffectCallback) => React.useLayoutEffect(effect, [effect]) } : modules[name],
+  );
+  function PagedSurface({ paging, ...props }: Props & { paging?: PagingView }) {
+    const olderHistory = history.useOlderHistory(paging!.pages, paging!.scope, paging!.revision);
+    return <exports.ChatSurface {...props} olderHistory={olderHistory} />;
+  }
+  const Surface = paging ? PagedSurface : exports.ChatSurface;
   const props: Props = {
     feature: 'code', emptyHint: '', scheme: 'dark', dark: true, sending: true, bottomInset: 44,
     fab: <>{React.createElement('WorkspaceMenu')}{React.createElement('SessionActionsMenu')}</>,
@@ -171,7 +184,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
   useTabBarStore.getState().setHidden(false);
   const openTask = t.mock.fn((_url: string) => true);
   await act(() => { view = create(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
-    <exports.ChatSurface {...props} />
+    <Surface {...props} paging={paging} />
   </codeTaskLinks.CodeTaskLinkContext.Provider>); });
   let mounted = true;
   const unmount = () => act(() => { if (mounted) view.unmount(); mounted = false; });
@@ -224,9 +237,9 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       <exports.ChatSurface {...props} olderHistory={olderHistory} messages={messages} />
     </codeTaskLinks.CodeTaskLinkContext.Provider>);
   });
-  const updateRecovery = (historyRefresh: Props['historyRefresh'], messages = props.messages) => act(() => {
+  const updateRecovery = (historyRefresh: Props['historyRefresh'], messages = props.messages, viewScope = paging) => act(() => {
     view.update(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
-      <exports.ChatSurface {...props} historyRefresh={historyRefresh} messages={messages} />
+      <Surface {...props} historyRefresh={historyRefresh} messages={messages} paging={viewScope} />
     </codeTaskLinks.CodeTaskLinkContext.Provider>);
   });
   const press = (label: string) => act(() => view.root.findAll(isHost('Button'))
@@ -569,6 +582,70 @@ for (const android of [false, true]) {
     assert.equal(textCount('Some replies are incomplete.'), 0);
     assert.ok(JSON.stringify(f.view.toJSON()).includes('Recovered old'));
     assert.ok(JSON.stringify(f.view.toJSON()).includes('Provider failed.'));
+    assert.equal(f.draft(), draft);
+  });
+}
+
+for (const android of [false, true]) {
+  test(`${android ? 'Android worker' : 'iOS Main'} recovery reads an older page only on demand and retries its cursor`, async t => {
+    const pages = new HistoryPages();
+    const paging = { pages, scope: android ? 'account/mac/repo/worker' : 'account/mac/repo', revision: '0' };
+    const request = (i: number) => `01900000-${i.toString(16).padStart(4, '0')}-7000-8000-000000000001`;
+    const old = { requestId: request(1), prompt: 'Old request', terminated: false,
+      frames: [{ seq: 1, type: 'delta', text: 'Saved partial' }] };
+    const runs = Array.from({ length: 10 }, (_, i) => ({ requestId: request(i + 2), prompt: `Request ${i + 2}`,
+      terminated: true, frames: [{ seq: 1, type: 'done', text: `Reply ${i + 2}` }] }));
+    const checkout = android ? undefined : { repoId: 'repo', conversationId: 'main', revision: '0' };
+    const merge = (snapshot: WorkspaceSnapshot, cached: Props['messages']) => android
+      ? workerHistory(snapshot, cached, 'mac')
+      : checkoutMessages(snapshot, cached, { computerId: 'mac', revision: '0' }, 'mac');
+    let cached = merge({ workers: [], checkout, runs: [old] }, []).map(row =>
+      turnRecovery.restoreCachedTurn(row, chatTranscript.requestTime(old.requestId)! + 48 * 60 * 60_000)!);
+    assert.equal(cached.find(turnRecovery.isIncompleteReply)?.state, 'incomplete');
+    const head = { workers: [], checkout, runs, nextBefore: request(2) };
+    const recovered = { workers: [], checkout, runs: [{ ...old, terminated: true,
+      frames: [...old.frames, { seq: 2, type: 'done', text: 'Recovered reply' }] }] };
+    const calls: string[] = [];
+    const gates: { resolve: (snapshot: WorkspaceSnapshot) => void; reject: (error: Error) => void }[] = [];
+    const publishHead = () => pages.update(paging.scope, head, command => {
+      assert.equal(command.before, request(2));
+      assert.equal(command.workerId, android ? 'worker' : undefined);
+      calls.push(command.before!);
+      return new Promise((resolve, reject) => gates.push({ resolve, reject }));
+    }, { action: 'history', repoId: 'repo', ...(android ? { workerId: 'worker' } : { checkout: true }) },
+    snapshot => { cached = merge(snapshot, cached); }, () => true);
+    publishHead();
+    const f = await mount(t, { android, nativeSelection: false, messages: cached, paging });
+    const draft = f.draft();
+    const retry = t.mock.fn();
+    const refresh = { scope: paging.scope, available: true, loading: true, retry };
+    await act(publishHead);
+    await f.updateRecovery(refresh, cached);
+    const button = (label: string) => f.view.root.findByProps({ accessibilityLabel: label });
+    const text = (value: string) => f.view.root.findAll(node => isHost('Text')(node) && node.props.children === value).length;
+    assert.deepEqual(calls, []);
+    const tap = button('Check earlier replies').props.onPress;
+    await act(async () => { tap(); tap(); });
+    assert.deepEqual(calls, [request(2)]);
+    assert.equal(button('Check earlier replies').props.disabled, true);
+    assert.equal(text('Checking earlier replies…'), 1);
+    assert.equal(text('Fetching messages…'), 0);
+    await act(async () => gates[0]!.reject(new Error('Disconnected')));
+    assert.equal(text('Couldn’t check earlier replies.'), 1);
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Saved partial'));
+    await act(async () => button('Retry earlier replies').props.onPress());
+    assert.deepEqual(calls, [request(2), request(2)]);
+    await f.updateRecovery({ ...refresh, scope: 'other', loading: false }, [], { ...paging, scope: 'other' });
+    await act(async () => gates[1]!.resolve(recovered));
+    assert.equal(cached.some(turnRecovery.isIncompleteReply), true, 'a late page cannot write across a view switch');
+    await f.updateRecovery({ ...refresh, loading: false }, cached);
+    await act(async () => button('Check earlier replies').props.onPress());
+    assert.deepEqual(calls, [request(2), request(2), request(2)]);
+    await act(async () => gates[2]!.resolve(recovered));
+    await f.updateRecovery({ ...refresh, loading: false }, cached);
+    assert.ok(cached.some(row => row.text === 'Recovered reply' && row.state === 'done'));
+    assert.equal(text('Checking earlier replies…'), 0);
+    assert.equal(retry.mock.callCount(), 0, 'older recovery never repeats the head or resends a turn');
     assert.equal(f.draft(), draft);
   });
 }
