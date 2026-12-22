@@ -7,6 +7,7 @@ import type { ConversationSearchRow, RuntimeStore } from '../runtimeStore.js';
 const TEXT_LIMIT = 48_000;
 const FRAME_LIMIT = 2_048;
 const STEERING_LIMIT = 32;
+const STEERING_RECORD_LIMIT = 2 * TEXT_LIMIT;
 type SavedText = { role: 'user' | 'assistant'; text: string };
 
 function turnText(store: RuntimeStore, row: ConversationSearchRow) {
@@ -22,12 +23,21 @@ function turnText(store: RuntimeStore, row: ConversationSearchRow) {
   };
   if (row.queueAction) return { messages, partial };
   add('user', row.prompt);
-  const boundaries = store.get<Record<string, number>>('steering-boundaries', id);
+  const steering = <T>(bucket: string): Record<string, T> => {
+    const record = store.conversationSearchRecord(bucket, id, STEERING_RECORD_LIMIT);
+    if (!record) return {};
+    if (record.length > STEERING_RECORD_LIMIT) {
+      partial = true;
+      return {};
+    }
+    return JSON.parse(record);
+  };
+  const boundaries = steering<number>('steering-boundaries');
   const defaultBoundary = row.outcome ? row.cursor - 1 : row.cursor;
   const instructions = [
-    ...Object.entries(store.get<Record<string, string>>('overview-steering', id) ?? {})
+    ...Object.entries(steering<string>('overview-steering'))
       .map(([id, prompt]) => ({ prompt, afterSeq: boundaries?.[id] ?? defaultBoundary })),
-    ...Object.values(store.get<Record<string, { prompt: string; afterSeq: number }>>('queued-steering', id) ?? {}),
+    ...Object.values(steering<{ prompt: string; afterSeq: number }>('queued-steering')),
   ].sort((a, b) => a.afterSeq - b.afterSeq);
   if (!instructions.length && row.outcome === 'done' && row.reply !== null) {
     add('assistant', row.reply);
@@ -49,8 +59,8 @@ function turnText(store: RuntimeStore, row: ConversationSearchRow) {
       if (typeof delta !== 'string') continue;
       read += delta.length;
       if (read > TEXT_LIMIT) { partial = true; break; }
-      if (delta.length > 4_096 || text.length + delta.length > TEXT_LIMIT) partial = true;
-      text = (text + delta.slice(0, 4_096)).slice(0, TEXT_LIMIT);
+      text += delta.slice(0, 4_096);
+      if (delta.length > 4_096) { partial = true; break; }
     }
     if (row.outcome) split(row.cursor);
     if (row.outcome === 'done' && row.reply !== null) text = row.reply;
@@ -72,10 +82,10 @@ export function searchConversation(store: RuntimeStore, conversation: string, re
   input: ConversationSearchRequest): ConversationSearchResult {
   const pattern = conversationSearchPattern(input.query);
   if (input.kind === 'context') {
-    const rows = store.conversationSearchRows(conversation, clearedThrough, 2, { around: input.turnId }, TEXT_LIMIT);
-    const messages = rows.flatMap(row => {
-      const { messages } = turnText(store, row);
-      if (row.id !== input.turnId) return messages.slice(-2).map(({ role, text }) => conversationSearchExcerpt(role, text));
+    const ids = store.conversationSearchIds(conversation, clearedThrough, 2, { around: input.turnId });
+    const messages = ids.flatMap(id => {
+      const { messages } = turnText(store, store.conversationSearchText(id, TEXT_LIMIT));
+      if (id !== input.turnId) return messages.slice(-2).map(({ role, text }) => conversationSearchExcerpt(role, text));
       const matches = messages.map(message => matchingText(message, pattern));
       const index = matches.findIndex(message => message.match);
       if (index < 0) throw new Error('This turn changed during search. Try searching again.');
@@ -83,17 +93,17 @@ export function searchConversation(store: RuntimeStore, conversation: string, re
     });
     return { kind: 'context', revision, turnId: input.turnId, messages };
   }
-  const rows = store.conversationSearchRows(conversation, clearedThrough, CONVERSATION_SEARCH_BATCH + 1, { before: input.before }, TEXT_LIMIT);
+  const ids = store.conversationSearchIds(conversation, clearedThrough, CONVERSATION_SEARCH_BATCH + 1, { before: input.before });
   const hits: string[] = [];
   let scanned = 0;
   let partial = false;
   const deadline = performance.now() + 12;
-  for (const row of rows.slice(0, CONVERSATION_SEARCH_BATCH)) {
+  for (const id of ids.slice(0, CONVERSATION_SEARCH_BATCH)) {
     scanned++;
-    const turn = turnText(store, row);
+    const turn = turnText(store, store.conversationSearchText(id, TEXT_LIMIT));
     partial ||= turn.partial;
-    if (turn.messages.some(message => matchingText(message, pattern).match)) hits.push(row.id);
+    if (turn.messages.some(message => matchingText(message, pattern).match)) hits.push(id);
     if (hits.length === CONVERSATION_SEARCH_HITS || performance.now() > deadline) break;
   }
-  return { kind: 'scan', revision, hits, partial, nextBefore: scanned < rows.length ? rows[scanned - 1]?.id : undefined };
+  return { kind: 'scan', revision, hits, partial, nextBefore: scanned < ids.length ? ids[scanned - 1] : undefined };
 }

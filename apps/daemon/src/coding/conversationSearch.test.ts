@@ -40,8 +40,8 @@ test('find reads bounded text batches and nearby context across 1,200 durable tu
   store.commands = () => assert.fail('Find must never hydrate history pages');
   store.read = () => assert.fail('Find must never hydrate an event ledger');
   let maxRows = 0, rowReads = 0, maxPayload = 0;
-  const read = store.conversationSearchRows.bind(store);
-  store.conversationSearchRows = (...args) => {
+  const read = store.conversationSearchIds.bind(store);
+  store.conversationSearchIds = (...args) => {
     const rows = read(...args);
     maxRows = Math.max(maxRows, rows.length);
     rowReads += rows.length;
@@ -117,6 +117,13 @@ test('find reports partial coverage when saved text exceeds its scan budget', as
   const id = uuidv7();
   store.accept({ id, kind: 'code', senderKind: 'human', mode: 'in-place', repoId, stream: true, prompt: 'Long reply' });
   store.append(id, { type: 'done', text: 'a'.repeat(60_000) + ' outside the budget' });
+  const steer = uuidv7();
+  store.set('overview-steering', id, { [steer]: 'b'.repeat(100_000) + ' outside the budget' });
+  const get = store.get.bind(store);
+  store.get = (bucket, key) => {
+    assert.notEqual(bucket, 'overview-steering', 'oversized steering is never hydrated for Find');
+    return get(bucket, key);
+  };
   const response = await registry.command({ action: 'conversation-search', repoId, checkout: true, revision: '0',
     conversationSearch: { kind: 'scan', query: 'outside the budget' } });
   assert.deepEqual(response.conversationSearch, { kind: 'scan', revision: '0', hits: [], partial: true, nextBefore: undefined });
