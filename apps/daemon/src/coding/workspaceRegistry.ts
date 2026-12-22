@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PlanUpdateSchema, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { ConversationSearchRequestSchema, PlanUpdateSchema, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { WorktreePlans } from './worktreePlan.js';
 import { CodeOrchestration } from './orchestration.js';
 import { existsSync, realpathSync } from 'node:fs';
@@ -21,6 +21,7 @@ import { existingWorkspace } from '../editor/existingWorkspace.js';
 import type { RecallDocument } from '@lucidity/shared';
 import { isGreetingTitle, worktreeTitleSchema } from './workspaceTitle.js';
 import type { AgentMessages } from './agentMessages.js';
+import { searchConversation } from './conversationSearch.js';
 import type { WorktreeRecords } from './worktreeToolAnswer.js';
 
 function imageMetadata(input?: { images?: (HarnessImage | null)[]; imageOnly?: boolean }) {
@@ -175,14 +176,16 @@ export class WorkspaceRegistry {
       try { const plan = this.plans.read(this.planKey(scope)); return plan ? [{ ...scope, revision: plan.revision }] : []; }
       catch { return []; }
     });
-    return { planRevisions, workers, scope: { repoIds, revision: this.revision() },
+    const checkouts = repoIds.map(repoId => {
+      const key = conversationKey({ kind: 'code', repoId, mode: 'in-place' });
+      return { repoId, key, revision: this.store.checkoutBoundary(key)?.revision };
+    });
+    const checkoutRevisions = checkouts.flatMap(({ repoId, revision }) => revision && revision !== '0' ? [{ repoId, revision }] : []);
+    return { planRevisions, checkoutRevisions, workers, scope: { repoIds, revision: this.revision() },
       orchestration: scopes.map(scope => this.orchestration.view(scope)),
       desktopOpenRepos: desktopOpenRepos?.filter(id => repoIds.includes(id)),
-      openedCheckouts: repoIds.filter(id => {
-        const conversation = conversationKey({ kind: 'code', repoId: id, mode: 'in-place' });
-        return this.store.get('opened-checkouts', conversation) || this.store.get('checkout-conversations', conversation) ||
-          this.store.lastCommand(conversation);
-      }),
+      openedCheckouts: checkouts.filter(({ key, revision }) =>
+        this.store.get('opened-checkouts', key) || revision || this.store.lastCommand(key)).map(({ repoId }) => repoId),
       operations: this.store.list<SavedOperation>('worktree-operations')
         .filter(op => repoIds.includes(op.repoId)).filter((op, index, all) => op.state === 'waiting' || op.state === 'running' || index >= all.length - 100).map(({ force: _, ...op }) => op) };
   }
@@ -1169,6 +1172,20 @@ export class WorkspaceRegistry {
   }
 
   async command(command: WorkspaceCommand, commandId?: string): Promise<WorkspaceSnapshot> {
+    if (command.action === 'conversation-search') {
+      const { repoId, workerId, checkout } = command;
+      if (!repoId || Boolean(workerId) === Boolean(checkout)) throw new Error('Select one conversation to search.');
+      this.repo(repoId);
+      const worker = workerId ? this.store.get<SavedWorker>('workers', workerId) : undefined;
+      if (workerId && (!worker?.conversationId || worker.repoId !== repoId || worker.state === 'archived' || this.archiving.has(workerId)))
+        throw new Error('This worktree is unavailable.');
+      const conversation = worker?.conversationId ?? conversationKey({ kind: 'code', repoId, mode: 'in-place' });
+      const saved = checkout ? this.store.checkoutBoundary(conversation) : undefined;
+      const revision = saved?.revision ?? '0';
+      if (command.revision !== revision) throw new Error('This conversation changed. Reopen Find and try again.');
+      return { workers: [], conversationSearch: searchConversation(this.store, conversation, revision, saved?.clearedThrough,
+        ConversationSearchRequestSchema.parse(command.conversationSearch)) };
+    }
     if (command.desktopNavigation) {
       const { computerId, openRepos } = command.desktopNavigation;
       const key = this.desktopNavigationKey;
