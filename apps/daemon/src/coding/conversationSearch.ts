@@ -111,7 +111,9 @@ export function searchConversation(store: RuntimeStore, conversation: string, re
     return input.kind === 'context' ? { kind: 'context', revision, turnId: input.turnId, messages }
       : { kind: 'occurrence', revision, turnId: input.turnId, messages, index: occurrence.index, total: occurrence.total };
   }
-  const ids = store.conversationSearchIds(conversation, clearedThrough, CONVERSATION_SEARCH_BATCH + 1, { before: input.before });
+  const reverse = input.kind === 'scan-newer';
+  const ids = store.conversationSearchIds(conversation, clearedThrough, CONVERSATION_SEARCH_BATCH + 1,
+    reverse ? { newer: true, after: input.after } : { before: input.before });
   const hits: string[] = [];
   let scanned = 0;
   let partial = false;
@@ -123,5 +125,7 @@ export function searchConversation(store: RuntimeStore, conversation: string, re
     if (turn.messages.some(message => !conversationSearchMatches(searchableText(message.text, input.query), pattern).next().done)) hits.push(id);
     if (hits.length === CONVERSATION_SEARCH_HITS || performance.now() > deadline) break;
   }
-  return { kind: 'scan', revision, hits, partial, nextBefore: scanned < ids.length ? ids[scanned - 1] : undefined };
+  const next = scanned < ids.length ? ids[scanned - 1] : undefined;
+  return reverse ? { kind: 'scan-newer', revision, hits, partial, nextAfter: next }
+    : { kind: 'scan', revision, hits, partial, nextBefore: next };
 }

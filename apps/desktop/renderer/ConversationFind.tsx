@@ -166,7 +166,6 @@ export function ConversationFind({ input, viewport, content, dock, dockHeight, o
   const archive = useSavedConversationFind(saved, query.trim(), earlier);
   const preview = useRef<HTMLElement>(null);
   const showingPreview = !!archive.preview;
-  const archivedPosition = archive.preview ? archive.page.hits.indexOf(archive.preview.turnId) : -1;
   useLayoutEffect(() => {
     if (!archive.preview) return;
     hold.current(true);
@@ -197,7 +196,7 @@ export function ConversationFind({ input, viewport, content, dock, dockHeight, o
     active.current = index;
     const hit = matches.current[index];
     if (hit) {
-      if (scroll && !showingPreview) {
+      if (scroll) {
         hold.current(true);
         if (viewport.current && panel.current) {
           expanding.current = reveal(hit.range, viewport.current, panel.current, dock?.current);
@@ -211,26 +210,31 @@ export function ConversationFind({ input, viewport, content, dock, dockHeight, o
       CSS.highlights.delete('lucidity-find-current');
     }
   };
-  const step = (direction: number) => {
-    const total = matches.current.length;
+  const selectLoaded = (index: number) => {
+    select(index, true);
+    setResult(current => ({ ...current, position: index + 1 }));
+  };
+  const step = (direction: 1 | -1) => {
     if (archive.opening || (archive.searching && showingPreview)) return;
-    if (archive.preview) {
-      const occurrence = archive.preview.index + direction;
-      const next = archive.page.hits[archivedPosition + direction];
-      if (occurrence >= 0 && occurrence < archive.preview.total) archive.show(archive.preview.turnId, occurrence);
-      else if (next) archive.show(next, direction > 0 ? 0 : 'last');
-      else if (direction > 0 && archive.page.next) archive.nextPage();
-      else if (direction < 0 && archive.page.previous.length) archive.previousPage();
-      else archive.leavePreview();
+    const wrapLoaded = () => {
+      archive.leavePreview();
+      const total = matches.current.length;
+      if (total) selectLoaded(direction > 0 ? 0 : total - 1);
+    };
+    if (showingPreview) {
+      archive.step(direction, () => {
+        if (matches.current.length) wrapLoaded();
+        else archive.enter(direction);
+      });
       return;
     }
-    if (archive.page.hits.length && (!total || active.current + direction < 0 || active.current + direction >= total)) {
-      archive.show(archive.page.hits[direction > 0 ? 0 : archive.page.hits.length - 1], direction > 0 ? 0 : 'last');
+    const total = matches.current.length;
+    const next = active.current + direction;
+    if (archive.page.hits.length && (!total || next < 0 || next >= total)) {
+      archive.enter(direction, wrapLoaded);
       return;
     }
-    if (!total) return;
-    select((active.current + direction + total) % total, true);
-    setResult(current => ({ ...current, position: active.current + 1 }));
+    if (total) selectLoaded((next + total) % total);
   };
   useLayoutEffect(() => {
     input.current?.focus({ preventScroll: true });
@@ -299,7 +303,7 @@ export function ConversationFind({ input, viewport, content, dock, dockHeight, o
       CSS.highlights.set('lucidity-find-match', highlights);
     }
     const index = kept < 0 ? 0 : kept;
-    if (!unchanged) select(index, found[index]?.range !== previous?.range);
+    if (!unchanged) select(index, !showingPreview && found[index]?.range !== previous?.range);
     const position = found.length ? index + 1 : 0;
     setResult(current => current.position === position && current.total === found.length && current.query === query
       ? current : { position, total: found.length, query });
@@ -339,7 +343,7 @@ export function ConversationFind({ input, viewport, content, dock, dockHeight, o
     : saved?.availability === 'unavailable' ? 'Full search unavailable · Loaded messages'
     : saved?.availability === 'loading' ? 'Loading conversation…'
     : matching && !archive.eligible ? 'Loaded messages'
-    : archive.page.partial ? 'Partial coverage · Some saved text is too long'
+    : archive.partial ? 'Partial coverage · Some saved text is too long'
     : archive.page.hits.length ? showingPreview ? 'Matches in this saved turn' : 'Earlier matches in saved messages'
     : matching ? 'No earlier matches in saved prompts or replies'
     : 'Loaded messages and saved prompts and replies';
@@ -367,7 +371,7 @@ export function ConversationFind({ input, viewport, content, dock, dockHeight, o
     {saved && (earlier || saved.availability !== 'ready') ? <div className="conversation-find-scope">
       <span role="status">{archiveStatus}</span>
       {showingPreview ? <button type="button" onClick={leavePreview}>Back to loaded messages</button>
-        : archive.page.hits.length > 0 && <button type="button" disabled={archive.opening} onClick={() => { archive.show(archive.page.hits[0]); input.current?.focus({ preventScroll: true }); }}>Show earlier match</button>}
+        : archive.page.hits.length > 0 && <button type="button" disabled={archive.opening} onClick={() => { archive.enter(1); input.current?.focus({ preventScroll: true }); }}>Show earlier match</button>}
       {archive.failed && <button type="button" onClick={() => { archive.scan(); input.current?.focus({ preventScroll: true }); }}>Retry saved search</button>}
       {earlier && saved.availability === 'unavailable' && <button type="button" disabled={loading}
         onClick={() => { onLoad(); input.current?.focus({ preventScroll: true }); }}>{loading ? 'Loading…' : 'Load earlier'}</button>}

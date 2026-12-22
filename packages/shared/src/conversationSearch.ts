@@ -12,6 +12,7 @@ const occurrence = z.number().int().min(0).max(48_000);
 const query = z.string().trim().min(1).max(CONVERSATION_SEARCH_QUERY_LIMIT);
 export const ConversationSearchRequestSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('scan'), query, before: savedId.optional() }),
+  z.object({ kind: z.literal('scan-newer'), query, after: savedId.optional() }),
   z.object({ kind: z.literal('context'), query, turnId: savedId }),
   z.object({ kind: z.literal('occurrence'), query, turnId: savedId, index: z.union([occurrence, z.literal('last')]) }),
 ]);
@@ -22,10 +23,11 @@ const preview = z.object({
   text: z.string().max(CONVERSATION_SEARCH_PREVIEW + 2),
   match: z.tuple([z.number().int().nonnegative(), z.number().int().positive()]).optional(),
 });
+const scan = { revision: z.string(), partial: z.boolean(), hits: z.array(savedId).max(CONVERSATION_SEARCH_HITS) };
 const context = { revision: z.string(), turnId: savedId, messages: z.array(preview).max(15) };
 export const ConversationSearchResultSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('scan'), revision: z.string(), nextBefore: savedId.optional(), partial: z.boolean(),
-    hits: z.array(savedId).max(CONVERSATION_SEARCH_HITS) }),
+  z.object({ kind: z.literal('scan'), ...scan, nextBefore: savedId.optional() }),
+  z.object({ kind: z.literal('scan-newer'), ...scan, nextAfter: savedId.optional() }),
   z.object({ kind: z.literal('context'), ...context }),
   z.object({ kind: z.literal('occurrence'), ...context, index: occurrence, total: occurrence.min(1) }),
 ]);

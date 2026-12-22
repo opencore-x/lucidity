@@ -39,6 +39,7 @@ function records(index, workerId) {
     reply: index === 27 ? `The **archive** marker belongs to ${workerId ? 'the worktree' : 'Main'}.`
       : index === 44 ? 'The archive marker has a second result.'
       : index === 57 ? 'repeat tag first ' + 'a'.repeat(2_000) + ' repeat tag final'
+      : [985, 1008, 1009, 1020, 1023].includes(index) ? `cycle marker ${index}`
       : `Turn ${index} checked. The sample still reads clearly.`,
   };
 }
@@ -53,6 +54,8 @@ for (const workerId of findMode ? [undefined, longWorkerId] : []) {
 let receive, holdOlder, releaseOlder, failOlder = false, headEnd = findMode ? 1025 : 1000;
 let searchHold, releaseSearch, clearedThrough, revision = '0', listRevision = 0;
 const searches = [];
+const variableScans = [];
+const waitForCutoff = new Int32Array(new SharedArrayBuffer(4));
 const list = () => ({ workers: registryWorkers, openedCheckouts: [repoId], ...(findMode ? {
   scope: { repoIds: [repoId], revision: listRevision }, checkoutRevisions: revision === '0' ? [] : [{ repoId, revision }],
 } : {}) });
@@ -71,7 +74,21 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
       const { workerId, conversationSearch: input } = command;
       const sentRevision = workerId ? '0' : revision;
       assert.equal(command.revision, sentRevision);
-      const result = searchConversation(searchStore, archiveKey(workerId), sentRevision, workerId ? undefined : clearedThrough, input);
+      const realRead = searchStore.conversationSearchText;
+      const varying = input.query === 'cycle marker' && (input.kind === 'scan' || input.kind === 'scan-newer');
+      const cutoff = [7, 13, 4][variableScans.length % 3];
+      let read = 0;
+      if (varying) searchStore.conversationSearchText = function (...args) {
+        if (++read === cutoff) Atomics.wait(waitForCutoff, 0, 0, 13);
+        return realRead.apply(this, args);
+      };
+      let result;
+      try {
+        result = searchConversation(searchStore, archiveKey(workerId), sentRevision, workerId ? undefined : clearedThrough, input);
+      } finally {
+        searchStore.conversationSearchText = realRead;
+        if (varying) variableScans.push({ input, cutoff, read });
+      }
       const record = { input, workerId, bytes: Buffer.byteLength(JSON.stringify(result)), signal };
       searches.push(record);
       // The fixture deliberately ignores cancellation until it sends its held reply.
@@ -271,11 +288,38 @@ fixture: try {
     await until(() => markedSuffix('final'));
     assert.equal(await evaluate("document.querySelector('.conversation-find-count').textContent"), '2 of 2');
     await capture('desktop-find-later-occurrence');
+    await key('Enter', 13);
+    await until(() => markedSuffix('first'));
+    await key('Enter', 13, 8);
+    await until(() => markedSuffix('final'));
     await key('Enter', 13, 8);
     await until(() => markedSuffix('first'));
     await key('Escape', 27);
     await until(() => evaluate(`!${preview} && document.activeElement === ${composer}`));
     assert.equal(older.length, loadedReads);
+
+    const cycleAt = (index, saved) => evaluate(`(() => {
+      const hit = ${saved ? `${preview}?.querySelector('mark')?.parentElement` : "[...CSS.highlights.get('lucidity-find-current') ?? []][0]?.startContainer.parentElement"};
+      return ${saved ? `!!${preview}` : `!${preview}`} && hit?.textContent === 'cycle marker ${index}';
+    })()`);
+    await open(); await type('cycle marker'); await waitMatch();
+    await until(() => cycleAt(1020, false));
+    for (const [modifier, index, saved] of [
+      [0, 1023, false], [0, 1009, true], [0, 1008, true], [0, 985, true],
+      [0, 1020, false], [0, 1023, false], [0, 1009, true], [0, 1008, true], [0, 985, true],
+      [8, 1008, true], [8, 1009, true], [8, 1023, false], [8, 1020, false],
+      [8, 985, true], [0, 1020, false], [0, 1023, false], [0, 1009, true],
+    ]) {
+      await key('Enter', 13, modifier);
+      await until(() => cycleAt(index, saved));
+    }
+    const deadlineBatchSizes = [...new Set(variableScans.filter(scan => scan.cutoff === scan.read).map(scan => scan.read))].sort((a, b) => a - b);
+    assert.ok(deadlineBatchSizes.length >= 2, 'the fixture exercises different actual search batch sizes');
+    assert.ok(variableScans.some(({ input }) => input.kind === 'scan-newer' && input.after === id(985)),
+      'reverse Find resumes at the current turn');
+    assert.equal(older.length, loadedReads);
+    await key('Escape', 27);
+    await until(() => evaluate(`!${preview} && document.activeElement === ${composer}`));
 
     assert.equal(await evaluate(`window.findFocusTrace = [];
       window.addEventListener('focusin', event => window.findFocusTrace.push(event.target.className), true);
@@ -352,7 +396,7 @@ fixture: try {
     const maxSearchReplyBytes = Math.max(...searches.map(request => request.bytes));
     assert.ok(maxSearchReplyBytes < 100_000, 'search replies stay bounded');
     console.log(JSON.stringify({ searchFixtureTurns: 1025, findMs, rendererRows: loadedRows,
-      searchRequests: searches.length, maxSearchReplyBytes, heapBefore, heapWithContext,
+      searchRequests: searches.length, deadlineBatchSizes, maxSearchReplyBytes, heapBefore, heapWithContext,
       extraHistoryRequests: older.length - loadedReads }));
     break fixture;
   }

@@ -268,3 +268,16 @@ test('conversation search keeps its revision and scope through relay validation'
     { ...request.command, conversationSearch: { kind: 'context', query: 'marker' } },
   ]) assert.equal(HarnessRequestSchema.safeParse({ ...request, command }).success, false);
 });
+
+test('relay validation keeps an occurrence index and a newer scan cursor', () => {
+  const base = { id: ID, kind: 'workspaces' };
+  for (const conversationSearch of [
+    { kind: 'occurrence', query: 'marker', turnId: ID2, index: 1 },
+    { kind: 'scan-newer', query: 'marker', after: ID2 },
+  ]) {
+    const command = { action: 'conversation-search', repoId: 'fixture/repo', checkout: true, revision: '0', conversationSearch };
+    const parsed = HarnessRequestSchema.parse({ ...base, command });
+    assert.equal(parsed.kind, 'workspaces');
+    assert.deepEqual(parsed.command.conversationSearch, conversationSearch);
+  }
+});
