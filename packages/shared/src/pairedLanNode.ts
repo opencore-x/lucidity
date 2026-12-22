@@ -42,13 +42,13 @@ export function nodePairedLanReadClient(enrollment: PairedLanNodeEnrollment, res
     throw new PairedLanReadError('denied');
   return pairedLanReadClient(target, {
     resolveLocal,
-    post(endpoint, body, signal) {
+    post(endpoint, body, signal, connectTimeoutMs) {
       throwIfLanReadAborted(signal);
       const length = Buffer.byteLength(body);
       if (!isPairedLanAddress(endpoint.address) || length > PAIRED_LAN_REQUEST_BYTES) throw new PairedLanReadError('denied');
       return new Promise((resolve, reject) => {
         let connected = false;
-        let responseDeadline: ReturnType<typeof setTimeout> | undefined;
+        let deadline: ReturnType<typeof setTimeout>;
         const req = request({
           host: endpoint.address, port: target.port, servername: target.hostname,
           path: PAIRED_LAN_READ_PATH, method: 'POST',
@@ -77,17 +77,20 @@ export function nodePairedLanReadClient(enrollment: PairedLanNodeEnrollment, res
           response.once('end', () => resolve({ status, body: Buffer.concat(chunks).toString('utf8') }));
           response.once('error', error => reject(new PairedLanReadError('failed', { cause: error })));
         });
-        const deadline = setTimeout(() => req.destroy(
-          new PairedLanReadError(connected ? 'failed' : 'unreachable'),
-        ), 1500);
+        const expire = (code: 'failed' | 'unreachable') => req.destroy(new PairedLanReadError(code));
+        deadline = setTimeout(() => expire(connected ? 'failed' : 'unreachable'), connectTimeoutMs);
         req.once('socket', socket => {
-          socket.once('connect', () => { connected = true; });
+          socket.once('connect', () => {
+            connected = true;
+            clearTimeout(deadline);
+            deadline = setTimeout(() => expire('failed'), 1500);
+          });
           socket.once('secureConnect', () => {
             clearTimeout(deadline);
-            responseDeadline = setTimeout(() => req.destroy(new PairedLanReadError('failed')), 8000);
+            deadline = setTimeout(() => expire('failed'), 8000);
           });
         });
-        req.once('close', () => { clearTimeout(deadline); clearTimeout(responseDeadline); });
+        req.once('close', () => clearTimeout(deadline));
         req.once('error', (error: NodeJS.ErrnoException) => {
           if (error instanceof PairedLanReadError) reject(error);
           else if (!connected && error.code && connectFailures.has(error.code)) reject(new PairedLanReadError('unreachable', { cause: error }));
