@@ -242,6 +242,28 @@ test('stale competitors, wrong sessions and unscoped operations cannot reach the
   assert.equal((await f.gate.receipt('relay', bob.deviceId, b)).state, 'denied');
 });
 
+test('same-host and LAN duplicates share one durable execution across a controller transfer', async t => {
+  const f = fixture(t, 1), [worker] = f.workers;
+  const request = f.request(worker!, alice, { mode: 'worktree', imageOnly: false });
+  const oldFence = f.gate.fence;
+  const pending = [
+    f.gate.send('same-host', alice.deviceId, request, oldFence),
+    f.gate.send('lan', alice.deviceId, request, oldFence),
+  ];
+  assert.ok(f.gate.assignController(oldFence, bob.deviceId));
+  assert.equal((await f.gate.send('relay', alice.deviceId, request, oldFence)).state, 'denied');
+  const results = await Promise.all(pending);
+  for (const result of results) {
+    assert.equal(result.state, 'receipt');
+    assert.equal(result.value.state, 'accepted');
+    assert.equal(result.value.requestDigest, request.digest);
+  }
+  assert.deepEqual(results[0], results[1]);
+  await f.lanes.drain();
+  assert.equal(f.logs.read(request.id).frames.filter(frame => frame.type === 'accepted').length, 1);
+  assert.deepEqual(f.starts, [request.id]);
+});
+
 test('an interrupted execution remains for review and a different body cannot reconcile against its receipt', async t => {
   const f = fixture(t, 1), input = f.request(f.workers[0]!);
   await f.admission.pause();
