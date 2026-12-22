@@ -126,6 +126,7 @@ test('scoped same-host reads and simulated paired address changes reach one live
       assert.equal((await settings(mac)).computerId, computerId);
       await host.call({ kind: 'change', change: 'reset' });
       for (const command of [{ action: 'history', checkout: true, repoId, open: true }, { action: 'list' },
+        { action: 'history', checkout: true, repoId, revision: 'wrong-revision' },
         { action: 'history', checkout: true, repoId: 'private/repository' }] as const)
         await assert.rejects(action({}, { ...history, kind: 'workspaces', command }), /scope denied/);
       await assert.rejects(new ComputerSettingsService(mac.connection).call('saveComputerSettings', {
@@ -133,7 +134,9 @@ test('scoped same-host reads and simulated paired address changes reach one live
       }), { message: CONTROL_UNAVAILABLE_MESSAGE });
 
       await host.call({ kind: 'change', change: 'hold' });
-      const stale = assert.rejects(action(), /authorization denied/);
+      const beforeHeld = await host.call<{ historyReads: number }>({ kind: 'state' });
+      const stale = assert.rejects(action(), /scope denied/);
+      assert.equal((await host.call<{ historyReads: number }>({ kind: 'state' })).historyReads, beforeHeld.historyReads + 1);
       await host.call({ kind: 'change', change: 'revoke' });
       await host.call({ kind: 'change', change: 'release' });
       await stale;

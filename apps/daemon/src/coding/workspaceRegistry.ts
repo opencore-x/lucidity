@@ -1303,6 +1303,11 @@ export class WorkspaceRegistry {
     }
     return { workers: this.list(repoId) };
   }
+  readScopedHistory({ repoId, workerId }: { repoId: string; workerId?: string }): Promise<WorkspaceSnapshot> {
+    // Build the command here so offline history cannot open a conversation or publish navigation.
+    return this.command({ action: 'history', repoId, ...(workerId ? { workerId } : { checkout: true }) });
+  }
+
   continuation(command: WorkspaceCommand) {
     if (!command.repoId) throw new Error('Select a repository.');
     this.repo(command.repoId);
