@@ -1,7 +1,7 @@
 import { FileAttachment } from './FileAttachment';
 import { useVideoAttachment } from '@/hooks/useVideoAttachment';
-import { queuesFor } from '@/hooks/useOutbox';
-import { preuploadImages, withPreparedImages } from '@/lib/imagePreupload';
+import { useComposerSubmission } from '@/hooks/useComposerSubmission';
+import { preuploadImages } from '@/lib/imagePreupload';
 import { playVideo } from '@/lib/playVideo';
 import { noteKeystroke, perf } from '@/lib/perfMeter';
 import { useAgentCommands } from '@/hooks/useAgentCommands';
@@ -236,6 +236,7 @@ export const LucidComposer = React.forwardRef<
     provider?: 'claude' | 'codex';
     supportsImages?: boolean;
     draftKey?: string;
+    draftScope?: string;
     commandSessionId?: string;
     commandContext?: import('@lucidity/shared').AgentCommandContext;
     placeholder: string;
@@ -271,6 +272,7 @@ export const LucidComposer = React.forwardRef<
     supportsImages = true,
     commandSessionId,
     commandContext,
+    draftScope,
     draftKey = role === 'chat' ? 'chat' : 'code',
     onContinueWith,
   },
@@ -333,11 +335,6 @@ export const LucidComposer = React.forwardRef<
   // Attached photos (vision inputs), downscaled on pick. Cleared on send alongside the text.
   const [images, setImages] = React.useState<ComposerImage[]>([]);
   const hasContent = hasText || images.length > 0;
-  const takeover = React.useRef<AbortController | null>(null);
-  React.useEffect(() => () => {
-    takeover.current?.abort();
-    takeover.current = null;
-  }, [draftKey, draftAccount, computer?.id, provider, feature, value, images, disabled]);
   // Held in a ref so the imperative handle's stable closures always call the latest callback.
   const onChangeTextRef = React.useRef(onChangeText);
   onChangeTextRef.current = (text) => {
@@ -467,14 +464,26 @@ export const LucidComposer = React.forwardRef<
           ? undefined
           : 'No matching commands.'));
 
-  const savingSend = React.useRef(false);
-  const liveSendDraft = React.useRef<{ key: string; images: ComposerImage[] } | null>(null);
-  React.useLayoutEffect(() => {
-    liveSendDraft.current = { key: draftKey, images };
-    return () => { liveSendDraft.current = null; };
-  }, [draftKey, draftAccount, images]);
-  const submit = async () => {
-    if (takeover.current || savingSend.current) return;
+  const clearDraft = () => {
+    valueRef.current = '';
+    setValue('');
+    setHasText(false);
+    setImages([]);
+    onChangeTextRef.current?.('');
+    useComputerDraftStore.getState().put(draftKey, { text: '' });
+  };
+  const submission = useComposerSubmission({
+    draftKey, account: draftAccount, computerId: computer?.id, feature, provider,
+    scope: draftScope, sessionId: commandSessionId,
+    disabled, supportsImages, images, text: () => valueRef.current, availability,
+    pickerBusy: videoWork.busy, upload: videoWork.upload, cancelUpload: videoWork.cancel,
+    submit: onSubmit, clear: clearDraft, notice: setNotice,
+  });
+  const attachmentStatus = submission.phase === 'sending' ? 'Sending message…'
+    : videoWork.status || (submission.phase === 'preparing' ? 'Preparing to send…' : '');
+  const cancelAttachment = submission.phase === 'preparing' ? submission.cancel : videoWork.cancel;
+  const submit = () => {
+    if (submission.isSubmitting() || disabled) return;
     setNotice(null);
     const v = valueRef.current.trim();
     try { validateReply?.(v); }
@@ -493,65 +502,7 @@ export const LucidComposer = React.forwardRef<
       setNotice({ text: problem });
       return;
     }
-    // Send on text OR attachments — an image with no caption is a valid "look at this".
-    if ((!v && images.length === 0) || disabled) return;
-    if (images.some(image => !image.file) && !supportsImages) {
-      setNotice({ text: 'Images are not supported here yet. Remove them, or keep this draft for a compatible chat.' });
-      return;
-    }
-    const client = getSharedRoomClient();
-    let current = client?.availability(feature, provider) ?? availability;
-    if (client && (current.state === 'other_device' || client.snapshot().yielded)) {
-      const controller = new AbortController();
-      takeover.current = controller;
-      try {
-        await client.useHereForSend(controller.signal);
-        if (controller.signal.aborted || getSharedRoomClient() !== client || valueRef.current.trim() !== v) return;
-        current = client.availability(feature, provider);
-      } catch (error) {
-        if (!controller.signal.aborted)
-          setNotice({ text: error instanceof Error ? error.message : 'Your draft is kept. Try Send again.' });
-        return;
-      } finally {
-        if (takeover.current === controller) takeover.current = null;
-      }
-    }
-    // Connection trouble queues the message instead of holding it in the composer.
-    const offline = !current.canSend && !!computer && queuesFor(current);
-    if (!current.canSend && !offline) {
-      setNotice({ text: `${current.title}. ${current.detail}`, connection: true });
-      return;
-    }
-    if (videoWork.busy) return;
-    if (!offline && images.some(image => image.file && !image.upload) && !client?.availability('file-attachments').canSend) {
-      setNotice({ text: 'Connect to an updated computer to send documents. Your draft is kept.' });
-      return;
-    }
-    let later: string | undefined;
-    if (images.length && !offline) {
-      const upload = await videoWork.upload(images);
-      if (upload.state === 'stopped') return;
-      if (upload.state === 'blocked') {
-        setNotice({ text: `${upload.note} Your draft is kept.` });
-        return;
-      }
-      if (upload.state === 'later') later = upload.note;
-    }
-    if (liveSendDraft.current?.key !== draftKey || liveSendDraft.current.images !== images || useComputerDraftStore.getState().account !== draftAccount || valueRef.current.trim() !== v) return;
-    try {
-      savingSend.current = true;
-      if (await onSubmit(v, images.length ? withPreparedImages(images) : undefined, later) === false) return;
-    } catch (error) {
-      setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
-      return;
-    } finally { savingSend.current = false; }
-    if (liveSendDraft.current?.key !== draftKey || liveSendDraft.current.images !== images || useComputerDraftStore.getState().account !== draftAccount || valueRef.current.trim() !== v) return;
-    valueRef.current = '';
-    setValue('');
-    setHasText(false);
-    setImages([]);
-    onChangeTextRef.current?.('');
-    useComputerDraftStore.getState().put(draftKey, { text: '' });
+    return submission.send();
   };
 
   // The mic that opens a session: offered while the field is empty.
@@ -620,9 +571,14 @@ export const LucidComposer = React.forwardRef<
             backgroundColor: SURFACES[scheme].cardRaised,
           },
         ]}>
-        {videoWork.status ? <View style={styles.thumbRow}>
-          <Text style={styles.transcribing}>{videoWork.status}</Text>
-          <Pressable accessibilityRole="button" onPress={videoWork.cancel} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={styles.transcribing}>Cancel</Text></Pressable>
+        {attachmentStatus ? <View style={styles.thumbRow}>
+          <Text accessibilityLiveRegion="polite" style={styles.transcribing}>{attachmentStatus}</Text>
+          {submission.phase === 'sending' ? null : (
+            <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={cancelAttachment}
+              style={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text style={styles.transcribing}>Cancel</Text>
+            </Pressable>
+          )}
         </View> : null}
         {images.length > 0 ? (
           // Attached-photo strip above the field: each thumbnail carries a corner ✕ to drop it.
@@ -788,11 +744,13 @@ export const LucidComposer = React.forwardRef<
                   hitSlop={HIT_SLOP}
                   android_ripple={ripple}
                   accessibilityRole="button"
-                  accessibilityLabel="Send message">
+                  disabled={disabled || !!submission.phase}
+                  accessibilityState={{ busy: !!submission.phase }}
+                  accessibilityLabel={submission.phase ? 'Sending message' : 'Send message'}>
                   <SfIcon
                     name="arrow.up.circle.fill"
                     size={28}
-                    color={hasContent && !disabled ? accent : MUTED_GRAY}
+                    color={hasContent && !disabled && !submission.phase ? accent : MUTED_GRAY}
                   />
                 </Pressable>
               )}
