@@ -85,6 +85,24 @@ test('find reads bounded text batches and nearby context across 1,200 durable tu
   assert.equal((await scan('Fixture response')).hits.length, CONVERSATION_SEARCH_HITS);
   assert.ok(maxRows <= CONVERSATION_SEARCH_BATCH + 1);
   assert.ok(maxPayload < 1_000);
+  const reverse = async (after?: string, revision = '0') => {
+    const snapshot = WorkspaceSnapshotSchema.parse(await registry.command({ action: 'conversation-search', ...main, revision,
+      conversationSearch: { kind: 'scan-newer', query: 'Fixture response', after } }));
+    assert.equal(snapshot.conversationSearch?.kind, 'scan-newer');
+    return snapshot.conversationSearch!;
+  };
+  const reverseHits = [];
+  let after = ids[1121], reverseReads = 0;
+  do {
+    const page = await reverse(after);
+    if (page.nextAfter) assert.notEqual(page.nextAfter, after);
+    reverseHits.push(...page.hits);
+    after = page.nextAfter;
+    assert.ok(++reverseReads < 20);
+  } while (after);
+  assert.deepEqual(reverseHits, ids.slice(1122));
+  assert.equal((await reverse()).hits[0], ids[0]);
+  await assert.rejects(reverse(workerTurn), /no longer in this conversation/);
   const nearby = await context('trail marker', ids[27]!);
   assert.ok(nearby.messages.some(({ text }) => text === 'Review item 26'));
   assert.ok(nearby.messages.some(({ text }) => text === 'Review item 28'));
@@ -100,6 +118,8 @@ test('find reads bounded text batches and nearby context across 1,200 durable tu
   await registry.command({ action: 'clear-history', ...main, revision: '0' }, revision);
   assert.deepEqual(registry.snapshot().checkoutRevisions, [{ repoId, revision }]);
   await assert.rejects(scan('Trail marker'), /conversation changed/);
+  await assert.rejects(reverse(ids[1121], revision), /no longer in this conversation/);
+  assert.deepEqual((await reverse(undefined, revision)).hits, []);
   await assert.rejects(context('Trail marker', ids[27]!, main, revision), /no longer in this conversation/);
   assert.deepEqual((await scan('Trail marker', undefined, main, revision)).hits, []);
   assert.deepEqual((await scan('Trail marker', undefined, worker)).hits, [workerTurn]);

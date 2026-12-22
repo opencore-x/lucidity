@@ -363,23 +363,24 @@ export class RuntimeStore {
   }
 
   /** Gather bounded positions before extracting message text one turn at a time. */
-  conversationSearchIds(conversation: string, after: string | undefined, limit: number,
-    position: { before?: string; around?: string }): string[] {
-    const clearedSlot = after ? this.db.prepare('SELECT rowid AS slot FROM runs WHERE id=? AND conversation=?')
-      .get(after, conversation)?.slot : undefined;
-    if (after && clearedSlot === undefined) throw new Error('The saved history boundary is unavailable.');
+  conversationSearchIds(conversation: string, clearedThrough: string | undefined, limit: number,
+    position: { before?: string } | { newer: true; after?: string } | { around: string }): string[] {
+    const clearedSlot = clearedThrough ? this.db.prepare('SELECT rowid AS slot FROM runs WHERE id=? AND conversation=?')
+      .get(clearedThrough, conversation)?.slot : undefined;
+    if (clearedThrough && clearedSlot === undefined) throw new Error('The saved history boundary is unavailable.');
     const floor = clearedSlot ?? 0;
-    const id = position.before ?? position.around;
+    const id = 'around' in position ? position.around : 'newer' in position ? position.after : position.before;
     const slot = id ? this.db.prepare('SELECT rowid AS slot FROM runs WHERE id=? AND conversation=? AND rowid>? AND command IS NOT NULL')
       .get(id, conversation, floor)?.slot : undefined;
     if (id && slot === undefined) throw new Error('That position is no longer in this conversation.');
     const scope = 'FROM runs WHERE conversation=? AND rowid>? AND command IS NOT NULL';
     const read = (range: string, bound: number | null): string[] => this.db.prepare(`SELECT id ${scope} ${range} LIMIT ?`)
       .all(conversation, floor, bound, limit).map(({ id }: { id: string }) => id);
-    if (position.around) return [
+    if ('around' in position) return [
       ...read('AND rowid<=? ORDER BY rowid DESC', slot).reverse(),
       ...read('AND rowid>? ORDER BY rowid ASC', slot),
     ];
+    if ('newer' in position) return read('AND rowid>? ORDER BY rowid ASC', slot ?? floor);
     return read('AND rowid<COALESCE(?, 9223372036854775807) ORDER BY rowid DESC', slot ?? null);
   }
 

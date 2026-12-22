@@ -1572,7 +1572,8 @@ export class RemoteWorkbench {
       throw new Error('This conversation changed. Reopen Find and try again.');
     if (!this.connection.view.presence?.runtime?.features.includes('conversation-search'))
       throw new Error('Update the paired computer to search saved history.');
-    if (search.kind === 'occurrence' && !this.connection.view.presence.runtime.features.includes(CONVERSATION_OCCURRENCE_SEARCH))
+    if ((search.kind === 'occurrence' || search.kind === 'scan-newer') &&
+      !this.connection.view.presence.runtime.features.includes(CONVERSATION_OCCURRENCE_SEARCH))
       throw new Error('Update the paired computer to navigate saved matches.');
     this.searchRead?.controller.abort();
     const read = { token, current, controller: new AbortController() };
@@ -1590,7 +1591,7 @@ export class RemoteWorkbench {
         (result.turnId !== search.turnId || result.index >= result.total ||
           result.index !== (search.index === 'last' ? result.total - 1 : search.index)))
         throw new Error('The search response belongs to a different occurrence.');
-      return result.kind === 'scan' ? { ...result, hits: result.hits.filter(id => !entry.runs.has(id)) } : result;
+      return result.kind === 'scan' || result.kind === 'scan-newer' ? { ...result, hits: result.hits.filter(id => !entry.runs.has(id)) } : result;
     } finally {
       if (this.searchRead === read) this.searchRead = undefined;
     }

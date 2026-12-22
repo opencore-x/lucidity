@@ -10,9 +10,9 @@ export interface SavedConversationFindScope {
 }
 
 type Context = Extract<ConversationSearchResult, { kind: 'occurrence' }>;
-type Cursor = string | undefined;
-type Page = { hits: string[]; from?: string; next?: string; previous: Cursor[]; partial: boolean };
-const empty: Page = { hits: [], previous: [], partial: false };
+type Direction = 1 | -1;
+type Page = { hits: string[]; direction: Direction; from?: string; next?: string };
+const empty: Page = { hits: [], direction: 1 };
 
 export function useSavedConversationFind(scope: SavedConversationFindScope | undefined, query: string, earlier: boolean) {
   const { workspaceId, revision, availability, connection } = scope ?? {};
@@ -20,6 +20,7 @@ export function useSavedConversationFind(scope: SavedConversationFindScope | und
   const [state, setState] = useState<{ key: string; page: Page; preview?: Context; searching?: boolean; opening?: boolean; failed?: boolean }>({
     key: '', page: empty,
   });
+  const [partialScope, setPartialScope] = useState<string>();
   const pending = useRef<{ token: string; cancelled?: boolean } | undefined>(undefined);
   const eligible = !!workspaceId && availability === 'ready' && earlier && !!query && query.length <= CONVERSATION_SEARCH_QUERY_LIMIT;
   const current = state.key === key ? state : { key, page: empty, searching: eligible };
@@ -45,33 +46,36 @@ export function useSavedConversationFind(scope: SavedConversationFindScope | und
     });
   };
 
-  const scan = (from?: string, open?: 'first' | 'last', previous: Cursor[] = []) => {
+  const scan = (direction: Direction = 1, from?: string, open = false, onEnd?: () => void) => {
     if (!eligible) return;
     const page = open ? current.page : empty;
     setState({ key, page, searching: true, preview: current.preview });
     start(async (token, wanted) => {
-      let partial = page.partial;
-      let before = from;
+      let cursor = from;
       while (wanted()) {
-        const result = await request(token, { kind: 'scan', query, before });
-        if (!wanted() || result.kind !== 'scan') return;
-        partial ||= result.partial;
-        if (result.hits.length || !result.nextBefore) {
-          const nextPage = { hits: result.hits, from, next: result.nextBefore, partial, previous };
-          if (open === 'first' && !result.hits.length) {
-            setState({ key, page: { ...page, next: undefined, partial }, preview: current.preview });
-            return;
-          }
-          const turnId = open === 'last' ? result.hits.at(-1) : result.hits[0];
-          if (open && turnId) {
-            setState({ key, page, preview: current.preview, opening: true });
-            const context = await request(token, { kind: 'occurrence', query, turnId, index: open === 'last' ? 'last' : 0 });
-            if (wanted() && context.kind === 'occurrence') setState({ key, page: nextPage, preview: context });
-          } else setState({ key, page: nextPage });
+        const result = await request(token, direction > 0 ? { kind: 'scan', query, before: cursor }
+          : { kind: 'scan-newer', query, after: cursor });
+        if (!wanted() || (result.kind !== 'scan' && result.kind !== 'scan-newer')) return;
+        if (result.partial) setPartialScope(key);
+        const next = result.kind === 'scan' ? result.nextBefore : result.nextAfter;
+        const turnId = result.hits[0];
+        if (!turnId && next) {
+          if (cursor === next) throw new Error('Saved search cursor did not advance.');
+          cursor = next;
+          continue;
+        }
+        if (!turnId && onEnd) {
+          onEnd();
           return;
         }
-        if (before === result.nextBefore) throw new Error('Saved search cursor did not advance.');
-        before = result.nextBefore;
+        const hits = direction > 0 ? result.hits : [...result.hits].reverse();
+        const nextPage = { hits, direction, from, next };
+        if (open && turnId) {
+          setState({ key, page, preview: current.preview, opening: true });
+          const context = await request(token, { kind: 'occurrence', query, turnId, index: direction > 0 ? 0 : 'last' });
+          if (wanted() && context.kind === 'occurrence') setState({ key, page: nextPage, preview: context });
+        } else setState({ key, page: nextPage });
+        return;
       }
     });
   };
@@ -95,7 +99,29 @@ export function useSavedConversationFind(scope: SavedConversationFindScope | und
     cancel();
     setState({ key, page: current.page });
   };
-  const nextPage = () => scan(current.page.next, 'first', [...current.page.previous, current.page.from].slice(-32));
-  const previousPage = () => scan(current.page.previous.at(-1), 'last', current.page.previous.slice(0, -1));
-  return { ...current, eligible, show, scan, leavePreview, nextPage, previousPage };
+  const enter = (direction: Direction, onEnd?: () => void) => {
+    if (direction > 0 && current.page.direction > 0 && !current.page.from && current.page.hits.length)
+      show(current.page.hits[0]!);
+    else scan(direction, undefined, true, onEnd);
+  };
+  const step = (direction: Direction, onEnd: () => void) => {
+    const preview = current.preview;
+    if (!preview || current.searching || current.opening) return;
+    const index = preview.index + direction;
+    if (index >= 0 && index < preview.total) {
+      show(preview.turnId, index);
+      return;
+    }
+    const neighbor = current.page.hits[current.page.hits.indexOf(preview.turnId) + direction];
+    if (neighbor) {
+      show(neighbor, direction > 0 ? 0 : 'last');
+      return;
+    }
+    // On a direction change, seek from the selected turn. Replaying a page
+    // from its old cursor can rebuild a different page under the time budget.
+    const cursor = current.page.direction === direction ? current.page.next : preview.turnId;
+    if (cursor) scan(direction, cursor, true, onEnd);
+    else onEnd();
+  };
+  return { ...current, partial: partialScope === key, eligible, scan, enter, step, leavePreview };
 }
