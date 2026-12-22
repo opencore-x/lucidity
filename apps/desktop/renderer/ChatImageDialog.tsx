@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ChevronLeft, ChevronRight, Copy, Download, Minus, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Download, Ellipsis, Minus, Plus } from 'lucide-react';
 import { errorText } from './api';
 import { Modal } from './ui';
 
@@ -9,6 +9,10 @@ interface ImageActions {
   loadOriginal?: (signal: AbortSignal) => Promise<string>;
   onSave?: (signal: AbortSignal) => Promise<boolean>;
   onCopy?: () => Promise<void>;
+  fileActions?: {
+    unavailableMessage: string;
+    run(action: 'menu' | 'drag', signal: AbortSignal): Promise<boolean>;
+  };
   saveLabel?: string;
 }
 
@@ -45,7 +49,7 @@ export function ChatImageDialog({ name, sourceKey, opener, onClose, index = 0, c
   </Modal>;
 }
 
-function ImageSurface({ name, src, previewOnly, loadOriginal, onSave, onCopy, saveLabel = 'Save As' }: ImageActions & { name: string }) {
+function ImageSurface({ name, src, previewOnly, loadOriginal, onSave, onCopy, fileActions, saveLabel = 'Save As' }: ImageActions & { name: string }) {
   const [zoom, setZoom] = useState(1);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -56,6 +60,8 @@ function ImageSurface({ name, src, previewOnly, loadOriginal, onSave, onCopy, sa
   const [imageError, setImageError] = useState(false);
   const drag = useRef<{ x: number; y: number; left: number; top: number }>(null);
   const task = useRef<AbortController>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const restoreSaveFocus = useRef(false);
   const readOriginal = useRef(loadOriginal);
   readOriginal.current = loadOriginal;
 
@@ -73,6 +79,12 @@ function ImageSurface({ name, src, previewOnly, loadOriginal, onSave, onCopy, sa
     return () => controller.abort();
   }, [originalWanted, retry]);
   useEffect(() => () => task.current?.abort(), []);
+  useEffect(() => {
+    if (!busy && !fileActions && restoreSaveFocus.current) {
+      restoreSaveFocus.current = false;
+      saveButton.current?.focus();
+    }
+  }, [busy, fileActions]);
   const changeZoom = (amount: number) => {
     setZoom(value => Math.max(1, Math.min(4, value + amount)));
     if (amount > 0 && previewOnly && !resolved) setOriginalWanted(true);
@@ -90,6 +102,15 @@ function ImageSurface({ name, src, previewOnly, loadOriginal, onSave, onCopy, sa
       if (!controller.signal.aborted) setBusy(false);
     }
   }
+  function runFileAction(action: 'menu' | 'drag', button: HTMLButtonElement) {
+    if (busy || !fileActions) return;
+    void exportImage(async signal => {
+      if (!await fileActions.run(action, signal) && !signal.aborted) {
+        restoreSaveFocus.current = document.activeElement === button || document.activeElement === document.body;
+        throw Error(fileActions.unavailableMessage);
+      }
+    }, '');
+  }
   const source = resolved || src;
   return <>
     <div className="chat-image-tools" role="group" aria-label="Image actions">
@@ -97,7 +118,11 @@ function ImageSurface({ name, src, previewOnly, loadOriginal, onSave, onCopy, sa
       <button type="button" aria-label="Reset zoom" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
       <button type="button" aria-label="Zoom in" disabled={busy || zoom === 4} onClick={() => changeZoom(.5)}><Plus size={14} /></button>
       {onCopy && <button type="button" disabled={busy} onClick={() => void exportImage(onCopy, 'Image copied.')}><Copy size={14} />Copy image</button>}
-      {onSave && <button type="button" disabled={busy} onClick={() => void exportImage(onSave, 'File saved.')}><Download size={14} />{saveLabel}</button>}
+      {fileActions && <button type="button" aria-disabled={busy} aria-label={`File actions for ${name}`} aria-haspopup="menu"
+        title="File actions" draggable={!busy}
+        onClick={event => runFileAction('menu', event.currentTarget)}
+        onDragStart={event => { event.preventDefault(); runFileAction('drag', event.currentTarget); }}><Ellipsis size={15} /></button>}
+      {onSave && <button ref={saveButton} type="button" disabled={busy} onClick={() => void exportImage(onSave, 'File saved.')}><Download size={14} />{saveLabel}</button>}
     </div>
     <div className={`chat-image-stage${zoom > 1 ? ' is-zoomed' : ''}`}
       aria-label={zoom > 1 ? 'Zoomed image. Drag or scroll to pan.' : undefined} tabIndex={zoom > 1 ? 0 : undefined}

@@ -12,6 +12,9 @@ const attachmentKey = (attachment: ChatAttachment) => `${attachment.id}:${attach
 type FileStatus = 'saved' | 'unavailable';
 const usableFile = (generatedHere: boolean, status?: FileStatus) =>
   status === 'saved' || (generatedHere && status !== 'unavailable');
+const unavailableFile = (generatedHere: boolean, status?: FileStatus) =>
+  generatedHere && status !== 'saved' ? 'The original is unavailable or has changed. Save a copy of the attachment.' :
+    'The saved file moved or changed. Save a new copy.';
 const thumbnail = (attachment: ChatAttachment) => attachment.preview
   ? `data:image/jpeg;base64,${attachment.preview.dataBase64}` : undefined;
 const imageQueue = new Set<() => void>();
@@ -52,6 +55,8 @@ export function ChatAttachments({ workspaceId, requestId, attachments, active = 
   const images = attachments.filter(item => !item.deleted && isChatImage(item.mediaType));
   const index = images.findIndex(item => attachmentKey(item) === selected);
   const image = active ? images[index] : undefined;
+  const imageFileStatus = image && files[attachmentKey(image)];
+  const imageGeneratedHere = local && image?.origin === 'generated';
   const saveLabel = local ? 'Save As' : 'Download';
   useEffect(() => {
     if (!active || !image) setSelected(undefined);
@@ -83,6 +88,14 @@ export function ChatAttachments({ workspaceId, requestId, attachments, active = 
         return saved;
       }}
       onCopy={() => api.request('copyChatImage', input(image))}
+      fileActions={usableFile(imageGeneratedHere, imageFileStatus) ? {
+        unavailableMessage: unavailableFile(imageGeneratedHere, imageFileStatus),
+        run: async (action, signal) => {
+          const available = await api.request(action === 'drag' ? 'dragChatAttachment' : 'chatAttachmentFileMenu', input(image));
+          if (!available && !signal.aborted) rememberFile(image, 'unavailable');
+          return available;
+        },
+      } : undefined}
       saveLabel={saveLabel} opener={opener} onClose={() => setSelected(undefined)}
       index={index} count={images.length}
       navigate={next => setSelected(attachmentKey(images[next]!))} />}
@@ -146,8 +159,7 @@ function Attachment({ workspaceId, requestId, attachment, active, saveLabel, loc
         const found = await api.request(method, input);
         if (!signal.aborted && !found) {
           setFileStatus('unavailable');
-          setNotice(generatedHere && fileStatus !== 'saved' ? 'The original is unavailable or has changed. Save a copy of the attachment.' :
-            'The saved file moved or changed. Save a new copy.');
+          setNotice(unavailableFile(generatedHere, fileStatus));
         }
       } else if (await api.request('saveChatAttachment', input) && !signal.aborted) {
         setFileStatus('saved');

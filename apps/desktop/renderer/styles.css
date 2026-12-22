@@ -2577,7 +2577,7 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
   background: var(--overlay-surface); color: var(--text); cursor: pointer; font: inherit;
 }
 .chat-image-navigation button:hover, .chat-image-tools button:hover, .chat-image-notice button:hover { background: var(--surface-raised); }
-.chat-image-navigation button[aria-disabled="true"], .chat-image-tools button:disabled { opacity: .45; cursor: default; }
+.chat-image-navigation button[aria-disabled="true"], .chat-image-tools button[aria-disabled="true"], .chat-image-tools button:disabled { opacity: .45; cursor: default; }
 .chat-image-stage { overflow: auto; min-height: 0; max-height: max(96px, calc(100dvh - 184px)); }
 .chat-image-stage.is-zoomed { cursor: grab; touch-action: none; }
 .chat-image-stage.is-zoomed:active { cursor: grabbing; }
