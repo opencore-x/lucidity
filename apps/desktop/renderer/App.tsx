@@ -1583,7 +1583,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         {message.agentReport && <AgentReportLabel label={message.agentReport.label} at={message.at} />}
                         {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
-                        {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments}
+                        {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments
+                          key={JSON.stringify([accountId, computerId, ws.id, message.attachmentRequestId])}
+                          workspaceId={ws.id} requestId={message.attachmentRequestId} attachments={message.attachments}
                           active={active && content === 'conversation'} local={!!connection?.localComputerId && connection.localComputerId === connection.presence?.computer?.id} />}
                         {(!!message.images?.length || message.fileNames?.some(name => !isPastedTextName(name))) && <MessageImages key={ws.id} workspaceId={ws.id} active={active && content === 'conversation'} saveLabel={connection?.localComputerId && connection.localComputerId === connection.presence?.computer?.id ? 'Save As' : 'Download'} images={message.images ?? []} fileNames={message.fileNames?.filter(name => !isPastedTextName(name))} />}
                         {message.agentHandoff?.kind !== 'team-request' && message.fileNames?.map((name, index) => isPastedTextName(name) ? <PastedMessage

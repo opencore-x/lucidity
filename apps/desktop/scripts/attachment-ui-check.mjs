@@ -250,8 +250,18 @@ try {
   await evaluate('window.revealAvailable=false');
   await click('.chat-attachment-open');
   await until(() => evaluate(`document.querySelector('.chat-image-error')?.textContent.includes('original is unavailable')`));
+  assert.equal(await evaluate(`document.querySelector('.chat-attachment-open')?.ariaLabel`), 'Save As Build reports.zip');
+  assert.equal(await evaluate(`document.querySelector('.chat-attachment-open').draggable || !!document.querySelector('button[title="File actions"]')`), false);
   await checkLayout();
   await capture('attachment-local-source-changed.png');
+  const afterMissing = await evaluate('window.calls.length');
+  await click('.chat-attachment-open');
+  await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.ariaLabel==='Show in Finder Build reports.zip'`));
+  assert.deepEqual(await evaluate(`window.calls.slice(${afterMissing})`), ['saveChatAttachment']);
+  assert.equal(await evaluate(`document.querySelector('.chat-attachment-open').draggable && !!document.querySelector('button[title="File actions"]')`), true);
+  await evaluate('window.revealAvailable=true');
+  await click('.chat-attachment-open');
+  await until(() => evaluate("window.calls.at(-1)==='revealChatAttachment'"));
   await evaluate(`window.renderAttachment({id:'generated-report',name:'Field notes.txt',mediaType:'text/plain',origin:'generated'})`);
   await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.getAttribute('aria-keyshortcuts')==='Space'`));
   await evaluate(`document.querySelector('.chat-attachment-open').focus()`);
