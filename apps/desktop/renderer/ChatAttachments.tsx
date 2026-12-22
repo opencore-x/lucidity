@@ -9,6 +9,9 @@ import { ImageHoverPreview } from './ImageHoverPreview';
 import { ChatImageDialog } from './ChatImageDialog';
 
 const attachmentKey = (attachment: ChatAttachment) => `${attachment.id}:${attachment.sha256}`;
+type FileStatus = 'saved' | 'unavailable';
+const usableFile = (generatedHere: boolean, status?: FileStatus) =>
+  status === 'saved' || (generatedHere && status !== 'unavailable');
 const thumbnail = (attachment: ChatAttachment) => attachment.preview
   ? `data:image/jpeg;base64,${attachment.preview.dataBase64}` : undefined;
 const imageQueue = new Set<() => void>();
@@ -45,7 +48,7 @@ export function ChatAttachments({ workspaceId, requestId, attachments, active = 
   const opener = useRef<HTMLButtonElement>(null);
   const [selected, setSelected] = useState<string>();
   const [originals, setOriginals] = useState<Record<string, string>>({});
-  const [downloads, setDownloads] = useState<Record<string, boolean>>({});
+  const [files, setFiles] = useState<Record<string, FileStatus>>({});
   const images = attachments.filter(item => !item.deleted && isChatImage(item.mediaType));
   const index = images.findIndex(item => attachmentKey(item) === selected);
   const image = active ? images[index] : undefined;
@@ -55,8 +58,8 @@ export function ChatAttachments({ workspaceId, requestId, attachments, active = 
   }, [active, image]);
 
   const input = (attachment: ChatAttachment) => ({ workspaceId, requestId, attachment });
-  const rememberDownload = (attachment: ChatAttachment, saved: boolean) =>
-    setDownloads(current => ({ ...current, [attachmentKey(attachment)]: saved }));
+  const rememberFile = (attachment: ChatAttachment, status: FileStatus) =>
+    setFiles(current => ({ ...current, [attachmentKey(attachment)]: status }));
   async function original(attachment: ChatAttachment, signal: AbortSignal) {
     const result = await queueOriginal(() => api.request('loadChatImage', input(attachment)), signal);
     signal.throwIfAborted();
@@ -69,14 +72,14 @@ export function ChatAttachments({ workspaceId, requestId, attachments, active = 
     {attachments.map(attachment => <Attachment key={`${attachmentKey(attachment)}:${!!attachment.deleted}`}
       workspaceId={workspaceId} requestId={requestId} attachment={attachment} active={active}
       saveLabel={saveLabel} local={local} preview={thumbnail(attachment) || originals[attachmentKey(attachment)]}
-      saved={!!downloads[attachmentKey(attachment)]} setSaved={value => rememberDownload(attachment, value)}
+      fileStatus={files[attachmentKey(attachment)]} setFileStatus={value => rememberFile(attachment, value)}
       onOpenImage={button => { opener.current = button; setSelected(attachmentKey(attachment)); }} />)}
     {image && <ChatImageDialog name={image.name} sourceKey={attachmentKey(image)}
       src={originals[attachmentKey(image)] || thumbnail(image)} previewOnly={!originals[attachmentKey(image)]}
       loadOriginal={signal => original(image, signal)}
       onSave={async signal => {
         const saved = await api.request('saveChatAttachment', input(image));
-        if (saved && !signal.aborted) rememberDownload(image, true);
+        if (saved && !signal.aborted) rememberFile(image, 'saved');
         return saved;
       }}
       onCopy={() => api.request('copyChatImage', input(image))}
@@ -86,7 +89,7 @@ export function ChatAttachments({ workspaceId, requestId, attachments, active = 
   </div>;
 }
 
-function Attachment({ workspaceId, requestId, attachment, active, saveLabel, local, preview, saved, setSaved, onOpenImage }: {
+function Attachment({ workspaceId, requestId, attachment, active, saveLabel, local, preview, fileStatus, setFileStatus, onOpenImage }: {
   workspaceId: string;
   requestId: string;
   attachment: ChatAttachment;
@@ -94,8 +97,8 @@ function Attachment({ workspaceId, requestId, attachment, active, saveLabel, loc
   saveLabel: string;
   local: boolean;
   preview?: string;
-  saved: boolean;
-  setSaved(saved: boolean): void;
+  fileStatus?: FileStatus;
+  setFileStatus(status: FileStatus): void;
   onOpenImage(button: HTMLButtonElement): void;
 }) {
   const [url, setUrl] = useState('');
@@ -110,7 +113,7 @@ function Attachment({ workspaceId, requestId, attachment, active, saveLabel, loc
   const video = /^video\/(mp4|webm|quicktime)$/.test(attachment.mediaType);
   const canPreview = image || video || attachment.mediaType === 'application/pdf';
   const generatedHere = local && attachment.origin === 'generated';
-  const canUseFile = generatedHere || saved;
+  const canUseFile = usableFile(generatedHere, fileStatus);
   const quickLook = local && api.platform === 'darwin' && !!nativePreviewExtension(attachment.name, attachment.mediaType);
   const { id, deleted } = attachment;
   useEffect(() => {
@@ -142,12 +145,12 @@ function Attachment({ workspaceId, requestId, attachment, active, saveLabel, loc
         const method = kind === 'reveal' ? 'revealChatAttachment' : kind === 'drag' ? 'dragChatAttachment' : 'chatAttachmentFileMenu';
         const found = await api.request(method, input);
         if (!signal.aborted && !found) {
-          setSaved(false);
-          setNotice(generatedHere ? 'The original is unavailable or has changed. Save a copy of the attachment.' :
+          setFileStatus('unavailable');
+          setNotice(generatedHere && fileStatus !== 'saved' ? 'The original is unavailable or has changed. Save a copy of the attachment.' :
             'The saved file moved or changed. Save a new copy.');
         }
       } else if (await api.request('saveChatAttachment', input) && !signal.aborted) {
-        setSaved(true);
+        setFileStatus('saved');
       }
     } catch (cause) {
       if (!signal.aborted) setError(errorText(cause));
