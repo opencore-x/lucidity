@@ -27,9 +27,12 @@
       <!-- Add new dated articles above previous entries. Keep published IDs stable for shared links. -->
       <article class="release-entry" id="2026-12-22" aria-labelledby="december-release">
         <header class="release-heading">
-          <a class="release-date" href="#2026-12-22" aria-label="Link to the December 22, 2026 release notes">
-            <time datetime="2026-12-22">December 22, 2026</time> <span aria-hidden="true">#</span>
-          </a>
+          <div class="release-meta">
+            <a class="release-date" href="#2026-12-22" aria-label="Link to the December 22, 2026 release notes">
+              <time datetime="2026-12-22">December 22, 2026</time> <span aria-hidden="true">#</span>
+            </a>
+            <span>Desktop 0.6.0 release notes</span>
+          </div>
           <h2 id="december-release">Pick up where you left off</h2>
           <p>
             Recover missed Code messages after a dropped connection, scroll back through longer
@@ -39,10 +42,9 @@
 
         <aside id="update" class="release-updates" aria-labelledby="update-heading">
           <h3 id="update-heading">Get the update</h3>
-          <section aria-labelledby="desktop-version">
-            <h4 id="desktop-version">Desktop <span>0.6.0</span></h4>
-            <p>Coming soon</p>
-            <a href="/#desktop-downloads">Current Desktop downloads <span aria-hidden="true">↗</span></a>
+          <section aria-labelledby="current-desktop-installers">
+            <h4 id="current-desktop-installers">Current Desktop installers</h4>
+            {{desktopInstallers}}
           </section>
           <section aria-labelledby="npm-version">
             <h4 id="npm-version">CLI &amp; daemon <span>0.18.0</span></h4>

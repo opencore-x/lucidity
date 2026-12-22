@@ -32,6 +32,14 @@
   border-top: 1px solid var(--line);
 }
 .release-heading { grid-area: heading; }
+.release-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 18px;
+  color: var(--muted);
+  font: 500 13px/1.4 var(--mono);
+}
 .release-date {
   display: inline-flex;
   align-items: center;
@@ -77,6 +85,19 @@
   font: 500 13px/1.9 var(--mono);
 }
 .release-updates p { margin-top: 2px; font-size: 14px; }
+.release-installer { margin-top: 8px; }
+.release-installer > p:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.release-installer strong { font-weight: 550; }
+.release-installer span { font-family: var(--mono); }
+.release-installer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
 .release-updates a {
   display: inline-block;
   padding-block: 8px;
