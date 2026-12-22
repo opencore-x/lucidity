@@ -2,6 +2,8 @@
 
 LUCI-637, [GitHub #934](https://github.com/opencore-x/lucidity/issues/934). Baseline `7b9b696f`. The fixture starts with empty preview storage and throws on Node fetch and socket connect before either process loads application code. It uses disposable homes, a synthetic saved profile and enrollment, and no listeners. The subprocess pipe is the only read carrier.
 
+The baseline runs in its own test process and drains startup and the held profile request during teardown. Its one-second cached sign-in check seeds a local device profile so the timing is independent of first-run hardware discovery. The offline read case starts with its own empty blocked-network counter and requires it to stay empty.
+
 ## Run
 
 Use Node 22 with SQLite support and the pinned pnpm. From a clean checkout, prepare the workspace dependencies if needed.
