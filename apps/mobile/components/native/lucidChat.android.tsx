@@ -11,6 +11,9 @@ import { AgentIdentity } from './AgentIdentity';
 import { ExpandableAgentMessage } from './ExpandableAgentMessage';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
+import { CodeHistoryRecovery } from '@/components/code/CodeHistoryRecovery';
+import type { ConversationRefresh } from '@/hooks/useConversationRefresh';
+import { isIncompleteReply } from '@/lib/turnRecovery';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
 import { FileAttachment } from './FileAttachment';
 import { CodeEmptyState } from '@/components/code/CodeEmptyState';
@@ -742,6 +745,7 @@ const LucidBubble = React.memo(function LucidBubble({
   replyId,
   replyToMessage,
   onTap,
+  aggregateRecovery = false,
 }: {
   msg: AskMessage;
   scheme: 'dark' | 'light';
@@ -751,10 +755,12 @@ const LucidBubble = React.memo(function LucidBubble({
   replyToMessage?: (message: AskMessage, id: string) => void;
   onReview?: (requestId: string) => void;
   onTap?: () => void;
+  aggregateRecovery?: boolean;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length;
   const working = msg.state === 'streaming';
+  const missingCodeReply = aggregateRecovery && isIncompleteReply(msg);
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
   const abnormal =
@@ -784,11 +790,16 @@ const LucidBubble = React.memo(function LucidBubble({
   const retrying = working ? retryLine(msg) : undefined;
   const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting && !retrying);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(isActiveTurn(msg), msg);
+  const elapsed = useElapsedSeconds(!missingCodeReply && isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
-  const showConnectionNotice = useTurnConnectionNotice(msg);
+  const showConnectionNotice = useTurnConnectionNotice(msg, aggregateRecovery);
+  const connectionStatus = missingCodeReply
+    ? <Text style={styles.statusText}>Incomplete reply</Text>
+    : showConnectionNotice
+      ? <TurnStatus state={msg.state} note={msg.note} hasBody={hasBody} elapsed={elapsed} failure={msg.failure} scheme={scheme} />
+      : <WorkingGlyph />;
 
   if (isQueuedTurn(msg)) return null;
   if (isPendingTurn(msg)) {
@@ -802,9 +813,7 @@ const LucidBubble = React.memo(function LucidBubble({
   if (abnormal && !hasBody) {
     return (
       <View style={styles.tightColumn}>
-        {showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody={false} elapsed={elapsed} failure={msg.failure} scheme={scheme} />
-          : <WorkingGlyph />}
+        {connectionStatus}
         {resendButton}
       </View>
     );
@@ -865,9 +874,7 @@ const LucidBubble = React.memo(function LucidBubble({
           </View>
         ) : null}
         {working ? msg.compacting || retrying ? <View style={styles.inlineRow}><Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying}</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
-        {abnormal ? showConnectionNotice
-          ? <TurnStatus state={msg.state} note={msg.note} hasBody elapsed={elapsed} failure={msg.failure} scheme={scheme} />
-          : <WorkingGlyph /> : null}
+        {abnormal ? connectionStatus : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}
         {/* Once the turn lands, the live counter's frozen final value becomes a faint footer — the
@@ -993,6 +1000,7 @@ export function ChatSurface({
   supportsImages,
   messages,
   olderHistory,
+  historyRefresh,
   codeReply,
   emptyHint,
   emptyNote,
@@ -1031,6 +1039,7 @@ export function ChatSurface({
   commandContext?: import('@lucidity/shared').AgentCommandContext;
   messages: AskMessage[];
   olderHistory?: OlderHistory;
+  historyRefresh?: ConversationRefresh;
   codeReply?: CodeMessageReply;
   emptyHint: string;
   /** Teaching note above `emptyHint` on an empty transcript. Absent → nothing to teach. */
@@ -1520,6 +1529,7 @@ export function ChatSurface({
   const { gutter } = useCodeColumn();
   const accent = ANDROID_ACCENT[scheme];
 
+  const aggregateRecovery = feature === 'code';
   return (
     <View style={[styles.root, { backgroundColor: COLORS[scheme].background }]}>
       <ScrollView
@@ -1625,6 +1635,7 @@ export function ChatSurface({
                     onResend={onResend} onReview={onReview}
                     onTap={onTranscriptTap}
                     replyId={replyId(m)} replyToMessage={replyToMessage}
+                    aggregateRecovery={aggregateRecovery}
                   />
                   {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                     active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
@@ -1640,6 +1651,9 @@ export function ChatSurface({
               ] : [row];
             })
           )}
+          {aggregateRecovery && !transcriptOverride && messages.some(isIncompleteReply) ? (
+            <CodeHistoryRecovery refresh={historyRefresh} scheme={scheme} />
+          ) : null}
           {/* Reserves the room the composer + fabs float over — their measured height, so the
               newest message clears the fab column instead of hiding behind it. */}
           <View style={{ height: bottomReserve }} />

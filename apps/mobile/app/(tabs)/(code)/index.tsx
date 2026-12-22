@@ -92,6 +92,7 @@ export default function CodeScreen() {
     sessions,
     checkoutContexts,
     mainPages,
+    historyRefresh: mainHistoryRefresh,
     status,
     closeCode,
     yielded,
@@ -346,6 +347,8 @@ export default function CodeScreen() {
       alive = false;
     };
   }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, worktrees.refreshWorkers]);
+  const recovery = workerId ? worktrees.historyRefresh : mainHistoryRefresh;
+  const recoveryScope = activeRepo && historyKey(activityAccount, computerId, activeRepo, workerId ?? undefined);
   const olderHistory = useOlderHistory(workerId ? worktrees.historyPages : mainPages,
     activeRepo && computerId && (workerId ? !!worker?.registered : mainReady)
       ? historyKey(activityAccount, computerId, activeRepo, workerId ?? undefined) : undefined,
@@ -619,6 +622,7 @@ export default function CodeScreen() {
             composerRole="code"
             messages={messages}
             olderHistory={olderHistory}
+            historyRefresh={recovery.scope === recoveryScope ? recovery : undefined}
             codeReply={codeReply}
             shell={Platform.OS === 'ios' && activeRepo ? shell : undefined}
             emptyHint=""
