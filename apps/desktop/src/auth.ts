@@ -74,28 +74,43 @@ export class DesktopAuth {
   get credential(): string | undefined { return this.saved?.account ? this.saved.key : undefined; }
 
   async load(): Promise<void> {
+    const generation = this.generation;
     await mkdir(this.options.directory, { recursive: true, mode: 0o700 });
+    if (generation !== this.generation) return;
     const deviceFile = path.join(this.options.directory, 'desktop-device-id');
-    try { this.deviceId = z.string().uuid().parse((await readFile(deviceFile, 'utf8')).trim()); }
+    try {
+      const id = z.string().uuid().parse((await readFile(deviceFile, 'utf8')).trim());
+      if (generation !== this.generation) return;
+      this.deviceId = id;
+    }
     catch (error) {
+      if (generation !== this.generation) return;
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Could not read the desktop identity. Its saved data was preserved.');
       this.deviceId = randomUUID();
       await writeFile(deviceFile, this.deviceId, { mode: 0o600, flag: 'wx' });
     }
+    if (generation !== this.generation) return;
     try {
       const bytes = await readFile(this.file);
-      if (!await this.options.encryption.available()) throw new Error('Unlock your system credential storage, then reopen Lucidity Build.');
-      let saved = StoredSchema.parse(JSON.parse(await this.options.encryption.decrypt(bytes)));
+      if (generation !== this.generation) return;
+      const available = await this.options.encryption.available();
+      if (generation !== this.generation) return;
+      if (!available) throw new Error('Unlock your system credential storage, then reopen Lucidity Build.');
+      const decrypted = await this.options.encryption.decrypt(bytes);
+      if (generation !== this.generation) return;
+      let saved = StoredSchema.parse(JSON.parse(decrypted));
       if (saved.apiUrl !== this.options.apiUrl) {
         // Desktop 0.5.1 and earlier saved the hosted API under its old name; it is the same server.
         if (!isHostedApiUrl(saved.apiUrl) || !isHostedApiUrl(this.options.apiUrl))
           throw new Error('This profile belongs to a different Lucidity server. Use its original server to sign out.');
         saved = { ...saved, apiUrl: this.options.apiUrl };
-        await this.persist(saved);
+        await this.persist(saved, generation);
+        if (generation !== this.generation) return;
       }
       this.saved = saved;
       if (!saved.account) this.schedule();
     } catch (error) {
+      if (generation !== this.generation) return;
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         this.loadFailed = true;
         this.error = 'Could not unlock your saved sign-in. Reopen Lucidity Build after unlocking system credential storage. The saved credential was preserved.';
@@ -119,7 +134,7 @@ export class DesktopAuth {
       if (generation !== this.generation || this.saved !== saved || account.id !== saved.account.id) return;
       if (JSON.stringify(account) === JSON.stringify(saved.account)) return;
       const updated = { ...saved, account };
-      await this.persist(updated);
+      await this.persist(updated, generation);
       if (generation !== this.generation || this.saved !== saved) return;
       this.saved = updated;
       this.publish();
@@ -245,13 +260,15 @@ export class DesktopAuth {
     if (!response.ok) throw new Error(typeof value.error === 'string' ? value.error : 'Could not connect to Lucidity. Try again.');
     return value;
   }
-  private persist(value: Stored): Promise<void> {
+  private persist(value: Stored, generation?: number): Promise<void> {
     const write = this.writing.catch(() => {}).then(async () => {
+      if (generation !== undefined && generation !== this.generation) return;
       const bytes = await this.options.encryption.encrypt(JSON.stringify(value));
+      if (generation !== undefined && generation !== this.generation) return;
       const temporary = `${this.file}.${randomUUID()}.tmp`;
       try {
         await writeFile(temporary, bytes, { mode: 0o600, flag: 'wx' });
-        await rename(temporary, this.file);
+        if (generation === undefined || generation === this.generation) await rename(temporary, this.file);
       } finally { await rm(temporary, { force: true }); }
     });
     this.writing = write;

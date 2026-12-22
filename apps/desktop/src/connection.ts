@@ -87,12 +87,17 @@ export class DesktopConnection {
       localComputerId: this.localComputerId, device: { id: this.auth.deviceId, ...this.profile } };
   }
   async start(): Promise<void> {
+    if (this.closed) return;
     this.installationProof = loadOrCreateDeviceProof(join(this.options.directory, 'desktop-installation-proof'));
-    this.profile = await loadDeviceProfile(this.options.directory);
-    this.localComputerId = await this.local.computerId();
+    const profile = await loadDeviceProfile(this.options.directory);
+    if (this.closed) return;
+    const localComputerId = await this.local.computerId();
+    if (this.closed) return;
+    this.profile = profile;
+    this.localComputerId = localComputerId;
     try {
       await this.auth.load();
-      void this.auth.refreshAccount();
+      if (!this.closed) void this.auth.refreshAccount();
     }
     catch { this.publish(); }
   }
@@ -128,18 +133,23 @@ export class DesktopConnection {
     return this.view;
   }
   async listDevices(): Promise<DeviceList> {
+    if (this.closed) throw new Error('Desktop connection is closed.');
     const credential = this.auth.credential;
     const link = await this.local.deviceRosterLink();
+    if (this.closed) throw new Error('Desktop connection is closed.');
     if (credential !== this.auth.credential) throw new Error('Your account changed. Reopen Devices.');
     try {
       await this.devices.register({ ...this.profile, installationId: this.auth.deviceId, appVersion: this.options.release,
         localComputerId: link?.id }, this.installationProof, link?.proof);
     }
     catch (error) {
-      if (credential && error instanceof DeviceRemovedError) await this.auth.forgetRevoked(credential);
+      if (!this.closed && credential && error instanceof DeviceRemovedError) await this.auth.forgetRevoked(credential);
       throw error;
     }
+    if (this.closed) throw new Error('Desktop connection is closed.');
+    if (credential !== this.auth.credential) throw new Error('Your account changed. Reopen Devices.');
     const list = await this.devices.list();
+    if (this.closed) throw new Error('Desktop connection is closed.');
     if (credential !== this.auth.credential) throw new Error('Your account changed. Reopen Devices.');
     this.deviceList = list;
     const current = list.devices.find(device => device.current);
@@ -148,7 +158,7 @@ export class DesktopConnection {
     return list;
   }
   private async refreshDevices(): Promise<void> {
-    if (this.refreshingDevices) return;
+    if (this.closed || this.refreshingDevices) return;
     this.refreshingDevices = true;
     try { await this.listDevices(); } catch { /* Settings exposes failures; background retries retain the last list. */ }
     finally {
@@ -205,6 +215,7 @@ export class DesktopConnection {
   close(): void { this.closed = true; this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
 
   private synchronize(): void {
+    if (this.closed) return;
     const credential = this.auth.credential;
     if (credential !== this.credential) {
       this.peer?.close(); this.peer = undefined;
@@ -229,7 +240,7 @@ export class DesktopConnection {
         this.client = client;
         client.activity(this.foreground ? 'foreground' : 'background');
         client.subscribe((event) => {
-          if (this.client !== client) return;
+          if (this.closed || this.client !== client) return;
           if (this.peer && (!client.connected || !client.presence?.daemonConnected ||
               client.presence.computer?.id !== this.peer.computerId)) {
             this.peer.close();
@@ -239,7 +250,7 @@ export class DesktopConnection {
             this.localAttachmentIdentity();
             this.message = event.reason; this.publish();
             void this.local.computerId().then(id => {
-              if (this.client !== client || id === this.localComputerId) return;
+              if (this.closed || this.client !== client || id === this.localComputerId) return;
               this.localComputerId = id;
               client.identifyDevice({ ...this.profile, localComputerId: id });
               this.publish();
@@ -265,6 +276,7 @@ export class DesktopConnection {
     this.publish();
   }
   private publish(): void {
+    if (this.closed) return;
     const connection = this.view;
     if (this.memoryComputerId && (connection.auth !== 'signed-in' || !connection.presence?.daemonConnected
       || connection.presence.computer?.id !== this.memoryComputerId)) {

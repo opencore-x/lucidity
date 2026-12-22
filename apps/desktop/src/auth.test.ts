@@ -125,6 +125,28 @@ test('a sign-in saved under the old hosted API name moves to the new one', async
   } finally { await f.close(); }
 });
 
+test('closing during encryption leaves the saved credential migration uncommitted', async () => {
+  const f = await fixture();
+  let entered!: () => void, release!: () => void;
+  const encrypting = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const old = f.make(undefined, 'https://api.lucidity.my'); await old.load();
+    await old.begin(); f.approve(); await old.checkApproval(); old.close();
+    const file = path.join(f.directory, 'desktop-account.enc');
+    const original = await readFile(file);
+    const upgraded = f.make({ ...f.encryption, async encrypt(text) {
+      entered(); await held; return f.encryption.encrypt(text);
+    } }, 'https://api.lucidity.build');
+    const loading = upgraded.load();
+    await Promise.race([encrypting, loading.then(() => assert.fail('Load settled before encryption'))]);
+    upgraded.close();
+    release(); await loading;
+    assert.deepEqual(await readFile(file), original);
+    assert.equal(upgraded.view.status, 'signed-out');
+  } finally { release(); await f.close(); }
+});
+
 test('existing sign-ins refresh and cache profile photos without losing offline access', async () => {
   const f = await fixture();
   try {

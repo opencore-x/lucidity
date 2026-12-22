@@ -2,12 +2,80 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { DesktopConnection } from './connection.js';
 import type { HostEvent } from './protocol.js';
+
+test('closing during cached sign-in decryption leaves no late startup activity', { timeout: 5000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'lucidity-desktop-closed-startup-'));
+  const origin = 'https://offline.invalid';
+  await writeFile(path.join(directory, 'device-profile.json'), JSON.stringify({ name: 'Fixture Desktop', kind: 'desktop' }));
+  await writeFile(path.join(directory, 'desktop-device-id'), randomUUID());
+  await writeFile(path.join(directory, 'desktop-account.enc'), JSON.stringify({
+    id: randomUUID(), code: 'A'.repeat(24), expiresAt: new Date(0).toISOString(), apiUrl: origin,
+    secret: 'a'.repeat(64), key: `luc_pc_${'b'.repeat(64)}`,
+    account: { id: randomUUID(), name: 'Fixture', email: 'fixture@example.com' },
+  }));
+  const network: string[] = [], events: HostEvent[] = [];
+  t.mock.method(Socket.prototype, 'connect', () => { network.push('socket'); throw new Error('Network blocked by fixture'); });
+  t.mock.method(globalThis, 'fetch', async (input: URL) => {
+    network.push(new URL(input).pathname); throw new Error('Network blocked by fixture');
+  });
+  let entered!: () => void, release!: () => void;
+  const decrypting = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const connection = new DesktopConnection({
+    directory, apiUrl: origin, webUrl: origin, name: 'Fixture Desktop', release: 'fixture',
+    encryption: { available: async () => true, encrypt: async value => Buffer.from(value), async decrypt(bytes) {
+      entered(); await held; return bytes.toString();
+    } },
+    openBrowser: async () => assert.fail('Unexpected browser open'), emit: event => events.push(event),
+  });
+  const startup = connection.start();
+  try {
+    await Promise.race([decrypting, startup.then(() => assert.fail('Startup settled before decryption'))]);
+    connection.close();
+    release();
+    await startup;
+    assert.deepEqual(network, []);
+    assert.deepEqual(events, []);
+    assert.equal(connection.client, undefined);
+    assert.equal(connection.view.auth, 'signed-out');
+  } finally {
+    connection.close(); release(); await startup.catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('closing during device registration prevents the follow-up roster fetch', { timeout: 5000 }, async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'lucidity-desktop-closed-roster-'));
+  const origin = 'https://offline.invalid';
+  const connection = new DesktopConnection({
+    directory, apiUrl: origin, webUrl: origin, name: 'Fixture Desktop',
+    encryption: { available: async () => true, encrypt: async value => Buffer.from(value), decrypt: async bytes => bytes.toString() },
+    openBrowser: async () => assert.fail('Unexpected browser open'), emit: () => assert.fail('Unexpected connection event'),
+  });
+  let entered!: () => void, release!: () => void;
+  const registering = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.mock.method(connection.devices, 'register', async () => { entered(); await held; });
+  const list = t.mock.method(connection.devices, 'list', () => assert.fail('Unexpected roster fetch'));
+  const request = connection.listDevices();
+  const rejected = assert.rejects(request, /connection is closed/);
+  try {
+    await Promise.race([registering, rejected.then(() => assert.fail('Request settled before registration'))]);
+    connection.close();
+    release(); await rejected;
+    assert.equal(list.mock.callCount(), 0);
+  } finally {
+    connection.close(); release(); await rejected.catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 test('desktop main signs in through the browser and joins only as a UI client', { timeout: 10000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'lucidity-desktop-connection-'));
