@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import router from './publicInformation.js';
+import { refreshLatestInstallers, resetInstallersForTest } from './desktopDownloads.js';
 
 const token = '0123456789abcdef0123456789abcdef';
 const tokenVariable = 'CLOUDFLARE_WEB_ANALYTICS_TOKEN';
@@ -26,15 +27,59 @@ test('changelog is public and has stable release anchors and a current update pa
   assert.doesNotMatch(html, /<script|\{\{assets\}\}/);
 });
 
-test('changelog offers npm 0.18.0 and keeps upcoming Desktop and mobile preview channels distinct', async () => {
+test('changelog keeps the Desktop notes and the npm and mobile channels distinct', async () => {
   const html = await (await router.request('/changelog')).text();
-  assert.match(html, /Desktop <span>0\.6\.0<\/span><\/h4>\s*<p>Coming soon<\/p>/);
-  assert.match(html, /href="\/#desktop-downloads">Current Desktop downloads/);
+  assert.match(html, /Desktop 0\.6\.0 release notes/);
+  assert.doesNotMatch(html, /Coming soon/);
   assert.match(html, /CLI &amp; daemon <span>0\.18\.0<\/span><\/h4>\s*<p>Available on npm<\/p>/);
   assert.match(html, /<code>npm install -g @opencorelabs\/lucidity@0\.18\.0<\/code>/);
   assert.match(html, /Mobile <span>0\.25\.0<\/span><\/h4>\s*<p>TestFlight and Google Play internal testing only<\/p>/);
   assert.match(html, /href="\/early-access">Join the mobile preview/);
-  assert.doesNotMatch(html, /href="[^"]*(?:0\.6\.0|testflight\.apple\.com|play\.google\.com)|\.dmg|\.exe/);
+  assert.doesNotMatch(html, /href="[^"]*(?:testflight\.apple\.com|play\.google\.com)/);
+});
+
+test('changelog shows exact installer versions before, during and after a staggered Desktop rollout', async (t) => {
+  const original = process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED;
+  t.after(() => {
+    if (original === undefined) delete process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED;
+    else process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED = original;
+    resetInstallersForTest();
+  });
+  process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED = '1';
+  const releases = 'https://github.com/opencore-x/lucidity-releases/releases';
+  const macUrl = (version: string, arch: string) => `${releases}/download/desktop-v${version}/Lucidity-Code-${version}-darwin-${arch}.dmg`;
+  const windowsName = (version: string) => `Lucidity-Build-${version}-windows-x64.exe`;
+  const refresh = (macVersion: string, windowsVersion?: string) => refreshLatestInstallers(async url => {
+    if (url === `${releases}/latest/download/downloads.json`) {
+      return Response.json({ downloads: ['arm64', 'x64'].map(arch => ({ platform: 'macos', arch, url: macUrl(macVersion, arch) })) });
+    }
+    assert.equal(url, `${releases}/download/windows-tester/tester-win32-x64.yml`);
+    return windowsVersion ? new Response(`path: ${windowsName(windowsVersion)}\n`) : new Response(null, { status: 404 });
+  });
+  const page = async () => (await router.request('/changelog')).text();
+  const assertInstallers = (html: string, mac: string, windows: string) => {
+    assert.ok(html.includes(`<strong>Mac</strong> <span>${mac}</span>`));
+    assert.ok(html.includes(`href="${macUrl(mac, 'arm64')}">Mac (Apple silicon)`));
+    assert.ok(html.includes(`href="${macUrl(mac, 'x64')}">Mac (Intel)`));
+    assert.ok(html.includes(`<strong>Windows tester</strong> <span>${windows}</span>`));
+    assert.ok(html.includes(`href="${releases}/download/windows-tester/${windowsName(windows)}" aria-describedby="changelog-windows-warning"`));
+    assert.match(html, /id="changelog-windows-warning">Unsigned preview/);
+  };
+
+  assertInstallers(await page(), '0.5.1', '0.5.1');
+  await refresh('0.5.6', '0.5.6');
+  const before = await page();
+  assertInstallers(before, '0.5.6', '0.5.6');
+  assert.doesNotMatch(before, /href="[^"]*0\.6\.0/);
+  await refresh('0.6.0');
+  assertInstallers(await page(), '0.6.0', '0.5.6');
+  await refresh('0.6.0', '0.6.0');
+  assertInstallers(await page(), '0.6.0', '0.6.0');
+
+  delete process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED;
+  const gated = await page();
+  assert.doesNotMatch(gated, /\.dmg|Mac \(Intel\)/);
+  assert.ok(gated.includes(windowsName('0.6.0')));
 });
 
 test('early access is public, shares durable signup, and keeps volunteering optional', async () => {
