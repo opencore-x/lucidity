@@ -2217,3 +2217,29 @@ test('scoped reads upgrade off the mobile relay without claiming control or movi
   client.close();
   assert.equal((await client.readCode(read)).state, 'denied');
 });
+
+test('a timed-out explicit takeover cannot attach its claim to the automatic retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+  let resolveTakeover!: (token: string) => void;
+  let lookups = 0;
+  const urls: string[] = [];
+  const client = new LucidRoomClient({
+    url: 'ws://fixture?role=phone',
+    getToken: () => ++lookups === 1 ? new Promise(resolve => { resolveTakeover = resolve; }) : Promise.resolve('next'),
+    socketFactory: url => { urls.push(url); return new FakeSocket() as unknown as WebSocket; },
+  });
+  t.after(() => client.close());
+  client.useHere();
+  t.mock.timers.tick(15_001);
+  t.mock.timers.tick(2000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(lookups, 2);
+  assert.deepEqual(urls, ['ws://fixture?role=phone']);
+
+  resolveTakeover('late');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(urls.length, 1);
+  client.useHere();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(urls, ['ws://fixture?role=phone', 'ws://fixture?role=phone&takeover=1']);
+});

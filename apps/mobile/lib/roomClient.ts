@@ -712,10 +712,6 @@ export class LucidRoomClient {
   // reconnect — a park that any of them could clear would just restart the eviction duel. Only
   // an explicit `useHere()` (the toast's button, or the human sending a message) clears it.
   private yielded: DeviceYield | null = null;
-  // Ask the relay to take the room from whoever holds it on the NEXT dial only. Set by
-  // `useHere()`, cleared once that socket opens, so a later automatic reconnect can't steal
-  // the room back from a device the human has since moved to.
-  private takeoverNext = false;
   // — Diagnostics / liveness (dev transparency + half-open detection) —
   private readonly diagLog: RoomDiagEvent[] = [];
   private readonly counters: Record<string, number> = {};
@@ -1021,7 +1017,9 @@ export class LucidRoomClient {
     this.opts.onDiag?.(e);
   }
 
-  async connect(): Promise<void> {
+  connect(): Promise<void> { return this.dial(false); }
+
+  private async dial(takeover: boolean): Promise<void> {
     if (this.closedByUser || this.yielded || this.ws) return;
     const epoch = this.supervisor.begin();
     if (epoch === undefined) return;
@@ -1048,8 +1046,6 @@ export class LucidRoomClient {
         new (WebSocket as unknown as RNWebSocketCtor)(url, undefined, options));
     let ws: WebSocket;
     try {
-      const takeover = this.takeoverNext;
-      this.takeoverNext = false;
       ws = makeSocket(
         takeover ? `${this.opts.url}&takeover=1` : this.opts.url,
         token ? { headers: { Authorization: `Bearer ${token}`, ...(proof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: proof } : {}) } } : undefined
@@ -1722,6 +1718,10 @@ export class LucidRoomClient {
    * socket's handlers so its late events can't clobber the new connection.
    */
   reconnect(): void {
+    this.redial(false);
+  }
+
+  private redial(takeover: boolean): void {
     if (this.yielded) return; // parked — only `useHere()` gets the room back
     this.closedByUser = false;
     this.supervisor.ready();
@@ -1732,7 +1732,7 @@ export class LucidRoomClient {
       replay.pause();
     }
     this.status = 'idle';
-    void this.connect();
+    void this.dial(takeover);
   }
 
   private detachSocket() {
@@ -1764,8 +1764,7 @@ export class LucidRoomClient {
   useHere(): void {
     if (this.status === 'open' && this.computerPresence?.automaticControl) { this.activity('input'); return; }
     this.yielded = null;
-    this.takeoverNext = true;
-    this.reconnect();
+    this.redial(true);
   }
 
   setDeviceProfile(profile: import('@lucidity/shared').ControlDeviceProfile): void {
