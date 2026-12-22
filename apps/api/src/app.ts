@@ -106,12 +106,6 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   return c.json({ error: 'Internal Server Error' }, 500);
 });
 
-  app.get('/', (c) =>
-    new URL(c.req.url).hostname === 'lucidity.my'
-      ? c.redirect('/connect-computer', 302)
-      : c.json({ status: 'ok' }),
-  );
-
 // Lucid harness room (#255): one WebSocket both the phone and the daemon dial out
 // to; bridges them by userId, relays frames without reading their content (TLS only, not end to end). Auth at the handshake.
   app.get('/api/room', createRoomHandler(upgradeWebSocket));

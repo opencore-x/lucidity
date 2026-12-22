@@ -2,7 +2,7 @@
 
 > Your personal assistant. The interesting part is what happens when two of them meet.
 
-[![License](https://img.shields.io/badge/license-Commercial-blue)](LICENSE) · [lucidity.my](https://lucidity.my)
+[![License](https://img.shields.io/badge/license-Commercial-blue)](LICENSE) · [lucidity.build](https://lucidity.build/)
 
 **Status:** Active development, building in public. Some of what's described below works today; some is documented design that hasn't shipped yet. See [Shipped](#shipped) and [On the roadmap](#on-the-roadmap) for the honest split.
 
