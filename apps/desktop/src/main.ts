@@ -14,6 +14,7 @@ import {
   nativeImage,
   nativeTheme,
   net,
+  powerMonitor,
   protocol,
   safeStorage,
   shell,
@@ -631,6 +632,9 @@ app.whenReady().then(async () => {
         }
       },
     });
+    const resumeCode = () => connection.resume();
+    powerMonitor.on('resume', resumeCode);
+    app.once('will-quit', () => powerMonitor.removeListener('resume', resumeCode));
     const localRepositories = new LocalWorkspaceReader();
     repositoryFolders = new RepositoryFolders({ view: () => connection.view,
       choose: async () => (await dialog.showOpenDialog(window!, { title: 'Choose folders to scan', buttonLabel: 'Scan folders', properties: ['openDirectory', 'multiSelections'] })).filePaths,
