@@ -2328,3 +2328,84 @@ test('a late binding cannot fall back to a different live pairing, and offline v
   assert.deepEqual(await client.readCode(request), { state: 'ready', value });
   assert.equal(socket().sent.length, sent);
 });
+
+for (const stage of ['token', 'proof'] as const) {
+  for (const end of ['abort', 'timeout'] as const) {
+    test(`Send ${end} during ${stage} lookup dials only as an observer`, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+      let release!: (value: string) => void;
+      const held = new Promise<string>(resolve => { release = resolve; });
+      let proofLookups = 0;
+      const urls: string[] = [];
+      const sockets: FakeSocket[] = [];
+      const client = new LucidRoomClient({
+        url: 'ws://fixture?role=phone',
+        getToken: async () => stage === 'token' ? held : 'token',
+        getInstallationProof: async () => { proofLookups++; return stage === 'proof' ? held : 'proof'; },
+        socketFactory: url => {
+          urls.push(url);
+          const socket = new FakeSocket();
+          sockets.push(socket);
+          return socket as unknown as WebSocket;
+        },
+      });
+      t.after(() => client.close());
+      const controller = new AbortController();
+      const rejected = assert.rejects(client.useHereForSend(controller.signal),
+        end === 'abort' ? /Send cancelled/ : /Could not take control/);
+      await Promise.resolve();
+      assert.equal(proofLookups, stage === 'proof' ? 1 : 0);
+      if (end === 'abort') controller.abort();
+      else t.mock.timers.tick(10_001);
+      await rejected;
+      assert.deepEqual(urls, []);
+      release('late-credential');
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.deepEqual(urls, ['ws://fixture?role=phone']);
+      sockets[0]!.open();
+      sockets[0]!.message({ ...client.getComputerPresence(), readOnly: true });
+      const fresh = client.useHereForSend(new AbortController().signal);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(urls[1], 'ws://fixture?role=phone&takeover=1');
+      sockets[1]!.open();
+      await fresh;
+    });
+  }
+}
+
+test('cancelling an older Send preserves a newer takeover and ignores the old credential', async t => {
+  const sockets: FakeSocket[] = [], urls: string[] = [];
+  const held: ((token: string) => void)[] = [];
+  let initial = true;
+  const client = new LucidRoomClient({
+    url: 'ws://fixture?role=phone',
+    getToken: () => {
+      if (!initial) return new Promise(resolve => { held.push(resolve); });
+      initial = false;
+      return Promise.resolve('initial');
+    },
+    socketFactory: url => {
+      urls.push(url);
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket as unknown as WebSocket;
+    },
+  });
+  t.after(() => client.close());
+  await client.connect();
+  sockets[0]!.open();
+  const older = new AbortController();
+  const rejected = assert.rejects(client.useHereForSend(older.signal), /Send cancelled/);
+  const newer = client.useHereForSend(new AbortController().signal);
+  older.abort();
+  await rejected;
+  held[0]!('old');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(urls.length, 1);
+  held[1]!('fresh');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(urls, ['ws://fixture?role=phone', 'ws://fixture?role=phone&takeover=1']);
+  sockets[1]!.open();
+  await newer;
+  assert.deepEqual(sockets[1]!.sent, []);
+});
