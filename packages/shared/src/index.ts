@@ -528,3 +528,6 @@ export * from './codeTurnTrace.js';
 
 export { TurnReplay } from './turnReplay.js';
 export { codeReceiptDecision, unconfirmedCodeError } from './codeDelivery.js';
+
+export { ConnectionSupervisor } from './connectionSupervisor.js';
+export { CodeReadRoutes, type CodeReadRequest, type CodeReadResult, type CodeReadScope, type DirectReadRoute, type VerifiedReadSession } from './codeReadRoutes.js';
