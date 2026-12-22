@@ -42,8 +42,14 @@ export async function startHostReadIpc(grants: HostReadGrants, reads: ScopedComp
   async function serve(req: IncomingMessage, res: ServerResponse) {
     const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
     const current = () => !closed && !res.destroyed ? grants.session(token) : undefined;
-    if (req.method !== 'POST' || req.url !== '/read' || req.headers.origin !== undefined || !current())
+    const session = current();
+    if (req.method !== 'POST' || req.headers.origin !== undefined || !session)
       throw new OfflineReadDenied();
+    if (req.url === '/verify') {
+      reply(res, 200, { peer: session.peer, expiresAt: session.lease.expiresAt });
+      return;
+    }
+    if (req.url !== '/read') throw new OfflineReadDenied();
     const body = await requestBody(req);
     const result = await reads.read(body, current);
     if (!current()) throw new OfflineReadDenied();

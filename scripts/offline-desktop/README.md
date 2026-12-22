@@ -52,17 +52,22 @@ and the Settings service over that socket. Only the enrolled bearer reaches
 `ScopedComputerReads`, with the same redacted config and SQLite history functions
 as the pipe fixture. The Node network block allows only the exact socket path
 published by the fixture. It still rejects every TCP connect and fetch. Cold
-samples include the child and TypeScript loader startup. The timed warm pairs
-each open two fresh UNIX connections.
+samples include the child and TypeScript loader startup. Each timed warm pair
+includes protected discovery, grant verification and both reads.
 
-The fixture substitutes verified enrollment and current compatibility state,
-discovery over the child control pipe, and the Desktop credential encryption
-provider. The daemon generates a bearer and stores only its digest and bounded
-scope in an owner-private, synced record. A new process loads it against current
+The fixture substitutes verified enrollment, current compatibility state,
+and the Desktop credential encryption provider. The child control pipe supplies
+the initial synthetic grant and nominates the sole socket allowed by the test's
+network guard. Actual Desktop discovery reads the daemon's owner-private locator
+and verifies its directory, file and socket before sending the bearer. The daemon
+authenticates the bearer and returns its bound peer and expiry before the shared
+`CodeReadRoutes` supervisor accepts the session. The daemon stores the bearer
+digest and bounded scope in an owner-private, synced record. A new process loads it against current
 authority. The test sees new config and history data under the same revision,
 withholds an in-flight reply after scope changes, and verifies revocation after
 another restart. The Desktop holder uses the existing credential encryption
-interface and checks its lifecycle before sending and before returning a reply.
+interface and binds the saved grant to the exact Desktop sign-in and build. It
+checks its lifecycle before sending and before returning a reply.
 Only a missing endpoint or refused connection can select the relay. An explicit
 denial, expired grant, stale scope, invalid response or aborted read stops there.
 
@@ -80,11 +85,12 @@ Production bootstrap and routing stay gated. To activate this path:
    on every read and after restart. A missing current binding denies access.
    Cloud-side revocation learned only after reconnect can leave a grant usable
    until its bounded expiry.
-3. Publish and verify the actual private endpoint under installer-established
-   directory ownership. Store the bearer using Electron safe storage and connect
-   target lookup to Desktop account/pairing/release epochs and sign-out. Keep
-   repository history pinned to the authorized revision. The same-OS-account
-   boundary assumes other processes running with that account are trusted.
+3. Start the private endpoint from installed daemon startup after establishing
+   directory ownership. The Desktop Settings adapter already uses the
+   supervisor behind a disabled gate. Feed it the verified enrollment via
+   Electron safe storage, wire the read-only history UI and keep history pinned
+   to the authorized revision. The same-OS-account boundary assumes other
+   processes running with that account are trusted.
 4. Exercise normal installed cold startup, the real keychain, Settings and
    history request wiring, and update, repair and rollback before enabling it.
    The existing pipe simulation covers paired address changes. Physical LAN and

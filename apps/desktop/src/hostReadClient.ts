@@ -12,24 +12,28 @@ const historyResponse = z.strictObject({ kind: z.literal('workspaces'), requestI
   snapshot: WorkspaceSnapshotSchema.pick({ workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true }).strict(),
 });
 type Response = ConfigResponse | z.infer<typeof historyResponse>;
-export type HostReadResult = { status: 'ready'; computerId: string; response: Response } |
+type Result<T> = { status: 'ready'; computerId: string; response: T } |
   { status: 'unavailable' } | { status: 'denied' };
+export type HostReadResult = Result<Response>;
 
+const peerSchema = z.strictObject({ accountId: z.string().min(1).max(256), deviceId: z.string().min(1).max(256),
+  computerId: z.string().min(1).max(256), protocol: z.number().int().positive() });
 export const hostReadCredentialSchema = z.strictObject({
-  peer: z.strictObject({ accountId: z.string().min(1).max(256), deviceId: z.string().min(1).max(256),
-    computerId: z.string().min(1).max(256), protocol: z.number().int().positive() }),
+  peer: peerSchema,
   token: z.string().regex(/^[a-f0-9]{64}$/),
   expiresAt: z.number().int().positive(),
 });
 export type HostReadCredential = z.infer<typeof hostReadCredentialSchema>;
 type Target = { socketPath: string; credential: HostReadCredential };
 
-function exchange(target: Target, body: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> {
+const verification = hostReadCredentialSchema.omit({ token: true });
+function exchange<T>(target: Target, path: '/read' | '/verify', body: HostReadRequest | undefined, signal: AbortSignal,
+  parse: (payload: unknown) => T): Promise<Result<T>> {
   return new Promise(resolve => {
-    const json = JSON.stringify(body);
+    const json = body === undefined ? '' : JSON.stringify(body);
     let received = false;
     const req = request({
-      socketPath: target.socketPath, path: '/read', method: 'POST', agent: false, signal,
+      socketPath: target.socketPath, path, method: 'POST', agent: false, signal,
       headers: { authorization: `Bearer ${target.credential.token}`, 'content-type': 'application/json',
         'content-length': Buffer.byteLength(json) },
     }, res => {
@@ -52,8 +56,7 @@ function exchange(target: Target, body: HostReadRequest, signal: AbortSignal): P
       res.on('end', () => {
         try {
           const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          const response = body.kind === 'getConfig' ? ConfigResponseSchema.parse(payload) : historyResponse.parse(payload);
-          if (response.requestId !== body.id) throw Error('Unexpected host read response.');
+          const response = parse(payload);
           resolve({ status: 'ready', computerId: target.credential.peer.computerId, response });
         } catch { resolve({ status: 'denied' }); }
       });
@@ -77,7 +80,26 @@ export class HostReadClient {
     now?: () => number;
   }) {}
 
-  async read(body: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> {
+  read(body: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> {
+    return this.send(signal, (target, budget) => exchange(target, '/read', body, budget, payload => {
+      const response = body.kind === 'getConfig' ? ConfigResponseSchema.parse(payload) : historyResponse.parse(payload);
+      if (response.requestId !== body.id) throw Error('Unexpected host read response.');
+      return response;
+    }));
+  }
+
+  verify(signal: AbortSignal) {
+    return this.send(signal, (target, budget) => exchange(target, '/verify', undefined, budget, payload => {
+      const verified = verification.parse(payload);
+      const { peer, expiresAt } = target.credential;
+      if (peer.accountId !== verified.peer.accountId || peer.computerId !== verified.peer.computerId ||
+          peer.deviceId !== verified.peer.deviceId || peer.protocol !== verified.peer.protocol ||
+          expiresAt !== verified.expiresAt) throw Error('The host read grant changed.');
+      return verified;
+    }));
+  }
+
+  private async send<T>(signal: AbortSignal, request: (target: Target, signal: AbortSignal) => Promise<Result<T>>): Promise<Result<T>> {
     if (signal.aborted) return { status: 'denied' };
     const budget = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
     const current = (target: Target) => !budget.aborted && this.options.isCurrent(target) &&
@@ -88,7 +110,7 @@ export class HostReadClient {
       if (!target) return { status: 'unavailable' };
       if (!current(target) || !isAbsolute(target.socketPath) || Buffer.byteLength(target.socketPath) >= 104 ||
           !hostReadCredentialSchema.safeParse(target.credential).success) return { status: 'denied' };
-      const result = await exchange(target, body, budget);
+      const result = await request(target, budget);
       return current(target) ? result : { status: 'denied' };
     } catch { return { status: 'denied' }; }
   }
