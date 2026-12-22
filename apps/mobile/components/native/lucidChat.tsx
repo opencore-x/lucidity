@@ -1657,7 +1657,7 @@ export function ChatSurface({
               <LucidBubble key={trailingActivity.id} msg={trailingActivity} dark={dark} activity="only" />
             </VStack> : null}
             {aggregateRecovery && !transcriptOverride && messages.some(isIncompleteReply) ? (
-              <RNHostView matchContents><CodeHistoryRecovery refresh={historyRefresh} scheme={scheme} /></RNHostView>
+              <RNHostView matchContents><CodeHistoryRecovery refresh={historyRefresh} olderHistory={olderHistory} rows={transcript} scheme={scheme} /></RNHostView>
             ) : null}
             {showShell && !transcriptOverride && <ShellCommandResults shell={shell} />}
             {/* Reserves the room the composer + fabs float over — their measured height, so the

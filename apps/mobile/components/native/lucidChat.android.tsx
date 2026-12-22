@@ -1652,7 +1652,7 @@ export function ChatSurface({
             })
           )}
           {aggregateRecovery && !transcriptOverride && messages.some(isIncompleteReply) ? (
-            <CodeHistoryRecovery refresh={historyRefresh} scheme={scheme} />
+            <CodeHistoryRecovery refresh={historyRefresh} olderHistory={olderHistory} rows={transcript} scheme={scheme} />
           ) : null}
           {/* Reserves the room the composer + fabs float over — their measured height, so the
               newest message clears the fab column instead of hiding behind it. */}
