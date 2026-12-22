@@ -1,6 +1,6 @@
 import { perf, perfLines } from '@/lib/perfMeter';
 import * as React from 'react';
-import { Pressable, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import {
   roomWsUrl,
   type RoomSnapshot,
@@ -21,8 +21,7 @@ import type { TurnState } from '@/lib/flightRecorder';
  * it tells the truth about a connection, and two phones must not disagree about the same socket.
  *
  * So the verdicts, the colour tables and the text dump live here, and each platform file keeps
- * only its own rendering. `DiagDot` is here too — it is a coloured circle and a poll, identical
- * on both platforms, with nothing to twin.
+ * only its own rendering. `DiagDot` is shared by both platforms too.
  */
 
 export const MUTED = '#8E8E93';
@@ -241,24 +240,38 @@ export function buildDump(
   return lines.join('\n');
 }
 
-/** Just the live status dot, sized for the nav-bar headerRight, that opens the panel. This is the
- *  sole at-a-glance signal, so it keeps the dot — the sheet's own header drops it (the verdict line
- *  and the status rows say the same thing, in words). */
+/** The diagnostics button keeps connection warnings visible during workspace restoration. */
 export function DiagDot({
   onPress,
   getSnapshot,
+  restoringWorkspaces,
 }: {
   onPress: () => void;
   getSnapshot: () => RoomSnapshot | null;
+  restoringWorkspaces: boolean;
 }) {
-  const [snap, setSnap] = React.useState<RoomSnapshot | null>(null);
+  const [, refresh] = React.useReducer((tick: number) => tick + 1, 0);
   React.useEffect(() => {
-    const id = setInterval(() => setSnap(getSnapshot()), 1000);
+    const id = setInterval(refresh, 1000);
     return () => clearInterval(id);
-  }, [getSnapshot]);
+  }, []);
+  // A restore transition can render between polls. Read the room then too.
+  const color = dotColor(getSnapshot());
+  const restoring = restoringWorkspaces && color === GREEN;
   return (
-    <Pressable onPress={onPress} hitSlop={12} style={{ padding: 4 }}>
-      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dotColor(snap) }} />
+    <Pressable
+      onPress={onPress}
+      hitSlop={14}
+      accessibilityRole="button"
+      accessibilityLabel={restoring ? 'Connection diagnostics, restoring workspaces' : 'Connection diagnostics'}
+      aria-busy={restoring}
+      style={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}
+    >
+      {restoring ? (
+        <ActivityIndicator size="small" color={GREEN} accessible={false} style={{ transform: [{ scale: 0.7 }] }} />
+      ) : (
+        <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color }} />
+      )}
     </Pressable>
   );
 }

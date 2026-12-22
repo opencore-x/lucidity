@@ -18,7 +18,7 @@ import {
   useComputerDraftStore,
   restoreRejectedDraft,
 } from '@/stores/computerDraftStore';
-import { Alert, AppState, Platform } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
 import type {
@@ -974,7 +974,7 @@ export function useWorktrees() {
   }, [canReadWorkers]);
   const readInitialWorkspaces = React.useCallback(() => refreshWorkers(true), [refreshWorkers]);
   const restoringWorkspaces = useWorkspaceRestore(hydrated && canReadWorkers ? computerId : undefined,
-    readInitialWorkspaces, Platform.OS === 'ios');
+    readInitialWorkspaces);
   React.useEffect(() => {
     if (canImportWorkers && hydrated) void refreshWorkers();
   }, [computerId, canImportWorkers, hydrated, refreshWorkers]);
