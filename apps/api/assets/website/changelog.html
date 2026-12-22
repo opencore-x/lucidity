@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="description" content="Lucidity release notes and update options for Desktop, mobile and the command line." />
+    <link rel="canonical" href="https://lucidity.build/changelog" />
+    <link rel="icon" href="/assets/website/lucidity-mark-chalk.svg" type="image/svg+xml" />
+    <title>Changelog · Lucidity Build</title>
+    {{assets}}
+  </head>
+  <body class="changelog">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="shell header">
+      <a class="brand" href="/" aria-label="Lucidity home">
+        <img src="/assets/website/lucidity-mark-chalk.svg" alt="" width="43" height="43" />
+      </a>
+      <a class="button small" href="#update">Get updates <span aria-hidden="true">↓</span></a>
+    </header>
+    <main class="shell" id="main">
+      <div class="changelog-intro">
+        <h1>Changelog</h1>
+        <p>What’s new in Lucidity and how to get the latest version for your device.</p>
+      </div>
+
+      <!-- Add new dated articles above previous entries. Keep published IDs stable for shared links. -->
+      <article class="release-entry" id="2026-12-22" aria-labelledby="december-release">
+        <header class="release-heading">
+          <a class="release-date" href="#2026-12-22" aria-label="Link to the December 22, 2026 release notes">
+            <time datetime="2026-12-22">December 22, 2026</time> <span aria-hidden="true">#</span>
+          </a>
+          <h2 id="december-release">Pick up where you left off</h2>
+          <p>
+            Recover missed Code messages after a dropped connection, scroll back through longer
+            conversations, and do more with image attachments.
+          </p>
+        </header>
+
+        <aside id="update" class="release-updates" aria-labelledby="update-heading">
+          <h3 id="update-heading">Get the update</h3>
+          <section aria-labelledby="desktop-version">
+            <h4 id="desktop-version">Desktop <span>0.6.0</span></h4>
+            <p>Coming soon</p>
+            <a href="/#desktop-downloads">Current Desktop downloads <span aria-hidden="true">↗</span></a>
+          </section>
+          <section aria-labelledby="npm-version">
+            <h4 id="npm-version">CLI &amp; daemon <span>0.18.0</span></h4>
+            <p>Available on npm</p>
+            <code>npm install -g @opencorelabs/lucidity@0.18.0</code>
+          </section>
+          <section aria-labelledby="mobile-version">
+            <h4 id="mobile-version">Mobile <span>0.25.0</span></h4>
+            <p>TestFlight and Google Play internal testing only</p>
+            <a href="/early-access">Join the mobile preview <span aria-hidden="true">↗</span></a>
+          </section>
+        </aside>
+
+        <div class="release-notes">
+          <section>
+            <h3>Code chat and history</h3>
+            <p>
+              Desktop and mobile load older messages as you scroll up. After a reconnect, Code catches up
+              on missed messages and retries a saved send only when the computer has no receipt for it.
+            </p>
+          </section>
+          <section>
+            <h3>Desktop workspace</h3>
+            <ul>
+              <li>
+                Computer Settings keeps your edits through a reconnect and checks what was saved if the reply is interrupted.
+              </li>
+              <li>
+                Repository groups have consistent colors. Account restrictions stay visible while Lucidity checks permissions.
+              </li>
+              <li>Browse the images in a message, zoom in, and copy or save an image on Desktop.</li>
+              <li>Orchestrator and Agent roles, handoff labels, and account and model details are clearer.</li>
+            </ul>
+          </section>
+          <section>
+            <h3>Mobile preview</h3>
+            <p>
+              Swipe through the images in a message, save them to Files, or share them. This build also fixes
+              reopening Deck tasks, returning to the Dashboard, and wide messages stretching iPhone Code chats.
+            </p>
+          </section>
+        </div>
+      </article>
+    </main>
+    <footer class="shell">
+      <img src="/assets/website/lucidity-wordmark-chalk.svg" alt="Lucidity" width="145" height="59" />
+      <nav aria-label="Footer">
+        <a href="/">Home</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+      </nav>
+    </footer>
+  </body>
+</html>

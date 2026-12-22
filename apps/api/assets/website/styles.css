@@ -109,7 +109,7 @@ em {
 }
 .header nav {
   display: flex;
-  gap: 36px;
+  gap: clamp(12px, 2.6vw, 36px);
   font-size: 14px;
   color: #bec6bf;
 }
