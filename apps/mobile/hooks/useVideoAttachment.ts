@@ -39,7 +39,6 @@ export function useVideoAttachment(
   React.useLayoutEffect(() => {
     currentImages.current = images;
   }, [images]);
-  const sending = React.useRef(false);
   const uploads = React.useRef<DraftUploads<ComposerImage> | null>(null);
   const uploadOwners = React.useRef(new WeakMap<ComposerImage, string>());
   React.useEffect(() => {
@@ -86,9 +85,7 @@ export function useVideoAttachment(
     cancelled: boolean;
     preparing: boolean;
   } | null>(null);
-  const stopped = React.useRef(false);
   const cancel = React.useCallback(() => {
-    stopped.current = true;
     uploads.current?.cancel();
     if (operation.current) {
       operation.current.cancelled = true;
@@ -269,30 +266,27 @@ export function useVideoAttachment(
     }
   }
 
-  async function upload(selected: ComposerImage[]): Promise<UploadOutcome> {
+  async function upload(selected: ComposerImage[], active: () => boolean): Promise<UploadOutcome> {
     const pending = uploads.current;
-    if (!pending || operation.current || sending.current) return { state: 'stopped' };
-    sending.current = true;
-    stopped.current = false;
+    if (!pending || operation.current || !active()) return { state: 'stopped' };
     const activeAccount = account, activeComputer = computerId;
     const assertScope = () => {
       if (!activeAccount || activeAccount !== useComputerDraftStore.getState().account ||
         activeAccount !== useComputerStore.getState().account || activeComputer !== useComputerStore.getState().presence?.computer?.id)
         throw new OutboxRejected('The paired computer or account changed. Review your draft.');
     };
-    const superseded = () => pending !== uploads.current || selected !== currentImages.current;
+    const superseded = () => !active() || pending !== uploads.current;
     try {
       assertScope();
       await prepareImagesForSend(selected);
+      if (superseded()) return { state: 'stopped' };
       await pending.wait(selected.filter((image) => image.upload || image.video));
       assertScope();
       return superseded() ? { state: 'stopped' } : { state: 'ready' };
     } catch (error) {
-      if (stopped.current || superseded()) return { state: 'stopped' };
+      if (superseded()) return { state: 'stopped' };
       const note = error instanceof Error ? error.message : 'Upload failed.';
       return { state: error instanceof OutboxRejected ? 'blocked' : 'later', note };
-    } finally {
-      sending.current = false;
     }
   }
   return {
