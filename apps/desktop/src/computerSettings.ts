@@ -43,16 +43,31 @@ export class ComputerSettingsService {
     private readonly localReads?: Pick<HostReadClient, 'read'>,
   ) {}
 
-  private session(computerId?: string, write = false) {
-    const { view, client } = this.connection;
-    const computer = view.presence?.computer;
+  private signedIn() {
+    const { view } = this.connection;
     if (view.auth !== 'signed-in' || view.signInRequired || !view.account) throw Error('Sign in to read computer settings.');
+    return { view, accountId: view.account.id };
+  }
+
+  private localReadScope() {
+    const { view, accountId } = this.signedIn();
+    // A verified local grant can stand on its own while the relay is checking.
+    if (view.compatibility === 'blocked' || view.compatibility === 'updating' ||
+        (view.workReady === false && view.compatibility !== 'checking'))
+      throw Error(view.message || 'Update Lucidity on your computer before reading settings.');
+    return { accountId, deviceId: view.device?.id, computerId: view.presence?.computer?.id };
+  }
+
+  private session(computerId?: string, write = false) {
+    const { view, accountId } = this.signedIn();
+    const client = this.connection.client;
+    const computer = view.presence?.computer;
     if (!view.connected || !view.presence?.daemonConnected || !computer || !client)
       throw Error('Your paired computer is offline. Reconnect to read its settings.');
     if (view.workReady === false) throw Error(view.message || 'Update Lucidity on your computer before changing settings.');
     if (computerId && computer.id !== computerId) throw Error('The paired computer changed. Reopen Settings.');
     if (write && view.presence.readOnly !== false) throw Error(CONTROL_UNAVAILABLE_MESSAGE);
-    return { accountId: view.account.id, computerId: computer.id, client };
+    return { accountId, computerId: computer.id, client };
   }
 
   async call(method: string, value?: unknown): Promise<unknown> {
@@ -60,9 +75,15 @@ export class ComputerSettingsService {
     const key = method as keyof ComputerSettingsRequests;
     const input = inputs[key].parse(value);
     if (key === 'computerSettings' && this.localReads) {
+      const scope = this.localReadScope();
       const local = await this.localReads.read({ id: uuidv7(), kind: 'getConfig' }, AbortSignal.timeout(3000));
+      const current = this.localReadScope();
+      if (current.accountId !== scope.accountId || current.computerId !== scope.computerId || current.deviceId !== scope.deviceId)
+        throw Error('The connection changed. Reopen Settings.');
       if (local.status === 'denied') throw Error('Local computer access could not be verified. Reconnect to check access.');
       if (local.status === 'ready') {
+        if (scope.computerId && local.computerId !== scope.computerId)
+          throw Error('The paired computer changed. Reopen Settings.');
         const result = ConfigResponseSchema.parse(local.response);
         return { computerId: local.computerId, config: result.config } satisfies ComputerSettingsState;
       }
