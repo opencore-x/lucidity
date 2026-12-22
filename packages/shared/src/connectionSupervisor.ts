@@ -6,11 +6,12 @@ const scheduleTimer: Schedule = (ms, callback) => {
   return () => clearTimeout(timer);
 };
 
-/** Owns dial generations and the one retry timer. Socket health and replay stay in the adapter. */
+/** Owns dial generations, the retry timer and the short wake proof deadline. */
 export class ConnectionSupervisor {
   private generation = 0;
   private phase: 'idle' | 'dialing' | 'open' = 'idle';
   private retry?: Cancel;
+  private wake?: Cancel;
   private failures = 0;
 
   constructor(private readonly delay: (failures: number) => number, private readonly schedule = scheduleTimer) {}
@@ -19,6 +20,7 @@ export class ConnectionSupervisor {
   get attempts() { return this.failures; }
   get dialing() { return this.phase === 'dialing'; }
   get waiting() { return !!this.retry; }
+  get wakePending() { return !!this.wake; }
 
   begin() {
     if (this.phase !== 'idle' || this.retry) return;
@@ -36,8 +38,27 @@ export class ConnectionSupervisor {
 
   ready() { this.failures = 0; }
 
+  /** A successful socket write is not evidence that the peer heard it. */
+  probeWake(send: () => void, replace: () => void) {
+    if (this.phase !== 'open' || this.wake) return;
+    const failed = () => {
+      if (this.wake !== cancel) return;
+      this.inbound();
+      replace();
+    };
+    const cancel = this.schedule(750, failed);
+    this.wake = cancel;
+    try { send(); } catch { failed(); }
+  }
+
+  inbound() {
+    this.wake?.();
+    this.wake = undefined;
+  }
+
   retire() {
     this.cancelRetry();
+    this.inbound();
     this.phase = 'idle';
   }
 
