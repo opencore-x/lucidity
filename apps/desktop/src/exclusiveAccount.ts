@@ -19,11 +19,15 @@ type Route = Scope & {
 type View = Omit<ProviderAccountsView, 'workspaceRoutes'> & { exclusiveSupported?: true; workspaceRoutes?: Route[] };
 type Rule = ProviderAccountRule & { exclusive?: true };
 export type RouteTarget = Scope & { id: string; revision?: string; session?: string };
-type Reading = { target: RouteTarget; account?: ExclusiveAccount; stale?: boolean };
+type Reading = { target: RouteTarget; account?: ExclusiveAccount; stale?: boolean; wasOrdinary?: boolean };
 type List = (command: { action: 'list'; workspaces?: Scope[] }) => Promise<View>;
 
 function matches(a: RouteTarget, b: RouteTarget) {
   return a.revision === b.revision && a.session === b.session && a.repoId === b.repoId && a.workerId === b.workerId;
+}
+
+export function checkingAccountRoute(account?: ExclusiveAccount): boolean {
+  return account?.state === 'checking' || account?.state === 'unavailable' || account?.state === 'repository-unknown';
 }
 
 function resolve(view: View, target: RouteTarget, rules: Rule[]): ExclusiveAccount | undefined {
@@ -62,6 +66,10 @@ export class AccountRoutes {
 
   get needsRetry() { return this.paused === 'retrying' || this.paused === 'unavailable'; }
 
+  isVerifiedOrdinary(target: RouteTarget) {
+    return this.revision >= 0 && !this.get(target);
+  }
+
   displayWhileChecking(target: RouteTarget, ready: boolean): ExclusiveAccountDisplay | undefined {
     const previous = this.routes?.get(target.id);
     const account = previous?.account;
@@ -84,7 +92,7 @@ export class AccountRoutes {
     if (this.paused === 'checking' || this.paused === 'unavailable') return false;
     if (!this.routes) return this.revision >= 0;
     const reading = this.routes.get(target.id);
-    return !!reading && !reading.account && matches(reading.target, target);
+    return !!reading && (!reading.account || reading.wasOrdinary === true) && matches(reading.target, target);
   }
 
   disconnect(unsupported = false) {
@@ -106,7 +114,8 @@ export class AccountRoutes {
   async refresh(targets: RouteTarget[], list: List, mode: 'reset' | 'reconnect' | 'poll' | 'changed') {
     const previous = this.routes;
     let partial = mode === 'changed' && !!previous && !this.paused;
-    let todo = partial ? targets.filter(target => this.get(target)?.state === 'checking') : targets;
+    let todo = partial ? targets.filter(target => checkingAccountRoute(this.get(target))) : targets;
+    const keepOrdinary = mode !== 'reset' && this.paused !== 'checking' && this.paused !== 'unavailable';
     if (partial && !todo.length) return;
     const generation = ++this.generation;
     if (mode === 'reset') this.paused = 'checking';
@@ -140,7 +149,13 @@ export class AccountRoutes {
           todo = targets;
           continue;
         }
-        for (const target of batch) next.set(target.id, { target, account: resolve(view, target, rules) });
+        for (const target of batch) {
+          const account = resolve(view, target, rules);
+          const cached = previous?.get(target.id);
+          const wasOrdinary = account?.state === 'repository-unknown' && keepOrdinary && revision === this.revision &&
+            !!cached && (!cached.account || cached.wasOrdinary) && matches(cached.target, target);
+          next.set(target.id, { target, account, wasOrdinary });
+        }
         todo = todo.slice(batch.length);
       } while (todo.length);
       if (partial) for (const target of targets) {

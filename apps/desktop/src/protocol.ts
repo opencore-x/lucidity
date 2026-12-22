@@ -134,6 +134,7 @@ export interface Workspace {
   queueManuallyPaused?: boolean;
   queueBlocked?: boolean;
   queueChecking?: boolean;
+  checkingRepositoryPermissions?: boolean;
   canReorderQueue?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;

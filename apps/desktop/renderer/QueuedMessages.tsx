@@ -99,7 +99,8 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   if (!workspace.queue.length && !viewed) return null;
   const failedDelivery = workspace.queue.some(prompt => prompt.delivery?.retryable);
   const sending = workspace.queue.find(prompt => prompt.delivery?.transient)?.delivery;
-  const idle = workspace.queueChecking ? 'Updating queue…' : workspace.queuePaused ? 'Paused queue' : 'Up next';
+  const idle = workspace.queueChecking ? 'Updating queue…' : workspace.checkingRepositoryPermissions ? 'Checking repository permissions…'
+    : workspace.queuePaused ? 'Paused queue' : 'Up next';
 
   const heading = (label: string) => `${label} · ${workspace.queue.length}`;
   return <>{workspace.queue.length > 0 && <div className="queue" data-collapsed={!expanded || undefined} aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
