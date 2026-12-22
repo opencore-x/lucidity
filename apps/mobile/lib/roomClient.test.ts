@@ -2243,3 +2243,60 @@ test('a timed-out explicit takeover cannot attach its claim to the automatic ret
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.deepEqual(urls, ['ws://fixture?role=phone', 'ws://fixture?role=phone&takeover=1']);
 });
+
+test('foreground wake coalesces a silent half-open link and recovers without resubmitting', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10_000 });
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const first = socket();
+  const id = client.ask('Keep working', NOOP);
+  first.message({ type: 'delta', requestId: id, text: 'partial', seq: 1 });
+  const late = first.onmessage!;
+  for (let i = 0; i < 8; i++) client.resumeForeground();
+  assert.equal(first.sent.filter(frame => JSON.parse(frame).t === 'ka').length, 1);
+  t.mock.timers.tick(749);
+  assert.equal(turn(client, id)!.state, 'streaming');
+  t.mock.timers.tick(1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  assert.equal(turn(client, id)!.state, 'lost');
+  socket().open();
+  late({ data: JSON.stringify({ type: 'done', requestId: id, seq: 2, text: 'old socket' }) });
+  assert.equal(turn(client, id)!.state, 'lost');
+  assert.equal(socket().sent.some(frame => JSON.parse(frame).kind === 'ask'), false);
+});
+
+test('foreground proof keeps the mobile socket and a failed keepalive does not wait for close', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10_000 });
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  client.resumeForeground();
+  t.mock.timers.tick(100);
+  socket().message({ t: 'kb' });
+  t.mock.timers.tick(750);
+  assert.equal(sockets.length, 1);
+  socket().send = () => { throw new Error('closed pipe'); };
+  t.mock.timers.tick(10_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  socket().drop(4403);
+  client.resumeForeground();
+  t.mock.timers.tick(5000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+});
+
+test('a failed foreground activity frame produces one replacement dial', async t => {
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const old = socket();
+  old.message({ ...client.getComputerPresence(), automaticControl: 1 });
+  old.send = () => { throw new Error('closed pipe'); };
+  for (let i = 0; i < 8; i++) client.resumeForeground();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  assert.ok(old.closed);
+});

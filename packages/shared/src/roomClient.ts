@@ -102,7 +102,8 @@ export class RoomClient {
       if (Date.now() - this.lastInputAt < 1000) return;
       this.lastInputAt = Date.now();
     }
-    this.socket!.send(JSON.stringify({ type: 'client_activity', state }));
+    try { this.socket!.send(JSON.stringify({ type: 'client_activity', state })); }
+    catch { this.reconnect('Connection interrupted.'); }
   }
   presence: ComputerPresence | null = null;
   private socket?: ClientSocket;
@@ -137,9 +138,14 @@ export class RoomClient {
     if (this.stopped || this.supervisor.dialing) return;
     const socket = this.socket;
     if (socket && this.connected && Date.now() - this.receivedAt <= 30_000) {
-      try { socket.send('{"t":"ka"}'); return; } catch { /* replace the failed link */ }
+      this.supervisor.probeWake(() => socket.send('{"t":"ka"}'), () => this.replaceAfterWake());
+      return;
     }
-    if (socket) this.disconnect('Connection interrupted.');
+    this.replaceAfterWake();
+  }
+
+  private replaceAfterWake() {
+    if (this.socket) this.disconnect('Connection interrupted.');
     this.supervisor.cancelRetry();
     this.connect(false);
   }
@@ -290,7 +296,7 @@ export class RoomClient {
       clearTimeout(this.opening);
       this.receivedAt = Date.now();
       this.heartbeat = setInterval(() => {
-        if (this.socket !== socket) return;
+        if (this.socket !== socket || this.supervisor.wakePending) return;
         if (Date.now() - this.receivedAt > 30_000) this.reconnect('Connection interrupted.');
         else try { socket.send('{"t":"ka"}'); } catch { this.reconnect('Connection interrupted.'); }
       }, 10_000);
@@ -298,10 +304,11 @@ export class RoomClient {
     };
     socket.onmessage = ({ data }) => {
       if (this.socket !== socket) return;
-      this.receivedAt = Date.now();
       let frame: RoomFrame;
       try { frame = JSON.parse(String(data)); } catch { return; }
       if (!frame || typeof frame !== 'object' || Array.isArray(frame)) return;
+      this.receivedAt = Date.now();
+      this.supervisor.inbound();
       this.receive(frame);
     };
     socket.onerror = () => {}; // close or the opening/heartbeat timeout handles recovery.
@@ -337,8 +344,10 @@ export class RoomClient {
         this.activityAnnounced = true;
         this.activity(this.foreground ? 'foreground' : 'background');
       }
+      if (this.presence !== parsed.data) return;
       this.supervisor.ready();
       this.emit({ type: 'connection', connected: true, presence: this.presence });
+      if (this.presence !== parsed.data) return;
       if (!this.presence.daemonConnected) for (const turn of this.turns.values()) turn.pause();
       else if (!wasOnline) for (const turn of this.turns.values()) turn.recover();
       return;
