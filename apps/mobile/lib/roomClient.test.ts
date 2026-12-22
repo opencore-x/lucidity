@@ -2095,7 +2095,7 @@ for (const workerId of [undefined, '01900000-0000-7000-8000-000000000099']) {
 
 
 test('saved mobile Code resolves a lost acknowledgement before any identical resend', async t => {
-  const { client, socket } = await makeClient();
+  const { client, socket, sockets } = await makeClient();
   t.after(() => client.close());
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   socket().open();
@@ -2118,7 +2118,7 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
     },
   };
   const frames = () => socket().sent.map(line => JSON.parse(line));
-  const codeFrames = () => frames().filter(frame => frame.kind === 'code');
+  const codeFrames = () => sockets.flatMap(link => link.sent.map(line => JSON.parse(line))).filter(frame => frame.kind === 'code');
   const reply = (state: 'accepted' | 'missing', revision = '6') => {
     const requestId = frames().at(-1)!.id;
     assert.equal(frames().at(-1)!.command.requestId, turnId);
@@ -2132,6 +2132,12 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
   await recoverOrSendCode(item, make('Original'), '6', host);
   assert.equal(codeFrames().length, 1);
   client.forget(turnId);
+  socket().drop();
+  client.resumeForeground();
+  client.resumeForeground();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  socket().open();
   const acknowledged = recoverOrSendCode(item, make('Changed draft'), '6', host);
   reply('accepted'); await acknowledged;
   assert.equal(recoveries, 1);
@@ -2152,4 +2158,62 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
   const retry = recoverOrSendCode(item, make('Changed draft'), '6', host);
   reply('missing'); await retry;
   assert.deepEqual(codeFrames(), [codeFrames()[0], codeFrames()[0]]);
+});
+
+test('simultaneous foreground signals share one credentials lookup and late dials cannot replace it', async t => {
+  let finishToken!: (token: string) => void;
+  let calls = 0;
+  const sockets: FakeSocket[] = [];
+  const client = new LucidRoomClient({
+    url: 'ws://fixture?role=phone',
+    getToken: () => { calls++; return new Promise(resolve => { finishToken = resolve; }); },
+    socketFactory: () => { const socket = new FakeSocket(); sockets.push(socket); return socket as unknown as WebSocket; },
+  });
+  t.after(() => client.close());
+  const first = client.connect();
+  const lateToken = finishToken;
+  for (let i = 0; i < 8; i++) client.resumeForeground();
+  assert.equal(calls, 1);
+  client.reconnect();
+  assert.equal(calls, 2);
+  lateToken('retired');
+  await first;
+  assert.equal(sockets.length, 0);
+  finishToken('current');
+  await tick();
+  assert.equal(sockets.length, 1);
+  sockets[0]!.open();
+  assert.equal(client.getStatus(), 'open');
+});
+
+test('scoped reads upgrade off the mobile relay without claiming control or moving live Code', async t => {
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const runtime = client.getComputerPresence()!.runtime!;
+  const scope = { accountId: 'fixture-account', deviceId: 'this-one', computerId: 'c1', protocol: runtime.protocol };
+  const read = { id: '01900000-0000-7000-8000-000000000099', kind: 'workspaces',
+    command: { action: 'history', checkout: true, repoId: 'repo', revision: '6' } } as const;
+  const value = { kind: 'workspaces' as const, requestId: read.id, snapshot: { workers: [] } };
+  client.codeReadRoutes.bind(scope);
+  const relay = client.readCode(read);
+  assert.equal(JSON.parse(socket().sent.at(-1)!).id, read.id);
+  socket().message(value);
+  assert.deepEqual(await relay, { state: 'ready', value });
+  client.code('repo', 'Keep working', NOOP);
+  const sent = socket().sent.length;
+  const accepted = await client.codeReadRoutes.probe('lan', async () => ({ state: 'ready', value: {
+    scope, expiresAt: Date.now() + 5000,
+    read: async input => {
+      assert.deepEqual(input, read);
+      return { state: 'ready', value };
+    },
+  } }));
+  assert.equal(accepted.state, 'ready');
+  assert.deepEqual(await client.readCode(read), { state: 'ready', value });
+  assert.equal(socket().sent.length, sent);
+  assert.equal(sockets.length, 1);
+  assert.equal(client.snapshot().pending, 1);
+  client.close();
+  assert.equal((await client.readCode(read)).state, 'denied');
 });
