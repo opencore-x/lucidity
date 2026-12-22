@@ -473,7 +473,8 @@ app.whenReady().then(async () => {
           if (method === 'dragChatAttachment') {
             const fileIcon = await app.getFileIcon(file).catch(() => nativeImage.createFromPath(icon));
             const current = await verifiedFile();
-            if (current !== file || fileIcon.isEmpty() || !target.isFocused()) return false;
+            if (current !== file) return false;
+            if (fileIcon.isEmpty() || !target.isFocused()) throw Error('Could not start dragging the attachment. Try again.');
             target.webContents.startDrag({ file, icon: fileIcon });
             return true;
           }
