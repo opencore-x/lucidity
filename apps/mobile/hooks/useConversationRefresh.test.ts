@@ -24,9 +24,10 @@ async function setup(t: TestContext, initial = { scope: 'account/mac/main' as st
     throw new Error(name);
   } });
   const requests: { scope: string | null; finish: () => void; fail: () => void }[] = [];
+  let status!: ReturnType<typeof exports.useConversationRefresh>;
   let props = initial;
   function Probe(value: typeof props) {
-    exports.useConversationRefresh(value.scope, value.available, () => new Promise<void>((resolve, reject) => {
+    status = exports.useConversationRefresh(value.scope, value.available, () => new Promise<void>((resolve, reject) => {
       requests.push({ scope: value.scope, finish: resolve, fail: () => reject(new Error('Lost connection')) });
     }));
     return null;
@@ -36,6 +37,8 @@ async function setup(t: TestContext, initial = { scope: 'account/mac/main' as st
   t.after(async () => { await act(async () => root.unmount()); });
   return {
     requests,
+    status: () => status,
+    retry: async () => { await act(async () => status.retry()); },
     tick: async (ms: number) => { await act(async () => t.mock.timers.tick(ms)); },
     finish: async (index = requests.length - 1) => { await act(async () => requests[index]!.finish()); },
     fail: async () => { await act(async () => requests.at(-1)!.fail()); },
@@ -64,6 +67,28 @@ test('opening, revisiting and foregrounding refresh cached history even on the s
   await f.tick(60_000);
   assert.equal(f.requests.length, 2, 'off-tab transcripts do not poll');
   await f.update({ scope: 'account/mac/main' });
+  assert.equal(f.requests.length, 3);
+});
+
+test('the visible recovery indicator follows the current read and offers one immediate retry', async t => {
+  const f = await setup(t);
+  assert.equal(f.status().loading, true);
+  await f.state('background');
+  assert.equal(f.status().loading, false);
+  await f.state('active');
+  assert.equal(f.status().loading, true);
+  await f.update({ scope: 'account/mac/worker' });
+  await f.finish(0);
+  assert.equal(f.status().loading, true, 'an obsolete head cannot clear the new indicator');
+  await f.fail();
+  assert.equal(f.status().loading, false);
+  await f.retry();
+  await f.retry();
+  assert.equal(f.requests.length, 3, 'the manual retry shares the in-flight request');
+  await f.finish();
+  assert.equal(f.status().loading, false);
+  await f.update({ available: false });
+  await f.retry();
   assert.equal(f.requests.length, 3);
 });
 

@@ -58,3 +58,8 @@ export function hasSavedReplyOutcome(message: AskMessage): boolean {
 export function settleReplyRecovery(message: AskMessage): AskMessage {
   return isActiveTurn(message) || isPendingTurn(message) ? { ...message, state: 'incomplete' } : message;
 }
+
+export function isIncompleteReply(message: AskMessage): boolean {
+  return message.role === 'lucid' && !message.linkedAgentReply &&
+    (message.state === 'interrupted' || message.state === 'incomplete');
+}
