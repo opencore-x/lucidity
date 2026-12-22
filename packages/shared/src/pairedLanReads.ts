@@ -4,6 +4,7 @@ import { WorkspaceSnapshotSchema } from './workspaces.js';
 export const PAIRED_LAN_READ_PATH = '/v1/paired-reads';
 export const PAIRED_LAN_REQUEST_BYTES = 16 * 1024;
 export const PAIRED_LAN_REPLY_BYTES = 16 * 1024 * 1024;
+const DIAL_BUDGET_MS = 800;
 
 type History = { action: 'history'; repoId: string; revision?: string };
 export type PairedLanReadRequest = { id: string; senderKind?: 'human' } & (
@@ -34,9 +35,11 @@ export interface PairedLanReadIo {
   /**
    * POST JSON to the fixed path over mutually authenticated TLS, with no redirects.
    * Verify the enrolled server and hostname before sending. Bound the response in bytes.
-   * Only a pre-connect network failure is unreachable. TLS and authorization denials are final.
+   * Apply connectTimeoutMs only until TCP connects. Only pre-connect network failures are
+   * unreachable. TLS and authorization denials are final.
    */
-  post(endpoint: PairedLanEndpoint, body: string, signal: AbortSignal): Promise<{ status: number; body: string }>;
+  post(endpoint: PairedLanEndpoint, body: string, signal: AbortSignal, connectTimeoutMs: number):
+    Promise<{ status: number; body: string }>;
 }
 
 export function pairedLanTarget({ hostname, port }: PairedLanTarget): PairedLanTarget {
@@ -97,10 +100,14 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
         const addresses = await io.resolveLocal(target.hostname, signal);
         throwIfLanReadAborted(signal);
         const endpoints = [...new Set(addresses.filter(isPairedLanAddress))].slice(0, 4);
-        for (const address of endpoints) {
+        const dialUntil = performance.now() + DIAL_BUDGET_MS;
+        for (const [index, address] of endpoints.entries()) {
+          // Reserve time for the other addresses if this one does not connect.
+          const connectTimeout = Math.floor((dialUntil - performance.now()) / (endpoints.length - index));
+          if (connectTimeout < 1) break;
           let response;
           try {
-            response = await io.post({ ...target, address }, body, signal);
+            response = await io.post({ ...target, address }, body, signal, connectTimeout);
           } catch (error) {
             throwIfLanReadAborted(signal);
             if (error instanceof PairedLanReadError && error.code === 'unreachable') continue;

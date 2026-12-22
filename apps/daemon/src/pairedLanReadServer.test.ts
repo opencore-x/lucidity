@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -103,6 +103,13 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
   const { signal } = new AbortController();
 
   await t.test('paired identity survives address refresh and returns scoped history and redacted Settings', async () => {
+    const expected = { kind: 'workspaces', requestId: id,
+      snapshot: { workers: [], checkout: { ...scope, conversationId: 'fixture-history' } } };
+    addresses = ['127.0.0.2', '127.0.0.1'];
+    const cold = performance.now();
+    assert.deepEqual(await client.read(historyRequest, signal), expected);
+    t.diagnostic(`Cold loopback history read with a stale address first: ${(performance.now() - cold).toFixed(2)} ms`);
+    addresses = ['127.0.0.1'];
     const config = await client.read(configRequest, signal);
     assert.equal(config.kind, 'config');
     assert.equal(JSON.stringify(config).includes('synthetic-secret'), false);
@@ -114,10 +121,9 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
       const started = performance.now();
       const history = await client.read(historyRequest, signal);
       (i % 2 ? staleFirst : currentAddress).push(performance.now() - started);
-      assert.deepEqual(history, { kind: 'workspaces', requestId: id,
-        snapshot: { workers: [], checkout: { ...scope, conversationId: 'fixture-history' } } });
+      assert.deepEqual(history, expected);
     }
-    assert.deepEqual(resolved, Array(21).fill(hostname));
+    assert.deepEqual(resolved, Array(22).fill(hostname));
     for (const [label, samples] of [['current address', currentAddress], ['stale address first', staleFirst]] as const) {
       samples.sort((a, b) => a - b);
       t.diagnostic(`10 loopback reads, ${label}: p50 ${samples[4]!.toFixed(2)} ms, p95 ${samples[9]!.toFixed(2)} ms`);
@@ -133,8 +139,10 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
   }
 
   await t.test('isolated network permits relay fallback, certificate and authorization denials are final', async () => {
-    addresses = ['127.0.0.2'];
+    addresses = ['127.0.0.2', '127.0.0.3', '127.0.0.4', '127.0.0.5'];
+    const unreachable = performance.now();
     assert.equal(await withRelayFallback(configRequest), 'fixture relay');
+    t.diagnostic(`Four unreachable loopback addresses: ${(performance.now() - unreachable).toFixed(2)} ms`);
     addresses = [];
     assert.equal(await withRelayFallback(configRequest), 'fixture relay');
     addresses = ['127.0.0.1'];
@@ -150,8 +158,39 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
     await assert.rejects(withRelayFallback({ id, kind: 'setConfig' } as unknown as PairedLanReadRequest), { code: 'denied' });
     now = lease.expiresAt;
     await assert.rejects(withRelayFallback(historyRequest), { code: 'denied' });
-    assert.equal(historyReads, 20);
+    assert.equal(historyReads, 21);
     now = lease.issuedAt;
+  });
+
+  await t.test('a connected peer that stalls TLS stays final and releases its socket on timeout or abort', async test => {
+    const sockets = new Set<Socket>();
+    const stalled = createServer(socket => {
+      sockets.add(socket);
+      socket.on('error', () => {});
+      socket.once('close', () => sockets.delete(socket));
+      socket.resume();
+    });
+    stalled.listen(0, '127.0.0.1');
+    test.after(() => new Promise<void>(resolve => {
+      for (const socket of sockets) socket.destroy();
+      stalled.close(() => resolve());
+    }));
+    await once(stalled, 'listening');
+    const route = nodePairedLanReadClient({ ...enrollment, port: (stalled.address() as AddressInfo).port },
+      async () => ['127.0.0.1', '127.0.0.2']);
+    for (const abortRead of [false, true]) {
+      const accepted = once(stalled, 'connection');
+      const controller = new AbortController();
+      const cancelled = new Error('Changed workspace');
+      const read = route.read(historyRequest, controller.signal);
+      const [socket] = await Promise.race([accepted, read.then(() => assert.fail('Unexpected fixture reply'))]);
+      const closed = new Promise<void>(resolve => socket.once('close', resolve));
+      if (abortRead) controller.abort(cancelled);
+      await assert.rejects(read, abortRead ? error => error === cancelled : { code: 'failed' });
+      await closed;
+      assert.equal(sockets.size, 0);
+    }
+    assert.equal(historyReads, 21);
   });
 
   await t.test('revocation during a read and cancellation reject delayed results', async () => {

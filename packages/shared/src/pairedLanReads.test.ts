@@ -126,3 +126,25 @@ test('a valid worker and a revision-bound checkout reply match the serialized re
   });
   assert.deepEqual(await checkoutClient.read(input, signal), reply);
 });
+
+test('all unreachable candidates share one dial budget and cancellation stops further dials', async t => {
+  let time = 0;
+  t.mock.method(performance, 'now', () => time);
+  const budgets: number[] = [];
+  const controller = new AbortController();
+  const cancelled = new Error('Switched computer');
+  const client = pairedLanReadClient(target, {
+    async resolveLocal() { return ['127.0.0.2', '127.0.0.3', '127.0.0.4']; },
+    async post(_endpoint, _body, _signal, timeout) {
+      budgets.push(timeout);
+      time += budgets.length === 1 ? 10 : timeout;
+      if (budgets.length === 4) controller.abort(cancelled);
+      throw new PairedLanReadError('unreachable');
+    },
+  });
+  await assert.rejects(client.read(request, controller.signal), { code: 'unreachable' });
+  assert.deepEqual(budgets, [266, 395, 395]);
+  assert.equal(time, 800);
+  await assert.rejects(client.read(request, controller.signal), error => error === cancelled);
+  assert.equal(budgets.length, 4);
+});
