@@ -8,10 +8,12 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import type { RoomSnapshot } from './roomClient';
 import { useWorkspaceRestore } from '../hooks/useWorkspaceRestore';
+import * as connState from '../components/native/connState';
+import * as workspaceMenu from './worktree-menu';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-const source = ts.transpileModule(readFileSync(new URL('../components/native/roomDiag.tsx', import.meta.url), 'utf8'), {
+const compile = (path: string) => ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 const diagnostics = {} as typeof import('../components/native/roomDiag');
@@ -22,7 +24,7 @@ const modules: Record<string, unknown> = {
   '@/lib/perfMeter': {},
   '@/lib/roomClient': {},
 };
-new Function('exports', 'require', source)(diagnostics, (name: string) => {
+new Function('exports', 'require', compile('../components/native/roomDiag.tsx'))(diagnostics, (name: string) => {
   assert.ok(name in modules, `Unexpected module ${name}`);
   return modules[name];
 });
@@ -30,6 +32,68 @@ const { DiagDot, GREEN, AMBER, RED } = diagnostics;
 const healthy = { status: 'open', daemonConnected: true, lastTurnDropped: false } as RoomSnapshot;
 const healthySnapshot = () => healthy;
 const noop = () => {};
+const empty = () => ({});
+
+function codeScreen(connection: () => RoomSnapshot, load: () => Promise<void>, focused: () => boolean) {
+  const computer = { presence: { computer: { id: 'mini' } } };
+  const worktrees = { state: { workers: {} }, refreshWorkers: noop, setViewingWorker: noop, selectedWorker: () => null };
+  const screenModules: Record<string, unknown> = {
+    ...modules,
+    'react-native': { View: 'ScreenView', Platform: { OS: 'ios' } },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0 }) },
+    'expo-router': {
+      Stack: { Screen: ({ options }: { options: { headerLeft: () => React.ReactNode } }) => options.headerLeft() },
+      useFocusEffect: (effect: React.EffectCallback) => React.useEffect(() => focused() ? effect() : undefined, [effect, focused()]),
+      useRouter: empty, useLocalSearchParams: empty,
+    },
+    '@clerk/clerk-expo': { useAuth: empty },
+    '@lucidity/shared': { sessionProvider: noop },
+    '@/components/native/StatusBanner': { ...connState, StatusBanner: 'StatusBanner' },
+    '@/components/native/RoomDiagnostics': { DiagDot, RoomDiagnostics: 'RoomDiagnostics' },
+    '@/hooks/useWorktreesContext': { useWorktreesState: () => ({ ...worktrees,
+      restoringWorkspaces: useWorkspaceRestore(connection().daemonConnected ? 'mini' : undefined, load),
+    }) },
+    '@/hooks/useLucidAsk': { EMPTY_MESSAGES: [], useLucid: () => ({
+      ...connection(), getSnapshot: connection, activeRepo: 'example', openRepos: ['example'],
+      repos: [], sessions: {}, prs: {}, checkoutContexts: {}, needsAttention: [],
+      modeFor: () => 'in-place', setViewing: noop, refreshPrs: noop,
+    }) },
+    '@/lib/historyPages': { historyKey: noop, useOlderHistory: noop },
+    '@/lib/worktree-sync': { worktreeActivity: noop },
+    '@/lib/worktree-menu': workspaceMenu,
+    '@/lib/codeTaskLinks': { CodeTaskLinkContext: React.createContext(null), createCodeTaskLinks: () => ({ cancel: noop }) },
+    '@/stores/pendingCodingActivityStore': { usePendingCodingActivityStore: noop },
+    '@/lib/codingProgressNotification': { viewCodingConversation: noop },
+    '@/lib/chat-transcript': { stoppableTurn: noop },
+    '@/components/native/ChatBeam': { ChatBeam: noop },
+    '@/components/native/ChatGlow': { ChatGlow: noop },
+    '@/components/code/ChatSwitchTransition': { ChatSwitchTransition: noop },
+    '@/components/code/ConversationOverviewSheet': { ConversationOverviewSheet: noop },
+    '@/components/code/overviewHeader': { getOverviewHeaderOptions: empty },
+    '@/hooks/useConversationOverview': { useConversationOverview: empty },
+    '@/stores/envStore': { useEnvStore: noop },
+    '@/stores/computerStore': { useComputerAvailability: empty, useComputerStore: (select: (state: typeof computer) => unknown) => select(computer) },
+    '@/components/native/lucidChat': { shortRepo: (id: string) => id, CloneRepoSheet: noop },
+    '@/components/native/SessionActionsMenu': { inPlaceSupportOf: noop },
+    '@/components/native/PrIndicator': { PrListSheet: noop },
+    '@/stores/chatStopStore': { useRegisterChatStop: noop },
+    '@/components/native/GitHubMark': { useGitHubMarkUri: noop, usePullRequestMarkUri: noop },
+    '@/hooks/useColorScheme': { useColorScheme: () => ({ colorScheme: 'dark' }), useThemeColors: empty },
+    '@/lib/theme': { COLORS: { dark: { background: '#000' } } },
+    '@/lib/layout': { layout: {} },
+    '@/stores/computerDraftStore': { useComputerDraftStore: Object.assign(noop, { getState: empty }) },
+    '@/components/tabbar/chrome': { useChromeInsets: empty },
+    '@/hooks/useVoiceInput': { useVoiceInput: empty },
+    '@/hooks/useSpeakReply': { useSpeakReply: () => ({ stop: noop }) },
+    '@/hooks/useShellCommands': { useShellCommands: noop },
+    '@/hooks/useCodeMessageReply': { useCodeMessageReply: noop },
+  };
+  const exports = {} as { default: React.ComponentType };
+  new Function('exports', 'require', compile('../app/(tabs)/(code)/index.tsx'))(
+    exports, (name: string) => screenModules[name] ?? {},
+  );
+  return exports.default;
+}
 
 function Indicator({ computer, load, getSnapshot = healthySnapshot, onPress = noop }: {
   computer?: string;
@@ -131,4 +195,46 @@ test('connection warnings take priority and clearing them reveals the still-acti
   assert.equal(state(view), 'restoring');
   await act(async () => read.resolve());
   assert.equal(state(view), GREEN);
+});
+
+test('the Code header shows a 450 ms reconnect restore while the outage banner is still debounced', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let snap: RoomSnapshot = { ...healthy, status: 'closed', daemonConnected: false, closeCode: 1006 };
+  let focused = true;
+  const Screen = codeScreen(() => snap, () => new Promise(resolve => setTimeout(resolve, 450)), () => focused);
+  let view!: ReactTestRenderer;
+  await act(() => { view = create(<Screen />); });
+  t.after(() => act(() => view.unmount()));
+  const banner = () => view.root.find(node => String(node.type) === 'StatusBanner').props.state;
+  await act(() => t.mock.timers.tick(600));
+  assert.equal(state(view), RED);
+  assert.equal(banner(), 'unreachable');
+
+  snap = healthy;
+  const render = () => act(() => view.update(<Screen />));
+  await render();
+  await act(() => t.mock.timers.tick(249));
+  assert.equal(state(view), GREEN);
+  await act(() => t.mock.timers.tick(1));
+  assert.equal(state(view), 'restoring');
+  assert.equal(banner(), 'unreachable');
+
+  snap = { ...healthy, lastTurnDropped: true };
+  await render();
+  assert.equal(state(view), AMBER);
+  snap = healthy;
+  focused = false;
+  await render();
+  assert.equal(state(view), GREEN);
+  focused = true;
+  await render();
+  assert.equal(state(view), 'restoring');
+
+  await act(() => t.mock.timers.tick(199));
+  assert.equal(state(view), 'restoring');
+  await act(async () => t.mock.timers.tick(1));
+  assert.equal(state(view), GREEN);
+  assert.equal(banner(), 'unreachable');
+  await act(() => t.mock.timers.tick(150));
+  assert.equal(banner(), 'healthy');
 });
