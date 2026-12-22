@@ -1,6 +1,6 @@
 import { withAttachment, withDecisions, type ChatAttachment, type DecisionSet, type ProviderFailure } from '@lucidity/shared';
 import type { RetryNotice } from '@/lib/retryStatus';
-import { hasTurnBody, needsReplyRecovery, restoreCachedTurn } from '@/lib/turnRecovery';
+import { hasSavedReplyOutcome, hasTurnBody, needsReplyRecovery, restoreCachedTurn, settleReplyRecovery } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
 import { restoreVideoDraft } from '@/lib/videoDraft';
@@ -608,14 +608,16 @@ function useLucidAskState() {
       const patch = (fn: (m: AskMessage) => AskMessage) =>
         setSessions((prev) => ({
           ...prev,
-          [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? fn(m) : m)),
+          [session]: (prev[session] ?? []).map((m) =>
+            m.id === lucidId && (session === CHAT_SESSION || !hasSavedReplyOutcome(m)) ? fn(m) : m),
         }));
       // The conversation moved to another provider after this turn started. Its session belongs
       // to the provider left behind, so recording it would quietly undo the switch.
       const movedOn = () => {
         const msgs = sessionsRef.current[session] ?? [];
         const at = msgs.findIndex((m) => m.id === lucidId);
-        return at >= 0 && msgs.slice(at + 1).some((m) => m.role === 'notice' && !!m.handoff);
+        return at >= 0 && ((session !== CHAT_SESSION && hasSavedReplyOutcome(msgs[at]!)) ||
+          msgs.slice(at + 1).some((m) => m.role === 'notice' && !!m.handoff));
       };
 
       // A turn can bounce back from a lull — 'interrupted' (a drop/timeout the client is still
@@ -826,7 +828,7 @@ function useLucidAskState() {
         // A late replay delta can still resume it (see `prep`), so nothing is latched shut.
         onGaveUp: () => {
           flush();
-          patch((m) => ({ ...m, state: 'incomplete' }));
+          patch(settleReplyRecovery);
           settleTurnRef.current(session, lucidId);
         },
         // A genuine daemon error — keep any partial text, surface the message as a note.
@@ -973,7 +975,7 @@ function useLucidAskState() {
   }, [hydrated, outboxLoaded, status, daemonConnected, syncInflightTurns]);
   React.useEffect(() => {
     if (hydrated && outboxLoaded && status === 'open' && daemonConnected) syncInflightTurns(true);
-  }, [receiptKey, hydrated, outboxLoaded, status, daemonConnected, syncInflightTurns]);
+  }, [receiptKey, checkoutContexts, hydrated, outboxLoaded, status, daemonConnected, syncInflightTurns]);
   // A bubble showing a turn as running with nothing subscribed to it has no trigger left to
   // wait for, so look again every minute. Subscribed turns are the room client's own watchdog.
   React.useEffect(() => {
