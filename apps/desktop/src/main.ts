@@ -458,7 +458,7 @@ app.whenReady().then(async () => {
           inView();
           const preview = () => {
             if (process.platform !== 'darwin' || !local) return false;
-            return quickLook!.show(attachment, async () => await checkedSource() ?? (await prepare()).path,
+            return quickLook!.show(attachment, () => chatAttachments!.previewPath(workspaceId, requestId, attachment, inView, checkedSource),
               inView, file => target.previewFile(file, attachment.name), () => {
                 if (!target.isDestroyed()) target.closeFilePreview();
               }).catch(error => { throw attachmentFileError(error, 'Could not preview the attachment. Try again.'); });

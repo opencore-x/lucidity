@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { ATTACHMENT_READ_CHUNK_BYTES, type ChatAttachment } from '@lucidity/shared';
 import { ChatAttachmentCache } from './chatAttachments.js';
 import { ChatImageConnectionError } from './chatImageDownload.js';
+import { AttachmentQuickLook } from './attachmentFiles.js';
+import { LocalAttachments } from './localAttachments.js';
 
 async function fixture(
   t: { after(fn: () => Promise<void>): void },
@@ -89,6 +91,46 @@ test('rejects corrupt bytes and account switches without granting an asset', asy
     cache.prepare('work', f.requestId, f.attachment),
     /account or computer changed/
   );
+});
+
+test('Quick Look uses authorized cached bytes before a source lookup, proof mint, or transfer', async t => {
+  const f = await fixture(t, 3);
+  const attachment = { ...f.attachment, name: 'Output.txt', mediaType: 'text/plain' };
+  let reads = 0, sourceLookups = 0, mints = 0, transfers = 0, opened: string | undefined, allowed = true;
+  const authorize = () => {
+    if (!allowed) throw Error('Conversation access changed.');
+  };
+  await writeFile(join(f.directory, 'editor-endpoint.json'), JSON.stringify({ version: 1, port: 1234, computerId: 'mac' }));
+  await writeFile(join(f.directory, 'chat-token'), 'a'.repeat(48));
+  const local = new LocalAttachments({
+    directory: f.directory, identity: () => 'owner/mac',
+    mint: async () => { mints++; return { token: 'b'.repeat(64), expiresAt: new Date(Date.now() + 120_000).toISOString() }; },
+    fetch: async () => { transfers++; return Response.json({}); },
+  });
+  const cache = new ChatAttachmentCache(f.directory, () => 'owner/mac', async () => {
+    reads++;
+    return { attachment, offset: 0, base64: f.bytes.toString('base64'), eof: true };
+  });
+  const cached = await cache.prepare('work', f.requestId, attachment, authorize);
+  const panel = new AttachmentQuickLook(join(f.directory, 'preview'));
+  const preview = (requestId = f.requestId) => panel.show(attachment,
+    () => cache.previewPath('work', requestId, attachment, authorize, async () => {
+      sourceLookups++;
+      return (await local.source('mac', { requestId, attachmentId: attachment.id }))?.path;
+    }),
+    authorize, path => { opened = path; }, () => { opened = undefined; });
+  assert.equal(await preview(), true);
+  assert.deepEqual(await readFile(opened!), f.bytes);
+  assert.deepEqual({ reads, sourceLookups, mints, transfers }, { reads: 1, sourceLookups: 0, mints: 0, transfers: 0 });
+  await writeFile(cached.path, Buffer.alloc(f.bytes.length));
+  await assert.rejects(preview(), /could not be verified/);
+  assert.equal(opened, undefined);
+  allowed = false;
+  await assert.rejects(preview(), /Conversation access changed/);
+  assert.deepEqual({ reads, sourceLookups, mints, transfers }, { reads: 1, sourceLookups: 0, mints: 0, transfers: 0 });
+  allowed = true;
+  assert.equal(await preview(uuidv7()), true);
+  assert.deepEqual({ reads, sourceLookups, mints, transfers }, { reads: 2, sourceLookups: 1, mints: 1, transfers: 1 });
 });
 
 test('a retired conversation grant stays invalid when the bytes are reopened in a new session', async t => {

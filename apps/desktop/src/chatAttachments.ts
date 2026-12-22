@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, open, rename, rm, stat, readdir, utimes } from 'node:fs/promises';
+import { lstat, mkdir, open, rename, rm, stat, readdir, utimes } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   ATTACHMENT_READ_CHUNK_BYTES,
@@ -75,6 +75,33 @@ export class ChatAttachmentCache {
     try { asset.authorize(); return asset; } catch { return; }
   }
 
+  private folder(identity: string, requestId: string, attachmentId: string) {
+    const scope = createHash('sha256').update(JSON.stringify([identity, requestId, attachmentId])).digest('hex');
+    return join(this.directory, scope);
+  }
+
+  /** Main-process Quick Look can stage cached bytes without making a source or transfer request. */
+  async previewPath(workspaceId: string, requestId: string, input: ChatAttachment, authorize: () => void,
+    source: () => Promise<string | undefined>) {
+    const attachment = ChatAttachmentSchema.parse(input), identity = this.identity();
+    if (!identity) throw new Error('Sign in to open this attachment.');
+    const folder = this.folder(identity, requestId, attachment.id);
+    const check = () => {
+      authorize();
+      if (identity !== this.identity()) throw new Error('The signed-in account or computer changed.');
+      if (attachment.deleted || this.revoked.has(folder)) throw new Error('This attachment was deleted.');
+    };
+    check();
+    const path = join(folder, attachment.sha256);
+    const cached = await lstat(path).catch(() => undefined);
+    check();
+    // Quick Look checks the digest of its private snapshot before opening it.
+    if (cached?.isFile() && cached.size === attachment.size) return path;
+    const original = await source();
+    check();
+    return original ?? (await this.prepare(workspaceId, requestId, attachment, check)).path;
+  }
+
   async prepare(
     workspaceId: string,
     requestId: string,
@@ -87,10 +114,7 @@ export class ChatAttachmentCache {
     authorize();
 
     const image = isChatImage(attachment.mediaType);
-    const scope = createHash('sha256')
-      .update(JSON.stringify([identity, requestId, attachment.id]))
-      .digest('hex');
-    const folder = join(this.directory, scope),
+    const folder = this.folder(identity, requestId, attachment.id),
       path = join(folder, attachment.sha256);
     const check = () => {
       if (identity !== this.identity())
