@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { CodeRequestSchema, type CodeRequest, type CodeReadScope, type CodeSendReply, type CodeSendRoute, type FrozenCodeSend } from '@lucidity/shared';
+import { CodeRequestSchema, type CodeReadScope, type CodeSendReply, type CodeSendRoute, type FrozenCodeSend } from '@lucidity/shared';
 import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import type { TurnLogStore } from '../turnLog.js';
 import type { WorkAdmission } from '../updates/admission.js';
@@ -63,7 +63,7 @@ export class VerifiedCodeAdmission {
       sameDaemon(this.holder.daemon, daemon));
   }
 
-  private parse(input: FrozenCodeSend): CodeRequest | undefined {
+  private parse(input: FrozenCodeSend): ReturnType<typeof CodeRequestSchema.parse> | undefined {
     try {
       if (typeof input.body !== 'string' || input.body.length > 65_536) return;
       const raw = JSON.parse(input.body);
