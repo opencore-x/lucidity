@@ -33,7 +33,17 @@ The `direct` route forwards the same parsed Code request from Desktop's socket a
 
 JSON output includes the source revision, machine/runtime, attempt and outcome counts, and p50/p95 with sample counts in milliseconds. `acceptBegin` is the SQLite admission call after daemon-side validation. `provider` is entry to the counted fake Code handler, which includes queue scheduling and dispatch from commit. `senderDelta` and the terminal marks are emitted workbench snapshots. There is no Electron render, SDK setup, inference, hosted-network latency or synchronized cross-machine clock in this run. The child uses the same machine's performance time origin, so sub-millisecond cross-process measurements are approximate. The wait at the fake provider and forced recovery windows affect end-to-end numbers. Missing marks have null percentiles. Failures exit nonzero with a request-ID trace in monotonic milliseconds per process, plus per-peer prompt and reply presence, text matches, live state, prior projections and the durable run state. Diagnostics contain match flags and IDs. Output records the Git HEAD and whether the worktree was dirty when the fixture started.
 
-Transport and admission intervals omit retried turns whose wire timing cannot be matched to one attempt. The `recovery` object reports time from first attempt to first retry and to durable commit. A delivery status reply counts as missing only when it explicitly says `missing` for the target request ID.
+Transport and admission intervals omit retried turns whose wire timing cannot be matched to one attempt. The `recovery` object reports time from first attempt to first retry and to durable commit. The Desktop and mobile resend gates require a scoped status query and an explicit `missing` reply for the saved request and revision after the fault and before the retry. Multiple valid replies are allowed. The Desktop driver reports a fixture assertion even if the workbench catches the send exception.
+
+Use the controlled pre-commit probe to require two valid missing receipts before a Desktop retry.
+
+```sh
+LUCIDITY_FIXTURE_MULTI_MISSING=1 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts precommit relay 1 0 1
+LUCIDITY_FIXTURE_MULTI_MISSING=1 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts precommit-overlap relay 8 200000 1
+pnpm --filter @lucidity/api exec tsx --test ../../scripts/code-chat-reliability/retryEvidence.test.ts
+```
+
+The first reply temporarily makes the sender's Workbench view read-only. The second restores it. The daemon generates both receipts and the relay retains its normal controller checks. The fixture still requires the same request body, one durable acceptance and counted provider invocation, an empty outbox, and both terminal projections.
 
 ## Daemon performance
 

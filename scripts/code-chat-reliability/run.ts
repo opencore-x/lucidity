@@ -13,7 +13,8 @@ import type { ConnectionView } from '../../apps/desktop/src/protocol.js';
 import type { HarnessResponse, WorkspaceRun } from '../../packages/shared/src/index.js';
 import { RemoteWorkbench } from '../../apps/desktop/src/workbench.js';
 import { seedHistory } from './history.js';
-import { report, statusStage, type Mark } from './report.js';
+import { report, type Mark } from './report.js';
+import { assertRetryEvidence, FixtureSendChecks, scopedStatusStage, type DeliveryReceipt, type ReceiptQuery, type RetryScope } from './retryEvidence.js';
 import type { DaemonProfile } from './profile.js';
 import { diagnoseTurn, inspectProjection, type DurableState, type Turn } from './convergence.js';
 import { assertWorkspaceIsolation, desktopPlacement } from './scope.js';
@@ -33,7 +34,7 @@ const plaintext = {
 };
 const childFile = fileURLToPath(new URL('./daemon.ts', import.meta.url));
 
-async function until(predicate: () => boolean | Promise<boolean>, label: string) {
+async function poll(predicate: () => boolean | Promise<boolean>, label: string) {
   const deadline = performance.now() + 12_000;
   do {
     if (await predicate()) return;
@@ -50,6 +51,15 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   environment: { revision: string; worktreeDirty: boolean }) {
   const root = mkdtempSync(join(tmpdir(), 'code-reliability-'));
   const marks: Mark[] = [];
+  const sendChecks = new FixtureSendChecks();
+  const multipleMissing = process.env.LUCIDITY_FIXTURE_MULTI_MISSING === '1';
+  let holdControl = false;
+  const until = (predicate: () => boolean | Promise<boolean>, label: string) => poll(async () => {
+    sendChecks.check();
+    const ready = await predicate();
+    sendChecks.check();
+    return ready;
+  }, label);
   const profiling = process.env.LUCIDITY_FIXTURE_PROFILE === '1';
   const profiles: DaemonProfile[] = [];
   const turns = new Map<string, Turn>();
@@ -67,9 +77,9 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   };
   const count = (id: string, stage: string) => marks.filter(m => m.id === id && m.stage === stage).length;
   const idsByPrompt = new Map<string, string>();
-  const requests = new Map<string, string>();
+  const requests = new Map<string, RetryScope & { body: string }>();
   const deliveryErrors = new Map<string, string>();
-  const statusQueries = new Map<string, string>();
+  const statusQueries = new Map<string, ReceiptQuery>();
   const historyReads = new Map<string, string>();
   const muted = new Set<string>();
   const deferredAckHistory: (() => void)[] = [];
@@ -114,18 +124,24 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
           const request = wire.request ?? wire;
           if (request.kind !== 'code') return send(raw);
           const id: string = request.id;
-          if (interruptsAdmission(scenario) && count(id, 'beforeCommitPaused')) {
-            assert.equal(count(id, 'statusMissing'), 1, 'the sender must see an explicit missing receipt before retrying');
-          }
-          mark(id, 'attempt');
-          const canonical = JSON.stringify(CodeRequestSchema.parse(request));
-          if (requests.has(id)) assert.equal(canonical, requests.get(id), 'a retry must preserve the entire request');
-          else requests.set(id, canonical);
-          if (scenario === 'drop' && count(id, 'attempt') === 1) {
-            assert.equal(savedRun(id), undefined, 'the dropped send must leave no SQLite run');
-            mark(id, 'dropped');
-            return;
-          }
+          const canonical = sendChecks.run(() => {
+            const parsed = CodeRequestSchema.parse(request);
+            const body = JSON.stringify(parsed);
+            const saved = requests.get(id);
+            if (saved) {
+              assert.equal(body, saved.body, 'a retry must preserve the entire request');
+              assertRetryEvidence(marks, id);
+            } else requests.set(id, { id, repoId: parsed.repoId, workerId: parsed.workerId,
+              expectedConversationRevision: parsed.expectedConversationRevision, body });
+            mark(id, 'attempt');
+            if (scenario === 'drop' && !saved) {
+              assert.equal(savedRun(id), undefined, 'the dropped send must leave no SQLite run');
+              mark(id, 'dropped');
+              return;
+            }
+            return body;
+          });
+          if (canonical === undefined) return;
           if (scenario === 'ack') muted.add(id);
           if (route === 'direct') relay!.direct(canonical);
           else send(raw);
@@ -139,7 +155,8 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       client, subscribe: listener => client.subscribe(listener),
       get view(): ConnectionView {
         const presence = client.presence;
-        return { auth: 'signed-in', connected: client.connected, presence,
+        return { auth: 'signed-in', connected: client.connected,
+          presence: holdControl && deviceId === 'sender' && presence ? { ...presence, readOnly: true } : presence,
           // DesktopConnection waits for the runtime announcement before starting work.
           workReady: !presence?.daemonConnected || !!presence.runtime,
           account: { id: account, name: 'Fixture', email: 'fixture@example.invalid' } };
@@ -247,7 +264,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         historyReads.set(request.id, request.command.workerId);
       }
       if (peer === 'sender' && request.kind === 'workspaces' && request.command.action === 'delivery-status') {
-        statusQueries.set(request.id, request.command.requestId);
+        statusQueries.set(request.id, request.command);
         mark(request.command.requestId, 'statusCheck');
       }
       if (peer === 'sender' && request.kind === 'code') mark(request.id, 'relayIngress');
@@ -284,11 +301,22 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         mark(id, 'muted');
         return;
       }
-      const target = statusQueries.get(id);
-      if (peer === 'sender' && target && frame.kind === 'workspaces') {
-        const snapshot = frame.snapshot as { delivery?: { requestId?: unknown; state?: unknown } } | undefined;
-        mark(target, statusStage(target, snapshot?.delivery));
+      const query = statusQueries.get(id);
+      if (peer === 'sender' && query) {
         statusQueries.delete(id);
+        if (frame.kind === 'workspaces') {
+          const target = query.requestId;
+          const snapshot = frame.snapshot as { delivery?: DeliveryReceipt } | undefined;
+          const stage = scopedStatusStage(requests.get(target), query, snapshot?.delivery);
+          mark(target, stage);
+          if (multipleMissing && stage === 'statusMissing' && count(target, 'beforeCommitPaused')) {
+            // Only the sender's Workbench view changes. The real daemon and relay still
+            // generate and forward the scoped receipts under the real controller grant.
+            const missing = count(target, 'statusMissing');
+            holdControl = missing === 1;
+            if (missing === 1 || missing === 2) mark(target, holdControl ? 'fixtureControlHeld' : 'fixtureControlRestored');
+          }
+        }
       }
       if (scenario === 'ack' && peer === 'sender' && frame.kind === 'workspaces') {
         // History is also valid acceptance evidence. Hold only snapshots with a
@@ -339,6 +367,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       const { exerciseMobile } = await import('./mobileIntegrated.js');
       const mobile = await exerciseMobile({
         api: relay.api, root, workers: workerIds, mark, count, wait: until, durable: savedRun,
+        assertRetryEvidence: id => assertRetryEvidence(marks, id),
         acceptedEvents: id => Number(db!.prepare("SELECT count(*) AS n FROM events WHERE run_id=? AND json_extract(frame, '$.type')='accepted'").get(id)?.n),
         release: ids => child!.send({ release: ids }),
         stopDaemon: () => stop('SIGKILL'), bootDaemon: boot,
@@ -380,6 +409,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       });
       const elapsedMs = Math.round(now() - started);
       if (profiling) await stop();
+      sendChecks.check();
       return { ...report(marks, { route, scenario, lanes, seeded, elapsedMs }), ...mobile };
     }
     for (let round = 0; round < rounds; round++) {
@@ -507,19 +537,20 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         const interruptedAdmission = interruptsAdmission(scenario) && index === ids.length - 1;
         const retried = scenario === 'drop' || interruptedAdmission;
         assert.equal(count(id, 'attempt'), retried ? 2 : 1);
-        if (retried) assert.equal(count(id, 'statusMissing'), 1);
+        if (retried) assertRetryEvidence(marks, id, marks.findLastIndex(mark => mark.id === id && mark.stage === 'attempt'));
         if (interruptedAdmission) {
           assert.equal(count(id, 'acceptBegin'), 2);
-          const deliveryStages = marks.filter(mark => mark.id === id).map(mark => mark.stage);
-          assert.ok(deliveryStages.indexOf('beforeCommitPaused') < deliveryStages.indexOf('statusMissing'));
-          assert.ok(deliveryStages.indexOf('statusMissing') < deliveryStages.lastIndexOf('attempt'));
+          if (multipleMissing) {
+            assert.equal(count(id, 'fixtureControlHeld'), 1);
+            assert.equal(count(id, 'fixtureControlRestored'), 1);
+          }
         }
         assert.equal(count(id, 'provider'), 1);
         assert.equal(count(id, 'commit'), 1);
         for (const stage of ['relayIngress', 'relayForward']) {
           assert.equal(count(id, stage), route === 'relay' ? (interruptedAdmission ? 2 : 1) : 0);
         }
-        assert.equal(JSON.stringify(CodeRequestSchema.parse(JSON.parse(savedRun(id)!.command))), requests.get(id));
+        assert.equal(JSON.stringify(CodeRequestSchema.parse(JSON.parse(savedRun(id)!.command))), requests.get(id)?.body);
         const accepted = db.prepare("SELECT count(*) AS count FROM events WHERE run_id=? AND json_extract(frame, '$.type')='accepted'").get(id);
         assert.equal(accepted?.count, 1);
         assert.equal(scenario === 'crash' ? terminal.code : terminal.type,
@@ -556,9 +587,10 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       return [turn.requestId, workerId];
     }));
     const desktopSnapshotAbsenceChecks = desktopScopeAudit(workerIds, expectedScopes);
+    sendChecks.check();
     if (profiling) await stop();
     return report(marks, { route, scenario, lanes, seeded, sessions: seeded ? sessions : null, rounds,
-      controlTurnsPendingAtDisconnect, elapsedMs, convergence, desktopSnapshotAbsenceChecks,
+      controlTurnsPendingAtDisconnect, elapsedMs, convergence, desktopSnapshotAbsenceChecks, multipleMissing,
       ...(crashTimeline ? { crashTimeline: crashTimeline.snapshot() } : {}), ...(profiling ? { profiles } : {}) });
   } catch (error) {
     const trace = marks.map(({ id, stage, ms, originMs, process: participant }) => ({
@@ -582,6 +614,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       ...(profiling ? { profiles } : {}),
       ...(crashTimeline ? { crashTimeline: crashTimeline.snapshot() } : {}),
       diagnostics: diagnostics ?? null, trace }));
+    sendChecks.check();
     throw error;
   } finally {
     sender?.close();
@@ -604,6 +637,8 @@ async function main() {
   assert.ok(['baseline', 'drop', 'precommit', 'precommit-overlap', 'ack', 'crash', 'stale', 'mobile'].includes(scenario));
   assert.ok(['relay', 'direct'].includes(route));
   assert.ok(!interruptsAdmission(scenario) || route === 'relay', 'Pre-commit disconnect requires real relay forwarding');
+  assert.ok(process.env.LUCIDITY_FIXTURE_MULTI_MISSING !== '1' || interruptsAdmission(scenario),
+    'The controlled multiple-receipt probe requires pre-commit interruption');
   assert.ok(scenario !== 'mobile' || route === 'relay', 'Mobile regression requires real relay forwarding');
   assert.ok([1, 8].includes(lanes));
   assert.ok(Number.isSafeInteger(events) && events >= 0 && events <= 1_000_000);
