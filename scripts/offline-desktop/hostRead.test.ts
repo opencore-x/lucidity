@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import type { HostReadCredential, HostReadRequest } from '../../apps/desktop/src/hostReadClient.js';
@@ -27,6 +27,14 @@ const encryption = {
   encrypt: async (value: string) => Buffer.from(value, 'utf8').reverse(),
   decrypt: async (data: Buffer) => Buffer.from(data).reverse().toString('utf8'),
 };
+
+async function waitForRead(host: ReturnType<typeof daemon>, kind: 'historyReads' | 'settingsReads', before: number) {
+  for (let i = 0; i < 100; i++) {
+    if ((await host.call<Record<typeof kind, number>>({ kind: 'state' }))[kind] > before) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.fail(kind + ' did not reach the daemon');
+}
 
 test('same-host IPC reads current Settings and history after restart with a persisted grant', { skip: process.platform !== 'darwin' }, async t => {
   const grantRoot = await mkdtemp('/private/tmp/lucidity-host-read.');
@@ -98,6 +106,45 @@ test('same-host IPC reads current Settings and history after restart with a pers
       }
       await readPair();
       cold.push(performance.now() - started);
+      if (generation === 1) {
+        for (const cancel of [false, true]) {
+          const before = await host.call<{ historyReads: number; settingsReads: number }>({ kind: 'state' });
+          const controller = new AbortController();
+          await host.call({ kind: 'change', change: cancel ? 'hold' : 'hold-history' });
+          const pending = client.read(history, controller.signal);
+          let settingsReply: ReturnType<typeof client.read> | undefined;
+          try {
+            await waitForRead(host, 'historyReads', before.historyReads);
+            settingsReply = client.read(configRequest, signal);
+            if (cancel) {
+              await waitForRead(host, 'settingsReads', before.settingsReads);
+              controller.abort();
+              assert.equal((await pending).status, 'denied');
+            } else {
+              assert.equal((await settingsReply).status, 'ready');
+            }
+          } finally { await host.call({ kind: 'change', change: 'release' }); }
+          assert.equal((await settingsReply)?.status, 'ready');
+          assert.equal((await pending).status, cancel ? 'denied' : 'ready');
+        }
+        const locator = join(grantRoot, 'offline-reads', 'socket');
+        for (const change of ['credential', 'endpoint']) {
+          const before = await host.call<{ historyReads: number }>({ kind: 'state' });
+          await host.call({ kind: 'change', change: 'hold-history' });
+          const pending = client.read(history, signal);
+          await waitForRead(host, 'historyReads', before.historyReads);
+          if (change === 'credential') {
+            await openFile().save({ ...enrollment, credential: { ...enrollment.credential, token: '0'.repeat(64) } });
+          } else await rename(locator, locator + '.saved');
+          try {
+            await host.call({ kind: 'change', change: 'release' });
+            assert.equal((await pending).status, 'denied', 'A held reply survived a changed ' + change);
+          } finally {
+            if (change === 'credential') await openFile().save(enrollment);
+            else await rename(locator + '.saved', locator);
+          }
+        }
+      }
       if (generation === 2) {
         for (let i = 0; i < 20; i++) {
           const time = performance.now();
@@ -135,13 +182,7 @@ test('same-host IPC reads current Settings and history after restart with a pers
       const cancellation = new AbortController();
       const pending = client.read(history, cancellation.signal);
       try {
-        let started = false;
-        for (let i = 0; i < 100 && !started; i++) {
-          const state = await host.call<{ historyReads: number }>({ kind: 'state' });
-          started = state.historyReads > Number(after.historyReads);
-          if (!started) await new Promise(resolve => setTimeout(resolve, 5));
-        }
-        assert.ok(started);
+        await waitForRead(host, 'historyReads', Number(after.historyReads));
         // Replace the main-process pairing epoch while the old reply is in flight.
         if (generation === 1) desktopSignIn = 'a-replacement-sign-in';
         else await host.call({ kind: 'host-read-revoke' });
