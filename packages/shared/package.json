@@ -34,6 +34,10 @@
     "./device-proof-file": {
       "types": "./dist/deviceProofFile.d.ts",
       "default": "./dist/deviceProofFile.js"
+    },
+    "./paired-lan-reads": {
+      "types": "./dist/pairedLanReads.d.ts",
+      "default": "./dist/pairedLanReads.js"
     }
   },
   "scripts": {
