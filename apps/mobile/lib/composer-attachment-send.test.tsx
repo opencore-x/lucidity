@@ -26,6 +26,12 @@ const sources = {
 };
 const noop = () => {};
 const image: ComposerImage = { uri: 'file://fixture-photo.jpg', mediaType: 'image/jpeg', dataBase64: 'aGVsbG8=' };
+const document: ComposerImage = {
+  uri: 'file://fixture-document.pdf', mediaType: 'image/jpeg', dataBase64: '',
+  file: { name: 'fixture-document.pdf', mediaType: 'application/pdf', dataBase64: '' },
+  upload: { fileId: uuidv7(), computerId: 'fixture-computer', uri: 'file://fixture-document.pdf',
+    name: 'fixture-document.pdf', mediaType: 'application/pdf', size: 5, md5: 'a'.repeat(32) },
+};
 function deferred() {
   let resolve!: () => void;
   let reject!: (error: Error) => void;
@@ -33,7 +39,8 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-async function fixture(t: TestContext, platform: 'ios' | 'android', key: string, caption: string, fromPicker = false) {
+async function fixture(t: TestContext, platform: 'ios' | 'android', key: string, caption: string,
+  fromPicker = false, attachment = image) {
   let account = 'fixture-account', computer = 'fixture-computer', scope = 'revision-1', connection = 'online';
   let sessionId: string | undefined;
   let transfer = deferred();
@@ -42,7 +49,7 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
   let persist: () => Promise<void | false> = async () => {};
   const calls: string[] = [];
   const sent: { text: string; images?: ComposerImage[]; later?: string }[] = [];
-  const drafts: Record<string, ComputerDraft> = { [key]: { text: caption, images: fromPicker ? [] : [image] } };
+  const drafts: Record<string, ComputerDraft> = { [key]: { text: caption, images: fromPicker ? [] : [attachment] } };
   const available = () => ({ canSend: connection === 'online', state: connection, title: 'Offline', detail: 'Fixture' });
   const client = { availability: available, snapshot: () => ({}), activity: noop,
     async useHereForSend(signal: AbortSignal) {
@@ -81,6 +88,13 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
       getInfoAsync: async () => ({ exists: true, size: 5, md5: 'a'.repeat(32) }), readAsStringAsync: async () => image.dataBase64 },
     './fileUpload': { transferFiles },
     '@/lib/draftUploads': { DraftUploads },
+    '@/lib/outboxTransfer': {
+      async transferAttachment(_client: unknown, _attachment: unknown, _computer: string, assertActive: () => void) {
+        calls.push('document');
+        await transfer.promise;
+        assertActive();
+      },
+    },
     '@/lib/attachmentPayload': { attachmentKind: () => 'image' },
     '@/lib/outbox': { OutboxRejected: class extends Error {} },
     '@/lib/imageAttachments': { MAX_IMAGES: 6, prepareImage: async () => image, hasClipboardImage: async () => false, watchClipboardImage: () => noop },
@@ -229,6 +243,21 @@ test('a late photo receipt does not send after cancellation without a retry', as
   assert.equal(f.sent.length, 0);
   assert.equal(f.buttons('Sending message').length, 0);
   assert.deepEqual(f.draft(), { text: 'Keep the photo', images: [image] });
+});
+
+test('editing a caption during document preparation stops the original Send and reuses the completed transfer', async t => {
+  const f = await fixture(t, 'android', 'worker:example', 'Original caption', false, document);
+  assert.deepEqual(f.calls, ['document']);
+  await f.press();
+  assert.equal(f.buttons('Sending message').length, 1);
+  await f.edit('Updated caption');
+  await f.release();
+  assert.equal(f.buttons('Sending message').length, 0);
+  assert.equal(f.sent.length, 0);
+  assert.deepEqual(f.draft(), { text: 'Updated caption', images: [document] });
+  await f.press();
+  assert.deepEqual(f.sent, [{ text: 'Updated caption', images: [document], later: undefined }]);
+  assert.deepEqual(f.calls, ['document']);
 });
 
 test('upload failure uses the queue path and a rejected save retains the draft for retry', async t => {

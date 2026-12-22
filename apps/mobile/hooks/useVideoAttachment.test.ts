@@ -18,6 +18,7 @@ import type { ComposerImage } from '../lib/imageAttachments';
 
 function fixture() {
   let account = 'owner';
+  const send = new AbortController();
   const alerts: string[] = [],
     calls: string[] = [];
   let release!: () => void;
@@ -138,11 +139,12 @@ function fixture() {
     return null;
   }
   return {
-    images,
     calls,
     alerts,
     release,
     hook: () => hook,
+    upload: () => hook.upload(images, () => !send.signal.aborted),
+    invalidateSend: () => send.abort(),
     mount: async () => {
       await act(async () => {
         root = create(React.createElement(React.StrictMode, null, React.createElement(Probe)));
@@ -162,9 +164,9 @@ test('documents pre-upload on mount without locking the composer and Send waits 
   await f.mount();
   assert.deepEqual(f.calls, ['start']);
   assert.equal(f.hook().busy, false);
-  let sending!: ReturnType<ReturnType<typeof f.hook>['upload']>;
+  let sending!: ReturnType<typeof f.upload>;
   await act(async () => {
-    sending = f.hook().upload(f.images);
+    sending = f.upload();
   });
   await act(async () => {
     f.release();
@@ -178,9 +180,9 @@ test('documents pre-upload on mount without locking the composer and Send waits 
 test('account changes cannot turn a late upload acknowledgement into an accepted send', async () => {
   const f = fixture();
   await f.mount();
-  let sending!: ReturnType<ReturnType<typeof f.hook>['upload']>;
+  let sending!: ReturnType<typeof f.upload>;
   await act(async () => {
-    sending = f.hook().upload(f.images);
+    sending = f.upload();
   });
   f.changeAccount();
   await act(async () => {
@@ -190,6 +192,24 @@ test('account changes cannot turn a late upload acknowledgement into an accepted
     assert.match('note' in outcome ? outcome.note : '', /account changed/);
   });
   assert.deepEqual(f.calls, ['start']);
+  assert.equal(f.alerts.length, 0);
+  await f.unmount();
+});
+
+test('a draft change stops Send while the selected document finishes pre-upload', async () => {
+  const f = fixture();
+  await f.mount();
+  let sending!: ReturnType<typeof f.upload>;
+  await act(async () => {
+    sending = f.upload();
+  });
+  assert.deepEqual(f.calls, ['start']);
+  f.invalidateSend();
+  await act(async () => {
+    f.release();
+    assert.equal((await sending).state, 'stopped');
+  });
+  assert.deepEqual(f.calls, ['start', 'chunk', 'finish']);
   assert.equal(f.alerts.length, 0);
   await f.unmount();
 });
