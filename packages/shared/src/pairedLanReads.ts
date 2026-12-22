@@ -13,7 +13,7 @@ export type PairedLanReadRequest = { id: string; senderKind?: 'human' } & (
 
 const historyReply = WorkspaceSnapshotSchema.pick({
   workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true,
-});
+}).strict();
 export type PairedLanReadReply =
   | ReturnType<typeof ConfigResponseSchema.parse>
   | { kind: 'workspaces'; requestId: string; snapshot: ReturnType<typeof historyReply.parse> };
@@ -59,13 +59,28 @@ export function throwIfLanReadAborted(signal: AbortSignal): void {
   if (signal.aborted) throw signal.reason ?? new Error('Paired LAN read cancelled.');
 }
 
-function decodeReply(request: Pick<PairedLanReadRequest, 'kind' | 'id'>, body: string): PairedLanReadReply {
+function matchesHistoryScope(command: Extract<PairedLanReadRequest, { kind: 'workspaces' }>['command'],
+  { checkout, workers }: ReturnType<typeof historyReply.parse>): boolean {
+  if ('workerId' in command) {
+    const worker = workers[0];
+    // Worker history has a fixed revision of 0 and no checkout projection.
+    return !checkout && workers.length === 1 && worker?.workerId === command.workerId &&
+      worker.repoId === command.repoId && worker.state !== 'archived' &&
+      (command.revision === undefined || command.revision === '0');
+  }
+  return command.checkout === true && workers.length === 0 && checkout?.repoId === command.repoId &&
+    !!checkout.revision && (command.revision === undefined || checkout.revision === command.revision);
+}
+
+function decodeReply(request: PairedLanReadRequest, body: string): PairedLanReadReply {
   try {
     const reply = JSON.parse(body);
     if (reply.requestId !== request.id) throw new PairedLanReadError('failed');
     if (request.kind === 'getConfig') return ConfigResponseSchema.parse(reply);
-    if (reply.kind !== 'workspaces') throw new PairedLanReadError('failed');
-    return { kind: 'workspaces', requestId: request.id, snapshot: historyReply.parse(reply.snapshot) };
+    if (request.kind !== 'workspaces' || reply.kind !== 'workspaces') throw new PairedLanReadError('failed');
+    const snapshot = historyReply.parse(reply.snapshot);
+    if (!matchesHistoryScope(request.command, snapshot)) throw new PairedLanReadError('failed');
+    return { kind: 'workspaces', requestId: request.id, snapshot };
   } catch (cause) {
     throw new PairedLanReadError('failed', { cause });
   }
@@ -77,8 +92,8 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
     async read(request: PairedLanReadRequest, signal: AbortSignal): Promise<PairedLanReadReply> {
       throwIfLanReadAborted(signal);
       try {
-        const expected = { id: request.id, kind: request.kind };
         const body = JSON.stringify(request);
+        const expected: PairedLanReadRequest = JSON.parse(body);
         const addresses = await io.resolveLocal(target.hostname, signal);
         throwIfLanReadAborted(signal);
         const endpoints = [...new Set(addresses.filter(isPairedLanAddress))].slice(0, 4);
