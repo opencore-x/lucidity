@@ -541,6 +541,7 @@ export function collapseHeartbeats(events: readonly RoomDiagEvent[]): RoomDiagEv
 }
 
 const MAX_RECONNECT_ATTEMPTS = 6;
+const SEND_CONTROL_TIMEOUT_MS = 10_000;
 
 // How long a "gave up" request (timeout or disconnect) stays recoverable before we
 // truly forget it. The daemon keeps running `claude -p` independent of the phone's
@@ -1032,9 +1033,9 @@ export class LucidRoomClient {
     this.opts.onDiag?.(e);
   }
 
-  connect(): Promise<void> { return this.dial(false); }
+  connect(): Promise<void> { return this.dial(); }
 
-  private async dial(takeover: boolean): Promise<void> {
+  private async dial(canTakeover?: () => boolean): Promise<void> {
     if (this.closedByUser || this.yielded || this.refused || this.ws) return;
     const epoch = this.supervisor.begin();
     if (epoch === undefined) return;
@@ -1062,7 +1063,7 @@ export class LucidRoomClient {
     let ws: WebSocket;
     try {
       ws = makeSocket(
-        takeover ? `${this.opts.url}&takeover=1` : this.opts.url,
+        canTakeover?.() ? `${this.opts.url}&takeover=1` : this.opts.url,
         token ? { headers: { Authorization: `Bearer ${token}`, ...(proof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: proof } : {}) } } : undefined
       );
     } catch {
@@ -1732,11 +1733,12 @@ export class LucidRoomClient {
    * socket's handlers so its late events can't clobber the new connection.
    */
   reconnect(): void {
-    this.redial(false);
+    this.redial();
   }
 
-  private redial(takeover: boolean): void {
-    if (this.yielded) return; // parked — only `useHere()` gets the room back
+  private redial(canTakeover?: () => boolean): void {
+    if (this.yielded && !canTakeover) return;
+    this.yielded = null;
     this.closedByUser = false;
     this.refused = false;
     this.supervisor.ready();
@@ -1747,7 +1749,7 @@ export class LucidRoomClient {
       replay.pause();
     }
     this.status = 'idle';
-    void this.dial(takeover);
+    void this.dial(canTakeover);
   }
 
   private detachSocket() {
@@ -1778,8 +1780,7 @@ export class LucidRoomClient {
    */
   useHere(): void {
     if (this.status === 'open' && this.computerPresence?.automaticControl) { this.activity('input'); return; }
-    this.yielded = null;
-    this.redial(true);
+    this.redial(() => true);
   }
 
   setDeviceProfile(profile: import('@lucidity/shared').ControlDeviceProfile): void {
@@ -1796,21 +1797,25 @@ export class LucidRoomClient {
     if (signal.aborted) return Promise.reject(new Error('Send cancelled. Your draft is kept.'));
     if (this.status === 'open' && this.computerPresence?.automaticControl) { this.activity('input'); return Promise.resolve(); }
     const computerId = this.computerPresence?.computer?.id;
+    const deadline = Date.now() + SEND_CONTROL_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
+      const timeoutError = () => new Error('Could not take control. Your draft is kept. Try Send again.');
       const finish = (error?: Error) => {
+        if (!this.controlWaiters.delete(finish)) return;
         clearTimeout(timer);
         signal.removeEventListener('abort', abort);
-        this.controlWaiters.delete(finish);
         if (error) reject(error);
+        else if (Date.now() >= deadline) reject(timeoutError());
         else if (this.computerPresence?.computer?.id !== computerId)
           reject(new Error('Computer changed. Your draft is kept; review it before sending.'));
         else resolve();
       };
       const abort = () => finish(new Error('Send cancelled. Your draft is kept.'));
-      const timer = setTimeout(() => finish(new Error('Could not take control. Your draft is kept. Try Send again.')), 10_000);
+      const timer = setTimeout(() => finish(timeoutError()), SEND_CONTROL_TIMEOUT_MS);
       signal.addEventListener('abort', abort, { once: true });
       this.controlWaiters.add(finish);
-      this.useHere();
+      // The dial can recover as an observer if this particular Send stops waiting for control.
+      this.redial(() => this.controlWaiters.has(finish) && !signal.aborted && Date.now() < deadline);
     });
   }
 
