@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import {
+  changelogDesktopDownloads,
   desktopDownloadAssets,
   desktopDownloadControls,
   macDownloadDialog,
@@ -17,6 +18,15 @@ const deviceArt = asset('device-art.html');
 const previewForm = asset('preview-form.html');
 const earlyTemplate = asset('early-access.html');
 const earlyStyles = asset('early-access.css');
+const changelog = asset('changelog.html');
+const changelogStyles = asset('changelog.css');
+
+export function changelogPage(nonce: string): string {
+  const macEnabled = process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED === '1';
+  return changelog
+    .replace('{{assets}}', `<style nonce="${nonce}">${styles}\n${changelogStyles}</style>`)
+    .replace('{{desktopInstallers}}', changelogDesktopDownloads(macEnabled));
+}
 
 export function earlyAccessPage(nonce: string): string {
   return earlyTemplate
