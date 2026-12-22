@@ -1069,9 +1069,9 @@ export function useWorktrees() {
     [accountId, historyPages, patchWorker],
   );
 
-  const viewedWorkerRegistered = !!(viewingWorker && state.workers[viewingWorker]?.registered && state.workers[viewingWorker]?.setupState !== 'creating');
-  useConversationRefresh(hydrated && viewingWorker && viewedWorkerRegistered
-    ? JSON.stringify([accountId, computerId, viewingWorker]) : null, canRecover,
+  const viewedLane = viewingWorker ? state.workers[viewingWorker] : undefined;
+  const historyRefresh = useConversationRefresh(hydrated && viewedLane?.registered && viewedLane.setupState !== 'creating'
+    ? historyKey(accountId, computerId, viewedLane.repoId, viewedLane.workerId) : null, canReadWorkers,
   React.useCallback(async () => { if (viewingWorker) await loadWorker(viewingWorker); }, [viewingWorker, loadWorker]));
 
   React.useEffect(() => {
@@ -1123,6 +1123,7 @@ export function useWorktrees() {
     forgetWorker,
     loadWorker,
     historyPages,
+    historyRefresh,
     dropQueued,
     sendToWorker,
     continueWith,

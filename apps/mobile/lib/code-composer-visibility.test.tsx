@@ -17,6 +17,7 @@ import { agentCardContent, distinctAgentReports } from './agentMessagePresentati
 import * as codeTaskLinks from './codeTaskLinks';
 import * as chatTranscript from './chat-transcript';
 import * as historyGap from './historyGap';
+import * as turnRecovery from './turnRecovery';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,6 +25,7 @@ const compile = (path: string) => ts.transpileModule(readFileSync(new URL(path, 
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 const source = compile('../components/native/lucidChat.tsx');
+const androidSource = compile('../components/native/lucidChat.android.tsx');
 
 // Use the installed Expo event adapter. SwiftUI sends these through onGlobalEvent, not
 // as two arguments to the modifier listener.
@@ -57,7 +59,8 @@ new Function('exports', 'require', compile('../modules/composer-keyboard/index.t
 );
 
 async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false, isPad = false,
-  messages }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean; messages?: Props['messages'] } = {}) {
+  messages, android = false }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean;
+    messages?: Props['messages']; android?: boolean } = {}) {
   const frames = new Map<number, () => void>();
   let frame = 0;
   const selectable = React.createContext<{ onReply?: (text: string) => void } | null>(null);
@@ -69,7 +72,11 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     react: React,
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Modal: 'Modal', TextInput: 'TextInput', ScrollView: 'RNScrollView',
-      Platform: { OS: 'ios', isPad }, useWindowDimensions: () => ({ width: 390 }) },
+      ActivityIndicator: 'ActivityIndicator', Image: 'RNImage',
+      StyleSheet: { create: (styles: unknown) => styles, absoluteFillObject: {}, hairlineWidth: 1 },
+      Animated: { Value: class { interpolate() { return 0; } }, timing: () => ({ start: noOp }), View: 'AnimatedView' },
+      Easing: { inOut: noOp }, Keyboard: { isVisible: () => false, addListener: () => ({ remove: noOp }) },
+      Platform: { OS: android ? 'android' : 'ios', isPad }, useWindowDimensions: () => ({ width: 390 }) },
     'expo-clipboard': { setStringAsync: noOp },
     'react-native-worklets': { scheduleOnUI: (callback: () => void) => callback() },
     '@expo/ui/swift-ui': new Proxy({
@@ -90,18 +97,25 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
         React.createElement('Selection', { fitUserMessageWidth, onReply: React.useContext(selectable)?.onReply }),
     },
     './CodeAgentCard': { CodeAgentCard: 'CodeAgentCard' },
+    './AgentIdentity': { AgentIdentity: 'AgentIdentity' },
+    './ExpandableAgentMessage': { ExpandableAgentMessage: 'ExpandableAgentMessage' },
+    '@/components/tabbar/chrome': { useChromeInsets: () => ({ safeAreaExtra: 0 }) },
+    '@/lib/androidTheme': { ANDROID_ACCENT: { dark: '#fff' }, SURFACES: { dark: { card: '#222' } } },
+    '@/lib/icons/sfToLucide': { SfIcon: 'SfIcon' },
     '@/components/native/MarkdownView': { MarkdownView: 'MarkdownView' },
     '@/components/native/thinking-orb': { ThinkingOrb: 'ThinkingOrb' },
     '@/hooks/useRevealedText': { useRevealedText: (text: string) => text },
-    '@/hooks/useTurnConnectionNotice': { useTurnConnectionNotice: () => false },
+    '@/hooks/useTurnConnectionNotice': { useTurnConnectionNotice: (m: Props['messages'][number]) =>
+      !chatTranscript.isPendingTurn(m) && m.state !== 'interrupted' },
     '@/lib/retryStatus': { retryLine: noOp },
     '@/lib/workingLog': { workingLogText: noOp },
     '@/lib/codeMessageReply': { codeReplyMessageId },
     '@/lib/agentMessagePresentation': { agentCardContent, distinctAgentReports },
     '@/components/code/chat-attachments': { ChatAttachments: 'ChatAttachments' },
     '@/components/code/CodeReplyReference': { SentCodeReplyReference: 'SentCodeReplyReference' },
-    './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0 }),
-      useThinkingWord: () => 'Thinking', useElapsedSeconds: () => 0, orbStateForTurn: () => 'working' },
+    './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0, content: 358 }),
+      useThinkingWord: () => 'Thinking', useElapsedSeconds: () => 0, orbStateForTurn: () => 'working',
+      turnStatusText: (_state: string, note?: string) => note },
     '@/lib/responsive': { useIsLargeScreen: () => wide },
     '@/stores/chatStopStore': { useChatStopStore: () => false },
     '@/stores/tabBarStore': { useTabBarStore },
@@ -109,6 +123,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     '@/lib/perfMeter': { noteChatRender: noOp, perf: { add: noOp, set: noOp, scrolling: noOp, time: (_: string, callback: () => unknown) => callback() } },
     '@/lib/perfMonitor': { watchFrames: noOp },
     '@/lib/chat-transcript': chatTranscript,
+    '@/lib/turnRecovery': turnRecovery,
     '@/hooks/useDockedKeyboard': { useDockedKeyboard: () => keyboardUp },
     '@/hooks/useQueuedMessageEditing': { useQueuedMessageEditing: () => ({}) },
     '@/hooks/useOutboxQueue': { useOutboxQueue: ({ focus }: { focus: () => void }) => ({ messages: [], onEdit: focus }) },
@@ -119,7 +134,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       },
     },
     '@/components/native/decisions': { DecisionProvider: 'DecisionProvider', DecisionDock: 'DecisionDock', DecisionDetails: 'DecisionDetails', useDecisionComposer: () => ({ cardOpen: false }) },
-    '@/lib/theme': { COLORS: { dark: {} } },
+    '@/lib/theme': { COLORS: { dark: { foreground: '#fff', background: '#111' } } },
     '@/components/native/LucidComposer': {
       LucidComposer: ({ ref }: { ref: React.Ref<LucidComposerHandle> }) => {
         const [text] = React.useState('Keep this draft');
@@ -128,8 +143,14 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       },
     },
   };
+  modules['@/components/native/lucidChatShared'] = modules['./lucidChatShared'];
+  const recovery = {};
+  new Function('exports', 'require', compile('../components/code/CodeHistoryRecovery.tsx'))(
+    recovery, (name: string) => modules[name],
+  );
+  modules['@/components/code/CodeHistoryRecovery'] = recovery;
   const exports = {} as { ChatSurface: typeof NativeChatSurface };
-  new Function('exports', 'require', 'requestAnimationFrame', 'cancelAnimationFrame', source)(
+  new Function('exports', 'require', 'requestAnimationFrame', 'cancelAnimationFrame', android ? androidSource : source)(
     exports,
     (name: string) => modules[name] ?? {},
     (callback: () => void) => { frames.set(++frame, callback); return frame; },
@@ -203,6 +224,11 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       <exports.ChatSurface {...props} olderHistory={olderHistory} messages={messages} />
     </codeTaskLinks.CodeTaskLinkContext.Provider>);
   });
+  const updateRecovery = (historyRefresh: Props['historyRefresh'], messages = props.messages) => act(() => {
+    view.update(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
+      <exports.ChatSurface {...props} historyRefresh={historyRefresh} messages={messages} />
+    </codeTaskLinks.CodeTaskLinkContext.Provider>);
+  });
   const press = (label: string) => act(() => view.root.findAll(isHost('Button'))
     .find(node => modifiers(node)?.some(item => item.name === 'accessibilityLabel' && item.value === label))!.props.onPress());
   const jumpButton = () => view.root.findAll(isHost('Button'))
@@ -221,7 +247,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     </codeTaskLinks.CodeTaskLinkContext.Provider>);
   });
   return { view, modifiers, openTask, scrollView, transcript, draft, queue, hidden, controlsHidden, measureQueue, bottomReserve,
-    scroll, geometry, updateHistory, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, updateReply, select, focus, closeVoice, unmount };
+    scroll, geometry, updateHistory, updateRecovery, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, updateReply, select, focus, closeVoice, unmount };
 }
 
 test('iPhone Code accepts the inset width before a hosted row can widen the chat during streaming', async t => {
@@ -508,6 +534,44 @@ test('the Code transcript requests one page near its oldest row and keeps the ex
   assert.deepEqual(f.transcript().findAll(isHost('Selection')).slice(-1), [newest]);
   assert.equal(f.draft().props.text, 'Keep this draft');
 });
+
+for (const android of [false, true]) {
+  test(`${android ? 'Android' : 'iOS'} Code shows one recovery row for interrupted history and keeps the draft`, async t => {
+    const messages: Props['messages'] = [
+      { id: 'question', role: 'user', text: 'Check the workbook' },
+      { id: 'old', requestId: 'old', role: 'lucid', text: 'Saved partial', state: 'interrupted', startedAt: 1_000 },
+      { id: 'handoff', requestId: 'handoff', role: 'lucid', text: 'Linked continuation', linkedAgentReply: true, state: 'done' },
+      { id: 'new', requestId: 'new', role: 'lucid', text: 'Newer reply', state: 'done' },
+      { id: 'missing', requestId: 'missing', role: 'lucid', text: '', state: 'incomplete' },
+      { id: 'failed', role: 'lucid', text: '', state: 'error', note: 'Provider failed.' },
+    ];
+    const f = await mount(t, { android, nativeSelection: false, messages });
+    const draft = f.draft();
+    const textCount = (value: string) => f.view.root.findAll(node => isHost('Text')(node) && node.props.children === value).length;
+    const retry = t.mock.fn();
+    const refresh = { scope: 'synthetic', available: true, loading: false, retry };
+    assert.equal(textCount('Incomplete reply'), 2);
+    assert.equal(f.view.root.findAll(isHost('ActivityIndicator')).length, 0);
+    await f.updateRecovery({ ...refresh, loading: true });
+    assert.equal(textCount('Fetching messages…'), 1);
+    assert.equal(f.view.root.findAll(isHost('ActivityIndicator')).length, 1);
+    assert.equal(textCount('Incomplete reply'), 2);
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Saved partial'));
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Linked continuation'));
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Newer reply'));
+    await f.updateRecovery(refresh);
+    const button = f.view.root.findByProps({ accessibilityLabel: 'Retry message recovery' });
+    await act(() => button.props.onPress());
+    assert.equal(retry.mock.callCount(), 1);
+    await f.updateRecovery(refresh, messages.map(m => turnRecovery.isIncompleteReply(m)
+      ? { ...m, state: 'done', text: `Recovered ${m.id}` } : m));
+    assert.equal(textCount('Fetching messages…'), 0);
+    assert.equal(textCount('Some replies are incomplete.'), 0);
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Recovered old'));
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Provider failed.'));
+    assert.equal(f.draft(), draft);
+  });
+}
 
 test('the reconnect gap is actionable between cached and verified rows', async t => {
   const messages: Props['messages'] = [

@@ -25,7 +25,7 @@ import { Alert, AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import type { ComputerProvider, WorkspaceMode } from '@lucidity/shared';
-import { sessionProvider, withSpokenReplyNudge } from '@lucidity/shared';
+import { computerAvailability, sessionProvider, withSpokenReplyNudge } from '@lucidity/shared';
 import { useEnvStore, ROOM_API_URL } from '@/stores/envStore';
 import {
   LucidRoomClient,
@@ -1608,9 +1608,13 @@ function useLucidAskState() {
   React.useEffect(() => () => mainPages.clear(), [mainPages]);
 
   const historyComputer = useComputerStore(s => s.presence?.computer?.id);
-  const canReadHistory = useComputerAvailability('pull').canSend;
-  useConversationRefresh(hydrated && viewing && modeFor(viewing) === 'in-place'
-    ? JSON.stringify([accountId, historyComputer, viewing]) : null, canReadHistory,
+  const canReadHistory = useComputerStore(s => computerAvailability(
+    s.presence && { ...s.presence, readOnly: false },
+    s.status === 'open' ? 'online' : s.status === 'idle' ? 'checking' : 'offline',
+    'checkout-history',
+  ).canSend);
+  const historyRefresh = useConversationRefresh(hydrated && viewing && modeFor(viewing) === 'in-place'
+    ? historyKey(accountId, historyComputer, viewing) : null, canReadHistory,
   React.useCallback(async () => { if (viewing) await refreshMainHistory(viewing); }, [viewing, refreshMainHistory]));
 
   React.useEffect(() => clientRef.current?.subscribeCodeHistory(scope => {
@@ -1682,6 +1686,7 @@ function useLucidAskState() {
       sessions,
       checkoutContexts,
       mainPages,
+      historyRefresh,
       sessionIds,
       status,
       closeCode,
@@ -1731,6 +1736,7 @@ function useLucidAskState() {
       sessions,
       checkoutContexts,
       mainPages,
+      historyRefresh,
       sessionIds,
       status,
       closeCode,

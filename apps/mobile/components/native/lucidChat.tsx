@@ -16,6 +16,9 @@ import { AgentIdentity } from './AgentIdentity';
 import { ExpandableAgentMessage } from './ExpandableAgentMessage';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
+import { CodeHistoryRecovery } from '@/components/code/CodeHistoryRecovery';
+import type { ConversationRefresh } from '@/hooks/useConversationRefresh';
+import { isIncompleteReply } from '@/lib/turnRecovery';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
 import { FileAttachment } from './FileAttachment';
 import { CodeEmptyState } from '@/components/code/CodeEmptyState';
@@ -803,6 +806,7 @@ const LucidBubble = React.memo(function LucidBubble({
   directSelection,
   replyToMessage,
   activity = 'inline',
+  aggregateRecovery = false,
 }: {
   msg: AskMessage;
   dark: boolean;
@@ -812,10 +816,12 @@ const LucidBubble = React.memo(function LucidBubble({
   replyToMessage?: (message: AskMessage, id: string, selection?: string) => void;
   onReview?: (requestId: string) => void;
   activity?: 'inline' | 'detached' | 'only';
+  aggregateRecovery?: boolean;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length || !!msg.decisions?.length;
   const working = msg.state === 'streaming';
+  const missingCodeReply = aggregateRecovery && isIncompleteReply(msg);
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
   const abnormal =
@@ -845,12 +851,14 @@ const LucidBubble = React.memo(function LucidBubble({
   const retrying = working ? retryLine(msg) : undefined;
   const thinkingWord = useThinkingWord(activity !== 'detached' && working && !hasBody && !msg.compacting && !retrying);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(activity !== 'detached' && isActiveTurn(msg), msg);
+  const elapsed = useElapsedSeconds(activity !== 'detached' && !missingCodeReply && isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(activity === 'only' ? '' : msg.text, activity !== 'only' && working);
   const workingLog = workingLogText(msg.log, msg.text);
-  const showConnectionNotice = useTurnConnectionNotice(msg);
-  const connectionStatus = showConnectionNotice
+  const showConnectionNotice = useTurnConnectionNotice(msg, aggregateRecovery);
+  const connectionStatus = missingCodeReply
+    ? <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>Incomplete reply</UIText>
+    : showConnectionNotice
     ? <TurnStatus state={msg.state} note={msg.note} hasBody={hasBody} elapsed={elapsed} failure={msg.failure} dark={dark} />
     : <WorkingGlyph />;
   const liveStatus = !hasBody ? (
@@ -1062,6 +1070,7 @@ export function ChatSurface({
   supportsImages,
   messages,
   olderHistory,
+  historyRefresh,
   codeReply,
   shell,
   emptyHint,
@@ -1102,6 +1111,7 @@ export function ChatSurface({
   commandContext?: import('@lucidity/shared').AgentCommandContext;
   messages: AskMessage[];
   olderHistory?: OlderHistory;
+  historyRefresh?: ConversationRefresh;
   codeReply?: CodeMessageReply;
   shell?: ShellCommandsView;
   emptyHint: string;
@@ -1371,7 +1381,9 @@ export function ChatSurface({
   const gapLabel = gapRow && olderHistory ? historyGapLabel(olderHistory.status) : undefined;
   const { start: startHistoryDrag, stop: stopHistoryDrag, observe: observeHistory, showControl } =
     useHistoryScroll(transcriptOverride || gapRow ? undefined : olderHistory, shown.length === transcript.length);
-  const trailingActivity = iPhoneCode ? activityAfterLinkedReports(transcript) : undefined;
+  const activityToMove = iPhoneCode ? activityAfterLinkedReports(transcript) : undefined;
+  const trailingActivity = activityToMove?.state === 'streaming' ? activityToMove : undefined;
+  const aggregateRecovery = feature === 'code';
   const showShell = !!shell && !!(shell.records.length || shell.pending || shell.unresolved || shell.notice);
 
   // The native scroll callback must stay identity-stable, so it reads live values off refs
@@ -1629,7 +1641,7 @@ export function ChatSurface({
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
                     <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage}
-                      activity={trailingActivity?.id === m.id ? 'detached' : 'inline'} />
+                      activity={trailingActivity?.id === m.id ? 'detached' : 'inline'} aggregateRecovery={aggregateRecovery} />
                     {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
@@ -1644,6 +1656,9 @@ export function ChatSurface({
             {trailingActivity ? <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
               <LucidBubble key={trailingActivity.id} msg={trailingActivity} dark={dark} activity="only" />
             </VStack> : null}
+            {aggregateRecovery && !transcriptOverride && messages.some(isIncompleteReply) ? (
+              <RNHostView matchContents><CodeHistoryRecovery refresh={historyRefresh} scheme={scheme} /></RNHostView>
+            ) : null}
             {showShell && !transcriptOverride && <ShellCommandResults shell={shell} />}
             {/* Reserves the room the composer + fabs float over — their measured height, so the
                 newest message clears the fab column instead of hiding behind it. Doubles as the

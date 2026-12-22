@@ -6,9 +6,9 @@ import { isPendingTurn } from '../lib/chat-transcript';
 export const CONNECTION_NOTICE_DELAY_MS = 3_000;
 
 /** Delay connection copy, without delaying delivery, recovery or terminal errors. */
-export function useTurnConnectionNotice(message: AskMessage) {
+export function useTurnConnectionNotice(message: AskMessage, aggregateRecovery = false) {
   const phase = isPendingTurn(message) ? 'pending'
-    : message.state === 'interrupted' ? 'recovering' : null;
+    : message.state === 'interrupted' && !aggregateRecovery ? 'recovering' : null;
   const [gate, setGate] = React.useState({ id: message.id, phase, expired: false });
   const same = gate.id === message.id && gate.phase === phase;
   if (!same) setGate({ id: message.id, phase, expired: false });
