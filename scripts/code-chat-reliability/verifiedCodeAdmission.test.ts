@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { access, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LaneQueue } from '../../apps/daemon/src/queue.js';
@@ -12,7 +13,11 @@ import { DurableTurnQueue } from '../../apps/daemon/src/room/turnQueue.js';
 import { VerifiedCodeAdmission, type VerifiedCodeSession } from '../../apps/daemon/src/room/verifiedCodeAdmission.js';
 import { deliverFrozenCode, freezeCodeSend, type CodeSendRoute, type FrozenCodeSend } from '../../packages/shared/src/verifiedCodeDelivery.js';
 import { ConnectionSupervisor } from '../../packages/shared/src/connectionSupervisor.js';
+import { CodeRequestSchema } from '../../packages/shared/src/schemas/harness.js';
 import { FileDeliveryStore, isShellDelivery } from '../../apps/desktop/src/deliveryStore.js';
+import { fileOutbox } from '../../apps/mobile/lib/outboxStorage.js';
+import { makeMobileCodeRequest } from '../../apps/mobile/lib/roomClient.js';
+import { recoverOrSendCode } from '../../apps/mobile/lib/savedCodeDelivery.js';
 
 let sequence = 0;
 const fixtureId = () => `01900000-0000-7000-8000-${(++sequence).toString(16).padStart(12, '0')}`;
@@ -75,7 +80,14 @@ test('injected routes share eight SQLite admissions and recover pre- and post-co
   const identity = JSON.stringify(alice);
   const latencies: number[] = [];
   await Promise.all(f.workers.map(async (worker, index) => {
-    const frozen = f.request(worker), fence = f.gate.fence;
+    // Match Workbench's plain-text request before the Desktop outbox parses it.
+    const desktopWire = CodeRequestSchema.parse({ id: fixtureId(), kind: 'code', stream: true,
+      repoId, workerId: worker, mode: 'worktree', prompt: 'Fixture prompt', images: undefined,
+      uploadedImages: undefined, files: undefined, uploadedFiles: undefined, imageOnly: false,
+      replyTo: undefined, queue: true, expectedBranch: undefined, expectedConversationRevision: '0',
+      afterRequestId: undefined });
+    const frozen = freezeCodeSend(alice, desktopWire, digest), fence = f.gate.fence;
+    assert.equal(frozen.body, JSON.stringify(desktopWire));
     const current = () => ({ scope: alice, repoId, workerId: worker, revision: '0' });
     const attempt: string[] = [];
     const wrap = (kind: CodeSendRoute['kind']): CodeSendRoute => {
@@ -110,16 +122,18 @@ test('injected routes share eight SQLite admissions and recover pre- and post-co
     const routes = [wrap('same-host'), wrap('lan'), wrap('relay')];
     const saved = await deliverFrozenCode(frozen, { current, recovering: false, routes: routes.slice(0, 1),
       save: async input => outbox.put({ identity, revision: input.revision, workspaceId: input.workerId,
-        request: JSON.parse(input.body) }) });
+        request: desktopWire }) });
     assert.equal(saved.state, 'review', 'preserve uncertainty until a route verifies the receipt');
     const record = (await outbox.list(identity)).find(entry => entry.request.id === frozen.id);
     assert.ok(record && !isShellDelivery(record));
+    assert.equal(JSON.stringify(record.request), frozen.body);
     const reloaded = freezeCodeSend(alice, record.request, digest);
     assert.deepEqual(reloaded, frozen);
     const result = await deliverFrozenCode(reloaded, { current, recovering: true, routes: routes.slice(1),
       save: async () => assert.fail('a retry must use the saved input') });
     assert.equal(result.state, 'receipt');
     assert.equal(result.value.state, 'accepted');
+    assert.equal(result.value.requestDigest, digest(JSON.stringify(record.request)));
     const retryRoute = index % 4 < 2 ? 'relay' : 'lan';
     assert.deepEqual(attempt, ['same-host send', 'lan receipt', ...(retryRoute === 'relay' ? ['relay receipt'] : []),
       ...(index % 2 === 0 ? [retryRoute + ' send'] : [])]);
@@ -135,6 +149,52 @@ test('injected routes share eight SQLite admissions and recover pre- and post-co
   t.diagnostic(JSON.stringify({ n: sorted.length, p50Ms: sorted[3], p95Ms: sorted[7], interval: 'in-process gate send to durable receipt' }));
 });
 
+test('the mobile saved wire survives a lost acknowledgement with absent or empty attachment fields', async t => {
+  const f = fixture(t, 2);
+  const disk = fileOutbox(account => join(f.root, account + '.json'), {
+    exists: path => access(path).then(() => true, () => false),
+    read: path => readFile(path, 'utf8'), write: writeFile, move: rename, remove: path => rm(path, { force: true }),
+  });
+  for (const [index, workerId] of f.workers.entries()) {
+    const text = 'Fixture prompt';
+    const request = makeMobileCodeRequest({ id: fixtureId(), repoId, workerId, prompt: text,
+      images: index === 0 ? undefined : [], revision: '0' });
+    assert.equal(request.mode, undefined);
+    for (const key of ['images', 'files', 'videos'] as const) {
+      assert.deepEqual(request[key], index === 0 ? undefined : []);
+    }
+    const item = { id: request.id, key: `worker:${workerId}`, computerId: bob.computerId, repoId, text, createdAt: 0 };
+    let initial: ReturnType<typeof f.gate.send> | undefined;
+    assert.ok(f.gate.assignController(f.gate.fence, bob.deviceId));
+    await recoverOrSendCode(item, request, '0', {
+      assertCurrent() {},
+      save: wire => disk.write(bob.accountId, [{ ...item, sent: { wire } }]),
+      receipt: async () => assert.fail('the first send has no receipt yet'),
+      send: wire => { initial = f.gate.send('lan', bob.deviceId, freezeCodeSend(bob, wire, digest), f.gate.fence); },
+      recover: () => assert.fail('the initial acknowledgement is lost'),
+    });
+    assert.equal((await initial)?.state, 'receipt');
+    const [record] = await disk.read(bob.accountId);
+    assert.ok(record?.sent?.wire);
+    const body = JSON.stringify(CodeRequestSchema.parse(request));
+    assert.equal(JSON.stringify(record.sent.wire), body);
+    const recovered = await deliverFrozenCode(freezeCodeSend(bob, record.sent.wire, digest), {
+      current: () => ({ scope: bob, repoId, workerId, revision: '0' }),
+      recovering: true, save: async () => assert.fail('a retry must use the saved input'),
+      routes: [{ kind: 'relay', receipt: input => {
+        assert.equal(input.body, body);
+        return f.gate.receipt('relay', bob.deviceId, input);
+      }, send: async () => assert.fail('an accepted request cannot be resent') }],
+    });
+    assert.equal(recovered.state, 'receipt');
+    assert.equal(recovered.value.state, 'accepted');
+    assert.equal(recovered.value.requestDigest, digest(body));
+    assert.equal(f.logs.read(request.id).frames.filter(frame => frame.type === 'accepted').length, 1);
+    await f.lanes.drain();
+    assert.equal(f.starts.filter(id => id === request.id).length, 1);
+  }
+});
+
 test('stale competitors, wrong sessions and unscoped operations cannot reach the durable queue', async t => {
   const f = fixture(t, 1), [worker] = f.workers;
   const a = f.request(worker!), b = f.request(worker!, bob);
@@ -148,6 +208,14 @@ test('stale competitors, wrong sessions and unscoped operations cannot reach the
   assert.equal((await f.gate.send('relay', alice.deviceId, b, current)).state, 'denied');
   for (const input of [
     f.request(worker!, bob, { expectedConversationRevision: 'old' }),
+    f.request(worker!, bob, { imageOnly: true }),
+    f.request(worker!, bob, { images: [{ mediaType: 'image/png', dataBase64: 'AA==' }] }),
+    f.request(worker!, bob, { files: [{ name: 'fixture.txt', mediaType: 'text/plain', dataBase64: 'AA==' }] }),
+    f.request(worker!, bob, { videos: [fixtureId()] }),
+    f.request(worker!, bob, { uploadedImages: [fixtureId()] }),
+    f.request(worker!, bob, { uploadedFiles: [fixtureId()] }),
+    f.request(worker!, bob, { provider: 'codex' }),
+    f.request(worker!, bob, { resume: 'fixture-session' }),
     f.request(worker!, { ...bob, accountId: 'wrong' }),
     f.request(worker!, { ...bob, computerId: 'wrong' }),
     f.request(worker!, { ...bob, protocol: 2 }),

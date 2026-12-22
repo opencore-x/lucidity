@@ -16,7 +16,7 @@ export type VerifiedCodeSession = {
 };
 
 const allowed = new Set(['id', 'kind', 'repoId', 'workerId', 'mode', 'queue', 'stream', 'prompt',
-  'senderKind', 'expectedConversationRevision', 'afterRequestId']);
+  'senderKind', 'expectedConversationRevision', 'afterRequestId', 'imageOnly', 'images', 'files', 'videos']);
 const digest = (body: string) => createHash('sha256').update(body).digest('hex');
 const denied = { state: 'denied', reason: 'The current Code write authorization does not cover this operation.' } as const;
 const review = { state: 'review', reason: 'The computer could not safely confirm this Code message. Review saved output.' } as const;
@@ -70,6 +70,8 @@ export class VerifiedCodeAdmission {
       const parsed = CodeRequestSchema.safeParse(raw);
       if (!parsed.success || Object.keys(raw).some(key => !allowed.has(key))) return;
       const code = parsed.data;
+      // Keep Desktop's false flag and mobile's empty arrays in the wire digest.
+      if (code.imageOnly || code.images?.length || code.files?.length || code.videos?.length) return;
       if (code.id === input.id && code.repoId === input.repoId && code.workerId === input.workerId &&
           code.mode !== 'in-place' && code.senderKind === 'human' && code.queue && code.stream &&
           !!input.revision && code.expectedConversationRevision === input.revision &&
