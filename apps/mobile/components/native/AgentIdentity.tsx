@@ -9,15 +9,20 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
 import { Bot } from 'lucide-react-native';
 
-function AgentActivityLabel({ label, color }: { label: string; color: string }) {
+function AgentActivityLabel({ label, prefix, color }: { label: string; prefix?: string; color: string }) {
   return <HStack alignment="center" spacing={6}>
     <RNHostView matchContents><Bot size={15} color={color} accessible={false} /></RNHostView>
-    <Text modifiers={[font({ size: 12 }), foregroundStyle(color)]}>{label}</Text>
+    <Text modifiers={[font({ size: 12 }), foregroundStyle(color)]}>
+      {prefix ? [
+        <Text key="prefix" modifiers={[font({ size: 12, weight: 'semibold' })]}>{prefix}</Text>,
+        ` · ${label}`,
+      ] : label}
+    </Text>
   </HStack>;
 }
 
 export function AgentIdentity(props: { requestId?: string } & (
-  { handoff: AgentHandoff; robot?: boolean } | { label: string; color: string }
+  { handoff: AgentHandoff; robot?: boolean } | { label: string; prefix?: string; color: string }
 )) {
   const router = useRouter();
   const now = useMessageTime();
@@ -25,7 +30,7 @@ export function AgentIdentity(props: { requestId?: string } & (
   const at = agentMessageTime(props.requestId);
   if ('label' in props) {
     const label = at === undefined ? props.label : `${props.label} · ${relativeMessageTime(at, now)}`;
-    return <AgentActivityLabel label={label} color={props.color} />;
+    return <AgentActivityLabel label={label} prefix={props.prefix} color={props.color} />;
   }
   const { handoff, robot } = props;
   const owner = handoff.owner;

@@ -36,7 +36,7 @@ test('only the exact daemon envelope with matching provenance becomes a compact 
   ]) {
     const text = `${prefix}: ${JSON.stringify(sender)}, request ${requestId} (round 2 of 3, first request ${requestId}).`;
     const agentHandoff = { ...handoff, message: text };
-    assert.deepEqual(agentCardContent({ text, agentHandoff }), { label: `Linked continuation · ${sender} · ${status}`, body: '' });
+    assert.deepEqual(agentCardContent({ text, agentHandoff }), { labelPrefix: 'Linked continuation', label: `${sender} · ${status}`, body: '' });
     assert.deepEqual(agentCardContent({ text, agentHandoff: { ...agentHandoff, continuationOf: `${requestId}0` } }), { body: text });
     assert.deepEqual(agentCardContent({ text, agentHandoff: handoff }), { body: text });
     assert.equal(agentCardContent({ text }), undefined);

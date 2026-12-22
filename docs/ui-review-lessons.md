@@ -120,7 +120,9 @@ continuation only when its saved provenance and envelope agree. Keep a person's
 actual next action visible. When a receipt is replayed, fold it in the transcript
 only if its handoff ID and payload match. Independent requests can return identical
 text. On iPhone, place the avatar, name, and robot attribution above the bordered
-body. An attribution-only continuation needs no bordered container.
+body. An attribution-only continuation needs no bordered container. Let the
+disclosure's touch target supply the bottom inset when it ends the bubble. Check
+short, collapsed, and expanded messages so the inset appears only once.
 
 ## Match parsed Markdown blocks to native renderers
 
