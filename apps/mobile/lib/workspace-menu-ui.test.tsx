@@ -22,7 +22,7 @@ async function mount(t: TestContext, isPad: boolean) {
     '@expo/ui/swift-ui': new Proxy({}, { get: (_, name) => name }),
     '@expo/ui/swift-ui/modifiers': new Proxy({}, { get: (_, name) => (value: unknown) => ({ name, value }) }),
     '@/lib/worktree-menu': workspaceMenu,
-    './lucidChat': { fabGlass: () => [], FAB_DIAMETER: 48, FAB_ICON_SIZE: 24, ACCENT: '#0000ff', MUTED: '#555555', YELLOW: '#ffff00' },
+    './lucidChat': { fabGlass: () => [], FAB_DIAMETER: 48, FAB_ICON_SIZE: 24, ACCENT: '#0000ff', YELLOW: '#ffff00' },
   };
   const exports = {} as { WorkspaceMenu: React.ComponentType<workspaceMenu.WorkspaceMenuProps> };
   new Function('exports', 'require', source)(exports, (name: string) => {
@@ -35,7 +35,7 @@ async function mount(t: TestContext, isPad: boolean) {
     messages: [{ id: 'reply', role: 'lucid', state: 'done', text: 'Synthetic reply' }] };
   const calls: string[] = [];
   const props: workspaceMenu.WorkspaceMenuProps = {
-    restoring: true, repoId: 'lucidity', repoLabel: 'Lucidity', selectedWorker: 'review',
+    repoId: 'lucidity', repoLabel: 'Lucidity', selectedWorker: 'review',
     workers: [worker, unread, { ...worker, workerId: 'old', archived: true }],
     repos: [{ id: 'tools', label: 'Tools' }], attention: [],
     onMain: () => calls.push('main'), onWorker: id => calls.push(id), onNewWorker: () => calls.push('new'),
@@ -58,9 +58,11 @@ test('the iPhone menu nests the current repo during restoration even before the 
     ['Main', 'circle'], ['Review', 'circle.fill'], ['Check the queue', 'exclamationmark.circle.fill'],
   ]);
   const popup = view.root.findAll(node => String(node.type) === 'Menu')[0];
-  assert.equal(popup.props.label.props.children[0].props.color, '#ffff00');
+  assert.equal(popup.props.label.props.color, '#ffff00');
+  assert.equal(popup.props.modifiers[0].value, 'Switch worktree or repository');
+  assert.equal(view.root.findAll(node => String(node.type) === 'ProgressView').length, 0);
   const allButtons = view.root.findAll(node => String(node.type) === 'Button');
-  assert.ok(allButtons.some(node => node.props.label === 'Restoring workspaces…' && node.props.modifiers[0].value === true));
+  assert.ok(allButtons.every(node => node.props.label !== 'Restoring workspaces…'));
   for (const label of ['New worktree', 'Choose repo', 'Main', 'Review', 'Tools']) {
     await act(() => allButtons.find(node => node.props.label === label)!.props.onPress());
   }

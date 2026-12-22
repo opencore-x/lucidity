@@ -1,15 +1,9 @@
-import { Host, Image, Menu, Section, Button, ScrollView, ProgressView, ZStack } from '@expo/ui/swift-ui';
+import { Host, Image, Menu, Section, Button, ScrollView } from '@expo/ui/swift-ui';
 import { Platform } from 'react-native';
 import {
-  accessibilityHidden,
   accessibilityLabel,
-  controlSize,
-  disabled,
   frame,
-  padding,
-  progressViewStyle,
   scrollDisabled,
-  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import {
   workspaceMenuGroups,
@@ -21,7 +15,6 @@ import {
   FAB_DIAMETER,
   FAB_ICON_SIZE,
   ACCENT,
-  MUTED,
   YELLOW,
 } from './lucidChat';
 
@@ -53,22 +46,14 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
       ]}
     >
       <Menu
-        modifiers={[accessibilityLabel(props.restoring
-          ? 'Switch worktree or repository, restoring workspaces' : 'Switch worktree or repository')]}
+        modifiers={[accessibilityLabel('Switch worktree or repository')]}
         label={
-          <ZStack alignment="topTrailing">
-            <Image systemName="square.stack" size={FAB_ICON_SIZE} color={attention ? YELLOW : ACCENT}
-              modifiers={[frame({ width: FAB_DIAMETER, height: FAB_DIAMETER })]} />
-            {props.restoring ? <ProgressView modifiers={[progressViewStyle('circular'), controlSize('mini'), tint(MUTED),
-              padding({ top: 7, trailing: 7 }), accessibilityHidden()]} /> : null}
-          </ZStack>
+          <Image systemName="square.stack" size={FAB_ICON_SIZE} color={attention ? YELLOW : ACCENT}
+            modifiers={[frame({ width: FAB_DIAMETER, height: FAB_DIAMETER })]} />
         }
       >
         {groups.map((group) => (
           <Section key={group.title} title={group.title}>
-            {props.restoring && group.title === 'Repositories' ? (
-              <Button label="Restoring workspaces…" systemImage="arrow.triangle.2.circlepath" modifiers={[disabled(true)]} />
-            ) : null}
             {group.items.map(item => <WorkspaceAction key={item.id} item={item} />)}
           </Section>
         ))}
