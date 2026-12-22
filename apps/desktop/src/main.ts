@@ -144,6 +144,8 @@ const rendererMethods = new Set([
   'sendAnnouncement',
   'activate',
   'olderHistory',
+  'conversationSearch',
+  'cancelConversationSearch',
   'newTask',
   'archiveWorkspace',
   'renameWorkspace',

@@ -6,7 +6,7 @@ import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOr
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
-import { AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
+import { ConversationSearchRequestSchema, ConversationSearchResultSchema, AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
@@ -170,6 +170,7 @@ export class RemoteWorkbench {
   private workspaceRestoreGeneration?: number;
   private historyGeneration = 0;
   private olderHistory = new OlderHistory();
+  private searchRead?: { token: string; controller: AbortController; current: () => boolean };
   private latestHistoryReads = new AbortController();
   private historyPreloadQueue: Conversation[] = [];
   private historyPreloads = new Set<Conversation>();
@@ -209,6 +210,7 @@ export class RemoteWorkbench {
     this.documentUploads.clear();
     this.closed = true;
     this.latestHistoryReads.abort();
+    this.searchRead?.controller.abort();
     this.olderHistory.clear();
     clearTimeout(this.routeTimer);
     this.accountRoutes.disconnect();
@@ -449,6 +451,7 @@ export class RemoteWorkbench {
     if (availability !== 'available') throw new Error(messageReplyNotice[availability]);
   }
   private publish(): void {
+    if (this.searchRead && !this.searchRead.current()) this.searchRead.controller.abort();
     this.olderHistory.select(this.ready && !this.closed ? this.activeId : undefined, this.historyGeneration);
     this.revision++;
     if (this.painting) return;
@@ -1283,6 +1286,7 @@ export class RemoteWorkbench {
       }
     }
     const retained = new Set<string>();
+    const checkoutRevisions = new Map(saved.checkoutRevisions?.map(({ repoId, revision }) => [repoId, revision]));
     const roles = new Map(saved.orchestration?.map(role => [this.workspaceId(role.repoId, role.workerId), role]));
     const operations = new Map((saved.operations ?? []).map(operation => [operation.workerId, operation]));
     const add = (repo: Repo, worker?: WorkerWorkspace) => {
@@ -1313,7 +1317,11 @@ export class RemoteWorkbench {
       else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume });
       if (saved.scope?.repoIds.includes(repo.id) || roles.has(id)) this.entry(id).orchestration = roles.get(id);
       if (worker && this.creatingWorker?.workerId === worker.workerId && this.activeId === this.creatingWorker.from) this.activeId = id;
-      if (old && prepared && this.activeId === id) this.scheduleHistory(old);
+      const revision = !worker && checkoutRevisions.get(repo.id);
+      if (revision && old && revision !== old.revision) {
+        this.resetHistory(old, revision);
+        if (this.activeId === id) this.scheduleHistory(old);
+      } else if (old && prepared && this.activeId === id) this.scheduleHistory(old);
     };
     for (const repo of this.repos) add(repo);
     for (const worker of saved.workers) {
@@ -1504,13 +1512,11 @@ export class RemoteWorkbench {
       generation === this.historyGeneration && this.entries.get(entry.workspace.id) === entry;
     const preferencesRevision = entry.preferencesRevision;
     const command = { action: 'history' as const, ...this.scope(entry), ...(open ? { open: true } : {}) };
+    const requestedRevision = entry.revision;
     const saved = await this.command(command, signal);
-    if (!current()) return;
-    if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision) {
-      for (const id of entry.runs.keys()) { this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
-      entry.runs.clear(); entry.historyOrder = undefined; entry.appliedHistory = undefined; entry.legacy = []; entry.shell = []; entry.resume = undefined;
-      entry.loaded = false;
-    }
+    if (!current() || (entry.revision !== requestedRevision && saved.checkout?.revision !== entry.revision)) return;
+    if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision)
+      this.resetHistory(entry, saved.checkout.revision);
     entry.revision = saved.checkout?.revision;
     entry.resume = saved.checkout?.resume ?? saved.workers.find((w) => w.workerId === entry.workspace.workerId)?.resume ?? entry.resume;
     if (checkingAccountRoute(this.exclusive(entry))) this.scheduleRoutes();
@@ -1544,6 +1550,46 @@ export class RemoteWorkbench {
       }
     }
   }
+  private resetHistory(entry: Conversation, revision: string) {
+    for (const id of entry.runs.keys()) {
+      this.runOwners.delete(id); this.connection.client?.unwatchTurn(id); this.watches.delete(id);
+    }
+    this.olderHistory.remove(entry.workspace.id);
+    entry.runs.clear(); entry.historyOrder = undefined; entry.appliedHistory = undefined; entry.legacy = []; entry.shell = []; entry.resume = undefined;
+    entry.loaded = false;
+    entry.historyGeneration = undefined;
+    entry.revision = revision;
+  }
+
+  private async searchConversation(entry: Conversation, args: Requests['conversationSearch']['input']) {
+    const search = ConversationSearchRequestSchema.parse(args.search);
+    const { token, revision } = args;
+    const epoch = this.epoch, generation = this.historyGeneration;
+    const current = () => this.ready && !this.closed && this.epoch === epoch && this.historyGeneration === generation &&
+      this.entries.get(entry.workspace.id) === entry && this.activeId === entry.workspace.id && entry.loaded &&
+      (entry.revision ?? '0') === revision;
+    if (typeof token !== 'string' || !token || token.length > 100 || !current())
+      throw new Error('This conversation changed. Reopen Find and try again.');
+    if (!this.connection.view.presence?.runtime?.features.includes('conversation-search'))
+      throw new Error('Update the paired computer to search saved history.');
+    this.searchRead?.controller.abort();
+    const read = { token, current, controller: new AbortController() };
+    this.searchRead = read;
+    try {
+      const saved = await this.command({ action: 'conversation-search', ...this.scope(entry), revision, conversationSearch: search },
+        read.controller.signal);
+      read.controller.signal.throwIfAborted();
+      if (!current()) throw new Error('This conversation changed. Reopen Find and try again.');
+      const result = ConversationSearchResultSchema.parse(saved.conversationSearch);
+      if (result.revision !== revision || result.kind !== search.kind) throw new Error('The search response no longer matches this conversation.');
+      if (result.kind === 'context' && search.kind === 'context' && result.turnId !== search.turnId)
+        throw new Error('The search response belongs to a different turn.');
+      return result.kind === 'scan' ? { ...result, hits: result.hits.filter(id => !entry.runs.has(id)) } : result;
+    } finally {
+      if (this.searchRead === read) this.searchRead = undefined;
+    }
+  }
+
   private acceptHistoryRuns(entry: Conversation, runs: WorkspaceRun[]) {
     if (!runs.length) return;
     entry.historyOrder = mergeHistoryOrder(entry.historyOrder ?? [], runs.filter(run => !run.linkedCompletion).map(run => run.requestId));
@@ -1864,6 +1910,11 @@ export class RemoteWorkbench {
     return id;
   }
   async call(method: string, input?: unknown): Promise<unknown> {
+    if (method === 'cancelConversationSearch') {
+      const token = (input as Requests['cancelConversationSearch']['input'] | undefined)?.token;
+      if (this.searchRead && this.searchRead.token === token) this.searchRead.controller.abort();
+      return;
+    }
     if (method === 'publishDesktopNavigation') {
       const scope = this.desktopNavigationScope;
       const payload = input as Requests['publishDesktopNavigation']['input'] | undefined;
@@ -1946,6 +1997,7 @@ export class RemoteWorkbench {
         (errors[workspace.id] || workspace.messages.some(message => message.role === 'user') || workspace.queue.length)), errors };
     }
     const entry = this.entry(args.workspaceId);
+    if (method === 'conversationSearch') return this.searchConversation(entry, args as Requests['conversationSearch']['input']);
     if (method === 'sendAnnouncement') {
       if (typeof args.text !== 'string' || !args.text.trim() || args.text.length > 6000 || /^[!/]/.test(args.text.trim()))
         throw new Error('Write a normal message of up to 6,000 characters, without a command prefix.');
