@@ -1,0 +1,107 @@
+import { ConfigResponseSchema } from './schemas/harness.js';
+import { WorkspaceSnapshotSchema } from './workspaces.js';
+
+export const PAIRED_LAN_READ_PATH = '/v1/paired-reads';
+export const PAIRED_LAN_REQUEST_BYTES = 16 * 1024;
+export const PAIRED_LAN_REPLY_BYTES = 16 * 1024 * 1024;
+
+type History = { action: 'history'; repoId: string; revision?: string };
+export type PairedLanReadRequest = { id: string; senderKind?: 'human' } & (
+  | { kind: 'getConfig' }
+  | { kind: 'workspaces'; command: History & ({ checkout: true } | { workerId: string }) }
+);
+
+const historyReply = WorkspaceSnapshotSchema.pick({
+  workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true,
+});
+export type PairedLanReadReply =
+  | ReturnType<typeof ConfigResponseSchema.parse>
+  | { kind: 'workspaces'; requestId: string; snapshot: ReturnType<typeof historyReply.parse> };
+
+export class PairedLanReadError extends Error {
+  constructor(readonly code: 'unreachable' | 'denied' | 'failed', options?: ErrorOptions) {
+    super(`Paired LAN read ${code}.`, options);
+  }
+}
+
+export type PairedLanTarget = Readonly<{ hostname: string; port: number }>;
+export type PairedLanEndpoint = PairedLanTarget & { address: string };
+
+/** Platform boundary for clients including React Native. Bind post to the enrolled TLS identity. */
+export interface PairedLanReadIo {
+  /** Resolve only on the local network. Return [] or unreachable for an unavailable peer. */
+  resolveLocal(hostname: string, signal: AbortSignal): Promise<readonly string[]>;
+  /**
+   * POST JSON to the fixed path over mutually authenticated TLS, with no redirects.
+   * Verify the enrolled server and hostname before sending. Bound the response in bytes.
+   * Only a pre-connect network failure is unreachable. TLS and authorization denials are final.
+   */
+  post(endpoint: PairedLanEndpoint, body: string, signal: AbortSignal): Promise<{ status: number; body: string }>;
+}
+
+export function pairedLanTarget({ hostname, port }: PairedLanTarget): PairedLanTarget {
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/i.test(hostname) ||
+      !Number.isInteger(port) || port < 1 || port > 65535) throw new PairedLanReadError('denied');
+  return { hostname: hostname.toLowerCase(), port };
+}
+
+/** This transport accepts IPv4 addresses on private, link-local and loopback networks. */
+export function isPairedLanAddress(address: string): boolean {
+  if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(address)) return false;
+  const octets = address.split('.').map(Number);
+  if (octets.some(value => value > 255)) return false;
+  const [first, second] = octets;
+  return first === 10 || first === 127 || (first === 192 && second === 168) ||
+    (first === 172 && second! >= 16 && second! <= 31) || (first === 169 && second === 254);
+}
+
+export function throwIfLanReadAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw signal.reason ?? new Error('Paired LAN read cancelled.');
+}
+
+function decodeReply(request: Pick<PairedLanReadRequest, 'kind' | 'id'>, body: string): PairedLanReadReply {
+  try {
+    const reply = JSON.parse(body);
+    if (reply.requestId !== request.id) throw new PairedLanReadError('failed');
+    if (request.kind === 'getConfig') return ConfigResponseSchema.parse(reply);
+    if (reply.kind !== 'workspaces') throw new PairedLanReadError('failed');
+    return { kind: 'workspaces', requestId: request.id, snapshot: historyReply.parse(reply.snapshot) };
+  } catch (cause) {
+    throw new PairedLanReadError('failed', { cause });
+  }
+}
+
+export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedLanReadIo) {
+  const target = pairedLanTarget(enrolledTarget);
+  return {
+    async read(request: PairedLanReadRequest, signal: AbortSignal): Promise<PairedLanReadReply> {
+      throwIfLanReadAborted(signal);
+      try {
+        const expected = { id: request.id, kind: request.kind };
+        const body = JSON.stringify(request);
+        const addresses = await io.resolveLocal(target.hostname, signal);
+        throwIfLanReadAborted(signal);
+        const endpoints = [...new Set(addresses.filter(isPairedLanAddress))].slice(0, 4);
+        for (const address of endpoints) {
+          let response;
+          try {
+            response = await io.post({ ...target, address }, body, signal);
+          } catch (error) {
+            throwIfLanReadAborted(signal);
+            if (error instanceof PairedLanReadError && error.code === 'unreachable') continue;
+            throw error;
+          }
+          throwIfLanReadAborted(signal);
+          if (response.status === 401 || response.status === 403) throw new PairedLanReadError('denied');
+          if (response.status !== 200 || response.body.length > PAIRED_LAN_REPLY_BYTES)
+            throw new PairedLanReadError('failed');
+          return decodeReply(expected, response.body);
+        }
+        throw new PairedLanReadError('unreachable');
+      } catch (error) {
+        throwIfLanReadAborted(signal);
+        throw error;
+      }
+    },
+  };
+}
