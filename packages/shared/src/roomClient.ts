@@ -26,7 +26,7 @@ function requestContext(input: HarnessRequestInput): { operation: string; readOn
       'model-settings': 'model settings', 'message-source': 'original message', 'message-image': 'image preview', 'pasted-text': 'pasted text', 'save-model-settings': 'model settings change',
       create: 'worktree creation', archive: 'worktree archive', delete: 'worktree deletion', 'clear-history': 'history deletion' };
     return { operation: labels[action] ?? action.replaceAll('-', ' '),
-      readOnly: ['list', 'settings', 'model-settings', 'message-source', 'message-image', 'pasted-text', 'delivery-status'].includes(action) || (action === 'history' && !input.command.open) };
+      readOnly: ['list', 'settings', 'model-settings', 'message-source', 'message-image', 'pasted-text', 'delivery-status', 'conversation-search'].includes(action) || (action === 'history' && !input.command.open) };
   }
   return { operation: input.kind.replaceAll('-', ' '), readOnly: false };
 }

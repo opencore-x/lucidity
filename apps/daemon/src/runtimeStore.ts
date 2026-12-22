@@ -26,6 +26,15 @@ export function conversationKey(request: { kind: string; repoId?: string; worker
     : request.kind;
 }
 
+export interface ConversationSearchRow {
+  id: string;
+  cursor: number;
+  prompt: string | null;
+  reply: string | null;
+  outcome: string | null;
+  queueAction: string | null;
+}
+
 /** Local execution authority. Transactions commit before their receipts reach the transport. */
 export class RuntimeStore {
   readonly recall: RecallIndex;
@@ -347,6 +356,47 @@ export class RuntimeStore {
       : this.db.prepare('SELECT id,command FROM runs WHERE conversation=? AND command IS NOT NULL ORDER BY rowid').all(conversation);
     return rows.map((row) => ({ request: JSON.parse(row.command), state: this.read(row.id) }));
   }
+  checkoutBoundary(conversation: string): { revision: string; clearedThrough?: string } | undefined {
+    return this.db.prepare(`SELECT json_extract(value, '$.revision') AS revision,
+      json_extract(value, '$.clearedThrough') AS clearedThrough FROM records
+      WHERE bucket='checkout-conversations' AND id=?`).get(conversation);
+  }
+
+  /** Text-only reads for Find. Never hydrate command attachments or the event ledger. */
+  conversationSearchRows(conversation: string, after: string | undefined, limit: number,
+    position: { before?: string; around?: string }, textLimit: number): ConversationSearchRow[] {
+    const clearedSlot = after ? this.db.prepare('SELECT rowid AS slot FROM runs WHERE id=? AND conversation=?')
+      .get(after, conversation)?.slot : undefined;
+    if (after && clearedSlot === undefined) throw new Error('The saved history boundary is unavailable.');
+    const floor = clearedSlot ?? 0;
+    const id = position.before ?? position.around;
+    const slot = id ? this.db.prepare('SELECT rowid AS slot FROM runs WHERE id=? AND conversation=? AND rowid>? AND command IS NOT NULL')
+      .get(id, conversation, floor)?.slot : undefined;
+    if (id && slot === undefined) throw new Error('That position is no longer in this conversation.');
+    const columns = `id, cursor, substr(CASE
+      WHEN json_extract(command, '$.scheduledTaskId') IS NOT NULL THEN 'Scheduled task ' || json_extract(command, '$.scheduledTaskId')
+      WHEN json_extract(command, '$.senderKind') = 'agent' THEN COALESCE(json_extract(command, '$.agentMessage.message'), json_extract(command, '$.prompt'))
+      ELSE COALESCE(json_extract(command, '$.teamRequest.prompt'), json_extract(command, '$.prompt'))
+      END, 1, ?) AS prompt, substr(json_extract(terminal, '$.text'), 1, ?) AS reply,
+      json_extract(terminal, '$.type') AS outcome, json_extract(terminal, '$.queueAction') AS queueAction`;
+    const scope = 'FROM runs WHERE conversation=? AND rowid>? AND command IS NOT NULL';
+    const read = (range: string, bound: number | null) => this.db.prepare(`SELECT ${columns} ${scope} ${range} LIMIT ?`)
+      .all(textLimit + 1, textLimit + 1, conversation, floor, bound, limit) as ConversationSearchRow[];
+    if (position.around) return [
+      ...read('AND rowid<=? ORDER BY rowid DESC', slot).reverse(),
+      ...read('AND rowid>? ORDER BY rowid ASC', slot),
+    ];
+    return read('AND rowid<COALESCE(?, 9223372036854775807) ORDER BY rowid DESC', slot ?? null);
+  }
+
+  /** Only interrupted or steered turns need their streamed text. Bound both event visits and text. */
+  conversationSearchFrames(id: string, cursor: number, frameLimit: number, textLimit: number):
+    Iterable<{ seq: number; text: string }> {
+    return this.db.prepare(`SELECT seq, substr(json_extract(frame, '$.text'), 1, ?) AS text
+      FROM events WHERE run_id=? AND seq<=? AND json_valid(frame) AND json_extract(frame, '$.type')='delta' ORDER BY seq`)
+      .iterate(textLimit + 1, id, Math.min(cursor, frameLimit));
+  }
+
   /** Walk runs in admission order backwards. Probe only session-bearing events
    * in each run, including the case where the entire conversation has none. */
   latestSession(conversation: string, after?: string): string | undefined {

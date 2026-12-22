@@ -1,3 +1,4 @@
+import { ConversationSearchRequestSchema, ConversationSearchResultSchema } from './conversationSearch.js';
 import { WorktreePlanSchema, PlanUpdateSchema } from './worktreePlan.js';
 import { z } from 'zod';
 import { ActivityRecoverySchema } from './activityRecovery.js';
@@ -122,7 +123,8 @@ export const DesktopNavigationSchema = z.object({
 
 export const WorkspaceCommandSchema = z.object({
   action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run', 'set-orchestration-mode',
-    'settings', 'save-settings', 'setup', 'delete', 'overview', 'plan-update', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'pasted-text', 'delivery-status']),
+    'settings', 'save-settings', 'setup', 'delete', 'overview', 'plan-update', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'pasted-text', 'delivery-status', 'conversation-search']),
+  conversationSearch: ConversationSearchRequestSchema.optional(),
   planUpdate: PlanUpdateSchema.optional(),
   source: ConversationSourceSchema.optional(),
   messageId: z.string().min(1).max(400).optional(),
@@ -152,6 +154,10 @@ export const WorkspaceCommandSchema = z.object({
     messages: z.array(SavedChatMessageSchema).max(10_000), resume: z.string().optional(),
     sessionCheckout: z.boolean().optional(),
   }).optional(),
+}).superRefine((command, ctx) => {
+  if (command.action === 'conversation-search' &&
+      (!command.conversationSearch || !command.revision || !command.repoId || Boolean(command.checkout) === Boolean(command.workerId)))
+    ctx.addIssue({ code: 'custom', path: ['conversationSearch'], message: 'Search requires one conversation, its revision, and a query.' });
 });
 export type WorkspaceCommand = z.infer<typeof WorkspaceCommandSchema>;
 
@@ -225,6 +231,8 @@ export const WorkspaceSnapshotSchema = z.object({
   continuationProvider: z.enum(['claude', 'codex']).optional(),
   /** Present only for complete lists, never history or other partial replies. */
   scope: z.object({ repoIds: z.array(z.string()), revision: z.number().int().nonnegative() }).optional(),
+  /** Published Main revisions let clients invalidate an open Find on clear. */
+  checkoutRevisions: z.array(z.object({ repoId: z.string(), revision: z.string() })).optional(),
   /** Main conversations opened on a client or containing saved work. List replies only. */
   openedCheckouts: z.array(z.string()).optional(),
   /** Last published desktop sidebar for this paired computer. Full lists only. */
@@ -242,6 +250,7 @@ export const WorkspaceSnapshotSchema = z.object({
     resume: z.string().optional(),
   }).optional(),
   runs: z.array(WorkspaceRunSchema).optional(),
+  conversationSearch: ConversationSearchResultSchema.optional(),
   delivery: z.object({ requestId: z.uuidv7(), state: z.enum(['accepted', 'missing', 'unavailable']), revision: z.string(),
     requestDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).optional(),
   pastedText: z.object({ text: z.string().max(32_000), nextOffset: z.number().int().min(0).optional() }).optional(),
