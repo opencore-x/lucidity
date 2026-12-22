@@ -6,6 +6,25 @@ import { refreshLatestInstallers, resetInstallersForTest } from './desktopDownlo
 const token = '0123456789abcdef0123456789abcdef';
 const tokenVariable = 'CLOUDFLARE_WEB_ANALYTICS_TOKEN';
 
+test('legacy homepages permanently redirect to the product homepage and preserve query parameters', async () => {
+  for (const host of ['lucidity.my', 'www.lucidity.my']) {
+    const response = await router.request(`https://${host}/?utm_source=docs%20link`);
+    assert.equal(response.status, 308);
+    assert.equal(response.headers.get('Location'), 'https://lucidity.build/?utm_source=docs%20link');
+  }
+});
+
+test('API roots still serve health and the legacy redirect only matches the homepage', async () => {
+  for (const host of ['api.lucidity.build', 'api.lucidity.my', 'localhost:3001']) {
+    const response = await router.request(`http://${host}/`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { status: 'ok' });
+  }
+  const legacyInfo = await router.request('https://lucidity.my/privacy');
+  assert.equal(legacyInfo.status, 200);
+  assert.equal(legacyInfo.headers.get('Location'), null);
+});
+
 test('changelog is public and has stable release anchors and a current update path', async () => {
   const response = await router.request('https://lucidity.build/changelog');
   assert.equal(response.status, 200);

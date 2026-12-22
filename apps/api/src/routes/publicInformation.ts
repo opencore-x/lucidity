@@ -51,6 +51,14 @@ const pages = {
 } as const;
 
 const router = new Hono();
+router.get('/', (c) => {
+  const { hostname, search } = new URL(c.req.url);
+  if (hostname === 'lucidity.my' || hostname === 'www.lucidity.my') {
+    return c.redirect(`https://lucidity.build/${search}`, 308);
+  }
+  return c.json({ status: 'ok' });
+});
+
 // Explicit filenames keep internal templates, scripts and source maps private.
 const websiteAssets = {
   'ScanSearch.svg': 'image/svg+xml',
