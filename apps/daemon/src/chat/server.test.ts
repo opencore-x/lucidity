@@ -418,5 +418,26 @@ test('attachment routes upload, read and import over loopback for the paired com
   assert.equal((await post('/attachments/import', { path: join(directory, 'secret.txt') })).status, 400);
   const imported = await (await post('/attachments/import', { path: join(checkout, 'out.txt'), caption: 'Build log' })).json() as any;
   assert.deepEqual([imported.attachment.name, imported.attachment.mediaType, imported.attachment.origin, imported.attachment.caption], ['out.txt', 'text/plain', 'generated', 'Build log']);
+  assert.equal(imported.attachment.source, undefined, 'import receipts never carry private paths');
   assert.equal(readFileSync(join(checkout, 'out.txt'), 'utf8'), 'generated output', 'the source is copied, never moved');
+  const scope = { requestId: request, attachmentId: imported.attachment.id };
+  const source = (value = scope, headers: Record<string, string> = {}) =>
+    post('/attachments/source', value, { 'X-Lucidity-Attachment-Session': sessions.mint().token, ...headers });
+  assert.equal((await post('/attachments/source', scope)).status, 403, 'the import credential does not authorize path disclosure');
+  assert.equal((await source()).status, 400, 'unbound attachments expose no paths');
+  await store.bind([scope.attachmentId], request);
+  assert.equal((await source(scope, { 'X-Lucidity-Computer': 'other' })).status, 403);
+  assert.equal((await source(scope, { Origin: 'http://127.0.0.1' })).status, 403);
+  assert.equal((await source(scope, { 'X-Lucidity-Attachment-Session': 'stale' })).status, 403);
+  assert.equal((await source({ ...scope, requestId: uuidv7() })).status, 400);
+  assert.deepEqual(await (await source({ ...scope, attachmentId: meta.fileId })).json(), {}, 'plain uploads have no original path');
+  const resolved = await (await source()).json() as { source: { path: string } };
+  assert.equal(readFileSync(resolved.source.path, 'utf8'), 'generated output');
+  const read = await (await post('/attachments/read', { ...scope, offset: 0, length: 4 })).json() as any;
+  assert.equal(read.attachment.source, undefined, 'bound reads also omit the source');
+  retained.delete(request);
+  assert.equal((await source()).status, 400, 'archived or removed request loses path access');
+  retained.add(request);
+  await store.delete(scope, id => retained.has(id));
+  assert.deepEqual(await (await source()).json(), {}, 'deleted attachment loses path access');
 });
