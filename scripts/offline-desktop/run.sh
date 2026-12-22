@@ -8,4 +8,5 @@ env HOME="$fixture_home" LUCIDITY_OFFLINE_FIXTURE_ROOT="$fixture_home" \
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null TSX_TSCONFIG_PATH="$PWD/tsconfig.json" \
   node --import tsx --import ../../scripts/offline-desktop/no-network.mjs \
   --test --test-timeout=40000 ../../scripts/offline-desktop/baseline.test.ts \
-  ../../scripts/offline-desktop/offline.test.ts ../../scripts/offline-desktop/settingsReconnect.test.ts
+  ../../scripts/offline-desktop/offline.test.ts ../../scripts/offline-desktop/settingsReconnect.test.ts \
+  ../../scripts/offline-desktop/hostRead.test.ts

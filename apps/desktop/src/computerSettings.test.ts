@@ -48,6 +48,25 @@ test('reads the redacted shared config without a repository or controller', asyn
   assert.deepEqual(f.calls.map(c => c.kind), ['getConfig']);
 });
 
+test('a missing host read may use the relay, but an explicit local denial stops the read', async () => {
+  const f = fixture();
+  let status: 'unavailable' | 'denied' = 'unavailable';
+  const localRequests: string[] = [];
+  const service = new ComputerSettingsService(f.connection as unknown as WorkbenchConnection, {
+    async read(request) { localRequests.push(request.kind); return { status }; },
+  });
+  await service.call('computerSettings');
+  status = 'denied';
+  await assert.rejects(service.call('computerSettings'), /could not be verified/);
+  assert.deepEqual(localRequests, ['getConfig', 'getConfig']);
+  assert.deepEqual(f.calls.map(c => c.kind), ['getConfig']);
+  await service.call('saveComputerSettings', {
+    computerId: 'computer', expected: f.config, patch: { reflect: false }, restart: false,
+  });
+  assert.deepEqual(localRequests, ['getConfig', 'getConfig']);
+  assert.deepEqual(f.calls.map(c => c.kind), ['getConfig', 'getConfig', 'setConfig']);
+});
+
 test('account management requires control and redacts host-only response fields', async () => {
   const f = fixture(); f.connection.view.presence.readOnly = true;
   const result = await f.service.call('providerAccounts', { computerId: 'computer', command: { action: 'list' } }) as Record<string, unknown>;
