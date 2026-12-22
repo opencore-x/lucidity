@@ -1842,7 +1842,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           )}
                           <button
                             className="send-button"
-                            title={ws.exclusiveAccount?.state === 'unavailable' || ws.exclusiveAccount?.state === 'checking' ? 'Waiting for your computer' : accountBlocked ? 'Verify the required account before sending' : shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
+                            title={ws.exclusiveAccount?.state === 'repository-unknown' ? 'Checking repository permissions'
+                              : ws.exclusiveAccount?.state === 'unavailable' || ws.exclusiveAccount?.state === 'checking' ? 'Waiting for your computer'
+                              : accountBlocked ? 'Verify the required account before sending' : shellDraft ? 'Run command · Enter' : working ? `Queue follow-up · Enter${ws.hasActiveTurn && !ui.messageTags[ws.id] ? ` · ${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}Enter to steer` : ''}` : 'Send message · Enter'}
                             aria-label={
                               shellDraft ? 'Run command' : working ? 'Queue follow-up' : 'Send message'
                             }

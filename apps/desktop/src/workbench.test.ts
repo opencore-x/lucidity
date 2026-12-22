@@ -58,7 +58,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
-  let accountRoutes: ((finish: (conflict?: boolean) => void, fail: () => void) => void) | undefined;
+  let accountRoutes: ((finish: (conflict?: boolean | 'unknown') => void, fail: () => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -135,7 +135,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
             rules: [{ scope: 'organization', target: 'github.com/example', provider: 'codex', accountId: 'current', exclusive: true }] },
           workspaceRoutes: request.command.workspaces?.map((scope: { repoId: string }) => ({
             ...scope, revision: '0', ...(scope.repoId === 'unused' ? { state: 'exclusive', accountId: 'current' }
-              : { state: conflict ? 'conflict' : 'ordinary' }),
+              : { state: conflict === 'unknown' ? 'unknown' : conflict ? 'conflict' : 'ordinary' }),
           })),
         } }), () => reply({ type: 'error', message: 'Connection interrupted' }));
         return;
@@ -807,6 +807,94 @@ test('ordinary drafts survive repeated reconnect checks and only dispatch after 
       }
     } finally { await f.close(); }
   }
+});
+
+test('an unknown ordinary route keeps saved messages and linked continuations queued until verified with control', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    f.onAccountRoutes(finish => finish());
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const linkedId = uuidv7();
+    const agentHandoff = { sender: 'Lucidity', message: 'Another agent replied', continuationOf: uuidv7() };
+    f.runs.set(linkedId, { requestId: linkedId, prompt: 'Linked continuation', agentHandoff, terminated: false,
+      frames: [{ type: 'queue_state', state: 'queued', seq: 1, requestId: linkedId }] });
+    await d.workbench.call('activate', { workspaceId });
+    await until(() => d.current().queue.some(prompt => prompt.id === linkedId));
+    await until(() => !d.current().exclusiveAccount && !!d.current().canSend);
+
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    await d.workbench.call('send', { workspaceId, text: 'Saved while offline' });
+    const first = d.current().queue.find(prompt => prompt.text === 'Saved while offline')!.id;
+    let reads = 0, complete!: () => void;
+    f.onAccountRoutes(finish => {
+      if (++reads === 1) finish('unknown');
+      else complete = finish;
+    });
+    f.daemonOnline();
+    await until(() => d.current().queue.some(prompt => prompt.id === first && prompt.delivery?.label === 'Checking repository permissions…'));
+    assert.equal(d.current().exclusiveAccount, undefined);
+    assert.equal(d.current().canQueue, true);
+    assert.equal(d.current().canSend, false);
+    await d.workbench.call('send', { workspaceId, text: 'Saved while checking' });
+    const second = d.current().queue.find(prompt => prompt.text === 'Saved while checking')!.id;
+    assert.deepEqual(d.current().queue.find(prompt => prompt.id === linkedId)?.agentHandoff, agentHandoff);
+    assert.equal(d.current().queue.some(prompt => prompt.delivery?.retryable), false);
+    assert.deepEqual((await store.list(JSON.stringify(['owner', 'host-one']))).map(row => row.request.id), [first, second]);
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    assert.equal(sent().length, 0);
+
+    await until(() => !!complete, 600);
+    f.yieldControl(); await until(() => !!d.client.presence?.readOnly);
+    complete();
+    await until(() => !d.current().queue.some(prompt => prompt.delivery?.label === 'Checking repository permissions…'));
+    assert.equal(sent().length, 0);
+    f.automaticControl();
+    await until(() => sent().length === 2 && d.current().queue.every(prompt => !prompt.delivery));
+    assert.deepEqual(sent().map(row => [row.id, row.prompt, row.afterRequestId]), [
+      [first, 'Saved while offline', linkedId], [second, 'Saved while checking', first],
+    ]);
+    assert.deepEqual(d.current().queue.find(prompt => prompt.id === linkedId)?.agentHandoff, agentHandoff);
+  } finally { await f.close(); }
+});
+
+test('a legacy account error rechecks the original saved request after an ordinary route is verified', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  const store = new MemoryDeliveryStore();
+  const identity = JSON.stringify(['owner', 'host-one']);
+  try {
+    f.onAccountRoutes(finish => finish());
+    const first = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!first.current()?.messages.length && !first.current().exclusiveAccount);
+    f.automaticControl(); await until(() => !!first.current().canSend);
+    const workspaceId = first.current().id;
+    f.daemonOffline(); await until(() => !first.workbench.snapshot.workReady);
+    await first.workbench.call('send', { workspaceId, text: 'Saved message from the earlier build' });
+    const [saved] = await store.list(identity);
+    const id = saved!.request.id;
+    first.workbench.close(); first.client.close();
+    await store.put({ ...saved!, error: 'Check the required Codex account before sending. Your message is saved here.' });
+    let release!: () => void;
+    f.onAccountRoutes(finish => { release = finish; });
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!release && d.current()?.queue.some(prompt => prompt.delivery?.id === id && !prompt.delivery.retryable));
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    assert.equal(sent().length, 0);
+    f.onAccountRoutes(finish => finish());
+    release();
+    f.automaticControl();
+    await until(() => sent().length === 1 && !d.current().queue.some(prompt => prompt.delivery?.id === id));
+    assert.equal(sent()[0]!.id, id);
+    assert.equal(sent()[0]!.prompt, saved!.request.kind === 'code' && saved!.request.prompt);
+    assert.ok(f.requests.some(request => {
+      const command = request.command as { action?: string; requestId?: string } | undefined;
+      return request.kind === 'workspaces' && command?.action === 'delivery-status' && command.requestId === id;
+    }));
+    assert.deepEqual(await store.list(identity), []);
+  } finally { await f.close(); }
 });
 
 test('loaded conversations stay sendable while reconnect history is slow or fails', async () => {
