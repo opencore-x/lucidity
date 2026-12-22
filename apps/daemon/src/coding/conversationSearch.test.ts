@@ -128,3 +128,50 @@ test('find reports partial coverage when saved text exceeds its scan budget', as
     conversationSearch: { kind: 'scan', query: 'outside the budget' } });
   assert.deepEqual(response.conversationSearch, { kind: 'scan', revision: '0', hits: [], partial: true, nextBefore: undefined });
 });
+
+test('Find returns the selected occurrence even outside the first excerpt', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'lucidity-search-'));
+  mkdirSync(join(root, '.git'));
+  const store = new RuntimeStore(join(root, 'runs.sqlite'));
+  t.after(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
+  const repoId = 'fixture/repo', turnId = uuidv7();
+  const registry = new WorkspaceRegistry(store, () => [{ id: repoId, path: root }]);
+  store.accept({ id: turnId, kind: 'code', senderKind: 'human', mode: 'in-place', repoId, stream: true, prompt: 'question' });
+  store.append(turnId, { type: 'done', text: 'tag first ' + 'a'.repeat(2000) + ' tag final' });
+  const read = async (id: string, index: number | 'last', query = 'tag') => {
+    const snapshot = WorkspaceSnapshotSchema.parse(await registry.command({ action: 'conversation-search', repoId, checkout: true, revision: '0',
+      conversationSearch: { kind: 'occurrence', query, turnId: id, index } }));
+    assert.equal(snapshot.conversationSearch?.kind, 'occurrence');
+    const result = snapshot.conversationSearch!;
+    const marked = result.messages.filter(message => message.match);
+    assert.equal(marked.length, 1);
+    const { text, match, role } = marked[0]!;
+    assert.equal(text.slice(...match!), query);
+    assert.ok(text.length <= 1602);
+    return { index: result.index, total: result.total, role, tail: text.slice(match![0], match![1] + 20) };
+  };
+  assert.deepEqual(await read(turnId, 0), { index: 0, total: 2, role: 'assistant', tail: 'tag first aaaaaaaaaaaaa' });
+  assert.deepEqual(await read(turnId, 1), { index: 1, total: 2, role: 'assistant', tail: 'tag final' });
+  assert.deepEqual(await read(turnId, 'last'), await read(turnId, 1));
+  await assert.rejects(read(turnId, 2), /turn changed/);
+
+  const steered = uuidv7();
+  store.accept({ id: steered, kind: 'code', senderKind: 'human', mode: 'in-place', repoId, stream: true, prompt: 'tag prompt' });
+  store.append(steered, { type: 'delta', text: 'tag interim' });
+  registry.recordOverviewSteering(steered, uuidv7(), 'tag steering');
+  store.append(steered, { type: 'done', text: 'tag reply and **tag** reply' });
+  assert.deepEqual(await Promise.all([0, 1, 2, 3, 4].map(async index => {
+    const hit = await read(steered, index);
+    return [hit.total, hit.role, hit.tail];
+  })), [
+    [5, 'user', 'tag prompt'], [5, 'assistant', 'tag interim'], [5, 'user', 'tag steering'],
+    [5, 'assistant', 'tag reply and tag reply'], [5, 'assistant', 'tag reply'],
+  ]);
+
+  const denseTurn = uuidv7();
+  store.accept({ id: denseTurn, kind: 'code', senderKind: 'human', mode: 'in-place', repoId, stream: true, prompt: 'question' });
+  store.append(denseTurn, { type: 'done', text: 'z'.repeat(47_000) });
+  const dense = await read(denseTurn, 'last', 'z');
+  assert.equal(dense.index, 46_999);
+  assert.equal(dense.total, 47_000);
+});

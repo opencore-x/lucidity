@@ -9,7 +9,7 @@ export interface SavedConversationFindScope {
   availability: 'ready' | 'offline' | 'unavailable' | 'loading';
 }
 
-type Context = Extract<ConversationSearchResult, { kind: 'context' }>;
+type Context = Extract<ConversationSearchResult, { kind: 'occurrence' }>;
 type Cursor = string | undefined;
 type Page = { hits: string[]; from?: string; next?: string; previous: Cursor[]; partial: boolean };
 const empty: Page = { hits: [], previous: [], partial: false };
@@ -65,8 +65,8 @@ export function useSavedConversationFind(scope: SavedConversationFindScope | und
           const turnId = open === 'last' ? result.hits.at(-1) : result.hits[0];
           if (open && turnId) {
             setState({ key, page, preview: current.preview, opening: true });
-            const context = await request(token, { kind: 'context', query, turnId });
-            if (wanted() && context.kind === 'context') setState({ key, page: nextPage, preview: context });
+            const context = await request(token, { kind: 'occurrence', query, turnId, index: open === 'last' ? 'last' : 0 });
+            if (wanted() && context.kind === 'occurrence') setState({ key, page: nextPage, preview: context });
           } else setState({ key, page: nextPage });
           return;
         }
@@ -83,12 +83,12 @@ export function useSavedConversationFind(scope: SavedConversationFindScope | und
     // The key covers the query, active conversation, connection and coverage.
   }, [key]);
 
-  const show = (turnId: string) => {
+  const show = (turnId: string, index: number | 'last' = 0) => {
     if (!eligible || !turnId) return;
     setState({ ...current, opening: true, failed: false });
     start(async (token, wanted) => {
-      const result = await request(token, { kind: 'context', query, turnId });
-      if (wanted() && result.kind === 'context') setState({ key, page: current.page, preview: result });
+      const result = await request(token, { kind: 'occurrence', query, turnId, index });
+      if (wanted() && result.kind === 'occurrence') setState({ key, page: current.page, preview: result });
     });
   };
   const leavePreview = () => {

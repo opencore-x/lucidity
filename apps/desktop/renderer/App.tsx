@@ -1,3 +1,4 @@
+import { CONVERSATION_OCCURRENCE_SEARCH } from '@lucidity/shared';
 import { messageReplyNotice } from '../src/messageReplyAvailability';
 import { ChatAttachments } from './ChatAttachments';
 import './decisions.css';
@@ -1647,7 +1648,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                   onClose={find.close} onFindMatch={chatScroll.holdFindMatch} earlier={!!ws.nextBefore} loading={!!(ws.historyLoading || olderLoading)} onLoad={loadEarlier}
                   saved={{ workspaceId: ws.id, revision: ws.conversationRevision ?? '0', connection: snapshot?.attachmentReconnect,
                     availability: away || cached ? 'offline' : ws.historyLoading || snapshot?.workReady === false ? 'loading'
-                      : connection?.presence?.runtime?.features.includes('conversation-search') ? 'ready' : 'unavailable' }} />}
+                      : connection?.presence?.runtime?.features.includes(CONVERSATION_OCCURRENCE_SEARCH) ? 'ready' : 'unavailable' }} />}
                 <div className="chat-dock" ref={chatDock}>
                   <div className="conversation-controls" hidden={!approval && !ws.queue.length}>
                     {approval && (

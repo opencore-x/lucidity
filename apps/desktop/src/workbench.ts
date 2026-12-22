@@ -6,7 +6,7 @@ import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOr
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
-import { ConversationSearchRequestSchema, ConversationSearchResultSchema, AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
+import { CONVERSATION_OCCURRENCE_SEARCH, ConversationSearchRequestSchema, ConversationSearchResultSchema, AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
@@ -1572,6 +1572,8 @@ export class RemoteWorkbench {
       throw new Error('This conversation changed. Reopen Find and try again.');
     if (!this.connection.view.presence?.runtime?.features.includes('conversation-search'))
       throw new Error('Update the paired computer to search saved history.');
+    if (search.kind === 'occurrence' && !this.connection.view.presence.runtime.features.includes(CONVERSATION_OCCURRENCE_SEARCH))
+      throw new Error('Update the paired computer to navigate saved matches.');
     this.searchRead?.controller.abort();
     const read = { token, current, controller: new AbortController() };
     this.searchRead = read;
@@ -1584,6 +1586,10 @@ export class RemoteWorkbench {
       if (result.revision !== revision || result.kind !== search.kind) throw new Error('The search response no longer matches this conversation.');
       if (result.kind === 'context' && search.kind === 'context' && result.turnId !== search.turnId)
         throw new Error('The search response belongs to a different turn.');
+      if (result.kind === 'occurrence' && search.kind === 'occurrence' &&
+        (result.turnId !== search.turnId || result.index >= result.total ||
+          result.index !== (search.index === 'last' ? result.total - 1 : search.index)))
+        throw new Error('The search response belongs to a different occurrence.');
       return result.kind === 'scan' ? { ...result, hits: result.hits.filter(id => !entry.runs.has(id)) } : result;
     } finally {
       if (this.searchRead === read) this.searchRead = undefined;
