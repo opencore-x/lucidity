@@ -24,6 +24,7 @@ const ManifestSchema = ChatAttachmentSchema.omit({ deleted: true, id: true }).ex
   created: z.number(),
   ready: z.boolean(),
   refs: z.array(z.uuidv7()).default([]),
+  source: z.object({ path: z.string(), dev: z.number(), ino: z.number(), birthtimeMs: z.number() }).optional(),
   /** When the bytes were removed. The record stays so late readers get a clear answer. */
   deleted: z.string().optional(),
 });
@@ -420,13 +421,26 @@ export class AttachmentStore {
     } finally { await file.close(); }
   }
 
+  /** Private loopback metadata. Desktop verifies file identity and bytes before handing a path to the OS. */
+  async source(input: unknown, roots: string[], retained: (requestId: string) => boolean): Promise<Manifest['source']> {
+    const { attachmentId, requestId } = AttachmentDeleteCommandSchema.parse(input);
+    const m = await this.owned(attachmentId, requestId, retained);
+    if (!m.ready || m.deleted || !m.source) return;
+    const actual = await realpath(m.source.path).catch(() => undefined);
+    if (actual !== m.source.path) return;
+    const allowed = await Promise.all(roots.map(root => realpath(root).catch(() => '')));
+    if (!allowed.some(root => root && contained(root, actual))) return;
+    const current = await this.owned(attachmentId, requestId, retained);
+    if (!current.deleted) return m.source;
+  }
+
   /** Remove the bytes, keep a tombstone. Returns the reference and every request that named it. */
   delete(input: AttachmentDeleteCommand, retained: (requestId: string) => boolean): Promise<{ attachment: ChatAttachment; refs: string[] }> {
     const command = AttachmentDeleteCommandSchema.parse(input);
     return this.serial(async () => {
       const m = await this.owned(command.attachmentId, command.requestId, retained);
       if (!m.deleted) {
-        await this.writeManifest({ ...m, deleted: new Date(this.now()).toISOString(), preview: undefined });
+        await this.writeManifest({ ...m, deleted: new Date(this.now()).toISOString(), preview: undefined, source: undefined });
         await rm(this.contentPath(m), { force: true });
         await rm(join(this.root, m.id, 'upload.part'), { force: true });
         await rm(join(this.root, m.id, 'preview.jpg'), { force: true });
@@ -471,6 +485,8 @@ export class AttachmentStore {
         await fsyncFile(part);
         const m: Manifest = { id, name, mediaType, size: info.size, md5: sums.md5, sha256: sums.sha256, origin: 'generated',
           ...(input.caption ? { caption: input.caption.slice(0, 1000) } : {}), created: this.now(), ready: false, refs: [] };
+        if ((!process.getuid || info.uid === process.getuid()) && info.nlink === 1)
+          m.source = { path: actual, dev: info.dev, ino: info.ino, birthtimeMs: info.birthtimeMs };
         await rename(part, this.contentPath(m));
         await fsyncDir(dir);
         const preview = await this.preview(this.contentPath(m), mediaType);
