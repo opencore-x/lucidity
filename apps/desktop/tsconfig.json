@@ -11,7 +11,8 @@
       "@lucidity/shared/room-client": ["../../packages/shared/src/roomClient.ts"],
       "@lucidity/shared/thinking-orb": ["../../packages/shared/src/thinking-orb/index.ts"],
       "@lucidity/shared/chat-activity": ["../../packages/shared/src/chatActivity.ts"],
-      "@lucidity/shared/device-proof-file": ["../../packages/shared/src/deviceProofFile.ts"]
+      "@lucidity/shared/device-proof-file": ["../../packages/shared/src/deviceProofFile.ts"],
+      "@lucidity/shared/host-read-discovery": ["../../packages/shared/src/hostReadDiscovery.ts"]
     },
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
