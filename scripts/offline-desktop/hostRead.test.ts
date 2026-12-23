@@ -69,8 +69,12 @@ test('same-host IPC reads current Settings and history after restart with a pers
         const link = { id: computerId, proof: 'cd'.repeat(32) };
         const registration = { credential: signIn, deviceId: devices.host, link, installationProof: 'bc'.repeat(32) };
         const digests = new Set<string>();
-        const makeEnrollment = (wait: (signal: AbortSignal) => Promise<void>) => new DesktopHostReadEnrollment({
-          store, release, directory: join(grantRoot, 'offline-reads'), apiUrl: HOSTED_API_URL,
+        let saves = 0;
+        const timeout = AbortSignal.timeout.bind(AbortSignal);
+        const deadlines = t.mock.method(AbortSignal, 'timeout', (milliseconds: number) => timeout(milliseconds));
+        const makeEnrollment = (wait: (milliseconds: number, signal: AbortSignal) => Promise<void>) => new DesktopHostReadEnrollment({
+          store: { load: () => store.load(), clear: () => store.clear(), save: (...args) => { saves++; return store.save(...args); } },
+          release, directory: join(grantRoot, 'offline-reads'), apiUrl: HOSTED_API_URL,
           current: () => ({ view, credential: signIn }), localLink: async () => link, now: () => 0, wait,
           fetch: async (url, options) => {
             assert.equal(String(url), HOSTED_API_URL + '/api/host-read-control');
@@ -87,38 +91,66 @@ test('same-host IPC reads current Settings and history after restart with a pers
             return new Response(null, { status });
           },
         });
-        let waits = 0;
-        const denied = makeEnrollment(async () => { waits++; });
+        let deniedWaits = 0;
+        let revoked = false;
+        const denied = makeEnrollment(async () => {
+          deniedWaits++;
+          revoked = await host.call<boolean>({ kind: 'host-read-revoke' });
+        });
         await denied.update(registration);
         await denied.update({ ...registration });
-        assert.equal(waits, 1);
+        assert.equal(revoked, true);
+        assert.equal(deniedWaits, 1);
+        assert.equal(digests.size, 1);
+        assert.equal(saves, 0);
         assert.equal(await store.load(), undefined);
         denied.close();
+        await host.call({ kind: 'change', change: 'reset' });
 
-        let latePoll: string | undefined;
-        const late = makeEnrollment(async () => {
-          latePoll = await host.call<string>({ kind: 'host-read-poll' });
-          view.account = { ...account, id: '10000000-0000-4000-8000-000000000099' };
-          view.connected = false;
-          void late.update(registration);
-        });
-        await late.update(registration);
-        assert.equal(latePoll, 'ready');
+        let entered!: (signal: AbortSignal) => void;
+        const waiting = new Promise<AbortSignal>(resolve => { entered = resolve; });
+        const late = makeEnrollment((_ms, signal) => new Promise<void>(resolve => {
+          signal.addEventListener('abort', () => resolve(), { once: true });
+          entered(signal);
+        }));
+        const pending = late.update(registration);
+        assert.ok(pending);
+        const waitingSignal = await Promise.race([waiting, pending.then(() => assert.fail('Enrollment did not reach the wait'))]);
+        assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready');
+        view.account = { ...account, id: '10000000-0000-4000-8000-000000000099' };
+        view.connected = false;
+        void late.update(registration);
+        assert.equal(waitingSignal.aborted, true);
+        await pending;
+        assert.equal(saves, 0);
         assert.equal(await store.load(), undefined);
         late.close();
         view.account = account;
         view.connected = true;
 
-        const desktop = makeEnrollment(async () => {
+        let elapsed = 0;
+        // The offer just missed the previous poll. Model the next full
+        // polling interval plus response budget before the bearer is usable.
+        const desktop = makeEnrollment(async ms => {
           assert.equal(await store.load(), undefined, 'An empty 202 must not commit a credential');
-          assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready');
+          elapsed += ms;
+          if (elapsed >= 18_000) assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready');
         });
-        await desktop.update(registration);
+        const enrolling = desktop.update(registration);
+        assert.equal(desktop.update({ ...registration }), undefined);
+        await enrolling;
+        await desktop.update({ ...registration });
+        assert.equal(saves, 1, 'The first verification must allow the next daemon poll to persist the grant');
+        assert.equal(elapsed, 20_000);
         const saved = await store.load();
         assert.ok(saved);
         assert.equal(saved.credential.expiresAt, leaseMs);
         assert.ok(digests.has(hostReadPrincipal(saved.credential.token)));
         assert.equal(digests.size, 3);
+        assert.deepEqual(deadlines.mock.calls.map(call => call.arguments[0]), [
+          15_000, 30_000, 15_000, 30_000, 15_000, 30_000, 15_000,
+        ]);
+        deadlines.mock.restore();
         desktop.close();
       }
 

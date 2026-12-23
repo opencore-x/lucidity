@@ -9,6 +9,12 @@ import { hostReadPrincipal, type HostReadCredentialFile } from './hostReadCreden
 import { verifyOfferedHostRead, type HostReadCredential } from './hostReadClient.js';
 import type { ConnectionView } from './protocol.js';
 
+const offerTimeoutMs = 15_000;
+const verificationTimeoutMs = 30_000;
+// The daemon polls every 15s with a 3s fetch budget. Allow another 2s for
+// scheduling and persistence when the offer lands just after a poll.
+const firstVerificationDelayMs = 20_000;
+
 export type HostRosterLink = { id: string; proof: string };
 export type HostReadRegistration = {
   credential: string;
@@ -49,7 +55,7 @@ export class DesktopHostReadEnrollment {
     current(): { view: ConnectionView; credential?: string };
     localLink(): Promise<HostRosterLink | undefined>;
     fetch?: typeof fetch;
-    wait?: (signal: AbortSignal) => Promise<unknown>;
+    wait?: (milliseconds: number, signal: AbortSignal) => Promise<unknown>;
     now?: () => number;
   }) {}
 
@@ -117,7 +123,7 @@ export class DesktopHostReadEnrollment {
     lifecycle: AbortSignal): Promise<'denied' | undefined> {
     const opts = this.options;
     const now = opts.now ?? Date.now;
-    const signal = AbortSignal.any([lifecycle, AbortSignal.timeout(15_000)]);
+    let signal = AbortSignal.any([lifecycle, AbortSignal.timeout(offerTimeoutMs)]);
     const usable = () => !signal.aborted && current();
     const linkCurrent = async () => {
       const link = await opts.localLink();
@@ -143,11 +149,12 @@ export class DesktopHostReadEnrollment {
     if (!usable()) return;
     if (response.status !== 202) return response.status >= 500 || response.status === 429 ? undefined : 'denied';
 
-    // The relay acknowledges the offer before the daemon polls. Give the poll
-    // time to settle. The current IPC contract uses 403 for an unknown bearer,
-    // so only transport unavailability can be retried.
+    // Start the verification budget at acceptance so a slow POST cannot use
+    // the daemon's poll window. An unknown bearer and a denial both return 403.
+    signal = AbortSignal.any([lifecycle, AbortSignal.timeout(verificationTimeoutMs)]);
+    const wait = opts.wait ?? ((ms, signal) => delay(ms, undefined, { signal, ref: false }));
     for (let attempt = 0; attempt < 3; attempt++) {
-      await (opts.wait ?? (signal => delay(2_000, undefined, { signal })))(signal);
+      await wait(attempt === 0 ? firstVerificationDelayMs : 2_000, signal);
       if (!usable()) return;
       const socket = await discoverHostReadSocket(opts.directory);
       if (!usable()) return;

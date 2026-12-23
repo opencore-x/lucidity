@@ -58,9 +58,9 @@ includes protected discovery, grant verification and both reads.
 The fixture injects authenticated device and host identities, compatibility
 state, and Desktop credential encryption. Desktop enrollment submits a fresh
 bearer digest to the relay's HTTPS control handler. The test lets the daemon
-poll through its control client during Desktop's readiness wait. A separate
-attempt verifies that an empty 202 without a daemon poll saves no credential,
-and a held attempt rejects an account replacement. The
+poll through its control client during Desktop's readiness wait. A 202
+alone saves no credential. The fixture covers a just-missed poll, a daemon
+denial that ends the attempt, and cancellation after an account replacement. The
 fixture nominates the sole socket allowed by its network guard. Actual Desktop
 discovery reads the daemon's owner-private locator
 and verifies its directory, file and socket before sending the bearer. The daemon
@@ -91,11 +91,13 @@ Production bootstrap and routing stay gated. To activate this path:
    observed. A relay restart clears pending offers. During a hosted outage,
    revocations the host has yet to learn may take effect at expiry.
 3. Start the private endpoint from installed daemon startup after establishing
-   directory ownership. Desktop waits briefly after offer acceptance and
-   retries only unavailable transport. The current socket protocol uses 403
-   for a bearer the daemon has yet to persist and for an explicit denial.
-   Installed startup needs a coordinated poll or a distinct readiness signal
-   before the gate can open. The same-OS-account boundary assumes other
+   directory ownership. Desktop allows 20 seconds after offer acceptance for
+   the daemon's normal 15-second poll, 3-second response budget and 2 seconds
+   of margin. Its verification window is capped at 30 seconds after acceptance.
+   Only unavailable transport is retried. The current socket protocol uses
+   403 for both a pending bearer and an explicit denial, so a late or missed
+   daemon poll can still prevent enrollment. Verify this timing on installed
+   startup before opening the gate. The same-OS-account boundary assumes other
    processes running with that account are trusted.
 4. Exercise normal installed cold startup, the real keychain, Settings and
    loaded Main and worker history, and update, repair and rollback before
