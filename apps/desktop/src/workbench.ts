@@ -144,7 +144,10 @@ export class RemoteWorkbench {
   private ready = false;
   private closed = false;
   private activeId?: string;
-  private creatingWorker?: { workerId: string; from?: string };
+  /** `confirm` creations are selected only once their role is confirmed, never by a list along the way. */
+  private creatingWorker?: { workerId: string; from?: string; confirm?: boolean };
+  /** A sidebar creation whose reply never arrived. Repeating it reuses its ID, so it cannot land twice. */
+  private uncertainRole?: { key: string; workerId: string };
   private entries = new Map<string, Conversation>();
   private runOwners = new Map<string, Conversation>();
   private receipts = new Map<string, Receipt>();
@@ -388,7 +391,7 @@ export class RemoteWorkbench {
       this.mcp.clear();
       this.usageReadings.clear();
       this.modelCatalogs.clear();
-      this.activeId = undefined; this.creatingWorker = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
+      this.activeId = undefined; this.creatingWorker = undefined; this.uncertainRole = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
       for (const id of this.watches) this.connection.client?.unwatchTurn(id);
       this.watches.clear();
       for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The signed-in account or paired computer changed.'));
@@ -1083,14 +1086,19 @@ export class RemoteWorkbench {
       orchestrationParent = workerId ? { workerId, revision: '0' } : { revision: entry.revision ?? '0' };
     }
     const parentId = entry.workspace.id;
-    const workerId = uuidv7();
+    const key = JSON.stringify([repoId, role, orchestrationParent ? parentId : '', orchestrationParent?.revision ?? '']);
+    const workerId = this.uncertainRole?.key === key ? this.uncertainRole.workerId : uuidv7();
     const command: WorkspaceCommand = { action: 'create-role', repoId, workerId,
       ...(orchestrationParent ? { orchestrationParent } : { orchestrationMode: 'orchestrator' }) };
-    this.creatingWorker = { workerId, from: this.activeId };
+    const from = this.activeId;
+    this.creatingWorker = { workerId, from, confirm: true };
     try {
       let saved: SavedWorkspace;
       try { saved = await this.command(command); }
       catch (error) {
+        // Until the computer answers, the same click must not become a second worktree.
+        if (error instanceof RoomRequestTimeoutError && !error.readOnly) this.uncertainRole = { key, workerId };
+        else if (this.uncertainRole?.workerId === workerId) this.uncertainRole = undefined;
         let found: SavedWorkspace | undefined;
         await this.settle(error, async () => {
           found = await this.command({ action: 'list', repoId });
@@ -1098,6 +1106,7 @@ export class RemoteWorkbench {
         }, role === 'worker' ? 'The Worker wasn’t created. Try again.' : 'The Orchestrator wasn’t created. Try again.');
         saved = found!;
       }
+      if (this.uncertainRole?.workerId === workerId) this.uncertainRole = undefined;
       this.applyList(saved);
       const worker = saved.workers.find(item => item.workerId === workerId);
       const created = worker && this.entries.get(this.workspaceId(worker.repoId, worker.workerId));
@@ -1105,7 +1114,9 @@ export class RemoteWorkbench {
         ? created.orchestration.mode === 'worker' && this.workspaceId(repoId, created.orchestration.parentWorkerId) === parentId
         : created.orchestration.mode === 'orchestrator' && !created.orchestration.pending);
       if (!created || !confirmed) throw new Error('The computer did not confirm this worktree’s role. Refresh repositories before trying again.');
-      if (this.activeId === created.workspace.id) await this.history(created);
+      if (this.activeId !== from) return;
+      this.activeId = created.workspace.id; created.workspace.opened = true;
+      await this.history(created);
     } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
   }
   /** Read a change back after its reply was lost; see settleLostReply. */
@@ -1362,7 +1373,7 @@ export class RemoteWorkbench {
       else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume,
         ...(this.connection.hostReads && !worker ? { revision: checkoutRevisions.get(repo.id) } : {}) });
       if (saved.scope?.repoIds.includes(repo.id) || roles.has(id)) this.entry(id).orchestration = roles.get(id);
-      if (worker && this.creatingWorker?.workerId === worker.workerId && this.activeId === this.creatingWorker.from) this.activeId = id;
+      if (worker && this.creatingWorker?.workerId === worker.workerId && !this.creatingWorker.confirm && this.activeId === this.creatingWorker.from) this.activeId = id;
       const revision = !worker && checkoutRevisions.get(repo.id);
       if (revision && old && revision !== old.revision) {
         this.resetHistory(old, revision);
