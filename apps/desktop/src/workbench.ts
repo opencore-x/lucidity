@@ -28,6 +28,7 @@ import { ReadCache } from './readCache.js';
 import type { AgentModelOption, AiUsage } from '@lucidity/shared';
 import { automationJobRows } from './automations.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests, SubscriptionUsage } from './protocol.js';
+import type { SupervisedHostReads } from './supervisedHostReads.js';
 
 const desktopCodeTrace = createCodeTurnTrace('desktop', process.env.LUCIDITY_CODE_TURN_TRACE === '1');
 const MAX_DELIVERY_CHECKS = 5;
@@ -49,6 +50,7 @@ interface UsageReading { data?: AiUsage; checkedAt?: number; loading?: boolean; 
 export interface WorkbenchConnection {
   readonly view: ConnectionView;
   readonly client?: RoomClient;
+  readonly hostReads?: Pick<SupervisedHostReads, 'read'>;
   ensureCapability?(request: DoctorRequest): void;
   doctorProgress?(id: string): DoctorProgress | undefined;
   readLocal?(computerId: string, command: WorkspaceIOCommand): Promise<{ result: unknown } | undefined>;
@@ -1314,7 +1316,8 @@ export class RemoteWorkbench {
       workspace.shortName = worker?.shortName;
       const prepared = old?.workspace.preparing && !workspace.preparing && workspace.writable;
       if (old) { old.workspace = workspace; if (worker?.resume) old.resume = worker.resume; }
-      else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume });
+      else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume,
+        ...(this.connection.hostReads && !worker ? { revision: checkoutRevisions.get(repo.id) } : {}) });
       if (saved.scope?.repoIds.includes(repo.id) || roles.has(id)) this.entry(id).orchestration = roles.get(id);
       if (worker && this.creatingWorker?.workerId === worker.workerId && this.activeId === this.creatingWorker.from) this.activeId = id;
       const revision = !worker && checkoutRevisions.get(repo.id);
@@ -1481,7 +1484,8 @@ export class RemoteWorkbench {
     }
   }
   private async history(entry: Conversation, open = false): Promise<void> {
-    if (!this.ready || this.closed) return;
+    if (this.closed) return;
+    if (!this.ready) return this.offlineHistory(entry);
     while (entry.loading) {
       const preloading = this.historyPreloads.has(entry);
       const generation = entry.loadingGeneration;
@@ -1504,6 +1508,28 @@ export class RemoteWorkbench {
       if (entry.loading === operation) entry.loading = undefined;
       this.publish(); this.preloadHistory();
     }
+  }
+  private async offlineHistory(entry: Conversation) {
+    const reader = this.connection.hostReads;
+    const identity = this.attachmentIdentity;
+    const { repoId, workerId } = entry.workspace;
+    const revision = workerId ? '0' : entry.revision;
+    if (!reader || !identity || !repoId || revision === undefined || entry.workspace.preparing || this.archiving.has(entry)) return;
+    const epoch = this.epoch, generation = this.historyGeneration;
+    const result = await reader.read({ id: uuidv7(), kind: 'workspaces', command: {
+      action: 'history', repoId, revision, ...(workerId ? { workerId } : { checkout: true }),
+    } }, AbortSignal.timeout(3000));
+    if (this.closed || this.ready || epoch !== this.epoch || generation !== this.historyGeneration ||
+        this.attachmentIdentity !== identity || this.entries.get(entry.workspace.id) !== entry ||
+        (!workerId && entry.revision !== revision)) return;
+    if (result.status === 'unavailable') return;
+    if (result.status !== 'ready' || result.response.kind !== 'workspaces' ||
+        JSON.stringify([this.connection.view.account?.id, result.computerId]) !== identity)
+      throw Error('Local conversation access could not be verified. Reconnect to check access.');
+    const saved = result.response.snapshot;
+    entry.legacy = saved.legacyMessages ?? [];
+    this.acceptHistoryRuns(entry, saved.runs ?? [], false);
+    this.publish();
   }
   private async loadHistory(entry: Conversation, open: boolean): Promise<void> {
     const generation = this.historyGeneration;
@@ -1597,7 +1623,7 @@ export class RemoteWorkbench {
     }
   }
 
-  private acceptHistoryRuns(entry: Conversation, runs: WorkspaceRun[]) {
+  private acceptHistoryRuns(entry: Conversation, runs: WorkspaceRun[], confirm = true) {
     if (!runs.length) return;
     entry.historyOrder = mergeHistoryOrder(entry.historyOrder ?? [], runs.filter(run => !run.linkedCompletion).map(run => run.requestId));
     const seen = entry.appliedHistory ??= new WeakSet();
@@ -1605,7 +1631,7 @@ export class RemoteWorkbench {
       if (seen.has(run)) continue;
       seen.add(run);
       entry.runs.set(run.requestId, mergeRun(entry.runs.get(run.requestId), run)); this.runOwners.set(run.requestId, entry);
-      if (run.frames.some(frame => Number(frame.seq) > 0)) {
+      if (confirm && run.frames.some(frame => Number(frame.seq) > 0)) {
         this.confirmDelivery(run.requestId); this.finishReceipt(run.requestId);
       }
     }
@@ -2021,7 +2047,8 @@ export class RemoteWorkbench {
         this.scheduleRoutes();
       }
       this.creatingWorker = undefined; this.activeId = entry.workspace.id; entry.workspace.opened = true;
-      this.watchActive(); this.publish(); await this.refreshHistory(entry, true);
+      if (this.ready || !this.connection.hostReads) this.watchActive();
+      this.publish(); await this.refreshHistory(entry, true);
     }
     else if (method === 'prepareImages') {
       if (this.ready && this.connection.view.presence?.readOnly === false && this.connection.view.presence.runtime?.features.includes('image-uploads'))

@@ -17,6 +17,7 @@ import { ImageUploads } from './imageUploads.js';
 import { AttachmentConnectionError } from './attachmentUpload.js';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
+import type { HostReadRequest, HostReadResult } from './hostReadClient.js';
 
 const config = {
   chatProvider: 'claude', codeProvider: 'claude', chatModel: 'sonnet', codeModel: 'opus', chatEffort: 'low', codeEffort: 'high',
@@ -381,6 +382,62 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     async close() { for (const workbench of workbenches) workbench.close(); for (const client of clients) client.close(); for (const socket of wss.clients) socket.terminate(); await new Promise<void>((resolve) => wss.close(() => resolve())); },
   };
 }
+
+test('offline activation reads pinned Main and worker transcripts without opening them on the daemon', async () => {
+  const f = await fixture(true);
+  try {
+    const repoId = 'repo', workerId = uuidv7(), now = new Date().toISOString();
+    const worker = { repoId, workerId, workspaceId: workerId, conversationId: workerId,
+      title: 'Offline worker', state: 'ready' as const, brief: '', createdAt: now, updatedAt: now };
+    f.workers.push(worker);
+    const d = f.desktop();
+    await until(() => d.current()?.messages.some(message => message.text === 'Saved answer from mobile'));
+    const main = d.current().id;
+    const worktree = d.workbench.snapshot.workspaces.find(row => row.workerId === workerId)!.id;
+    const computerId = d.connection.view.presence!.computer!.id;
+    f.daemonOffline();
+    await until(() => !d.workbench.snapshot.workReady);
+    const before = f.requests.length;
+    await d.workbench.call('activate', { workspaceId: main });
+    assert.equal(f.requests.length, before);
+
+    const reads: HostReadRequest[] = [];
+    const reply = (request: HostReadRequest): HostReadResult => {
+      assert.equal(request.kind, 'workspaces');
+      const isolated = 'workerId' in request.command;
+      return { status: 'ready', computerId, response: { kind: 'workspaces', requestId: request.id,
+        snapshot: { workers: isolated ? [worker] : [],
+          ...(isolated ? {} : { checkout: { repoId, revision: '0', conversationId: 'checkout:repo' } }),
+          runs: [{ requestId: uuidv7(), prompt: isolated ? 'Offline worker read' : 'Offline Main read',
+            frames: [], terminated: true }] } } };
+    };
+    let read = async (request: HostReadRequest) => reply(request);
+    Object.assign(d.connection, { hostReads: { read: (request: HostReadRequest) => {
+      reads.push(request);
+      return read(request);
+    } } });
+    for (const [workspaceId, prompt] of [[main, 'Offline Main read'], [worktree, 'Offline worker read']]) {
+      await d.workbench.call('activate', { workspaceId });
+      assert.ok(d.workbench.snapshot.workspaces.find(row => row.id === workspaceId)?.messages.some(message => message.text === prompt));
+    }
+    assert.deepEqual(reads.map(input => input.kind === 'workspaces' && input.command), [
+      { action: 'history', repoId, revision: '0', checkout: true },
+      { action: 'history', repoId, revision: '0', workerId },
+    ]);
+    read = async (): Promise<HostReadResult> => ({ status: 'denied' });
+    await assert.rejects(d.workbench.call('activate', { workspaceId: main }), /access could not be verified/);
+
+    let release: ((value: HostReadResult) => void) | undefined;
+    read = () => new Promise(resolve => { release = resolve; });
+    const pending = d.workbench.call('activate', { workspaceId: main });
+    assert.ok(release);
+    d.setAccount('replacement');
+    release(reply(reads.at(-1)!));
+    await pending;
+    assert.equal(d.workbench.snapshot.workspaces.length, 0);
+    assert.equal(f.requests.length, before);
+  } finally { await f.close(); }
+});
 
 test('orchestration keeps Main and worker names, binds children to this computer and confirms role changes', async () => {
   const f = await fixture(true);

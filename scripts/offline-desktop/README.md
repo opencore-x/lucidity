@@ -56,8 +56,11 @@ samples include the child and TypeScript loader startup. Each timed warm pair
 includes protected discovery, grant verification and both reads.
 
 The fixture injects authenticated device and host identities, compatibility
-state, and Desktop credential encryption. It submits a bearer digest to the
-relay's HTTPS control handler and polls through the daemon's control client. The
+state, and Desktop credential encryption. Desktop enrollment submits a fresh
+bearer digest to the relay's HTTPS control handler. The test lets the daemon
+poll through its control client during Desktop's readiness wait. A separate
+attempt verifies that an empty 202 without a daemon poll saves no credential,
+and a held attempt rejects an account replacement. The
 fixture nominates the sole socket allowed by its network guard. Actual Desktop
 discovery reads the daemon's owner-private locator
 and verifies its directory, file and socket before sending the bearer. The daemon
@@ -78,8 +81,8 @@ Production bootstrap and routing stay gated. To activate this path:
    authenticated Desktop credential, its active registered installation proof,
    the canonical managed computer credential and local installation proof, and
    the ready verdict for the exact Desktop release and host protocol. Desktop
-   submission and Keychain wiring are still required. The holder generates the
-   bearer and sends only its digest.
+   submits after device registration and a managed compatibility verdict,
+   then stores the verified peer and expiry through Electron safe storage.
 2. Schedule the daemon control poll when installed routing is enabled. The
    daemon only accepts evidence from separately authenticated HTTPS, compares
    its current host credential, computer ID, version and protocol, and stores
@@ -88,12 +91,16 @@ Production bootstrap and routing stay gated. To activate this path:
    observed. A relay restart clears pending offers. During a hosted outage,
    revocations the host has yet to learn may take effect at expiry.
 3. Start the private endpoint from installed daemon startup after establishing
-   directory ownership. The Desktop Settings adapter already uses the
-   supervisor behind a disabled gate. Feed it the verified enrollment via
-   Electron safe storage, wire the read-only history UI and keep history pinned
-   to the authorized revision. The same-OS-account boundary assumes other
+   directory ownership. Desktop waits briefly after offer acceptance and
+   retries only unavailable transport. The current socket protocol uses 403
+   for a bearer the daemon has yet to persist and for an explicit denial.
+   Installed startup needs a coordinated poll or a distinct readiness signal
+   before the gate can open. The same-OS-account boundary assumes other
    processes running with that account are trusted.
 4. Exercise normal installed cold startup, the real keychain, Settings and
-   history request wiring, and update, repair and rollback before enabling it.
+   loaded Main and worker history, and update, repair and rollback before
+   enabling it. Offline history requires a workspace and revision already
+   known to the Desktop. The host read API has no cold workspace listing or
+   scope-discovery operation. Existing hosted startup remains in place.
    The existing pipe simulation covers paired address changes. Physical LAN and
    discovery need a different transport and remain outstanding.
