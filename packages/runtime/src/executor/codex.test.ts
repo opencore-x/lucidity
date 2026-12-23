@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { CodexExecutor, codexRunConfig } from './codex.js';
 import { AsyncQueue } from './asyncQueue.js';
-import { CodexRpcError, type CodexConnection, type RpcMessage } from './codexRpc.js';
+import { CodexAccountLookupError, CodexRpcError, type CodexConnection, type RpcMessage } from './codexRpc.js';
 import type { ExecutorRunInput } from './types.js';
 
 test('explicit remote design MCP maps HTTP auth and tool scopes without enabling inherited servers', () => {
@@ -1364,6 +1364,10 @@ test('guarded Codex separates verification failures and denies work before threa
         assert.ok(error instanceof Error);
         assert.match(error.message, expected);
         assert.doesNotMatch(error.message, /private/);
+        if (fault instanceof CodexRpcError) {
+          assert.ok(error instanceof CodexAccountLookupError);
+          assert.equal(error.transient, scenario !== 'other rejection');
+        }
         return true;
       });
       assert.deepEqual(rpc.calls.map(c => c.method), ['initialize', ...Array(attempts).fill('account/read')]);

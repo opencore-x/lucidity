@@ -235,11 +235,14 @@ export async function readCodexAccount(rpc: CodexConnection, { signal, retry, as
       signal?.throwIfAborted();
       assertRoute?.();
       if (error instanceof Error && error.name === 'AccountPolicyError') throw error;
-      const transient = !budget.aborted && rpc.isConnected !== false &&
-        error instanceof CodexRpcError && error.method === 'account/read' && error.failure === 'rejected' &&
-        /^workspace routing discovery timed out\.?$/i.test(error.message.trim());
-      if (attempt === 0 && transient && retry?.()) continue;
-      throw new CodexAccountLookupError(transient);
+      const readFailure = error instanceof CodexRpcError && error.method === 'account/read' ? error : undefined;
+      const routingTimeout = readFailure?.failure === 'rejected' &&
+        /^workspace routing discovery timed out\.?$/i.test(readFailure.message.trim());
+      if (attempt === 0 && routingTimeout && !budget.aborted && rpc.isConnected !== false && retry?.()) continue;
+      // Transport failures may recover on a later account check, but cannot
+      // authorize another in-turn request on this connection.
+      throw new CodexAccountLookupError(routingTimeout || budget.aborted ||
+        readFailure?.failure === 'disconnected' || readFailure?.failure === 'timeout');
     }
     signal?.throwIfAborted();
     assertRoute?.();

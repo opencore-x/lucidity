@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv, bundledCodexEntrypoint, codexSubscriptionEnv,
-  CodexAccountLookupError, readCodexAccount, codexWorkspaceId } from '@lucidity/runtime';
+  CodexAccountLookupError, CodexRpcError, readCodexAccount, codexWorkspaceId } from '@lucidity/runtime';
 import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, providerAccountTarget,
   type AccountWorkspace, type AccountWorkspaceRoute, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
 import { ProviderAccountStore, AccountPolicyError, matchesIdentity, type VerifiedIdentity as AccountIdentity } from './store.js';
@@ -13,6 +13,7 @@ import { discoverProfiles } from './discover.js';
 type Provider = ProviderAccount['provider'];
 type Login = ProviderAccountsView['logins'][number];
 type LoginMethod = NonNullable<Login['method']>;
+type VerificationPurpose = 'ordinary' | 'login' | 'recovery';
 // Confirmed sign-out can still use fallback when the account route allows it.
 class AccountSignInRequired extends AccountPolicyError {
   override name = 'AccountSignInRequired';
@@ -32,7 +33,7 @@ export interface TokenVault {
 }
 export interface AccountDriver {
   codexCliLogin?: true;
-  check(provider: Provider, directory: string, current: boolean, token?: string, signal?: AbortSignal): Promise<AccountIdentity | null>;
+  check(provider: Provider, directory: string, current: boolean, token?: string, signal?: AbortSignal, retryRead?: boolean): Promise<AccountIdentity | null>;
   login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean, io?: LoginIO): Promise<void>;
 }
 
@@ -82,36 +83,38 @@ export class ProviderAccountService {
     this.inspecting.set(provider, inspection);
     return inspection;
   }
-  private readonly recovery = new Map<string, NodeJS.Timeout>();
-  private disposed = false;
+  private readonly recovery = new Set<string>();
+  private readonly lifetime = new AbortController();
   private readonly codexChecks = new Map<string, Promise<void>>();
 
   verify(provider: Provider, id: string, signal?: AbortSignal): Promise<void> {
-    // Login owns its cancellation. Execution may share an in-flight check only,
-    // never a previous result, even for the same workspace.
-    if (provider !== 'codex' || signal) return this.verifyIdentity(provider, id, signal);
+    // Callers with independent cancellation cannot share an in-flight request.
+    if (provider !== 'codex' || signal) return this.verifyIdentity(provider, id, 'ordinary', signal);
     const pending = this.codexChecks.get(id);
     if (pending) return pending;
-    const check = this.verifyIdentity(provider, id).finally(() => this.codexChecks.delete(id));
+    const check = this.verifyIdentity(provider, id, 'ordinary').finally(() => this.codexChecks.delete(id));
     this.codexChecks.set(id, check);
     return check;
   }
 
-  private async verifyIdentity(provider: Provider, id: string, signal?: AbortSignal) {
+  private async verifyIdentity(provider: Provider, id: string, purpose: VerificationPurpose, caller?: AbortSignal) {
+    const signal = caller ? AbortSignal.any([this.lifetime.signal, caller]) : this.lifetime.signal;
     try {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       const directory = this.store.directory(provider, id);
       const identity = await this.driver.check(provider, directory, id === 'current',
-        provider === 'claude' ? this.tokens?.get(id) : undefined, signal);
-      signal?.throwIfAborted();
+        provider === 'claude' ? this.tokens?.get(id) : undefined, signal, purpose === 'ordinary');
+      signal.throwIfAborted();
+      if (purpose === 'recovery' && !this.canRecover(id)) return;
       if (!identity) throw new AccountSignInRequired('Sign in to this account in AI providers before continuing.');
       this.store.verified(provider, id, identity.key, identity.label, identity.plan, identity.workspaceId, identity.displayKey);
     } catch (error) {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
+      if (purpose === 'recovery' && !this.canRecover(id)) return;
       this.store.unavailable(provider, id, error instanceof AccountPolicyError ? 'sign-in-needed' : 'unknown');
       if (error instanceof AccountPolicyError) throw error;
       if (error instanceof CodexAccountLookupError) {
-        if (error.transient && !signal) this.scheduleRecovery(id);
+        if (provider === 'codex' && error.transient && purpose === 'ordinary') this.scheduleRecovery(id, signal);
         throw new AccountPolicyError(error.message);
       }
       throw new AccountPolicyError('Could not verify this account. Retry verification in AI providers.');
@@ -149,19 +152,27 @@ export class ProviderAccountService {
   }
   // A failed auxiliary read can leave a locked account unknown even when no turn is
   // running. Recover once after the outage without resubmitting any user input.
-  private scheduleRecovery(id: string) {
-    const eligible = () => !this.disposed && !this.signingIn('codex', id) &&
+  private canRecover(id: string) {
+    return !this.lifetime.signal.aborted && !this.signingIn('codex', id) &&
       this.store.view().routing.rules.some(rule => rule.exclusive && rule.accountId === id) &&
       this.store.get('codex', id).status === 'unknown';
-    if (this.recovery.has(id) || !eligible()) return;
+  }
+  private scheduleRecovery(id: string, signal: AbortSignal) {
+    if (signal.aborted || this.recovery.has(id) || !this.canRecover(id)) return;
+    const cancel = () => {
+      clearTimeout(timer);
+      this.recovery.delete(id);
+    };
     const timer = setTimeout(async () => {
+      signal.removeEventListener('abort', cancel);
       try {
-        if (eligible()) await this.verify('codex', id);
+        if (!signal.aborted && this.canRecover(id)) await this.verifyIdentity('codex', id, 'recovery', signal);
       } catch { /* The account stays blocked until a successful check. */ }
       finally { this.recovery.delete(id); }
     }, 10_000);
     timer.unref();
-    this.recovery.set(id, timer);
+    this.recovery.add(id);
+    signal.addEventListener('abort', cancel, { once: true });
   }
 
   async command(raw: ProviderAccountCommand,
@@ -240,13 +251,13 @@ export class ProviderAccountService {
     void (async () => {
       try {
         const directory = this.store.directory(provider, accountId);
-        const existing = cli ? await this.driver.check(provider, directory, current) : null;
+        const existing = cli ? await this.driver.check(provider, directory, current, undefined, abort.signal) : null;
         abort.signal.throwIfAborted();
         if (!existing) await this.driver.login(provider, directory, patch => { if (view.state === 'waiting') Object.assign(view, patch); }, abort.signal, current,
           { onInput: write => { entry.write = write; }, mode: method, saveToken: token ? value => this.tokens!.save(accountId, value) : undefined });
         if (abort.signal.aborted) return;
         if (token) await this.reset(provider, accountId).catch(() => {});
-        await this.verify(provider, accountId, abort.signal);
+        await this.verifyIdentity(provider, accountId, 'login', abort.signal);
         if (abort.signal.aborted) return;
         view.state = 'complete'; view.message = 'Account connected.';
       } catch {
@@ -259,9 +270,7 @@ export class ProviderAccountService {
     })();
   }
   dispose() {
-    this.disposed = true;
-    for (const timer of this.recovery.values()) clearTimeout(timer);
-    this.recovery.clear();
+    this.lifetime.abort();
     for (const login of this.logins.values()) login.abort.abort();
   }
 }
@@ -317,7 +326,7 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
   const binaryPath = seams.binary ?? claudeLoginBinary;
   return {
     codexCliLogin: true,
-    async check(provider, directory, current, token, signal) {
+    async check(provider, directory, current, token, signal, retryRead = false) {
       if (provider === 'claude') {
         const options = current ? { oauthToken: token ?? currentToken() } : { configDirectory: directory, ...(token ? { oauthToken: token } : {}) };
         const adapter = seams.executor?.(options) ?? new ClaudeAgentExecutor(options);
@@ -342,8 +351,7 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
       try {
         // workspaceRouting is only returned to connections opting into the experimental protocol.
         await initializeCodex(rpc, false, true, signal);
-        let retries = 1;
-        const result = await readCodexAccount(rpc, { signal, retry: () => retries-- > 0 });
+        const result = await readCodexAccount(rpc, { signal, retry: retryRead ? () => true : undefined });
         if (result.account === null || result.account.type === 'apiKey') return null;
         if (result.account.type !== 'chatgpt' || typeof result.account.email !== 'string' || !result.account.email.trim())
           throw new CodexAccountLookupError();
@@ -352,6 +360,10 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
         return { key: JSON.stringify([email, workspaceId ?? result.account.workspaceName ?? '']),
           displayKey: JSON.stringify([email, result.account.workspaceName ?? '']), workspaceId,
           label: [result.account.email, result.account.workspaceName].filter(Boolean).join(' · '), plan: providerPlan(result.account.planType) };
+      } catch (error) {
+        if (error instanceof CodexRpcError && error.method === 'initialize' &&
+            (error.failure === 'disconnected' || error.failure === 'timeout')) throw new CodexAccountLookupError(true);
+        throw error;
       } finally { await rpc.close(); }
     },
     async login(provider, directory, update, signal, current, io) {
