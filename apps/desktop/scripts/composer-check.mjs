@@ -204,7 +204,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
             { seq: 2, type: 'tool_call', phase: 'start', name: 'Shell' },
             { seq: 3, type: 'tool_call', phase: 'end', name: 'Shell' },
             { seq: 4, type: 'done', text: tableFixture, at: 70_000 },
-            { seq: 5, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
+            { seq: 5, type: 'code_result', changes: { added: 17, removed: 4 } }] },
+        // Each daemon response contains fresh history objects, including updated runs.
+        ...structuredClone(queuedRuns),
         ...(findOnly ? findRuns(false) : []),
         ], ...(findOnly ? { nextBefore: 'fixture-older' } : {}) } };
     }
@@ -1719,39 +1721,41 @@ try {
   assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message .agent-handoff-origin time')`), true);
   await writeFile(path.join(output, 'queued-agent-message.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
 
+  const handoffMessage = `.message.agent-handoff[data-message-id="${handoffRun.requestId}:user"]`;
   handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff')?.textContent.includes('Please review')`));
+  await until(() => evaluate(`document.querySelector('${handoffMessage}')?.textContent.includes('Please review')`));
   assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message[open]')`),true,'message stays readable when its queued turn starts');
+  await writeFile(path.join(output, 'running-agent-message.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>evaluate(`!document.querySelector('.queued-agent-message')`));
 
-  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff').textContent.includes('Canonical execution')`), false);
+  assert.equal(await evaluate(`document.querySelector('${handoffMessage}').textContent.includes('Canonical execution')`), false);
   handoffRun.terminated = true;
   handoffRun.frames.push({ seq: 3, type: 'done', text: 'Handoff reply.' });
   await workbench.refresh();
   await until(() => evaluate(`!document.querySelector('.queue-message.agent-handoff')`));
-  await evaluate(`document.querySelector('.message.agent-handoff').scrollIntoView({ block: 'center' })`);
-  const handoffStyle = await evaluate(`(() => { const e = document.querySelector('.message.agent-handoff');
+  await evaluate(`document.querySelector('${handoffMessage}').scrollIntoView({ block: 'center' })`);
+  const handoffStyle = await evaluate(`(() => { const e = document.querySelector('${handoffMessage}');
     return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-identity').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
   assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation · 1 hr ago');
-  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
+  assert.equal(await evaluate(`document.querySelector('${handoffMessage} time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
-  assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-bot'))`), true);
+  assert.equal(await evaluate(`Boolean(document.querySelector('${handoffMessage} .agent-handoff-label .lucide-bot'))`), true);
   handoffRun.agentHandoff.sender = 'Another agent';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-identity')?.textContent === 'Agent message · Another agent · 1 hr ago'`));
+  await until(() => evaluate(`document.querySelector('${handoffMessage} .agent-handoff-identity')?.textContent === 'Agent message · Another agent · 1 hr ago'`));
   handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
+  await until(() => evaluate(`document.querySelector('${handoffMessage} .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
   handoffRun.agentHandoff.owner = { id: 'fixture-owner', name: 'Ankit Sejwal' };
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .person-button')?.textContent.includes('Ankit Sejwal')`));
-  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-origin').textContent`), 'Agent · Desktop Distribution Implementation · 1 hr ago');
+  await until(() => evaluate(`document.querySelector('${handoffMessage} .person-button')?.textContent.includes('Ankit Sejwal')`));
+  assert.equal(await evaluate(`document.querySelector('${handoffMessage} .agent-handoff-origin').textContent`), 'Agent · Desktop Distribution Implementation · 1 hr ago');
   assert.ok(await evaluate(`(() => {
-    const label = document.querySelector('.message.agent-handoff .agent-handoff-label');
+    const label = document.querySelector('${handoffMessage} .agent-handoff-label');
     const owner = label.querySelector('.person-button').getBoundingClientRect();
     const origin = label.querySelector('.agent-handoff-origin').getBoundingClientRect();
     const sender = label.querySelector('[title="Source worktree unavailable"]').getBoundingClientRect();
@@ -1759,7 +1763,7 @@ try {
     return owner.bottom <= origin.top && Math.abs(sender.top - time.top) < 2 && time.left - sender.right < 20;
   })()`), 'owner sits above the agent details, with time immediately after the sender');
   assert.ok(await evaluate(`(() => {
-    const label = document.querySelector('.message.agent-handoff .agent-handoff-label');
+    const label = document.querySelector('${handoffMessage} .agent-handoff-label');
     label.style.width = '220px';
     const bounds = label.getBoundingClientRect();
     const time = label.querySelector('time').getBoundingClientRect();
@@ -1772,16 +1776,16 @@ try {
   const longHandoff = Array.from({ length: 30 }, (_, i) => `Handoff line ${i + 1}`).join('\n');
   handoffRun.agentHandoff.message = longHandoff;
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff')?.textContent.includes('Handoff line 30')`));
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .message-expand')?.textContent === 'Read more'`));
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message.agent-handoff .message-preview')).webkitLineClamp`), '10');
-  await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
-  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .message-expand').getAttribute('aria-expanded')`), 'true');
-  assert.ok(await evaluate(`document.querySelector('.message.agent-handoff').innerText.includes('Handoff line 30')`));
-  await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
+  await until(() => evaluate(`document.querySelector('${handoffMessage}')?.textContent.includes('Handoff line 30')`));
+  await until(() => evaluate(`document.querySelector('${handoffMessage} .message-expand')?.textContent === 'Read more'`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${handoffMessage} .message-preview')).webkitLineClamp`), '10');
+  await evaluate(`document.querySelector('${handoffMessage} .message-expand').click()`);
+  assert.equal(await evaluate(`document.querySelector('${handoffMessage} .message-expand').getAttribute('aria-expanded')`), 'true');
+  assert.ok(await evaluate(`document.querySelector('${handoffMessage}').innerText.includes('Handoff line 30')`));
+  await evaluate(`document.querySelector('${handoffMessage} .message-expand').click()`);
   handoffRun.agentHandoff.message = 'Please review the handoff styling.';
   await workbench.refresh();
-  await until(() => evaluate(`!document.querySelector('.message.agent-handoff .message-expand')`));
+  await until(() => evaluate(`!document.querySelector('${handoffMessage} .message-expand')`));
   // Hover actions stay inside their message, close to assistant text, and below the composer.
   for (const role of ['user', 'assistant']) {
     const selector = `.message.${role} [aria-label="Tag this message"]`;
