@@ -294,6 +294,35 @@ test('compaction is sequenced before delivery and restored during an active turn
   }
 });
 
+test('a dial that stalls before the upgrade reply is dropped and dialed again', { timeout: 10000 }, async () => {
+  const { server, wss, port } = await startTestServer();
+  const upgrade = server.listeners('upgrade')[0] as (...args: unknown[]) => void;
+  server.removeAllListeners('upgrade');
+  let dials = 0;
+  const stalled: Array<{ destroy(): void }> = [];
+  server.on('upgrade', (request, socket, head) => {
+    if (++dials === 1) { stalled.push(socket); return; }
+    upgrade.call(server, request, socket, head);
+  });
+  const connected = new Promise<void>(resolve => { wss.on('connection', () => resolve()); });
+  const logs: string[] = [];
+  const client = startRoomClient({
+    computerId: 'stalled-dial-fixture', config: baseConfig(port), harness: fakeHarness,
+    vault: fakeVault, turnLogs: tmpTurnStore(), logger: message => { logs.push(message); }, handshakeTimeoutMs: 200,
+  });
+  try {
+    await connected;
+    assert.equal(dials, 2);
+    assert.ok(logs.some(line => line.includes('handshake has timed out')), logs.join('\n'));
+  } finally {
+    client.stop(); await client.drain();
+    for (const socket of stalled) socket.destroy();
+    for (const socket of wss.clients) socket.terminate();
+    await new Promise<void>(resolve => wss.close(() => resolve()));
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
 test('a provider retry is logged and sequenced like any other frame', { timeout: 10000 }, async () => {
   const { server, wss, port } = await startTestServer();
   const store = tmpTurnStore();
