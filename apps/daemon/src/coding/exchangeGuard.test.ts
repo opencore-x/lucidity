@@ -128,3 +128,46 @@ for (const reason of ['completed', 'blocked', 'approval', 'interrupted'] as cons
     assert.throws(() => guard.assertSend('one', 'parent'), new RegExp(guard.status('one').reason!.split('.')[0]!));
   });
 }
+
+test('a completed exchange keeps its remaining time for closing work and stays closed to sends', t => {
+  const { store, path } = fixture(t);
+  let clock = 0;
+  const guard = new ExchangeGuard(store, 1000, () => clock);
+  guard.admit('done', 1);
+  guard.start('done');
+  clock = 300;
+  guard.stop('done', 'completed');
+  guard.end('done');
+  assert.equal(guard.status('done').stop, 'completed');
+  assert.throws(() => guard.start('done'), /finished its authorized work/);
+  assert.throws(() => guard.assertSend('done', 'reply'), /finished its authorized work/);
+  assert.equal(guard.closingStatus('done').stop, undefined);
+  assert.equal(guard.start('done', undefined, true), 700);
+  clock = 500;
+  assert.equal(guard.start('done', undefined, true), 500, 'overlapping closing work shares one clock');
+  clock = 1100;
+  assert.equal(guard.closingStatus('done').stop, 'budget');
+  guard.end('done');
+  guard.end('done');
+  assert.equal(guard.status('done').stop, 'completed');
+  assert.equal(guard.closingStatus('done').stop, 'budget');
+  assert.throws(() => guard.start('done', undefined, true), /time budget/);
+
+  guard.admit('paused', 1);
+  guard.stop('paused', 'approval');
+  assert.equal(guard.closingStatus('paused').stop, 'approval');
+  assert.throws(() => guard.start('paused', undefined, true), /human approval/);
+
+  guard.admit('crashed', 1);
+  guard.start('crashed');
+  guard.stop('crashed', 'completed');
+  const reopened = new RuntimeStore(path);
+  try {
+    const restored = new ExchangeGuard(reopened, 1000, () => clock);
+    assert.equal(restored.status('crashed').stop, 'completed');
+    assert.equal(restored.closingStatus('crashed').stop, 'interrupted');
+    assert.throws(() => restored.start('crashed', undefined, true), /interrupted/);
+  } finally {
+    reopened.close();
+  }
+});

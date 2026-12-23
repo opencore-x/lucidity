@@ -31,6 +31,9 @@ type State = {
   lastFailure?: string;
 };
 
+export type ExchangeStatus = { round: number; remainingMs: number; limitMs: number; stalledRounds: number;
+  stop?: ExchangeStop; reason?: string };
+
 export type ExchangeEvidence = { participant: string; before?: string; after?: string; failure?: string };
 
 export function exchangeTree(path: string) {
@@ -60,13 +63,26 @@ export class ExchangeGuard {
     return Math.max(0, state.limitMs - state.usedMs - (start === undefined ? 0 : Math.max(0, this.now() - start)));
   }
 
-  status(id: string, legacyRound?: number) {
+  status(id: string, legacyRound?: number): ExchangeStatus {
     const state = this.state(id, legacyRound);
     const remainingMs = this.remaining(id, state);
     const stop = state.stop ?? (state.active && !this.started.has(id) ? 'interrupted' :
       remainingMs <= 0 ? 'budget' : undefined);
     return { round: state.round, remainingMs: Math.floor(remainingMs), limitMs: state.limitMs,
       stalledRounds: state.stalledRounds, ...(stop ? { stop, reason: exchangeStopMessage(stop) } : {}) };
+  }
+
+  /** The stop that applies to the batch's own queue-empty check after the coordinator closed the
+   * exchange as completed. The exchange stays closed. The check still needs time left and no
+   * outstanding execution from a process that died. */
+  closingStatus(id: string, legacyRound?: number): ExchangeStatus {
+    const status = this.status(id, legacyRound);
+    if (status.stop !== 'completed') return status;
+    const state = this.state(id, legacyRound);
+    const stop = state.active && !this.started.has(id) ? 'interrupted' as const
+      : this.remaining(id, state) <= 0 ? 'budget' as const : undefined;
+    const { stop: _stop, reason: _reason, ...open } = status;
+    return stop ? { ...open, stop, reason: exchangeStopMessage(stop) } : open;
   }
 
   /** Runs in the same SQLite transaction as the request and queue admission. */
@@ -93,8 +109,8 @@ export class ExchangeGuard {
     if (!state.stop) this.store.set(bucket, id, { ...state, stop: this.status(id, legacyRound).stop ?? reason });
   }
 
-  start(id: string, legacyRound?: number) {
-    const status = this.status(id, legacyRound);
+  start(id: string, legacyRound?: number, closing = false) {
+    const status = closing ? this.closingStatus(id, legacyRound) : this.status(id, legacyRound);
     if (status.stop) {
       this.stop(id, status.stop, legacyRound);
       throw new Error(status.reason);
