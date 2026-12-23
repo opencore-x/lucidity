@@ -23,6 +23,10 @@
       "types": "./dist/roomClient.d.ts",
       "default": "./dist/roomClient.js"
     },
+    "./client-code-writes": {
+      "types": "./dist/clientCodeWrites.d.ts",
+      "default": "./dist/clientCodeWrites.js"
+    },
     "./thinking-orb": {
       "types": "./dist/thinking-orb/index.d.ts",
       "default": "./dist/thinking-orb/index.js"
