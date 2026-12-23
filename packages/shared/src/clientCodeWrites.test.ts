@@ -123,6 +123,39 @@ for (const op of ['send', 'receipt'] as const) {
   }
 }
 
+for (const op of ['send', 'receipt'] as const) {
+  test(`an in-place controller change during ${op} stops delivery`, async () => {
+    const calls: string[] = [];
+    const local: CodeSendRoute = {
+      kind: 'same-host',
+      async receipt() {
+        calls.push('receipt');
+        grant.generation = 'second';
+        return missing;
+      },
+      async send() {
+        calls.push('send');
+        grant.generation = 'second';
+        return op === 'send' ? unavailable : accepted;
+      },
+    };
+    const grant = { state: 'ready' as const, scope, generation: 'first', expiresAt: 300, route: local };
+    const provider: VerifiedCodeWriteProvider = {
+      scope: () => scope,
+      grant(kind) {
+        if (kind === 'same-host') return grant;
+        calls.push(`grant ${kind}`);
+        return { ...grant, route: { kind, receipt: async () => missing, send: async () => accepted } };
+      },
+    };
+    const result = await deliverFrozenCode(frozen, { recovering: op === 'receipt',
+      current: () => frozen, save: async () => {}, routes: verifiedCodeRoutes(provider, () => 100),
+    });
+    assert.deepEqual(calls, [op]);
+    assert.equal(result.state, 'review');
+  });
+}
+
 test('explicit denial forbids fallback and a missing receipt cannot cross a new controller grant', async () => {
   let generation = 'owner';
   const provider: VerifiedCodeWriteProvider = {
