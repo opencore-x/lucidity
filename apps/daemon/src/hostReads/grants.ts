@@ -170,6 +170,12 @@ export class HostReadGrants {
       const { accountId, computerId, deviceId, protocol, issuedAt, expiresAt, id, tokenDigest } = relay;
       const record = recordSchema.parse({ version: 1, id, digest: tokenDigest, issuedAt, expiresAt,
         validUntil: expiresAt, binding: id, peer: { accountId, computerId, deviceId, protocol }, scope: scope.data, relay });
+      if (JSON.stringify(this.active) === JSON.stringify(record)) {
+        // Compare the persisted representation, ignoring absent optional fields.
+        // Fence older polls without disturbing the grant or its original expiry.
+        this.generation++;
+        return true;
+      }
       this.invalidate();
       try {
         await this.persist(record);
