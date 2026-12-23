@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
@@ -16,7 +16,8 @@ import { LaneQueue } from '../queue.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { ConversationRecall } from '../recall/conversations.js';
 
-function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMessages>[0]['routing'], codeOrigin?: (request: CodeRequest) => string | undefined) {
+function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMessages>[0]['routing'], codeOrigin?: (request: CodeRequest) => string | undefined,
+  exchangeOptions?: Pick<ConstructorParameters<typeof AgentMessages>[0], 'budgetMs' | 'clock' | 'tree'>) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-agent-messages-'));
   const repos = ['one/app', 'two/app', 'three/app'].map((id, index) => {
     const path = join(root, String(index)); mkdirSync(path);
@@ -50,7 +51,7 @@ function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMes
   };
   const recall = new ConversationRecall(logs.runtime, registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: account }));
   let queue: DurableTurnQueue;
-  const service = new AgentMessages({ routing, store: logs.runtime, workspaces: registry, account: () => recall.binding(),
+  const service = new AgentMessages({ ...exchangeOptions, routing, store: logs.runtime, workspaces: registry, account: () => recall.binding(),
     identity: () => identity(),
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
       model: initial?.provider === 'codex' ? 'gpt-fixture' : settings.model }),
@@ -950,48 +951,65 @@ test('steered messages and messages sent before delivery existed start no turn',
 const personTurn = (f: ReturnType<typeof fixture>, prompt: string) => ({ id: uuidv7(), kind: 'code' as const,
   senderKind: 'human' as const, repoId: f.repos[0]!.id, mode: 'in-place' as const, prompt, stream: true, queue: true });
 
-test('two agents exchange up to three rounds under the first request ID, then stop', async t => {
-  const f = fixture(t);
+test('an exchange continues through 22 productive rounds, resets stalls and eventually stops', async t => {
+  let workerTree = 'initial', coordinatorTree = 'initial', coordinatorPath: string;
+  const f = fixture(t, undefined, undefined, { tree: path => path === coordinatorPath ? coordinatorTree : workerTree });
+  coordinatorPath = realpathSync(f.repos[0]!.path);
   f.linkCompletions(() => {});
-  const first = uuidv7();
-  const left: number[] = [], rounds: unknown[] = [], refused: string[] = [];
-  const send = (overrides: Record<string, unknown> = {}) => f.service.command({ ...f.send, requestId: uuidv7(), ...overrides });
-  const refusal = async (attempt: Promise<unknown>) => { try { await attempt; } catch (error) { refused.push((error as Error).message); } };
+  const first = uuidv7(), rounds: number[] = [], stalls: number[] = [];
+  const send = (overrides: Record<string, unknown> = {}) => f.service.command({
+    ...f.send, requestId: uuidv7(), message: 'Verify the next scoped change.', ...overrides,
+  });
   const start = personTurn(f, 'Ask the reviewer');
+  const stopped = /Three consecutive rounds made no measurable progress/;
   f.setExecute(async request => {
     if (request.id === start.id) await send({ requestId: first });
     else if (request.agentMessage) {
-      rounds.push(request.agentMessage.dispatch!.chain);
+      const round = request.agentMessage.dispatch!.chain!.round;
+      const execution = f.service.startExecution(request);
+      rounds.push(round);
+      assert.equal(request.agentMessage.dispatch!.chain!.id, first);
       assert.match(request.prompt, new RegExp(`"originalRequestId":"${first}"`));
-      // A recipient delegating onwards spends the same budget.
-      if (request.agentMessage.dispatch!.chain!.round === 3) await refusal(send({ sourceId: f.ids[1], targetId: f.ids[2] }));
+      assert.doesNotMatch(request.prompt, /"rounds":/);
+      if (round <= 22) workerTree = `verified-tree-${round}`;
+      execution.finish();
     } else if (request.agentContinuationOf) {
-      const remaining = f.service.followUpsLeft(request);
-      left.push(remaining);
+      const policy = f.service.replyPolicy(request)!;
+      const execution = policy.stop ? undefined : f.service.startExecution(request);
+      stalls.push(policy.stalledRounds);
       const context = JSON.parse(f.service.continuationContext(request)!);
       assert.equal(context.exchange.originalRequestId, first);
       assert.equal(context.from.agentId, f.ids[1]);
-      if (remaining === 2) {
-        await refusal(send({ targetId: f.ids[2] }));
-        await refusal(send({ continuation: { nextAction: 'Publish.' } }));
-        await send();
-      } else if (remaining === 1) {
-        // Two sends at once cannot both take the last round.
-        await Promise.all([refusal(send()), refusal(send())]);
-      } else await refusal(send());
+      if (policy.stop) {
+        assert.equal(policy.stop, 'stalled');
+        await assert.rejects(send(), stopped);
+      } else if (policy.round === 1) {
+        await assert.rejects(send({ targetId: f.ids[2] }), /only be followed up/);
+        await assert.rejects(send({ continuation: { nextAction: 'Publish.' } }), /only be followed up/);
+        const id = uuidv7();
+        const results = await Promise.all([send({ requestId: id }), send({ requestId: id })]);
+        assert.ok(results.every(result => result.requestId === id));
+        await assert.rejects(send(), /already sent its one follow-up/);
+      } else if (policy.round === 2) {
+        const results = await Promise.allSettled([send(), send()]);
+        assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+        const rejected = results.find(result => result.status === 'rejected');
+        assert.match(String(rejected?.reason), /one follow-up/);
+      } else {
+        // Changing prose does not erase stalls.
+        if (policy.round === 24) coordinatorTree = 'coordinator-fix';
+        await send({ message: `Consider the result again (${policy.round}).` });
+      }
+      execution?.finish();
     }
-    f.logs.append(request.id, { type: 'done', text: 'Reply', sessionId: 'claude-session' });
+    f.logs.append(request.id, { type: 'done', text: `Reply ${request.id}`, sessionId: 'claude-session' });
   });
   f.queue().enqueue(start);
-  await until(() => left.length === 3 && delivered(f).every(turn => f.logs.runtime.status(turn.id).terminated));
-  assert.deepEqual(left, [2, 1, 0]);
-  assert.deepEqual(rounds, [1, 2, 3].map(round => ({ id: first, round })));
-  assert.equal(f.calls.filter(call => call.agentMessage).length, 3);
-  assert.match(delivered(f)[1]!.prompt, new RegExp(`\\(round 2 of 3, first request ${first}\\)`));
-  assert.deepEqual(refused.map(message => /only be followed up|used all 3 rounds/.exec(message)?.[0]),
-    ['only be followed up', 'only be followed up', 'used all 3 rounds', 'used all 3 rounds', 'used all 3 rounds']);
+  await until(() => stalls.length === 28 && delivered(f).every(turn => f.logs.runtime.status(turn.id).terminated));
+  assert.deepEqual(rounds, Array.from({ length: 28 }, (_, index) => index + 1));
+  assert.deepEqual(stalls.slice(21), [0, 1, 2, 0, 1, 2, 3]);
+  assert.match(delivered(f)[1]!.prompt, new RegExp(`round 2, first request ${first}`));
 
-  // A person's next turn starts a new exchange.
   const again = personTurn(f, 'Ask once more');
   const fresh = uuidv7();
   f.setExecute(async request => {
@@ -1000,7 +1018,91 @@ test('two agents exchange up to three rounds under the first request ID, then st
   });
   f.queue().enqueue(again);
   await until(() => !!f.logs.runtime.command(fresh));
-  assert.deepEqual((f.logs.runtime.command(fresh) as CodeRequest).agentMessage?.dispatch?.chain, { id: fresh, round: 1 });
+  assert.deepEqual((f.logs.runtime.command(fresh) as CodeRequest).agentMessage?.dispatch?.chain,
+    { id: fresh, round: 1, progressPolicy: true });
+});
+
+test('a queued legacy reply retains its saved prompt format and numeric position', async t => {
+  const f = fixture(t);
+  await f.service.command(f.send);
+  await until(() => f.logs.runtime.status(f.send.requestId).terminated);
+  const saved = f.logs.runtime.command(f.send.requestId) as CodeRequest;
+  const earlier = { ...saved, id: uuidv7(), agentMessage: { ...saved.agentMessage!,
+    dispatch: { ...saved.agentMessage!.dispatch!, chain: { id: f.send.requestId, round: 5 } } } };
+  f.logs.runtime.set('agent-exchanges', f.send.requestId, 5);
+  f.logs.runtime.accept(HarnessRequestSchema.parse(earlier));
+  f.logs.append(earlier.id, { type: 'done', text: 'Legacy reply' });
+  f.linkCompletions(() => {});
+  await until(() => delivered(f).some(turn => turn.agentContinuationOf === earlier.id));
+  const reply = delivered(f).find(turn => turn.agentContinuationOf === earlier.id)!;
+  assert.match(reply.prompt, /round 5 of 3/);
+  assert.equal(JSON.parse(f.service.continuationContext(reply)!).exchange.round, 5);
+});
+
+test('the active budget aborts the worker signal and survives linked delivery', async t => {
+  const f = fixture(t, undefined, undefined, { budgetMs: 25, tree: () => 'fixture-tree' });
+  f.linkCompletions(() => {});
+  let refused = '';
+  f.setExecute(async request => {
+    if (request.agentMessage) {
+      const running = f.service.startExecution(request);
+      await new Promise<void>(resolve => running.signal!.addEventListener('abort', () => resolve(), { once: true }));
+      const message = f.service.budgetFailure(running.signal);
+      assert.match(message ?? '', /active execution time budget/);
+      running.finish();
+      f.logs.append(request.id, { type: 'error', code: 'agent_exchange_budget', message });
+    } else {
+      assert.equal(f.service.replyPolicy(request)?.stop, 'budget');
+      await f.service.command({ ...f.send, requestId: uuidv7() }).catch(error => { refused = error.message; });
+      f.logs.append(request.id, { type: 'done', text: 'Reported' });
+    }
+  });
+  await f.service.command(f.send);
+  await until(() => Boolean(refused));
+  assert.match(refused, /active execution time budget/);
+  const report = await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
+  assert.match(String(report.continuationBlocker), /active execution time budget/);
+});
+
+test('a worker can explicitly close its own exchange and still deliver its report', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  await assert.rejects(f.service.command({ action: 'finish-exchange', sourceId: f.ids[1], reason: 'completed' }), /no running linked exchange/);
+  f.setExecute(async request => {
+    if (request.agentMessage) {
+      const finish = { action: 'finish-exchange', sourceId: f.ids[1], reason: 'completed' };
+      await f.service.command(finish);
+      await f.service.command(finish);
+    } else {
+      assert.equal(f.service.replyPolicy(request)?.stop, 'completed');
+    }
+    f.logs.append(request.id, { type: 'done', text: 'Verified result' });
+  });
+  await f.service.command(f.send);
+  await until(() => delivered(f).length === 1 && f.logs.runtime.status(delivered(f)[0]!.id).terminated);
+  const report = await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
+  assert.equal(report.reply, 'Verified result');
+  assert.match(String(report.continuationBlocker), /finished its authorized work/);
+});
+
+test('a daemon batch marker inherits the exchange and cannot open a new one', async t => {
+  const f = fixture(t);
+  await f.service.command(f.send);
+  await until(() => f.logs.runtime.status(f.send.requestId).terminated);
+  const marker = { id: uuidv7(), kind: 'code' as const, senderKind: 'agent' as const, repoId: f.repos[1]!.id,
+    mode: 'in-place' as const, prompt: QUEUE_EMPTY_MARKER, stream: true, queue: true, afterRequestId: f.send.requestId };
+  f.logs.runtime.set('queue-markers', marker.id, true);
+  let blocked = false;
+  f.setExecute(async request => {
+    assert.equal(request.id, marker.id);
+    assert.equal(f.service.suppressAgentTools(request), true);
+    await assert.rejects(f.service.command({ ...f.send, requestId: uuidv7(), sourceId: f.ids[1], targetId: f.ids[2] }),
+      /cannot start another handoff/);
+    blocked = true;
+    f.logs.append(request.id, { type: 'done', text: 'Reported' });
+  });
+  f.queue().enqueue(marker);
+  await until(() => blocked);
 });
 
 test('an authorized continuation turn cannot send, whatever the model tries', async t => {
@@ -1009,7 +1111,7 @@ test('an authorized continuation turn cannot send, whatever the model tries', as
   let refused = '';
   f.setExecute(async request => {
     if (request.agentContinuationOf) {
-      assert.equal(f.service.followUpsLeft(request), 0);
+      assert.equal(f.service.replyPolicy(request), undefined);
       await f.service.command({ ...f.send, requestId: uuidv7() }).catch(error => { refused = error.message; });
     }
     f.logs.append(request.id, { type: 'done', text: 'Reply', sessionId: 'claude-session' });

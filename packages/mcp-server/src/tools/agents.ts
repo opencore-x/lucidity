@@ -87,13 +87,13 @@ export function registerAgentTools(server: McpServer) {
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
-    'Put everything the recipient needs in the first message; send a follow-up only for something that does not depend on earlier messages, and send a change that must land before the recipient finishes with steer=true. ' +
+    'Put everything the recipient needs in the first message. While the recipient is working, queue independent information it needs. From a human-started turn, use steer=true for a correction that must arrive before the recipient finishes. ' +
     'batch=true turns on the recipient\'s batch mode (deferred full checks and push) until its queue empties; two or more queued messages turn it on anyway. ' +
     'steer=true injects the message into the recipient\'s running turn instead, for corrections or details that turn needs now; it appears as "Steered by" this conversation and its reply is that turn\'s reply. With no running turn it queues as usual. ' +
     'When the request finishes, fails or is cancelled, the reply arrives in this conversation as its own marked turn, queued behind current work, so finish other work and end the turn instead of waiting. ' +
     'That turn resumes this conversation, so carry out what the user asked to happen after the reply there; there is nothing to schedule now. ' +
     'Queued is not delivered or answered. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. ' +
-    'An exchange has 3 rounds, the first message and up to two follow-ups. A turn started by a delivered reply may follow up only with the agent that replied. After the last round the computer refuses further sends: stop and ask the user.',
+    'An automatic turn may send one follow-up. A delivered reply may follow up only with the agent that replied and cannot request a continuation. The computer stops exchanges after three stalled rounds, an observed repeat or cycle, or expiration of the active execution budget.',
     { target_id: id.optional().describe('Exact agent id returned by list_agents. Pass this or worker_id, not both.'),
       worker_id: z.string().uuid().optional().describe('The worktree workerId (36-character UUID from get_worktrees or list_agents), resolved to the agent id. Pass this or target_id, not both.'),
       request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
@@ -103,6 +103,11 @@ export function registerAgentTools(server: McpServer) {
       batch: z.boolean().optional().describe('Turn on batch mode in the recipient conversation for the messages you are about to queue. It ends by itself when its queue empties.') },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     ({ target_id, worker_id, request_id, message, context, initial_settings, images, steer, batch }) => result({ action: 'send', targetId: target_id, workerId: worker_id, requestId: request_id, message, context, images, initialSettings: initial_settings, steer, batch }));
+  server.tool('finish_agent_exchange',
+    'Close the linked exchange of your current automatic turn when its work is completed, blocked, or needs human approval. Report the result and any remaining work in your reply.',
+    { reason: z.enum(['completed', 'blocked', 'approval']) },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    ({ reason }) => result({ action: 'finish-exchange', reason }));
   server.tool('await_agent_message',
     'Rarely needed: a finished reply arrives as its own turn. Use only when this turn cannot continue without it. ' +
     'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. A reply you read here is not delivered again as a turn. ' +

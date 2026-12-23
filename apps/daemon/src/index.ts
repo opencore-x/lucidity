@@ -555,6 +555,7 @@ async function main(): Promise<void> {
   });
   const agents = new AgentMessages({ store: turnLogs.runtime, workspaces,
     account: () => recall.binding(),
+    budgetMs: config.agentExchangeBudgetMs,
     identity: () => createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey })
       .request<import('@lucidity/shared').ParticipantIdentity>('/api/users/me', { signal: AbortSignal.timeout(5000), redirect: 'error' }),
     allowInPlace: () => config.allowInPlace,
@@ -805,41 +806,71 @@ async function main(): Promise<void> {
       if (initial) workspaces.initializeAgentSettings(request, initial);
       const linkedResult = agents.continuationContext({ ...request, kind: 'code' });
       const linkedReply = agents.isReply({ ...request, kind: 'code' });
-      const followUpsLeft = agents.followUpsLeft({ ...request, kind: 'code' });
-      return runCodeTurn({ ...request, linkedResult, linkedReply, followUpsLeft }, {
-        orchestrationMode: !request.scheduledTaskId && !request.teamRequest && (request.workerId || request.mode === 'in-place')
-          ? workspaces.orchestration.view(request).mode : undefined,
-        taskRunsComputer: computerId(),
-        agentSourceId: () => agents.sourceFor(request),
-        onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
-        recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
-        memoryContext: query => recall.memoryContext(query),
-        progress: progressChecks,
-        checkWorkspace,
-        uploadedFileContext: ids => attachments.context(ids),
-        onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
-        videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
-        prepareWorkspace: (request) => workspaces.prepare(request),
-        planContext: request => workspaces.planContext(request),
-        batchInstructions: () => configView(config).batchInstructions!,
-        workflowSessions: {
-          seen: session => turnLogs.runtime.get<string>('workflow-sessions', session),
-          record: (session, hash) => turnLogs.runtime.set('workflow-sessions', session, hash),
-          forget: session => turnLogs.runtime.delete('workflow-sessions', session),
-        },
-        replyContext: request => workspaces.replyContext(request),
-        recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
-        repos: listAllowlist(config),
-        executor,
-        mcp: codingMcp,
-        onApproval: (approval) =>
-          controls.request(request.id, approval, ctx.signal, ctx.send, null),
-        send: ctx.send,
-        signal: ctx.signal,
-        // ProviderRouter resolves live coding defaults and records their provenance.
-        modelPreferences: workspaces.modelPreferences(request, effectiveModelLoadouts(config).code[0]!.provider),
-        allowInPlace: config.allowInPlace,
-      });
+      const exchangePolicy = agents.replyPolicy(code);
+      const stopped = agents.executionStop(code);
+      if (stopped) {
+        ctx.send({ type: 'error', requestId: request.id, code: 'agent_exchange_stopped', message: stopped });
+        return;
+      }
+      const execution = agents.startExecution(code, ctx.signal);
+      let terminal = false;
+      const send: typeof ctx.send = event => {
+        const frame = event && typeof event === 'object' ? event as Record<string, unknown> : undefined;
+        if (frame) execution.observe(frame);
+        if (frame?.type === 'done' || frame?.type === 'error' || frame?.type === 'cancelled') {
+          terminal = true;
+          execution.finish();
+          const exhausted = agents.budgetFailure(execution.signal);
+          if (exhausted) {
+            ctx.send({ type: 'error', requestId: request.id, code: 'agent_exchange_budget', message: exhausted });
+            return;
+          }
+        }
+        ctx.send(event);
+      };
+      try {
+        await runCodeTurn({ ...request, linkedResult, linkedReply, exchangePolicy }, {
+          orchestrationMode: !request.scheduledTaskId && !request.teamRequest && (request.workerId || request.mode === 'in-place')
+            ? workspaces.orchestration.view(request).mode : undefined,
+          taskRunsComputer: computerId(),
+          agentSourceId: () => agents.suppressAgentTools(code) ? undefined : agents.sourceFor(request),
+          onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
+          recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
+          memoryContext: query => recall.memoryContext(query),
+          progress: progressChecks,
+          checkWorkspace,
+          uploadedFileContext: ids => attachments.context(ids),
+          onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
+          videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
+          prepareWorkspace: (request) => workspaces.prepare(request),
+          planContext: request => workspaces.planContext(request),
+          batchInstructions: () => configView(config).batchInstructions!,
+          workflowSessions: {
+            seen: session => turnLogs.runtime.get<string>('workflow-sessions', session),
+            record: (session, hash) => turnLogs.runtime.set('workflow-sessions', session, hash),
+            forget: session => turnLogs.runtime.delete('workflow-sessions', session),
+          },
+          replyContext: request => workspaces.replyContext(request),
+          recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
+          repos: listAllowlist(config),
+          executor,
+          mcp: codingMcp,
+          onApproval: (approval) => {
+            execution.approval();
+            return controls.request(request.id, approval, execution.signal, ctx.send, null);
+          },
+          send,
+          signal: execution.signal,
+          // ProviderRouter resolves live coding defaults and records their provenance.
+          modelPreferences: workspaces.modelPreferences(request, effectiveModelLoadouts(config).code[0]!.provider),
+          allowInPlace: config.allowInPlace,
+        });
+      } catch (error) {
+        if (!agents.budgetFailure(execution.signal)) throw error;
+      } finally {
+        if (!terminal && agents.budgetFailure(execution.signal)) send({ type: 'cancelled', requestId: request.id });
+        execution.finish();
+      }
     },
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
     cloneRepository: (input, signal) => cloneRepository(input, { roots: config.repoRoots, signal, lucidityFolder: config.lucidityFolder }),

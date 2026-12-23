@@ -51,6 +51,16 @@ test('fallback is automatic for new and upgraded configs, including writes from 
   }
 });
 
+test('agent exchange budget is an optional positive number of milliseconds', () => {
+  withConfig({ apiKey: 'luc_test' }, path => assert.equal(loadConfig(path).agentExchangeBudgetMs, undefined));
+  withConfig({ apiKey: 'luc_test', agentExchangeBudgetMs: 25_000 }, path =>
+    assert.equal(loadConfig(path).agentExchangeBudgetMs, 25_000));
+  for (const agentExchangeBudgetMs of [0, -1, null, 1.5, '1000', 86_400_001]) {
+    withConfig({ apiKey: 'luc_test', agentExchangeBudgetMs }, path =>
+      assert.throws(() => loadConfig(path), /agentExchangeBudgetMs/));
+  }
+});
+
 test('provider session budgets are optional, independent, and support disabling retention', () => {
   withConfig({ apiKey: 'luc_test' }, (path) => assert.equal(loadConfig(path).sessionRetention, undefined));
   withConfig({ apiKey: 'luc_test', sessionRetention: {
