@@ -51,6 +51,10 @@ public class AndroidHttpsFixture {
     check(lookup.selection("other", "fixture.local") == null && lookup.selection("handle", "other.local") == null,
         "other peer or handle accepted");
     var first = lookup.selection("handle", "fixture.local");
+    check(first == lookup.selection(scope) && first == lookup.selectionForEndpoint("fixture.local"),
+        "native scope and endpoint did not select the same record");
+    check(lookup.selection(otherDevice) == null && lookup.selection(otherAccount) == null
+        && lookup.selectionForEndpoint("other.local") == null, "different pairing selected a native record");
     var client = lookup.load(first);
     check(client != null && client.getPrivateKey("other-alias") == null, "valid enrollment lookup failed");
     stored[0] = null;

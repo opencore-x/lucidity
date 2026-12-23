@@ -104,6 +104,17 @@ final class PairedLanEnrollmentLookup {
         ? current : null;
   }
 
+  Selection selection(Scope scope) {
+    Selection current = selected;
+    if (current == null || !current.record.scope.matches(scope)) return null;
+    return selection(current.record.handle, current.record.hostname);
+  }
+
+  Selection selectionForEndpoint(String hostname) {
+    Selection current = selected;
+    return current == null ? null : selection(current.record.handle, hostname);
+  }
+
   boolean isCurrent(Selection selection) {
     if (selection == null || selected != selection) return false;
     Enrollment record = selection.record;
