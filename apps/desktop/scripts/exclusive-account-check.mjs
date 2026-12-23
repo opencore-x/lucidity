@@ -15,14 +15,12 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   const workspaceId = workbench.snapshot.activeId;
   const repoId = workbench.snapshot.workspaces.find(w => w.id === workspaceId).repoId;
   let mainState = 'exclusive', workerState = 'exclusive';
-  let otherRouteKnown = false;
   const otherWorkspace = () => workbench.snapshot.workspaces.find(w => w.repoId !== repoId);
   const reads = [];
+  const activationReads = from => reads.slice(from).filter(batch => batch.some(scope => scope.repoId === repoId));
   const response = (scopes = []) => ({ kind: 'provider-accounts', accounts: { ...structuredClone(accounts),
     workspaceRoutes: scopes.map(scope => {
-      if (scope.repoId !== repoId) return otherRouteKnown
-        ? { ...scope, state: 'ordinary', revision: '0' }
-        : { ...scope, state: 'unknown' };
+      if (scope.repoId !== repoId) return { ...scope, state: 'unknown' };
       const state = scope.workerId ? workerState : mainState;
       return { ...scope, state, revision: '0', accountId: state === 'ordinary' ? undefined : work.id };
     }),
@@ -92,12 +90,9 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   workerState = 'ordinary';
   mainState = 'conflict';
   work.status = 'sign-in-needed';
-  // Settle the unrelated route before testing exact activation scopes. An
-  // unknown route keeps retrying and shares the next batch with changed scopes.
-  otherRouteKnown = true;
   workbench.invalidateModelCatalogs();
   await until(() => evaluate(`${warning}?.includes('Start a new conversation')`));
-  assert.equal(otherWorkspace().exclusiveAccount, undefined, 'the unrelated route is verified before activation');
+  assert.equal(otherWorkspace().exclusiveAccount.state, 'repository-unknown');
   assert.equal(await evaluate(pin), 'Work');
   assert.equal(await evaluate("document.querySelector('.exclusive-warning button').textContent"), 'New worktree');
   assert.equal(await evaluate("document.querySelector('.repository-lock').textContent"), 'Account restrictions');
@@ -123,19 +118,20 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   await click('.is-exclusive .workspace-delegated .workspace-select');
   await until(() => evaluate("!document.querySelector('.exclusive-pin') && !!document.querySelector('.workspace-delegated .selected')"));
   // The selection renders before the workbench batches its route checks.
-  await until(() => reads.length > beforeWorker);
+  await until(() => activationReads(beforeWorker).length);
   const workerId = workbench.snapshot.workspaces.find(w => w.id === workbench.snapshot.activeId).workerId;
   assert.ok(workerId);
-  assert.deepEqual(reads.slice(beforeWorker), [[{ repoId, workerId }]], 'activation rechecks only the changed scope');
+  assert.deepEqual(activationReads(beforeWorker), [[{ repoId, workerId }]], 'activation rechecks only the changed scope');
   mainState = 'exclusive';
   workerState = 'exclusive';
   work.status = 'signed-in';
   const beforeMain = reads.length;
   await click('.is-exclusive .workspace-select');
   await until(() => evaluate(`${pin} === 'Work'`));
-  await until(() => reads.length > beforeMain);
+  await until(() => activationReads(beforeMain).length);
   assert.equal(await evaluate("document.querySelector('.composer-editor').textContent"), draft);
-  assert.deepEqual(reads.slice(beforeMain), [[{ repoId }]]);
+  assert.deepEqual(activationReads(beforeMain), [[{ repoId }]]);
+  assert.equal(otherWorkspace().exclusiveAccount.state, 'repository-unknown');
 
   let release;
   const stale = response(reads[0]);

@@ -26,8 +26,9 @@ const config = {
   agentMode: 'off', apiUrl: 'http://fixture', chatPort: 4849, shellCwd: '/fixture', vaultPath: '/fixture', notesPath: null,
   workspaceRoot: null, repos: [{ id: 'repo', path: '/fixture/repo' }], repoRoots: [], hasOauthToken: false,
 };
+const fixtureTimeout = setTimeout;
 async function until(condition: () => boolean, attempts = 300) {
-  for (let i = 0; i < attempts; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
+  for (let i = 0; i < attempts; i++) { if (condition()) return; await new Promise((r) => fixtureTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
 async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session', shellSupport = false, deliverySupport = false, settings = config) {
@@ -780,6 +781,63 @@ test('switching back to an ordinary workspace keeps the outbox available only wi
     await assert.rejects(d.workbench.call('send', { workspaceId: other().id, text: 'Protected draft' }), /Verify/);
     held.shift()!();
     await until(() => other().exclusiveAccount?.state === 'ready');
+    assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
+test('activation rechecks Main and Worker while another repository is waiting to retry', async t => {
+  const f = await fixture(true, false, undefined, false, true);
+  preloadWorkers(f, 1);
+  const workerId = f.workers[0].workerId;
+  f.workers[0].repoId = 'unused';
+  const held: (() => void)[] = [];
+  try {
+    f.onAccountRoutes(finish => finish());
+    const { workbench, current } = f.desktop();
+    await until(() => !!current()?.messages.length && !current().exclusiveAccount);
+    f.automaticControl(); await until(() => !!current().canSend);
+    const otherId = current().id;
+    const find = (id: string) => workbench.snapshot.workspaces.find(workspace => workspace.id === id)!;
+    const mainId = workbench.snapshot.workspaces.find(workspace => workspace.repoId === 'unused' && !workspace.workerId)!.id;
+    const workerWorkspaceId = workbench.snapshot.workspaces.find(workspace => workspace.workerId === workerId)!.id;
+    await workbench.call('activate', { workspaceId: mainId });
+    await until(() => find(mainId).canSend === true && find(workerWorkspaceId).exclusiveAccount?.state === 'ready');
+
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    f.onAccountRoutes(finish => finish('unknown'));
+    workbench.invalidateModelCatalogs();
+    await until(() => find(otherId).exclusiveAccount?.state === 'repository-unknown');
+    const before = f.requests.length;
+    const scopes = () => f.requests.slice(before).filter(request => request.kind === 'provider-accounts')
+      .map(request => (request.command as { workspaces: unknown }).workspaces);
+    f.onAccountRoutes(finish => held.push(() => finish('unknown')));
+    const expected: { repoId: string; workerId?: string }[][] = [];
+    const checkActivation = async (workspaceId: string, scope: { repoId: string; workerId?: string }) => {
+      await workbench.call('activate', { workspaceId });
+      assert.equal(find(workspaceId).exclusiveAccount?.state, 'checking');
+      assert.equal(find(workspaceId).canSend, false);
+      t.mock.timers.tick(32);
+      await until(() => held.length === 1, 100);
+      expected.push([scope]);
+      assert.deepEqual(scopes(), expected);
+      await assert.rejects(workbench.call('send', { workspaceId, text: 'Protected draft' }), /Verify/);
+      assert.equal(find(otherId).exclusiveAccount?.state, 'repository-unknown');
+    };
+    await checkActivation(workerWorkspaceId, { repoId: 'unused', workerId });
+    held.shift()!();
+    await until(() => find(workerWorkspaceId).canSend === true);
+    await checkActivation(mainId, { repoId: 'unused' });
+    t.mock.timers.tick(1935);
+    await new Promise(resolve => fixtureTimeout(resolve, 10));
+    assert.deepEqual(scopes(), expected, 'activation does not accelerate the background retry');
+    t.mock.timers.tick(1);
+    assert.deepEqual(scopes(), expected, 'the retry waits for the active read to settle');
+    held.shift()!();
+    await until(() => find(mainId).canSend === true);
+    t.mock.timers.tick(1);
+    await until(() => held.length === 1);
+    assert.deepEqual(scopes(), [...expected, [{ repoId: 'repo' }]], 'the unknown route is retried at its original deadline');
+    await assert.rejects(workbench.call('send', { workspaceId: otherId, text: 'Unknown route draft' }), /permissions/);
     assert.equal(f.requests.some(request => request.kind === 'code'), false);
   } finally { await f.close(); }
 });
