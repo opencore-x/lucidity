@@ -158,6 +158,38 @@ test('receiver retains the last safe cursor, stops on denial and does not consum
   assert.equal(fallbackCalls, 1);
 });
 
+for (const state of ['denied', 'history-required'] as const) {
+  test(`a settled ${state} stays final when the route disconnects immediately`, { timeout: 3_000 }, async t => {
+    const scope: CodeOutputScope = { accountId: 'fixture', deviceId: 'client', computerId: 'host', generation: '1',
+      repoId: 'fixture/app', workspace: { kind: 'main' }, revision: '1', requestId: id(1) };
+    const auth = new AbortController(), local = new AbortController(), relay = new AbortController();
+    let fallbackCalls = 0, delivered = 0;
+    const watch = watchCodeOutput({ enabled: true, sinceSeq: 1,
+      session: { permission: 'code-output', scope, expiresAt: Date.now() + 10_000, signal: auth.signal },
+      current: () => true, deliver: () => { delivered++; }, routes: () => [{
+        disconnected: local.signal,
+        pull: () => new Promise<CodeOutputReply>(resolve => setImmediate(() => {
+          resolve({ state });
+          local.abort();
+        })),
+      }, {
+        disconnected: relay.signal,
+        async pull({ sinceSeq }) {
+          fallbackCalls++;
+          return { state: 'ready', scope, sinceSeq, frames: [{ seq: 2,
+            event: { type: 'done', requestId: scope.requestId, text: 'Must stay private' } }], terminal: true };
+        },
+      }],
+    })!;
+    t.after(watch.close);
+    assert.deepEqual(await watch.resume(), { state, sinceSeq: 1 });
+    assert.deepEqual(await watch.resume(), { state, sinceSeq: 1 });
+    assert.equal(watch.sinceSeq, 1);
+    assert.equal(fallbackCalls, 0);
+    assert.equal(delivered, 0);
+  });
+}
+
 test('sign-out drops an in-flight page before any consumer sees it', async () => {
   const scope: CodeOutputScope = { accountId: 'fixture', deviceId: 'client', computerId: 'host', generation: '1',
     repoId: 'fixture/app', workspace: { kind: 'main' }, revision: '1', requestId: id(1) };

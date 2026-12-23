@@ -10,14 +10,13 @@ export type CodeOutputRoute = {
   pull(request: CodeOutputPull, signal: AbortSignal): Promise<unknown>;
 };
 
-function untilAbort<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T | undefined> {
-  if (signal.aborted) return Promise.resolve(undefined);
+function untilAbort<T>(signal: AbortSignal, task: Promise<T>): Promise<T | undefined> {
   return new Promise((resolve, reject) => {
     const clear = () => signal.removeEventListener('abort', stop);
     const stop = () => { clear(); resolve(undefined); };
-    signal.addEventListener('abort', stop, { once: true });
-    void Promise.resolve().then(() => signal.aborted ? undefined : task()).then(resolve, reject)
-      .finally(clear);
+    void task.then(resolve, reject).finally(clear);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
   });
 }
 
@@ -61,14 +60,18 @@ export function watchCodeOutput(options: CodeOutputWatchOptions) {
     for (const route of options.routes()) {
       if (!live()) return { state: 'denied' };
       if (route.disconnected.aborted) continue;
-      // A detached transport may still resolve its old request. Stop awaiting it immediately.
       const attempt = new AbortController();
       const cancel = () => attempt.abort();
+      // Give an already settled pull one microtask to report its result. The
+      // session can still cancel immediately, and disconnected routes cannot deliver pages.
+      const disconnect = () => queueMicrotask(cancel);
       lifetime.signal.addEventListener('abort', cancel, { once: true });
-      route.disconnected.addEventListener('abort', cancel, { once: true });
       try {
         const scope = { ...pull.scope, workspace: { ...pull.scope.workspace } };
-        const reply = await untilAbort(attempt.signal, () => route.pull({ scope, sinceSeq: cursor }, attempt.signal));
+        const response = untilAbort(attempt.signal, route.pull({ scope, sinceSeq: cursor }, attempt.signal));
+        if (route.disconnected.aborted) disconnect();
+        else route.disconnected.addEventListener('abort', disconnect, { once: true });
+        const reply = await response;
         if (!live()) return { state: 'denied' };
         const state = (reply as Partial<CodeOutputReply> | undefined)?.state;
         if (state === 'denied' || state === 'history-required') return reply;
@@ -78,7 +81,7 @@ export function watchCodeOutput(options: CodeOutputWatchOptions) {
         if (!live() || !route.disconnected.aborted) return { state: 'denied' };
       } finally {
         lifetime.signal.removeEventListener('abort', cancel);
-        route.disconnected.removeEventListener('abort', cancel);
+        route.disconnected.removeEventListener('abort', disconnect);
       }
     }
     return { state: 'unavailable' };
@@ -104,18 +107,14 @@ export function watchCodeOutput(options: CodeOutputWatchOptions) {
       for (const [index, event] of events.entries()) {
         if (!live()) return 'stopped';
         const delivery = event && options.deliver(event, frames[index]!.seq, lifetime.signal);
-        if (delivery) {
-          const acknowledged = delivery.then(() => true);
-          void acknowledged.catch(() => {});
-          if (!await untilAbort(lifetime.signal, () => acknowledged)) return 'stopped';
-        }
+        if (delivery && !await untilAbort(lifetime.signal, delivery.then(() => true))) return 'stopped';
         cursor = frames[index]!.seq;
       }
       if (!live()) return 'stopped';
       if (terminal) return 'complete';
       if (frames.length === 0) {
         let idle: ReturnType<typeof setTimeout> | undefined;
-        await untilAbort(lifetime.signal, () => new Promise<void>(resolve => { idle = setTimeout(resolve, 100); }));
+        await untilAbort(lifetime.signal, new Promise<void>(resolve => { idle = setTimeout(resolve, 100); }));
         clearTimeout(idle);
       }
     }
