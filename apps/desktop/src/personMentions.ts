@@ -75,12 +75,7 @@ export function splitPersonMentions(text: string, people: readonly MentionPerson
 export const PERSON_MENTION_CLASS = 'person-mention-slot';
 export const PERSON_MENTION_REST_CLASS = 'person-mention-rest';
 
-type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[]; data?: Record<string, unknown>;
-  position?: { start: { offset?: number } } };
-
-/** What the last parse rendered: each person's first mention, in order, and whether it is the
- * message's opening words. Only a rendered control counts; a name in code or a link does not. */
-export type PersonMentionReport = { first: { id: string; opening: boolean }[] };
+type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[]; data?: Record<string, unknown> };
 
 // Link text keeps its own target, and code spans and blocks carry `value` rather than text
 // children, so names inside them stay literal.
@@ -99,14 +94,10 @@ function mentionNode(segment: PersonMentionSegment, first: boolean): MarkdownNod
 }
 
 /** Remark plugin marking first names of a turn's trusted participants. Only the first
- * mention of each person is flagged; the renderer gives that one the profile control.
- * `report`, when given, is rewritten on every parse. */
-export function remarkPersonMentions({ people = [], report }: { people?: readonly MentionPerson[]; report?: PersonMentionReport } = {}) {
-  return (tree: MarkdownNode, file?: { value?: unknown }) => {
-    if (report) report.first = [];
+ * mention of each person is flagged; the renderer gives that one the profile control. */
+export function remarkPersonMentions({ people = [] }: { people?: readonly MentionPerson[] } = {}) {
+  return (tree: MarkdownNode) => {
     if (!people.length) return;
-    const raw = typeof file?.value === 'string' ? file.value : '';
-    const opening = raw.length - raw.trimStart().length;
     const seen = new Set<string>();
     const wrap = (node: MarkdownNode) => {
       if (!node.children || skipParents.has(node.type)) return;
@@ -114,19 +105,10 @@ export function remarkPersonMentions({ people = [], report }: { people?: readonl
         if (child.type !== 'text' || !child.value) { wrap(child); return [child]; }
         const segments = splitPersonMentions(child.value, people);
         if (!segments.some(segment => segment.person)) return [child];
-        let offset = 0;
         return segments.map(segment => {
-          const start = offset;
-          offset += segment.text.length;
           if (!segment.person) return { type: 'text', value: segment.text };
           const first = !seen.has(segment.person.id);
           seen.add(segment.person.id);
-          if (first && report) {
-            // Escapes and entities can shift a text node's value against the source, so only
-            // an exact match at the first visible character counts as the opening words.
-            const at = (child.position?.start.offset ?? -1) + start;
-            report.first.push({ id: segment.person.id, opening: at === opening && raw.startsWith(segment.text, at) });
-          }
           return mentionNode(segment, first);
         });
       });
@@ -137,12 +119,16 @@ export function remarkPersonMentions({ people = [], report }: { people?: readonl
 
 /**
  * Who a Code message may name inline. An incoming handoff carries its owner and approver from
- * the authenticated account. A linked reply answers a message this computer's account sent, so
- * that account is its source. Nothing else is looked up from the prose.
+ * the authenticated account. A team request already shows its owner above the message, so only
+ * the approver is named inline there, keeping one photo per person. A linked reply answers a
+ * message this computer's account sent, so that account is its source. Nothing else is looked
+ * up from the prose.
  */
-export function messageMentionPeople(message: { agentHandoff?: Pick<AgentHandoff, 'owner' | 'approvedBy'>; agentReport?: unknown },
+export function messageMentionPeople(message: { agentHandoff?: Pick<AgentHandoff, 'owner' | 'approvedBy' | 'kind'>; agentReport?: unknown },
   account?: MentionPerson | null): MentionPerson[] {
-  if (message.agentHandoff) return mentionPeople([message.agentHandoff.owner, message.agentHandoff.approvedBy]);
+  const handoff = message.agentHandoff;
+  // The owner still counts when deciding whether a first name is ambiguous.
+  if (handoff) return mentionPeople([handoff.owner, handoff.approvedBy]).filter(person => handoff.kind !== 'team-request' || person.id !== handoff.owner?.id);
   if (message.agentReport) return mentionPeople([account]);
   return [];
 }

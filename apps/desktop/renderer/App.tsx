@@ -1580,7 +1580,6 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                     {ws.messages.flatMap((message) => {
                       const people = messageMentionPeople(message, accountMe);
                       const peopleJson = people.length ? JSON.stringify(people) : undefined;
-                      const mentionKey = peopleJson && message.agentHandoff ? `${ws.id}:${message.id}` : undefined;
                       return message.shell ? (
                       <ShellCommandCard key={`${ws.id}:${message.id}`} command={message.shell} writable={!!ws.canStopShell}
                         onStop={async () => { const state = await act(() => api.request('shellStop', { workspaceId: ws.id, id: message.shell!.id })); if (state) setSnapshot(state); }} />
@@ -1594,7 +1593,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
                         {message.agentReport && <AgentReportLabel label={message.agentReport.label} at={message.at} />}
-                        {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} mentionKey={mentionKey} workspaces={snapshot?.workspaces}
+                        {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments
                           key={JSON.stringify([accountId, computerId, ws.id, message.attachmentRequestId])}
@@ -1607,7 +1606,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', LONG_MESSAGE].includes(message.text) ? null :
                         message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
-                            <MessageMarkdown text={message.text || ''} people={peopleJson} mentionKey={mentionKey} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
+                            <MessageMarkdown text={message.text || ''} people={peopleJson} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
                               workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                           </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} people={peopleJson} live={message.live && message.role === 'assistant' && active && content === 'conversation'}
                             traceRequestId={message.role === 'assistant' && !message.agentReport && active && content === 'conversation'
