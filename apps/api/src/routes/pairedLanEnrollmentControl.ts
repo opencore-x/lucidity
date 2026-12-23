@@ -2,8 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
+import { isAppError } from '../lib/errors.js';
 import {
-  LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, PAIRED_LAN_ENROLLMENT_WINDOW_MS,
+  LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_ENROLLMENT_WINDOW_MS,
   PAIRED_LAN_LEASE_MS, sameLanPair, sameLanRead, type LanRequest,
 } from '@lucidity/shared/paired-lan-enrollment';
 
@@ -17,6 +18,7 @@ type Entry = {
 type Authority = {
   enabled(): boolean;
   authenticate(c: Context, role: 'client' | 'host'): Promise<Principal | undefined>;
+  deviceRemoved?(c: Context, pair: LanPair): Promise<boolean>;
   pairing(accountId: string, deviceRecord: string): Promise<{
     host: string; generation: string; computerId: string; deviceId: string; clientRelease?: string | null;
   } | undefined>;
@@ -162,16 +164,24 @@ export function createPairedLanEnrollmentControl(authority: Authority) {
   });
 
   app.post('/self', sizeLimit, async c => {
-    const principal = await authority.authenticate(c, 'client');
     const input = LanPair.safeParse(await c.req.json().catch(() => undefined));
     if (!input.success) return c.body(null, 400);
     const pair = input.data;
-    const { peer } = pair;
+    const { peer, deviceRecord, generation } = pair;
+    const revoked = LanSelfRevocation.parse({ code: 'PAIRED_LAN_REVOKED', deviceRecord, generation });
+    let principal;
+    try {
+      principal = await authority.authenticate(c, 'client');
+    } catch (error) {
+      if (isAppError(error) && error.code === 'DEVICE_REVOKED' && error.statusCode === 401 &&
+          await authority.deviceRemoved?.(c, pair)) return c.json(revoked, 401);
+      throw error;
+    }
     if (!principal || principal.accountId !== peer.accountId || principal.deviceRecord !== pair.deviceRecord)
       return c.body(null, 403);
     const binding = await authority.pairing(peer.accountId, pair.deviceRecord);
     if (binding?.generation !== pair.generation || binding.computerId !== peer.computerId ||
-        binding.deviceId !== peer.deviceId) return c.body(null, 403);
+        binding.deviceId !== peer.deviceId) return c.json(revoked, 403);
     return c.body(null, 204);
   });
 
