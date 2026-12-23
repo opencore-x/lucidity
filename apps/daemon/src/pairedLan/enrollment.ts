@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
-  LanEndpoint, LanEnrollment, LanRequest, LanPeer, LanPair as LanPairSchema, PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
+  LanEndpoint, LanEnrollment, LanRequest, LanPeer, LanPair as LanPairSchema, PAIRED_LAN_CONTROL_REQUEST_BYTES,
+  PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
   sameLanRead, type LanPair,
 } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
@@ -44,6 +45,27 @@ function matches(runtime: HostRuntime, pair: LanPair) {
     peer.protocol === runtime.protocol && pair.generation === runtime.generation && pair.daemonRelease === runtime.daemonRelease;
 }
 
+const revocationStatus = z.strictObject({
+  revoked: z.array(LanPairSchema.pick({ deviceRecord: true, generation: true })).max(100),
+});
+
+function* statusBatches(pairs: readonly LanPair[]) {
+  let batch: LanPair[] = [];
+  let bytes = 2; // JSON array brackets
+  for (const pair of pairs) {
+    const pairBytes = Buffer.byteLength(JSON.stringify(pair), 'utf8');
+    if (pairBytes + 2 > PAIRED_LAN_CONTROL_REQUEST_BYTES) throw Error('Oversized paired LAN status record.');
+    if (bytes + (batch.length ? 1 : 0) + pairBytes > PAIRED_LAN_CONTROL_REQUEST_BYTES) {
+      yield batch;
+      batch = [];
+      bytes = 2;
+    }
+    bytes += (batch.length ? 1 : 0) + pairBytes;
+    batch.push(pair);
+  }
+  if (batch.length) yield batch;
+}
+
 /** Supply session() to the TLS server and schedule refresh() from the managed host.
  * Transport failure retains only the original, bounded offline lease. */
 export function pairedLanEnrollment(options: Options) {
@@ -84,16 +106,25 @@ export function pairedLanEnrollment(options: Options) {
         active?.credential === identity.credential && active.installationProof === identity.installationProof;
     };
     const task = (async () => {
-      const records = options.store.records().filter(entry => entry.enrollment.pair.peer.accountId === runtime.accountId);
-      if (records.length) {
-        const pairs = records.map(entry => entry.enrollment.pair);
-        const status = await call(identity, '/status', 'POST', signal, pairs);
-        if (!latest() || status.status !== 200) return;
-        const { revoked } = z.strictObject({ revoked: z.array(LanPairSchema.pick({ deviceRecord: true, generation: true })).max(100) }).parse(await status.json());
+      const checkedAt = now();
+      const pairs = options.store.records().filter(({ enrollment }) =>
+        enrollment.pair.peer.accountId === runtime.accountId && enrollment.lease.expiresAt > checkedAt)
+        .map(({ enrollment }) => enrollment.pair);
+      let incomplete = false;
+      for (const batch of statusBatches(pairs)) {
         if (!latest()) return;
-        await options.store.revoke(pairs.filter(pair => revoked.some(entry => entry.deviceRecord === pair.deviceRecord && entry.generation === pair.generation)));
+        const result = await call(identity, '/status', 'POST', signal, batch)
+          .then(async response => response.status === 200 ? revocationStatus.safeParse(await response.json()) : undefined)
+          .catch(() => undefined);
+        if (!latest()) return;
+        if (!result?.success) {
+          incomplete = true;
+          continue;
+        }
+        await options.store.revoke(batch.filter(pair => result.data.revoked.some(entry =>
+          entry.deviceRecord === pair.deviceRecord && entry.generation === pair.generation)));
       }
-      if (!latest()) return;
+      if (incomplete || !latest()) return;
       const pending = await call(identity, '/pending', 'GET', signal);
       if (!latest() || pending.status !== 200) return;
       const request = LanRequest.parse(await pending.json());

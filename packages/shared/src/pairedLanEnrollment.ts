@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { PairedLanBindingSchema, pairedLanTarget } from './pairedLanReads.js';
 
 export const PAIRED_LAN_ENROLLMENT_PATH = '/api/paired-lan-enrollment';
+export const PAIRED_LAN_CONTROL_REQUEST_BYTES = 28 * 1024;
 export const PAIRED_LAN_ENROLLMENT_WINDOW_MS = 90_000;
 export const PAIRED_LAN_LEASE_MS = 300_000;
 
