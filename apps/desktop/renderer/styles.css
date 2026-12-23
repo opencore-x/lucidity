@@ -2557,6 +2557,7 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 .chat-image-modal > header .icon-button:hover { background: var(--surface-raised); }
 .chat-image-filename {
   display: flex;
+  align-items: center;
   max-width: min(420px, calc(100% - 40px));
   color: var(--muted);
   font-size: 12px;
@@ -2564,6 +2565,8 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 }
 .chat-image-filename > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .chat-image-filename > :nth-child(2) { flex-shrink: 0; }
+.chat-image-loading { display: none; flex: none; margin-inline-start: 6px; }
+.chat-image-modal:has(.chat-image-stage[data-loading]) .chat-image-loading { display: block; }
 .chat-image-modal > .modal-body {
   display: flex; flex-direction: column; padding: 0;
   max-height: calc(100dvh - 2 * var(--image-gutter) - var(--image-controls)); overflow: auto;
