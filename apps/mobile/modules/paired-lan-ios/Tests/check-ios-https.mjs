@@ -49,6 +49,7 @@ try {
   run('openssl', ['pkcs12', '-export', '-inkey', 'client.key', '-in', 'client.pem', '-out', 'client.p12', '-passout', 'pass:fixture']);
   const executable = join(directory, 'fixture');
   run('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(directory, 'cache'),
+    path('../ios/PairedLanEnrollmentLookup.swift'),
     path('../ios/PairedLanHTTPS.swift'), path('IOSLoopbackFixture.swift'), '-o', executable]);
   const read = name => readFileSync(join(directory, name));
   const settings = name => ({ key: read(name + '.key'), cert: read(name + '.pem'), ca: read('ca.pem'), minVersion: 'TLSv1.3' });
@@ -97,7 +98,7 @@ try {
   assert.equal(await probe(port, 'cancel'), 'LAN_FAILED');
   assert.ok(Date.now() - cancelling < 5000, 'cancellation must stop the stalled connection before the TLS watchdog');
   assert.equal(accepted, 2);
-  console.log('Apple Network.framework loopback passed: TCP refusal, stalled TLS, cancellation, mutual TLS, missing client auth, expiry, rotation and withdrawal.');
+  console.log('Apple Network.framework loopback passed: protected lookup lifecycle, TCP refusal, stalled TLS, cancellation, mutual TLS, missing client auth, expiry, rotation and withdrawal.');
 } finally {
   if (listener) await close();
   rmSync(directory, { recursive: true, force: true });
