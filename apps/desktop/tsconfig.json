@@ -12,7 +12,9 @@
       "@lucidity/shared/thinking-orb": ["../../packages/shared/src/thinking-orb/index.ts"],
       "@lucidity/shared/chat-activity": ["../../packages/shared/src/chatActivity.ts"],
       "@lucidity/shared/device-proof-file": ["../../packages/shared/src/deviceProofFile.ts"],
-      "@lucidity/shared/host-read-discovery": ["../../packages/shared/src/hostReadDiscovery.ts"]
+      "@lucidity/shared/host-read-discovery": ["../../packages/shared/src/hostReadDiscovery.ts"],
+      "@lucidity/shared/paired-lan-reads": ["../../packages/shared/src/pairedLanReads.ts"],
+      "@lucidity/shared/paired-lan-node": ["../../packages/shared/src/pairedLanNode.ts"]
     },
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
