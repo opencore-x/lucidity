@@ -82,7 +82,8 @@ export { ClaudeAgentExecutor, CLAUDE_AGENT_SDK_VERSION } from './executor/claude
 export type { UsageOptions } from './executor/usage.js';
 export { CodexExecutor } from './executor/codex.js';
 export { TurnNotRunningError } from './executor/liveTurns.js';
-export { CODEX_RUNTIME_VERSION, CodexRpcError, CodexRpc, initializeCodex, bundledCodexEntrypoint, codexSubscriptionEnv } from './executor/codexRpc.js';
+export { CODEX_RUNTIME_VERSION, CodexRpcError, CodexRpc, initializeCodex, bundledCodexEntrypoint, codexSubscriptionEnv,
+  CodexAccountLookupError, readCodexAccount, codexWorkspaceId } from './executor/codexRpc.js';
 export { ProviderRouter, encodeSession, decodeSession } from './executor/providerRouter.js';
 export type { SteeringState, AgentProvider, ExecutorApproval, ExecutorModel, ProviderRunRef, ProviderInspection } from './executor/types.js';
 export { HealthAwareExecutor, providerFailure } from './executor/health.js';

@@ -243,7 +243,7 @@ async function main(): Promise<void> {
       provider === 'claude' ? new ClaudeAgentExecutor({ ...sessionOptions(provider), ...(id === 'current' ? { oauthToken: config.oauthToken } : { configDirectory: accountStore.directory(provider, id), oauthToken: claudeToken.get(id) }) })
         : new CodexExecutor({ ...sessionOptions(provider), ...(id === 'current' ? {} : { home: accountStore.directory(provider, id) }) }),
       provider, turnLogs?.runtime), provider, ownership)),
-    id => accountService.verify(provider, id), id => accountService.signingIn(provider, id), { cache: modelCatalog,
+    (id, signal) => accountService.verify(provider, id, signal), id => accountService.signingIn(provider, id), { cache: modelCatalog,
       decorate: models => applyModelDefault(provider, models, savedModelDefault(config, provider)) });
   const providers = { claude: accountExecutor('claude'), codex: accountExecutor('codex') };
   for (const provider of Object.values(providers)) provider.warmModels();

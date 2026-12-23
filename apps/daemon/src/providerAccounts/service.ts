@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { setTimeout as delay } from 'node:timers/promises';
 import { homedir } from 'node:os';
-import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv, bundledCodexEntrypoint, codexSubscriptionEnv } from '@lucidity/runtime';
+import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isolatedClaudeEnv, bundledCodexEntrypoint, codexSubscriptionEnv,
+  CodexAccountLookupError, readCodexAccount, codexWorkspaceId } from '@lucidity/runtime';
 import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, providerAccountTarget,
   type AccountWorkspace, type AccountWorkspaceRoute, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
 import { ProviderAccountStore, AccountPolicyError, matchesIdentity, type VerifiedIdentity as AccountIdentity } from './store.js';
@@ -32,7 +32,7 @@ export interface TokenVault {
 }
 export interface AccountDriver {
   codexCliLogin?: true;
-  check(provider: Provider, directory: string, current: boolean, token?: string): Promise<AccountIdentity | null>;
+  check(provider: Provider, directory: string, current: boolean, token?: string, signal?: AbortSignal): Promise<AccountIdentity | null>;
   login(provider: Provider, directory: string, update: (patch: Partial<Login>) => void, signal: AbortSignal, current: boolean, io?: LoginIO): Promise<void>;
 }
 
@@ -101,13 +101,8 @@ export class ProviderAccountService {
     try {
       signal?.throwIfAborted();
       const directory = this.store.directory(provider, id);
-      const check = () => this.driver.check(provider, directory, id === 'current', provider === 'claude' ? this.tokens?.get(id) : undefined);
-      const identity = await check().catch(async error => {
-        if (provider !== 'codex' || signal || error instanceof AccountPolicyError || this.signingIn(provider, id)) throw error;
-        await delay(350);
-        if (this.signingIn(provider, id)) throw error;
-        return check();
-      });
+      const identity = await this.driver.check(provider, directory, id === 'current',
+        provider === 'claude' ? this.tokens?.get(id) : undefined, signal);
       signal?.throwIfAborted();
       if (!identity) throw new AccountSignInRequired('Sign in to this account in AI providers before continuing.');
       this.store.verified(provider, id, identity.key, identity.label, identity.plan, identity.workspaceId, identity.displayKey);
@@ -115,7 +110,10 @@ export class ProviderAccountService {
       signal?.throwIfAborted();
       this.store.unavailable(provider, id, error instanceof AccountPolicyError ? 'sign-in-needed' : 'unknown');
       if (error instanceof AccountPolicyError) throw error;
-      if (provider === 'codex' && !signal) this.scheduleRecovery(id);
+      if (error instanceof CodexAccountLookupError) {
+        if (error.transient && !signal) this.scheduleRecovery(id);
+        throw new AccountPolicyError(error.message);
+      }
       throw new AccountPolicyError('Could not verify this account. Retry verification in AI providers.');
     } finally {
       if (id === 'current') {
@@ -319,7 +317,7 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
   const binaryPath = seams.binary ?? claudeLoginBinary;
   return {
     codexCliLogin: true,
-    async check(provider, directory, current, token) {
+    async check(provider, directory, current, token, signal) {
       if (provider === 'claude') {
         const options = current ? { oauthToken: token ?? currentToken() } : { configDirectory: directory, ...(token ? { oauthToken: token } : {}) };
         const adapter = seams.executor?.(options) ?? new ClaudeAgentExecutor(options);
@@ -343,13 +341,13 @@ export function nativeAccountDriver(oauthToken?: string | (() => string | undefi
       const rpc = new CodexRpc(undefined, undefined, current ? undefined : { CODEX_HOME: directory });
       try {
         // workspaceRouting is only returned to connections opting into the experimental protocol.
-        const initialize: (rpc: CodexRpc, requireLogin: boolean, experimentalApi: boolean) => Promise<void> = initializeCodex;
-        await initialize(rpc, false, true);
-        const result = await rpc.request<{ account: { type: string; email?: string; workspaceName?: string; planType?: string } | null; workspaceRouting?: { chatgptAccountId?: string } }>('account/read', { refreshToken: false });
-        if (result.account === null) return null;
-        if (result.account?.type !== 'chatgpt' || !result.account.email) throw new Error('Provider did not identify this account.');
-        const raw = result.workspaceRouting?.chatgptAccountId;
-        const workspaceId = typeof raw === 'string' && raw.trim() ? raw : undefined;
+        await initializeCodex(rpc, false, true, signal);
+        let retries = 1;
+        const result = await readCodexAccount(rpc, { signal, retry: () => retries-- > 0 });
+        if (result.account === null || result.account.type === 'apiKey') return null;
+        if (result.account.type !== 'chatgpt' || typeof result.account.email !== 'string' || !result.account.email.trim())
+          throw new CodexAccountLookupError();
+        const workspaceId = codexWorkspaceId(result);
         const email = result.account.email.toLowerCase();
         return { key: JSON.stringify([email, workspaceId ?? result.account.workspaceName ?? '']),
           displayKey: JSON.stringify([email, result.account.workspaceName ?? '']), workspaceId,

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
-import { encodeSession } from '@lucidity/runtime';
+import { CodexAccountLookupError, encodeSession } from '@lucidity/runtime';
 import type { ProviderAccountsRouting } from '@lucidity/shared';
 import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { conversationKey, RuntimeStore } from '../runtimeStore.js';
@@ -124,8 +124,10 @@ test('conflicts and aliases fail atomically, including defaults and rules from a
   store.remove('codex', alias.id);
   apply();
   assert.doesNotMatch(JSON.stringify(store.view()), /private-workspace-id|work-key/);
-  assert.throws(() => store.assertCodexIdentity(work.id, 'wrong'), /verify/);
-  assert.throws(() => store.assertCodexIdentity('current', undefined), /verify/);
+  assert.throws(() => store.assertCodexIdentity(work.id, 'wrong'), /different workspace/);
+  assert.throws(() => store.verified('codex', work.id, 'different', 'Work', undefined, 'wrong'), /different workspace/);
+  assert.throws(() => store.assertCodexIdentity('current', undefined), /usable workspace/);
+  assert.throws(() => store.verified('codex', work.id, 'different', 'Work'), /usable workspace/);
   assert.throws(() => store.assertCodexIdentity('current', identity.workspaceId), /exclusive/);
   assert.throws(() => store.verified('codex', 'current', 'other', 'Other', undefined, identity.workspaceId), /exclusive/);
   store.assertCodexIdentity(work.id, identity.workspaceId);
@@ -182,7 +184,7 @@ test('exclusive command verifies a workspace even for an existing signed-in prof
   await assert.rejects(service.command(command), /another device/);
   assert.equal(checks, 2);
   workspaceId = 'same-name-another-workspace';
-  await assert.rejects(service.verify('codex', work.id), /different account/);
+  await assert.rejects(service.verify('codex', work.id), /different workspace/);
   assert.equal(store.get('codex', work.id).status, 'sign-in-needed');
   assert.deepEqual(service.view().routing, routing);
   const removed = await service.command({ ...command, revision: service.view().revision, routing: initial.routing });
@@ -213,21 +215,18 @@ test('a temporary outage recovers a locked identity in the background without po
   let calls = 0;
   const service = new ProviderAccountService(store, {
     async check() {
-      if (++calls <= 2) throw Error('offline');
+      if (++calls === 1) throw new CodexAccountLookupError(true);
       return identity;
     },
     async login() {},
   });
   t.after(() => service.dispose());
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const failed = assert.rejects(service.verify('codex', work.id), /Could not verify/);
-  await new Promise(resolve => setImmediate(resolve));
-  t.mock.timers.tick(350);
-  await failed;
+  await assert.rejects(service.verify('codex', work.id), /Could not read the Codex account/);
   assert.equal(store.get('codex', work.id).status, 'unknown');
   t.mock.timers.tick(10_000);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(store.get('codex', work.id).status, 'signed-in');
   t.mock.timers.tick(60_000);
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
 });
