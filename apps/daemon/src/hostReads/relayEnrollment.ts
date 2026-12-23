@@ -3,11 +3,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { HOST_READ_CONTROL_PATH, HostReadEvidenceSchema, isHostedApiUrl } from '@lucidity/shared';
 import type { HostReadGrants, HostReadLocalBinding, HostReadScope } from './grants.js';
 
-type Installation = { apiUrl: string; apiKey: string; computerId: string; version: string; protocol: number };
+export type HostReadInstallation = {
+  apiUrl: string; apiKey: string; computerId: string; version: string; protocol: number; installationProof?: string;
+};
 
-export function hostReadLocalBinding({ apiUrl, apiKey, computerId, version, protocol }: Installation): HostReadLocalBinding | undefined {
+export function hostReadLocalBinding({ apiUrl, apiKey, computerId, version, protocol, installationProof }: HostReadInstallation): HostReadLocalBinding | undefined {
   if (!isHostedApiUrl(apiUrl) || !apiKey.startsWith('luc_pc_')) return;
-  return { host: createHash('sha256').update(apiKey).digest('hex'), computerId, version, protocol };
+  return { host: createHash('sha256').update(apiKey).digest('hex'), computerId, version, protocol,
+    ...(installationProof ? { hostProof: createHash('sha256').update(installationProof).digest('hex') } : {}) };
 }
 
 /** The control response arrives over a dedicated authenticated HTTPS request.
@@ -18,7 +21,7 @@ export class RelayHostReadEnrollment {
   private pending?: Promise<'ready' | 'denied' | 'unavailable'>;
 
   constructor(private readonly options: {
-    installation(): Installation | undefined;
+    installation(): HostReadInstallation | undefined;
     grants: HostReadGrants;
     scope(): HostReadScope | undefined;
     fetch?: typeof fetch;
@@ -49,15 +52,17 @@ export class RelayHostReadEnrollment {
       response = await (this.options.fetch ?? fetch)(new URL(HOST_READ_CONTROL_PATH, installed.apiUrl), {
         headers: { Authorization: `Bearer ${installed.apiKey}` }, redirect: 'error', signal: budget,
       });
-    } catch { return current() ? 'unavailable' : deny(); }
+    } catch { return signal.aborted || current() ? 'unavailable' : deny(); }
+    if (signal.aborted) return 'unavailable';
     if (grants.revision !== expected) return 'denied';
     if (!current()) return deny();
     if (budget.aborted || response.status >= 500 || response.status === 429) return 'unavailable';
     if (response.status !== 200) return deny();
     const parsed = HostReadEvidenceSchema.safeParse(await response.json().catch(() => undefined));
+    if (signal.aborted) return 'unavailable';
     if (!current()) return deny();
     if (budget.aborted) return 'unavailable';
     if (!parsed.success) return deny();
-    return await grants.acceptRelay(parsed.data, allowed, expected, current) ? 'ready' : 'denied';
+    return await grants.acceptRelay(parsed.data, allowed, expected, () => !budget.aborted && current()) ? 'ready' : 'denied';
   }
 }
