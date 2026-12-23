@@ -1,7 +1,7 @@
 {
   "license": "SEE LICENSE IN LICENSE",
   "name": "@lucidity/daemon",
-  "version": "0.9.6",
+  "version": "0.18.0",
   "private": true,
   "type": "module",
   "bin": {
