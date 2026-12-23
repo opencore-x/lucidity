@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -30,48 +30,93 @@ function readyView(): ConnectionView {
 const stored = (expiresAt: number, token = 'aa'.repeat(32)): StoredHostRead =>
   ({ release, principal: hostReadPrincipal(signIn), credential: { peer, token, expiresAt } });
 
-/** A private daemon socket whose /verify answers for offers the fake hosted control accepted. */
+/** A private daemon socket whose /verify answers only for its single active grant. Like the daemon,
+ * installing a grant renames grant.json into place, retires the previous bearer at once and only then
+ * activates the new one. */
 async function daemonSocket(t: TestContext) {
   const root = await mkdtemp('/private/tmp/lucidity-renewal.');
   t.after(() => rm(root, { recursive: true, force: true }));
   const directory = join(root, 'offline-reads');
   await mkdir(directory, { mode: 0o700 });
-  const accepted = new Map<string, number>();
+  let active: { digest: string; expiresAt: number } | undefined;
   let verifyDenied = false;
+  const verifications: number[] = [];
+  const digest = (token: string) => createHash('sha256').update(token).digest('hex');
   const server = createServer((req, res) => {
     const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    const expiresAt = token && accepted.get(createHash('sha256').update(token).digest('hex'));
-    if (req.method !== 'POST' || req.url !== '/verify' || !expiresAt || verifyDenied) { res.writeHead(403).end(); return; }
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ peer, expiresAt }));
+    if (req.url === '/verify') verifications.push(Date.now());
+    if (req.method !== 'POST' || req.url !== '/verify' || !token || !active || active.digest !== digest(token) || verifyDenied) {
+      res.writeHead(403).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ peer, expiresAt: active.expiresAt }));
   });
   const socketPath = join(directory, `r-${randomBytes(4).toString('hex')}.sock`);
   server.listen({ path: socketPath, readableAll: false, writableAll: false });
   await once(server, 'listening');
   t.after(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
   await publishHostReadSocket(directory, socketPath);
-  return { directory, accepted, denyVerification: () => { verifyDenied = true; } };
+  const writeGrant = async () => {
+    const temporary = join(directory, `grant-${randomBytes(4).toString('hex')}.tmp`);
+    await writeFile(temporary, '{}', { mode: 0o600 });
+    await rename(temporary, join(directory, 'grant.json'));
+  };
+  return {
+    directory, verifications,
+    /** Whether a read with this bearer would pass the daemon's grant check now. */
+    accepts: (token?: string) => !!token && !!active && active.digest === digest(token) && active.expiresAt > Date.now(),
+    /** Install a grant the way the daemon does. `activate: false` leaves the old bearer retired and the new one not yet live. */
+    install: async (offer: { digest: string; expiresAt: number }, activate = true) => {
+      active = undefined;
+      await writeGrant();
+      if (activate) active = offer;
+    },
+    activate: (offer: { digest: string; expiresAt: number }) => { active = offer; },
+    seed: (token: string, expiresAt: number) => { active = { digest: digest(token), expiresAt }; },
+    denyVerification: () => { verifyDenied = true; },
+  };
 }
 
-/** Real enrollment against a fake clock, hosted control and protected store. Timers and Date are mocked. */
+type Offer = { digest: string; expiresAt: number; at: number };
+
+/** Real enrollment against a fake clock, hosted control and protected store. Timers and Date are mocked.
+ * The daemon polls `pollAfter` ms after the hosted control accepted an offer. */
 function enrollment(t: TestContext, host: Awaited<ReturnType<typeof daemonSocket>>, initial?: StoredHostRead) {
+  if (initial) host.seed(initial.credential.token, initial.credential.expiresAt);
   const state = { saved: initial, view: readyView(), credential: signIn, offers: [] as number[], status: 202,
-    held: undefined as Promise<void> | undefined };
+    held: undefined as Promise<void> | undefined, pollAfter: 0, activate: true, offered: undefined as Offer | undefined,
+    installed: undefined as Offer | undefined, installedAt: undefined as number | undefined, savedAt: undefined as number | undefined, waits: 0,
+    onWait: undefined as (() => unknown) | undefined };
   const enrolling = new DesktopHostReadEnrollment({
     apiUrl: HOSTED_API_URL, release, directory: host.directory,
     store: {
       load: async () => state.saved && structuredClone(state.saved),
-      save: async (value, current = () => true) => { if (current()) state.saved = structuredClone(value); },
+      save: async (value, current = () => true) => {
+        if (!current()) return;
+        state.saved = structuredClone(value);
+        state.savedAt = Date.now();
+      },
       clear: async () => { state.saved = undefined; },
     },
     current: () => ({ view: state.view, credential: state.credential }),
     localLink: async () => link,
-    // The daemon's poll lands inside the first verification delay.
-    wait: async ms => { t.mock.timers.tick(ms); },
+    wait: async ms => {
+      state.waits++;
+      t.mock.timers.tick(ms);
+      const offer = state.offered;
+      if (offer && Date.now() - offer.at >= state.pollAfter) {
+        state.offered = undefined;
+        state.installed = offer;
+        state.installedAt = Date.now();
+        await host.install(offer, state.activate);
+      }
+      await state.onWait?.();
+    },
     fetch: async (_url, init) => {
       state.offers.push(Date.now());
       await state.held;
       const offer = JSON.parse(String(init?.body)) as { tokenDigest: string };
-      if (state.status === 202) host.accepted.set(offer.tokenDigest, Date.now() + lease);
+      if (state.status === 202) state.offered = { digest: offer.tokenDigest, expiresAt: Date.now() + lease, at: Date.now() };
       return new Response(null, { status: state.status });
     },
   });
@@ -219,4 +264,81 @@ test('renewal waits for a connected, ready view and stops on close, identity cha
   t.mock.timers.tick(lease);
   await idle();
   assert.equal(late.state.offers.length, 1);
+});
+
+for (const [poll, pollAfter] of [['early', 250], ['late', 18_000]] as const) {
+  test(`the ${poll} daemon poll hands a renewal over within one install check`, darwin, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
+    const host = await daemonSocket(t);
+    const { enrolling, state } = enrollment(t, host, stored(lease));
+    state.pollAfter = pollAfter;
+    const old = state.saved!.credential.token;
+    // A scoped read uses whatever the store holds at that moment.
+    const reads: { at: number; ok: boolean }[] = [];
+    state.onWait = () => { reads.push({ at: Date.now(), ok: host.accepts(state.saved?.credential.token) }); };
+    await enrolling.update(registration());
+    assert.deepEqual(state.offers, [240_000]);
+    assert.notEqual(state.saved!.credential.token, old);
+    assert.equal(state.saved!.credential.expiresAt, 240_000 + lease);
+    assert.equal(state.installedAt, 240_000 + pollAfter);
+    const handover = state.savedAt! - state.installedAt!;
+    t.diagnostic(`${poll} poll: old bearer retired at +${pollAfter} ms, new one saved at +${state.savedAt! - 240_000} ms, ` +
+      `${handover} ms without a usable grant, ${host.verifications.length} verification`);
+    assert.equal(handover, 250);
+    assert.deepEqual(host.verifications, [state.savedAt]);
+    // Reads are sampled at each wait. Every read before the install uses the old grant; only the two
+    // samples at either end of the 250 ms install check, before the save, fail.
+    const failed = reads.filter(read => !read.ok).map(read => read.at - 240_000);
+    assert.deepEqual(failed, [pollAfter, pollAfter + 250]);
+    assert.ok(reads.filter(read => read.at - 240_000 < pollAfter).every(read => read.ok));
+    assert.ok(host.accepts(state.saved!.credential.token));
+  });
+}
+
+test('a grant file written before activation leaves the verdict to the scheduled check', darwin, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
+  const host = await daemonSocket(t);
+  const { enrolling, state } = enrollment(t, host, stored(lease));
+  state.pollAfter = 250;
+  state.activate = false;
+  state.onWait = () => {
+    // The daemon activates the grant after Desktop's early check saw a 403, before the 20 s check.
+    if (state.installed && Date.now() - 240_000 >= 10_000) host.activate(state.installed);
+  };
+  await enrolling.update(registration());
+  assert.equal(state.offers.length, 1);
+  assert.deepEqual(host.verifications.map(at => at - 240_000), [500, 20_000]);
+  assert.equal(state.savedAt, 260_000);
+  assert.equal(state.saved!.credential.expiresAt, 240_000 + lease);
+});
+
+test('a refused renewal is denied at the scheduled check and keeps the original deadline', darwin, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
+  const host = await daemonSocket(t);
+  const { enrolling, state } = enrollment(t, host, stored(lease));
+  state.pollAfter = 250;
+  // The daemon rewrites its grant file to revoke the offer and never activates it.
+  state.activate = false;
+  await enrolling.update(registration());
+  assert.deepEqual(host.verifications.map(at => at - 240_000), [500, 20_000]);
+  assert.deepEqual(state.saved, stored(lease));
+  t.mock.timers.tick(lease);
+  await enrolling.update(registration());
+  await idle();
+  assert.equal(state.offers.length, 1);
+  assert.equal(host.verifications.length, 2);
+});
+
+test('sign-out between the install and verification saves nothing', darwin, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
+  const host = await daemonSocket(t);
+  const { enrolling, state } = enrollment(t, host, stored(lease));
+  state.pollAfter = 250;
+  state.onWait = async () => { if (state.installedAt) await enrolling.invalidate(); };
+  await enrolling.update(registration());
+  assert.equal(state.saved, undefined);
+  assert.deepEqual(host.verifications, []);
+  t.mock.timers.tick(lease);
+  await idle();
+  assert.equal(state.offers.length, 1);
 });

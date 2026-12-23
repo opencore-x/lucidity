@@ -7,11 +7,13 @@ import { DesktopConnection } from '../../apps/desktop/src/connection.js';
 import { ComputerSettingsService, type ComputerSettingsState } from '../../apps/desktop/src/computerSettings.js';
 import type { HostReadRequest } from '../../apps/desktop/src/hostReadClient.js';
 import { HostReadCredentialFile } from '../../apps/desktop/src/hostReadCredential.js';
-import { DesktopHostReadEnrollment } from '../../apps/desktop/src/hostReadEnrollment.js';
+import { DesktopHostReadEnrollment, HOST_READ_RENEW_LEAD_MS } from '../../apps/desktop/src/hostReadEnrollment.js';
 import type { ConnectionView } from '../../apps/desktop/src/protocol.js';
+import { SupervisedHostReads } from '../../apps/desktop/src/supervisedHostReads.js';
+import { CodeReadRoutes } from '../../packages/shared/src/codeReadRoutes.js';
 import { HOSTED_API_URL } from '../../packages/shared/src/constants.js';
 import type { ComputerRuntime } from '../../packages/shared/src/index.js';
-import { account, computerId, devices, repoId } from './fixture.js';
+import { account, computerId, devices, leaseMs, repoId } from './fixture.js';
 import { allowLocalSocket, attempted } from './no-network.mjs';
 import { daemon } from './transport.js';
 
@@ -43,12 +45,14 @@ async function pairedProfile(home: string, savedKey = key) {
   return directory;
 }
 
+const readyView = (runtime: ComputerRuntime): ConnectionView => ({ auth: 'signed-in', account, connected: true, workReady: true,
+  localComputerId: computerId, device: { id: devices.host, name: 'Synthetic desktop', kind: 'desktop' },
+  presence: { type: 'presence', daemonConnected: true, readOnly: true,
+    computer: { id: computerId, name: 'Fixture', pairedAt: new Date(0).toISOString(), lastSeenAt: new Date(0).toISOString() },
+    runtime: { ...runtime, appVersion: '0.18.0', managedUpdates: 1 } } });
+
 async function enroll(host: ReturnType<typeof daemon>, profile: string, directory: string, runtime: ComputerRuntime) {
-  const view: ConnectionView = { auth: 'signed-in', account, connected: true, workReady: true, localComputerId: computerId,
-    device: { id: devices.host, name: 'Synthetic desktop', kind: 'desktop' },
-    presence: { type: 'presence', daemonConnected: true, readOnly: true,
-      computer: { id: computerId, name: 'Fixture', pairedAt: new Date(0).toISOString(), lastSeenAt: new Date(0).toISOString() },
-      runtime: { ...runtime, appVersion: '0.18.0', managedUpdates: 1 } } };
+  const view = readyView(runtime);
   let elapsed = 0, polls = 0;
   const enrollment = new DesktopHostReadEnrollment({
     store: new HostReadCredentialFile(profile, encryption), release, directory, apiUrl: HOSTED_API_URL,
@@ -56,7 +60,10 @@ async function enroll(host: ReturnType<typeof daemon>, profile: string, director
     // The daemon's next relay poll lands inside Desktop's first verification delay.
     wait: async milliseconds => {
       elapsed += milliseconds;
-      if (elapsed >= 18_000 && !polls++) assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready');
+      if (elapsed >= 18_000 && !polls) {
+        polls++;
+        assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready');
+      }
     },
     fetch: async (_url, options) => {
       const headers = { ...options?.headers as Record<string, string>, Authorization: 'fixture-desktop' };
@@ -69,9 +76,9 @@ async function enroll(host: ReturnType<typeof daemon>, profile: string, director
   assert.equal(polls, 1);
 }
 
-async function startDaemon(t: TestContext, home: string, grantRoot: string, generation: number) {
+async function startDaemon(t: TestContext, home: string, grantRoot: string, generation: number, wallClock = true) {
   const root = await mkdtemp(join(home, 'host-read-'));
-  await writeFile(join(root, 'seed.json'), JSON.stringify({ generation, revision: '1', grants: {}, wallClock: true }), { mode: 0o600 });
+  await writeFile(join(root, 'seed.json'), JSON.stringify({ generation, revision: '1', grants: {}, wallClock }), { mode: 0o600 });
   const host = daemon(root);
   const response = await host.call<{ socketPath: string; runtime: ComputerRuntime }>({ kind: 'host-read-start', grantRoot });
   const stopAllowing = allowLocalSocket(response.socketPath);
@@ -236,4 +243,98 @@ test('a paired Desktop reads current Settings and history from the daemon after 
       .filter(([, count]) => count > 0));
     t.diagnostic(JSON.stringify({ startupMs: +startupMs.toFixed(2), coldMs: +coldMs.toFixed(2), warmPairs: warm.length,
       p50Ms: percentile(warm, 0.5), p95Ms: percentile(warm, 0.95), refusedHostedAttempts: hosted }));
+  });
+
+test('a renewal hands same-computer reads to the new grant after early and late daemon polls, sign-out and revocation',
+  { skip: process.platform !== 'darwin' }, async t => {
+    const home = process.env.LUCIDITY_OFFLINE_FIXTURE_ROOT!;
+    const grantRoot = await mkdtemp('/private/tmp/lucidity-host-read.');
+    t.after(() => rm(grantRoot, { recursive: true, force: true }));
+    const directory = join(grantRoot, 'offline-reads');
+    // The daemon and Desktop share this clock, so a renewal window is reached without waiting minutes.
+    const { host, runtime } = await startDaemon(t, home, grantRoot, 1, false);
+    let clock = 0;
+    const setClock = async (at: number) => { clock = at; await host.call({ kind: 'clock', at }); };
+    const store = new HostReadCredentialFile(await mkdtemp(join(home, 'renewal-')), encryption);
+    const view = readyView(runtime);
+    const routes = new CodeReadRoutes(() => clock);
+    let relayReads = 0;
+    const reader = new SupervisedHostReads({ directory, store, routes, release, view: () => view, credential: () => key, now: () => clock,
+      route: (request, abort) => routes.read(request, { pair: () => undefined, read: async () => {
+        relayReads++;
+        return { state: 'unavailable' };
+      } }, abort) });
+    // A real scoped history read through the private socket with whatever grant Desktop holds.
+    const read = async () => (await reader.read(history(), signal)).status;
+    const handovers: Record<string, number> = {};
+
+    /** One offer. The daemon polls (or revokes) once `pollAfter` ms of Desktop's verification wait have passed,
+     * and a scoped read runs after every wait. */
+    async function renew(pollAfter: number, options: { revoke?: boolean; afterPoll?: (enrolling: DesktopHostReadEnrollment) => Promise<void> } = {}) {
+      const before = await store.load();
+      const reads: { at: number; status: string }[] = [];
+      let elapsed = 0, polledAt: number | undefined, polledMs = 0;
+      const enrolling = new DesktopHostReadEnrollment({ store, release, directory, apiUrl: HOSTED_API_URL,
+        current: () => ({ view, credential: key }), localLink: async () => link, now: () => clock,
+        wait: async ms => {
+          elapsed += ms;
+          if (polledAt === undefined && elapsed >= pollAfter) {
+            if (options.revoke) assert.equal(await host.call({ kind: 'host-read-revoke' }), true);
+            else assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready');
+            polledAt = elapsed;
+            polledMs = performance.now();
+            await options.afterPoll?.(enrolling);
+          }
+          reads.push({ at: elapsed, status: await read() });
+        },
+        fetch: async (_url, init) => {
+          const headers = { ...init?.headers as Record<string, string>, Authorization: 'fixture-desktop' };
+          return new Response(null, { status: await host.call<number>({ kind: 'host-read-offer', headers, body: String(init?.body) }) });
+        },
+      });
+      try { await enrolling.update({ credential: key, deviceId: devices.host, link, installationProof: 'bc'.repeat(32) }); }
+      finally { enrolling.close(); }
+      return { before, after: await store.load(), reads, elapsed, polledAt, realMs: performance.now() - polledMs };
+    }
+    const failedAt = (reads: { at: number; status: string }[]) => reads.filter(read => read.status !== 'ready').map(read => read.at);
+
+    // First grant, then a late and an early poll for each renewal. The old bearer stops working at the poll.
+    const first = await renew(18_000);
+    assert.equal(first.after?.credential.expiresAt, leaseMs);
+    assert.equal(await read(), 'ready');
+    for (const [poll, pollAfter] of [['late', 18_000], ['early', 250]] as const) {
+      const held = (await store.load())!.credential;
+      await setClock(held.expiresAt - HOST_READ_RENEW_LEAD_MS);
+      assert.equal(await read(), 'ready');
+      const renewed = await renew(pollAfter);
+      assert.equal(renewed.polledAt, pollAfter);
+      assert.notEqual(renewed.after?.credential.token, held.token);
+      assert.equal(renewed.after?.credential.expiresAt, clock + leaseMs);
+      // Desktop verifies one 250 ms install check after the poll; the sample at each end of it is the only failure.
+      assert.equal(renewed.elapsed, pollAfter + 250);
+      assert.deepEqual(failedAt(renewed.reads), [pollAfter, pollAfter + 250]);
+      assert.equal(await read(), 'ready');
+      handovers[poll] = +renewed.realMs.toFixed(2);
+    }
+
+    // Sign-out after the daemon installed the new grant: nothing is saved and reads stop.
+    let held = (await store.load())!.credential;
+    await setClock(held.expiresAt - HOST_READ_RENEW_LEAD_MS);
+    const signedOut = await renew(250, { afterPoll: enrolling => enrolling.invalidate() });
+    assert.equal(signedOut.after, undefined);
+    assert.ok(signedOut.reads.filter(read => read.at >= 250).every(read => read.status !== 'ready'));
+    assert.notEqual(await read(), 'ready');
+
+    // Revocation during a renewal: refused at the scheduled check, the held grant keeps its deadline and reads stop.
+    await renew(18_000);
+    held = (await store.load())!.credential;
+    await setClock(held.expiresAt - HOST_READ_RENEW_LEAD_MS);
+    assert.equal(await read(), 'ready');
+    const refused = await renew(250, { revoke: true });
+    assert.deepEqual(refused.after, refused.before);
+    assert.equal(refused.elapsed, 20_000);
+    assert.equal(failedAt(refused.reads)[0], 250);
+    assert.equal(await read(), 'denied');
+    assert.equal(relayReads, 0);
+    t.diagnostic(JSON.stringify({ handoverMs: handovers }));
   });
