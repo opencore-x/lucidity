@@ -34,10 +34,11 @@ export class RelayHostReadEnrollment {
 
   private async poll(signal: AbortSignal): Promise<'ready' | 'denied' | 'unavailable'> {
     const { installation, grants, scope } = this.options;
+    const expected = grants.revision;
     const installed = structuredClone(installation());
     const allowed = structuredClone(scope());
     const deny = async () => {
-      await grants.revoke();
+      await grants.revoke(expected);
       return 'denied' as const;
     };
     if (!installed || !allowed || !hostReadLocalBinding(installed)) return deny();
@@ -49,6 +50,7 @@ export class RelayHostReadEnrollment {
         headers: { Authorization: `Bearer ${installed.apiKey}` }, redirect: 'error', signal: budget,
       });
     } catch { return current() ? 'unavailable' : deny(); }
+    if (grants.revision !== expected) return 'denied';
     if (!current()) return deny();
     if (budget.aborted || response.status >= 500 || response.status === 429) return 'unavailable';
     if (response.status !== 200) return deny();
@@ -56,9 +58,6 @@ export class RelayHostReadEnrollment {
     if (!current()) return deny();
     if (budget.aborted) return 'unavailable';
     if (!parsed.success) return deny();
-    try {
-      await grants.acceptRelay(parsed.data, allowed);
-    } catch { return deny(); }
-    return current() ? 'ready' : deny();
+    return await grants.acceptRelay(parsed.data, allowed, expected, current) ? 'ready' : 'denied';
   }
 }

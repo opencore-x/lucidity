@@ -67,7 +67,11 @@ async function readRecord(file: string) {
  */
 export class HostReadGrants {
   private writing: Promise<unknown> = Promise.resolve();
+  private generation = 0;
   private readonly file: string;
+
+  /** Captured before a control request leaves the daemon. */
+  get revision() { return this.generation; }
 
   private constructor(
     readonly directory: string,
@@ -106,6 +110,24 @@ export class HostReadGrants {
     try { await directory.sync(); } finally { await directory.close(); }
   }
 
+  private invalidate() {
+    this.generation++;
+    this.active = undefined;
+  }
+
+  private activate(record: Record) {
+    this.generation++;
+    this.active = record;
+  }
+
+  private async remove() {
+    this.invalidate();
+    await assertPrivateControlPath(this.directory, true);
+    await unlink(this.file).catch(error => { if (!missing(error)) throw error; });
+    await this.syncDirectory();
+    this.generation++;
+  }
+
   private relayCurrent(evidence: HostReadEvidence) {
     const local = this.local?.();
     const now = this.now();
@@ -135,18 +157,29 @@ export class HostReadGrants {
   /** The HTTPS control client is the only caller for relay-issued grants.
    * The requested Desktop bearer stays on the holder; the relay sends its digest.
    */
-  acceptRelay(input: HostReadEvidence, allowed: HostReadScope) {
+  acceptRelay(input: HostReadEvidence, allowed: HostReadScope, expected: number, current: () => boolean) {
     const relay = HostReadEvidenceSchema.parse(input);
-    const scope = scopeSchema.parse(allowed);
+    const scope = scopeSchema.safeParse(allowed);
     return this.change(async () => {
-      if (!this.relayCurrent(relay)) throw new OfflineReadDenied();
-      this.active = undefined;
+      if (this.revision !== expected) return false;
+      const valid = () => current() && this.relayCurrent(relay);
+      if (!scope.success || !valid()) {
+        await this.remove();
+        return false;
+      }
       const { accountId, computerId, deviceId, protocol, issuedAt, expiresAt, id, tokenDigest } = relay;
       const record = recordSchema.parse({ version: 1, id, digest: tokenDigest, issuedAt, expiresAt,
-        validUntil: expiresAt, binding: id, peer: { accountId, computerId, deviceId, protocol }, scope, relay });
-      await this.persist(record);
-      if (!this.relayCurrent(relay)) throw new OfflineReadDenied();
-      this.active = record;
+        validUntil: expiresAt, binding: id, peer: { accountId, computerId, deviceId, protocol }, scope: scope.data, relay });
+      this.invalidate();
+      try {
+        await this.persist(record);
+        if (valid()) {
+          this.activate(record);
+          return true;
+        }
+      } catch { /* Persistence may have reached rename before failing. */ }
+      await this.remove();
+      return false;
     });
   }
 
@@ -160,23 +193,21 @@ export class HostReadGrants {
       const issuedAt = this.now();
       const expiresAt = Math.min(verified.validUntil, issuedAt + OFFLINE_READ_LEASE_MS);
       if (this.currentBinding(verified.peer) !== verified.binding || expiresAt <= issuedAt) throw new OfflineReadDenied();
-      this.active = undefined;
+      this.invalidate();
       const token = randomBytes(32).toString('hex');
       const record = recordSchema.parse({ ...verified, version: 1, id: randomUUID(),
         digest: digest(token).toString('hex'), issuedAt, expiresAt, scope });
       await this.persist(record);
       if (this.currentBinding(verified.peer) !== verified.binding || this.now() >= expiresAt) throw new OfflineReadDenied();
-      this.active = record;
+      this.activate(record);
       return { peer: verified.peer, token, expiresAt };
     });
   }
 
-  revoke() {
+  revoke(expected?: number) {
     return this.change(async () => {
-      this.active = undefined;
-      await assertPrivateControlPath(this.directory, true);
-      await unlink(this.file).catch(error => { if (!missing(error)) throw error; });
-      await this.syncDirectory();
+      if (expected !== undefined && this.revision !== expected) return;
+      await this.remove();
     });
   }
 
