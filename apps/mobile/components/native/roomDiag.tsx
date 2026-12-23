@@ -107,6 +107,34 @@ export function healthVerdict(
   };
 }
 
+export function codeConnectionSummary(input: CodeConnectionInput | undefined, snap: RoomSnapshot | null, now = Date.now()) {
+  const evidence = input ?? { identity: 'unknown', relay: 'unknown' };
+  const rows = codeConnectionDetails(evidence, now);
+  const { identity, relay, presence, presenceFresh, direct } = evidence;
+  const relayReady = relay === 'connected' && presenceFresh !== false && !!presence?.daemonConnected;
+  const localEvidence = direct?.some(route => route.state !== 'unavailable');
+  const color = identity === 'unknown' ? GRAY
+    : identity === 'revoked' || snap?.yielded || snap?.lastTurnDropped ? AMBER
+    : relayReady ? GREEN
+    : relay === 'disconnected' && !localEvidence ? RED : AMBER;
+  return { rows, verdict: { text: rows[0]!.value, color } };
+}
+
+/** Relay troubleshooting for Code, where a missing room participant says nothing about local access. */
+export function codeRelayNote(input: CodeConnectionInput | undefined, snap: RoomSnapshot | null,
+  mismatch: boolean, liveStale: boolean) {
+  if (input?.identity !== 'current' || !snap) return;
+  if (snap.yielded) return 'Relay parked · Use here';
+  if (mismatch) return 'Wrong relay room · reload to re-dial';
+  if (liveStale) return 'Relay keepalives unanswered';
+  if (input.relay === 'reconnecting' && snap.attempt > 0) return `Relay retry #${snap.attempt}`;
+  if (input.relay !== 'connected') return;
+  if (input.presenceFresh === false || !input.presence) return 'Waiting for current relay presence';
+  if (!input.presence.daemonConnected) return 'Computer absent from the relay room';
+  if (snap.lastTurnDropped) return 'Last reply dropped · the computer may have finished it';
+  if (snap.pongsSeen === 0) return 'Relay has yet to echo a keepalive';
+}
+
 // Human labels for the WebSocket close codes this app actually produces or sees.
 const CLOSE_LABELS: Record<number, string> = {
   1000: 'normal',
@@ -259,11 +287,9 @@ export function DiagDot({
     return () => clearInterval(id);
   }, []);
   // A restore transition can render between polls. Read the room then too.
-  const input = getCodeConnection?.();
-  const details = input && codeConnectionDetails(input);
-  const relayColor = dotColor(getSnapshot());
-  const color = relayColor === GREEN && input &&
-    (input.identity !== 'current' || input.presenceFresh === false || input.relay !== 'connected') ? AMBER : relayColor;
+  const snap = getSnapshot();
+  const code = getCodeConnection && codeConnectionSummary(getCodeConnection(), snap);
+  const color = code?.verdict.color ?? dotColor(snap);
   const restoring = restoringWorkspaces && color === GREEN;
   return (
     <Pressable
@@ -271,7 +297,7 @@ export function DiagDot({
       hitSlop={14}
       accessibilityRole="button"
       accessibilityLabel={restoring ? 'Connection diagnostics, restoring workspaces'
-        : details ? `Connection diagnostics. ${details[0]?.value}. ${details[1]?.value}.` : 'Connection diagnostics'}
+        : code ? `Connection diagnostics. ${code.verdict.text}. ${code.rows[1]?.value}.` : 'Connection diagnostics'}
       aria-busy={restoring}
       style={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}
     >

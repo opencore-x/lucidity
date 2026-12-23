@@ -1,6 +1,6 @@
 import { perf } from '@/lib/perfMeter';
 import { PerfBlock } from './PerfBlock';
-import { CodeConnectionDetails } from './CodeConnectionDetails';
+import { CodeConnectionDetails, CodeConnectionHeadline } from './CodeConnectionDetails';
 import * as React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -21,6 +21,8 @@ import {
   closeLabel,
   diagTabs,
   healthVerdict,
+  codeConnectionSummary,
+  codeRelayNote,
   roomMismatch,
   turnFlags,
   AMBER,
@@ -223,7 +225,10 @@ export function RoomDiagnostics({
   const liveStale =
     snap != null && snap.status === 'open' && snap.pongsSeen > 0 && snap.keepalivesSinceProof >= 2;
   const mismatch = roomMismatch(roomTarget, snap);
-  const verdict = healthVerdict(snap, now, mismatch, liveStale);
+  const codeEvidence = getCodeConnection?.();
+  const code = getCodeConnection && codeConnectionSummary(codeEvidence, snap, now);
+  const verdict = code?.verdict ?? healthVerdict(snap, now, mismatch, liveStale);
+  const relayNote = code && codeRelayNote(codeEvidence, snap, mismatch, liveStale);
   const shownLog = hideHeartbeats ? collapseHeartbeats(log) : log;
 
   return (
@@ -285,12 +290,12 @@ export function RoomDiagnostics({
           {snap ? (
             <>
               {/* The at-a-glance verdict — the single line that answers "is it OK now?". */}
-              <View style={styles.verdict}>
+              {code ? <CodeConnectionHeadline verdict={code.verdict} scheme={scheme} /> : <View style={styles.verdict}>
                 <View style={[styles.verdictDot, { backgroundColor: verdict.color }]} />
                 <Text style={[styles.verdictText, { color: verdict.color }]} numberOfLines={2}>
                   {verdict.text}
                 </Text>
-              </View>
+              </View>}
 
               {/* Segmented tabs. Only the selected view mounts, so there's no nested-scroll
                   conflict. */}
@@ -325,8 +330,7 @@ export function RoomDiagnostics({
                 {tab === 'connection' ? (
                   <>
                     <View style={styles.rows}>
-                      {getCodeConnection ? <CodeConnectionDetails
-                        input={getCodeConnection() ?? { identity: 'unknown', relay: 'unknown' }} scheme={scheme} now={now} /> : <Row
+                      {code ? <CodeConnectionDetails rows={code.rows} scheme={scheme} /> : <Row
                         label="daemon"
                         value={
                           snap.daemonConnected
@@ -336,6 +340,7 @@ export function RoomDiagnostics({
                         color={snap.daemonConnected ? GREEN : RED}
                         fg={fg}
                       />}
+                      {relayNote && <Row label="relay check" value={relayNote} fg={fg} />}
                       <Row label="env" value={apiUrl.replace(/^https?:\/\//, '')} fg={fg} />
                       <Row
                         label="room socket"

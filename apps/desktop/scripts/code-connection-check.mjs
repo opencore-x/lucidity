@@ -16,7 +16,8 @@ await mkdir(output, { recursive: true });
 const fixture = `
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CodeConnectionDetails as MobileDetails } from '../mobile/components/native/CodeConnectionDetails';
+import { CodeConnectionDetails as MobileDetails, CodeConnectionHeadline } from '../mobile/components/native/CodeConnectionDetails';
+import { codeConnectionSummary, codeRelayNote } from '../mobile/components/native/roomDiag';
 import { CodeReadRoutes } from '../../packages/shared/src/codeReadRoutes';
 import './renderer/styles.css';
 
@@ -35,9 +36,9 @@ const { ConnectionBar } = await import('./renderer/ConnectionBar');
 const routes = new CodeReadRoutes();
 let input;
 async function setState(state) {
-  const online = ['relay','unknown-provider','observer','recovered'].includes(state);
+  const online = ['relay','lan','awaiting-presence','unknown-provider','observer','recovered'].includes(state);
   const signedIn = state !== 'changed';
-  const live = { type:'presence', daemonConnected:online, computer, runtime, readOnly:state === 'observer' };
+  const live = { type:'presence', daemonConnected:online && state !== 'lan', computer, runtime, readOnly:state === 'observer' };
   const presence = signedIn ? live : null;
   routes.bind();
   routes.bind(scope);
@@ -49,7 +50,7 @@ async function setState(state) {
   current = { ...current, connected:online, workReady:online, account:signedIn ? account : undefined, presence, directReadEvidence:direct };
   observers.forEach(fn => fn({type:'connection',connection:current}));
   input = { identity:signedIn ? 'current' : 'unknown', relay:!signedIn ? 'unknown' : online ? 'connected' : state === 'reconnecting' ? 'reconnecting' : 'disconnected',
-    presence, direct, provider:state === 'unknown-provider' ? 'codex' : 'claude' };
+    presence, presenceFresh:state !== 'awaiting-presence', direct, provider:state === 'unknown-provider' ? 'codex' : 'claude' };
 }
 await setState('relay');
 
@@ -63,6 +64,9 @@ function Fixture() {
     set(next); setClient(platform); setScheme(theme);
   };
   const mobile = client !== 'desktop';
+  const snap = { status:current.connected ? 'open' : 'closed', daemonConnected:current.presence?.daemonConnected, pongsSeen:1 };
+  const code = codeConnectionSummary(input, snap);
+  const relayNote = codeRelayNote(input, snap, false, false);
   const colors = scheme === 'dark' ? { color:'#ededed', background:'#151515' } : { color:'#202020', background:'#f8f8f8' };
   return <main style={{...colors, minHeight:'100vh', padding:16}}>
     <header style={{display:'flex', justifyContent:'space-between', alignItems:'center', minHeight:44, gap:12}}>
@@ -80,7 +84,9 @@ function Fixture() {
       <header style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}>
         <strong>Connection</strong><button onClick={() => open(false)} style={{minHeight:44}}>Done</button>
       </header>
-      <MobileDetails input={input} now={Date.now()} scheme={scheme} />
+      <CodeConnectionHeadline verdict={code.verdict} scheme={scheme} />
+      <MobileDetails rows={code.rows} scheme={scheme} />
+      {relayNote && <span>{relayNote}</span>}
     </section>}
   </main>;
 }
@@ -177,10 +183,14 @@ try {
   await until(() => evaluate('!!document.querySelector(\'[aria-label="Connection diagnostics"]\')'));
   await click('[aria-label="Connection diagnostics"]');
   await includes('Verified on local network');
+  await includes('Computer absent from the relay room');
+  assert.equal(await evaluate('document.querySelector("[role=dialog]").textContent.includes("Mac offline")'), false);
+  assert.equal(await evaluate('!!document.querySelector(\'[aria-label="Verified on local network"]\')'), true);
   assert.equal(await fits(), true);
   await capture('mobile-lan-light-narrow');
   for (const [state, label] of [['stale','Last local check is stale'], ['revoked','Local access could not be verified'],
     ['unknown-provider','Readiness unknown'], ['disconnected','Reachability unknown'], ['changed','Sync unverified'],
+    ['awaiting-presence','Waiting for current relay presence'],
     ['recovered','Connected through relay']]) {
     await show(state, 'android', 'dark'); await includes(label);
     assert.equal(await fits(), true);

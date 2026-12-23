@@ -10,7 +10,7 @@ import type { RoomSnapshot } from './roomClient';
 import { useWorkspaceRestore } from '../hooks/useWorkspaceRestore';
 import * as connState from '../components/native/connState';
 import * as workspaceMenu from './worktree-menu';
-import { codeConnectionDetails } from '@lucidity/shared';
+import { codeConnectionDetails, type CodeConnectionInput } from '@lucidity/shared';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -37,7 +37,7 @@ const noop = () => {};
 const empty = () => ({});
 
 function codeScreen(connection: () => RoomSnapshot, load: () => Promise<void>, focused: () => boolean) {
-  const computer = { presence: { computer: { id: 'mini' } } };
+  const computer = { account: 'fixture-account', presence: { computer: { id: 'mini' } } };
   const worktrees = { state: { workers: {} }, refreshWorkers: noop, setViewingWorker: noop, selectedWorker: () => null };
   const screenModules: Record<string, unknown> = {
     ...modules,
@@ -48,7 +48,7 @@ function codeScreen(connection: () => RoomSnapshot, load: () => Promise<void>, f
       useFocusEffect: (effect: React.EffectCallback) => React.useEffect(() => focused() ? effect() : undefined, [effect, focused()]),
       useRouter: empty, useLocalSearchParams: empty,
     },
-    '@clerk/clerk-expo': { useAuth: empty },
+    '@clerk/clerk-expo': { useAuth: () => ({ userId: computer.account, isSignedIn: true }) },
     '@lucidity/shared': { sessionProvider: noop },
     '@/components/native/StatusBanner': { ...connState, StatusBanner: 'StatusBanner' },
     '@/components/native/RoomDiagnostics': { DiagDot, RoomDiagnostics: 'RoomDiagnostics' },
@@ -57,6 +57,10 @@ function codeScreen(connection: () => RoomSnapshot, load: () => Promise<void>, f
     }) },
     '@/hooks/useLucidAsk': { EMPTY_MESSAGES: [], useLucid: () => ({
       ...connection(), getSnapshot: connection, activeRepo: 'example', openRepos: ['example'],
+      getCodeConnection: () => ({
+        identity: 'current', relay: connection().status === 'open' ? 'connected' : 'disconnected',
+        presence: { type: 'presence', daemonConnected: connection().daemonConnected },
+      }),
       repos: [], sessions: {}, prs: {}, checkoutContexts: {}, needsAttention: [],
       modeFor: () => 'in-place', setViewing: noop, refreshPrs: noop, providerOf: noop,
     }) },
@@ -197,6 +201,44 @@ test('connection warnings take priority and clearing them reveals the still-acti
   assert.equal(state(view), 'restoring');
   await act(async () => read.resolve());
   assert.equal(state(view), GREEN);
+});
+
+test('Code diagnostics distinguish LAN verification from a missing relay participant', async t => {
+  const snap = { ...healthy, daemonConnected: false, machine: 'Fixture Mac' };
+  const lan: CodeConnectionInput = {
+    identity: 'current', relay: 'connected', presenceFresh: true,
+    presence: { type: 'presence', daemonConnected: false },
+    direct: [{ route: 'lan', state: 'verified', verifiedUntil: Infinity }],
+  };
+  // The raw socket diagnostics retain their previous wording for non-Code callers.
+  assert.match(diagnostics.healthVerdict(snap, 100, false, false).text, /Mac offline/);
+  const result = diagnostics.codeConnectionSummary(lan, snap, 100);
+  assert.equal(result.verdict.text, 'Verified on local network');
+  assert.equal(result.verdict.text, result.rows[0]?.value);
+  assert.equal(diagnostics.codeRelayNote(lan, snap, false, false), 'Computer absent from the relay room');
+  const cases: [CodeConnectionInput | undefined, string][] = [
+    [lan, 'Verified on local network'],
+    [{ ...lan, direct: [{ route: 'lan', state: 'verified', verifiedUntil: 0 }] }, 'Last local check is stale'],
+    [{ ...lan, direct: [{ route: 'lan', state: 'denied' }] }, 'Local access could not be verified'],
+    [{ ...lan, direct: [], presenceFresh: false, presence: { type: 'presence', daemonConnected: true } }, 'Reachability unknown'],
+    [{ ...lan, identity: 'revoked' }, 'Access needs verification'],
+    [undefined, 'Reachability unknown'],
+  ];
+  const dot = (value: CodeConnectionInput | undefined) =>
+    <DiagDot onPress={noop} getSnapshot={() => healthy} getCodeConnection={() => value} restoringWorkspaces />;
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(dot(lan)); });
+  t.after(() => act(() => view.unmount()));
+  for (const [input, headline] of cases) {
+    const summary = diagnostics.codeConnectionSummary(input, healthy, 100);
+    assert.equal(summary.verdict.text, headline);
+    assert.equal(summary.rows[0]?.value, headline);
+    assert.equal(summary.rows[3]?.value, input?.identity === 'revoked' ? 'Access needs verification' : 'Send access unconfirmed');
+    await act(async () => view.update(dot(input)));
+    assert.notEqual(state(view), GREEN);
+    assert.notEqual(state(view), 'restoring');
+    assert.ok(view.root.findByType('Pressable' as never).props.accessibilityLabel.includes(headline));
+  }
 });
 
 test('the Code header shows a 450 ms reconnect restore while the outage banner is still debounced', async t => {
