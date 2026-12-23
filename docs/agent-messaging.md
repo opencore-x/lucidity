@@ -149,6 +149,11 @@ coordinator can mark the whole exchange `completed` with
 can stop for a blocker or approval. When an exchange stops, the daemon keeps
 one linked report for the person and skips further automatic execution.
 Cancellation and interrupted execution stop automatic follow-ups as well.
+One exception keeps a batch's deferred work: after a `completed` stop, the
+queue-empty marker for that batch still runs its full checks and push, without
+agent tools. It uses the exchange's remaining time and is skipped if none is
+left or an execution from before a restart is still recorded. Every other stop
+skips the marker, and a completed exchange accepts no further sends.
 
 ## Completion
 

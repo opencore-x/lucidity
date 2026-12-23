@@ -211,9 +211,16 @@ export class AgentMessages {
     return this.guard.status(exchange.id, exchange.round);
   }
 
+  /** A queue-empty marker still owes the batch's checks after the coordinator completes the exchange.
+   * It runs within the remaining budget, and every other stop still skips it. */
+  private executionPolicy(request: CodeRequest, exchange: NonNullable<ReturnType<AgentMessages['exchangeFor']>>) {
+    return this.batchPredecessor(request) ? this.guard.closingStatus(exchange.id, exchange.round)
+      : this.guard.status(exchange.id, exchange.round);
+  }
+
   skipStoppedExecution(request: CodeRequest) {
     const exchange = this.exchangeFor(request);
-    const policy = exchange && this.guard.status(exchange.id, exchange.round);
+    const policy = exchange && this.executionPolicy(request, exchange);
     if (!policy?.stop) return undefined;
     if (request.agentContinuationOf) {
       const handoff = this.continuationOrigin(request);
@@ -245,7 +252,7 @@ export class AgentMessages {
     const path = actor && this.find(actor)?.path;
     const tree = this.deps.tree ?? exchangeTree;
     const before = path ? tree(path) : undefined;
-    const remainingMs = this.guard.start(exchange.id, exchange.round);
+    const remainingMs = this.guard.start(exchange.id, exchange.round, !!this.batchPredecessor(request));
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort(budgetError);

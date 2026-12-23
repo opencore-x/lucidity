@@ -1184,6 +1184,168 @@ test('a daemon batch marker inherits the exchange and cannot open a new one', as
   await until(() => blocked);
 });
 
+const laneMarkers = (f: ReturnType<typeof fixture>, repo: number) =>
+  f.logs.runtime.commands(JSON.stringify(['code', f.repos[repo]!.id, 'in-place']))
+    .map(({ request }) => request as CodeRequest).filter(request => request.prompt === QUEUE_EMPTY_MARKER);
+
+/** The daemon's path for a queue-empty marker: pre-provider check, metered execution, no agent tools. */
+async function closingCheck(f: ReturnType<typeof fixture>, request: CodeRequest, source: number) {
+  assert.equal(f.service.suppressAgentTools(request), true);
+  assert.equal(f.service.skipStoppedExecution(request), undefined);
+  const execution = f.service.startExecution(request);
+  try {
+    await assert.rejects(f.service.command({ ...f.send, requestId: uuidv7(), sourceId: f.ids[source], targetId: f.ids[source ? 2 : 1] }),
+      /cannot start another handoff/);
+  } finally { execution.finish(); }
+}
+
+/** Run deferred human work, then the review of a worker reply, as the last two turns of a batch. */
+async function batchEndingInReview(f: ReturnType<typeof fixture>, review: (request: CodeRequest) => Promise<void>,
+  marker = (request: CodeRequest) => closingCheck(f, request, 0)) {
+  f.linkCompletions(() => {});
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const checks: string[] = [];
+  const deferred = personTurn(f, 'Deferred human edit');
+  f.setExecute(async request => {
+    if (request.prompt === QUEUE_EMPTY_MARKER) {
+      checks.push(request.id);
+      await marker(request);
+      if (f.logs.runtime.status(request.id).terminated) return;
+    }
+    if (request.id === deferred.id) await gate;
+    if (request.agentContinuationOf) await review(request);
+    f.logs.append(request.id, { type: 'done', text: request.agentMessage ? 'Verified worker result' : 'Done', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(deferred);
+  await until(() => f.calls.some(call => call.id === deferred.id));
+  f.queue().requestBatch(deferred.id);
+  await f.service.command(f.send);
+  await until(() => delivered(f).length === 1);
+  const reply = delivered(f)[0]!;
+  assert.equal(reply.afterRequestId, deferred.id);
+  release();
+  await until(() => laneMarkers(f, 0).length === 1);
+  const queued = laneMarkers(f, 0)[0]!;
+  assert.equal(queued.afterRequestId, reply.id);
+  await until(() => f.logs.runtime.status(queued.id).terminated);
+  return { checks, terminal: f.logs.runtime.terminal(queued.id) };
+}
+
+const exchangeStop = async (f: ReturnType<typeof fixture>) =>
+  ((await f.service.command(f.send)).exchange as { stop?: string }).stop;
+
+test('the batch check runs once after the coordinator completes a review that ends the batch', async t => {
+  const f = fixture(t);
+  const { checks, terminal } = await batchEndingInReview(f, async () => {
+    await f.service.command({ action: 'finish-exchange', sourceId: f.ids[0], reason: 'completed' });
+  });
+  assert.equal(checks.length, 1);
+  assert.equal(terminal?.type, 'done');
+  assert.equal(await exchangeStop(f), 'completed');
+  await assert.rejects(f.service.command({ ...f.send, requestId: uuidv7() }), /cannot start another handoff|finished its authorized work/);
+});
+
+for (const [name, stop] of [['blocked', 'blocked'], ['needs approval', 'approval']] as const) {
+  test(`the batch check is skipped when the review leaves the exchange ${name}`, async t => {
+    const f = fixture(t);
+    const { checks, terminal } = await batchEndingInReview(f, async () => {
+      new ExchangeGuard(f.logs.runtime).stop(f.send.requestId, stop);
+    });
+    assert.deepEqual(checks, []);
+    assert.equal(terminal?.type, 'cancelled');
+    assert.equal(terminal?.queueAction, 'cancel');
+    assert.equal(await exchangeStop(f), stop);
+  });
+}
+
+test('a completed exchange with no time left skips its batch check', async t => {
+  let clock = 0;
+  const f = fixture(t, undefined, undefined, { budgetMs: 1000, clock: () => clock });
+  const { checks, terminal } = await batchEndingInReview(f, async request => {
+    const execution = f.service.startExecution(request);
+    await f.service.command({ action: 'finish-exchange', sourceId: f.ids[0], reason: 'completed' });
+    clock += 1000;
+    execution.finish();
+  });
+  assert.deepEqual(checks, []);
+  assert.equal(terminal?.queueAction, 'cancel');
+  assert.equal(await exchangeStop(f), 'completed');
+});
+
+test('the batch check after completion stops when the remaining time runs out', async t => {
+  let clock = 0;
+  const f = fixture(t, undefined, undefined, { budgetMs: 60_000, clock: () => clock });
+  let exhausted: string | undefined;
+  const { checks, terminal } = await batchEndingInReview(f, async request => {
+    const execution = f.service.startExecution(request);
+    await f.service.command({ action: 'finish-exchange', sourceId: f.ids[0], reason: 'completed' });
+    clock += 59_980;
+    execution.finish();
+  }, async request => {
+    const execution = f.service.startExecution(request);
+    await new Promise<void>(resolve => execution.signal!.addEventListener('abort', () => resolve(), { once: true }));
+    exhausted = f.service.budgetFailure(execution.signal);
+    execution.finish();
+    f.logs.append(request.id, { type: 'error', code: 'agent_exchange_budget', message: exhausted });
+  });
+  assert.equal(checks.length, 1);
+  assert.match(exhausted ?? '', /active execution time budget/);
+  assert.equal(terminal?.code, 'agent_exchange_budget');
+  assert.equal(await exchangeStop(f), 'completed');
+});
+
+test('a completed exchange with execution outstanding from before a restart skips its batch check', async t => {
+  const f = fixture(t);
+  const { checks, terminal } = await batchEndingInReview(f, async () => {
+    await f.service.command({ action: 'finish-exchange', sourceId: f.ids[0], reason: 'completed' });
+    const saved = f.logs.runtime.get<Record<string, unknown>>('agent-exchange-policy', f.send.requestId)!;
+    f.logs.runtime.set('agent-exchange-policy', f.send.requestId, { ...saved, active: 1 });
+  });
+  assert.deepEqual(checks, []);
+  assert.equal(terminal?.queueAction, 'cancel');
+});
+
+test('a worker batch check still runs when the coordinator completes the exchange before it starts', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  let release!: () => void, closed!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const completed = new Promise<void>(resolve => { closed = resolve; });
+  const checks: string[] = [];
+  const deferred = { ...personTurn(f, 'Deferred worker edit'), repoId: f.repos[1]!.id };
+  f.setExecute(async request => {
+    if (request.prompt === QUEUE_EMPTY_MARKER) {
+      checks.push(request.id);
+      await closingCheck(f, request, 1);
+    }
+    if (request.id === deferred.id) await gate;
+    if (request.agentMessage) {
+      f.logs.append(request.id, { type: 'done', text: 'Verified worker result', sessionId: 'claude-session' });
+      await completed; // The handoff leaves the worker's queue only after the coordinator has closed.
+      return;
+    }
+    if (request.agentContinuationOf) {
+      await f.service.command({ action: 'finish-exchange', sourceId: f.ids[0], reason: 'completed' });
+      closed();
+    }
+    f.logs.append(request.id, { type: 'done', text: 'Done', sessionId: 'claude-session' });
+  });
+  f.queue().enqueue(deferred);
+  await until(() => f.calls.some(call => call.id === deferred.id));
+  f.queue().requestBatch(deferred.id);
+  await f.service.command(f.send);
+  release();
+  await completed;
+  await until(() => laneMarkers(f, 1).length === 1);
+  const marker = laneMarkers(f, 1)[0]!;
+  assert.equal(marker.afterRequestId, f.send.requestId);
+  await until(() => f.logs.runtime.status(marker.id).terminated);
+  assert.equal(checks.length, 1);
+  assert.equal(f.logs.runtime.terminal(marker.id)?.type, 'done');
+  assert.equal(await exchangeStop(f), 'completed');
+});
+
 test('an authorized continuation turn cannot send, whatever the model tries', async t => {
   const f = fixture(t);
   f.linkCompletions(() => {});
