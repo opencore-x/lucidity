@@ -55,10 +55,11 @@ published by the fixture. It still rejects every TCP connect and fetch. Cold
 samples include the child and TypeScript loader startup. Each timed warm pair
 includes protected discovery, grant verification and both reads.
 
-The fixture substitutes verified enrollment, current compatibility state,
-and the Desktop credential encryption provider. The child control pipe supplies
-the initial synthetic grant and nominates the sole socket allowed by the test's
-network guard. Actual Desktop discovery reads the daemon's owner-private locator
+The fixture injects authenticated device and host identities, compatibility
+state, and Desktop credential encryption. It submits a bearer digest to the
+relay's HTTPS control handler and polls through the daemon's control client. The
+fixture nominates the sole socket allowed by its network guard. Actual Desktop
+discovery reads the daemon's owner-private locator
 and verifies its directory, file and socket before sending the bearer. The daemon
 authenticates the bearer and returns its bound peer and expiry before the shared
 `CodeReadRoutes` supervisor accepts the session. The daemon stores the bearer
@@ -73,18 +74,19 @@ denial, expired grant, stale scope, invalid response or aborted read stops there
 
 Production bootstrap and routing stay gated. To activate this path:
 
-1. Supply a relay-owned enrollment result derived from the authenticated
-   credential, active device registration and installation proof, canonical
-   computer registration, and ready verdict for the exact device release and
-   protocol. A normal forwarded request cannot carry enrollment authority. The
-   current installation link is roster metadata and a request's device ID is
-   client-supplied.
-2. Have the daemon accept enrollment from the authenticated relay control path.
-   Persist the verified pairing/release binding, including durable invalidation
-   on locally learned revocations and compatibility changes. Recheck the binding
-   on every read and after restart. A missing current binding denies access.
-   Cloud-side revocation learned only after reconnect can leave a grant usable
-   until its bounded expiry.
+1. The dedicated HTTPS control endpoint is disabled by default. It uses the
+   authenticated Desktop credential, its active registered installation proof,
+   the canonical managed computer credential and local installation proof, and
+   the ready verdict for the exact Desktop release and host protocol. Desktop
+   submission and Keychain wiring are still required. The holder generates the
+   bearer and sends only its digest.
+2. Schedule the daemon control poll when installed routing is enabled. The
+   daemon only accepts evidence from separately authenticated HTTPS, compares
+   its current host credential, computer ID, version and protocol, and stores
+   the original bounded expiry. Explicit control denial removes the grant.
+   The daemon drops a stored binding when a changed local installation is
+   observed. A relay restart clears pending offers. During a hosted outage,
+   revocations the host has yet to learn may take effect at expiry.
 3. Start the private endpoint from installed daemon startup after establishing
    directory ownership. The Desktop Settings adapter already uses the
    supervisor behind a disabled gate. Feed it the verified enrollment via

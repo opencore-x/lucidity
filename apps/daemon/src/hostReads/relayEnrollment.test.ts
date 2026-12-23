@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import test, { type TestContext } from 'node:test';
+import { HOSTED_API_URL, HOST_READ_CONTROL_PATH, type HostReadEvidence } from '@lucidity/shared';
+import { HostReadGrants } from './grants.js';
+import { RelayHostReadEnrollment, hostReadLocalBinding } from './relayEnrollment.js';
+
+const macOnly = { skip: process.platform !== 'darwin' };
+const original = { apiUrl: HOSTED_API_URL, apiKey: 'luc_pc_' + '1'.repeat(64), computerId: 'paired', version: '0.18.0', protocol: 5 };
+const token = 'a'.repeat(64);
+const signal = new AbortController().signal;
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp('/private/tmp/lucidity-enrollment.');
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let installed = original;
+  const local = hostReadLocalBinding(original)!;
+  const evidence: HostReadEvidence = {
+    ...local, accountId: '10000000-0000-4000-8000-000000000010', deviceId: 'registered',
+    desktop: '2'.repeat(64), desktopProof: '3'.repeat(64), hostProof: '4'.repeat(64),
+    pairedAt: new Date(0).toISOString(), release: 'desktop-release', id: randomUUID(), issuedAt: 100, expiresAt: 5000,
+    tokenDigest: createHash('sha256').update(token).digest('hex'),
+  };
+  const open = () => HostReadGrants.open({ root, now: () => 100, currentBinding: () => undefined,
+    local: () => hostReadLocalBinding(installed) });
+  const refresh = (grants: HostReadGrants, fetch: typeof globalThis.fetch = async (url, opts) => {
+    assert.equal(String(url), HOSTED_API_URL + HOST_READ_CONTROL_PATH);
+    assert.deepEqual(opts?.headers, { Authorization: `Bearer ${original.apiKey}` });
+    assert.equal(opts?.redirect, 'error');
+    return Response.json(evidence);
+  }) => new RelayHostReadEnrollment({ grants, fetch, scope: () => ({ settings: true }), installation: () => installed });
+  return { open, refresh, evidence, switchTo: (overrides: Partial<typeof original>) => { installed = { ...original, ...overrides }; } };
+}
+
+test('observed device key, pair or version replacement durably invalidates the cached control grant', macOnly, async t => {
+  for (const [name, change] of [
+    ['different account credential', { apiKey: 'luc_pc_' + '2'.repeat(64) }],
+    ['different paired computer', { computerId: 'replacement' }],
+    ['daemon downgrade', { version: '0.17.0' }],
+  ] as const) {
+    await t.test(name, async sub => {
+      const f = await fixture(sub);
+      const store = await f.open();
+      assert.equal(await f.refresh(store).refresh(signal), 'ready');
+      assert.ok((await f.open()).session(token));
+      f.switchTo(change);
+      assert.equal((await f.open()).session(token), undefined);
+      f.switchTo({});
+      assert.equal((await f.open()).session(token), undefined);
+    });
+  }
+});
+
+test('a delayed control reply cannot restore a grant after the installation changes', macOnly, async t => {
+  const f = await fixture(t);
+  const store = await f.open();
+  assert.equal(await f.refresh(store).refresh(signal), 'ready');
+  let reply!: (response: Response) => void;
+  const waiting = f.refresh(store, () => new Promise(resolve => { reply = resolve; })).refresh(signal);
+  f.switchTo({ computerId: 'replacement' });
+  reply(Response.json(f.evidence));
+  assert.equal(await waiting, 'denied');
+  f.switchTo({});
+  assert.equal((await f.open()).session(token), undefined);
+});
+
+test('a replacement control offer retires the old bearer across restart', macOnly, async t => {
+  const f = await fixture(t);
+  const store = await f.open();
+  assert.equal(await f.refresh(store).refresh(signal), 'ready');
+  const replacement = 'b'.repeat(64);
+  const renew = f.refresh(store, async () => Response.json({ ...f.evidence, id: randomUUID(),
+    tokenDigest: createHash('sha256').update(replacement).digest('hex') }));
+  assert.equal(await renew.refresh(signal), 'ready');
+  const reopened = await f.open();
+  assert.equal(reopened.session(token), undefined);
+  assert.ok(reopened.session(replacement));
+});
+
+test('network loss preserves the bounded grant and explicit control denial removes it', macOnly, async t => {
+  const f = await fixture(t);
+  const store = await f.open();
+  assert.equal(await f.refresh(store).refresh(signal), 'ready');
+  const unavailable = f.refresh(store, async () => { throw Error('fixture offline'); });
+  assert.equal(await unavailable.refresh(signal), 'unavailable');
+  assert.ok(store.session(token));
+  const denied = f.refresh(store, async () => new Response(null, { status: 403 }));
+  assert.equal(await denied.refresh(signal), 'denied');
+  assert.equal((await f.open()).session(token), undefined);
+});

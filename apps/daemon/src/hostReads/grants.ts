@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { HostReadEvidenceSchema, HOST_READ_CONTROL_MS, type HostReadEvidence } from '@lucidity/shared';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
 import {
   OFFLINE_READ_LEASE_MS, OfflineHistoryScopeSchema, OfflineReadDenied,
@@ -22,11 +23,13 @@ const recordSchema = enrollmentSchema.extend({
   version: z.literal(1), id: z.uuid(), digest: z.string().regex(hexToken),
   issuedAt: z.number().int().nonnegative(), expiresAt: z.number().int().positive(),
   scope: scopeSchema,
+  relay: HostReadEvidenceSchema.optional(),
 });
 type Record = z.infer<typeof recordSchema>;
 
 export type HostReadEnrollment = z.infer<typeof enrollmentSchema>;
 export type HostReadScope = z.infer<typeof scopeSchema>;
+export type HostReadLocalBinding = Pick<HostReadEvidence, 'host' | 'computerId' | 'version' | 'protocol'>;
 
 const fileLimit = 16_384;
 const digest = (token: string) => createHash('sha256').update(token).digest();
@@ -71,6 +74,7 @@ export class HostReadGrants {
     private active: Record | undefined,
     private readonly currentBinding: (peer: OfflineReadPeer) => string | undefined,
     private readonly now: () => number,
+    private readonly local?: () => HostReadLocalBinding | undefined,
   ) {
     this.file = join(directory, 'grant.json');
   }
@@ -79,13 +83,16 @@ export class HostReadGrants {
     root: string;
     currentBinding(peer: OfflineReadPeer): string | undefined;
     now?: () => number;
+    local?: () => HostReadLocalBinding | undefined;
   }) {
     const directory = join(options.root, 'offline-reads');
     // Directory fsync and the local UNIX transport are verified on macOS.
     if (process.platform !== 'darwin') throw Error('Host read storage is unavailable on this platform.');
     await privateDirectory(directory);
-    return new HostReadGrants(directory, await readRecord(join(directory, 'grant.json')),
-      options.currentBinding, options.now ?? Date.now);
+    const record = await readRecord(join(directory, 'grant.json'));
+    const store = new HostReadGrants(directory, record, options.currentBinding, options.now ?? Date.now, options.local);
+    if (record?.relay && !store.relayCurrent(record.relay)) await store.revoke();
+    return store;
   }
 
   private change<T>(action: () => Promise<T>): Promise<T> {
@@ -97,6 +104,50 @@ export class HostReadGrants {
   private async syncDirectory() {
     const directory = await open(this.directory, 'r');
     try { await directory.sync(); } finally { await directory.close(); }
+  }
+
+  private relayCurrent(evidence: HostReadEvidence) {
+    const local = this.local?.();
+    const now = this.now();
+    return local?.host === evidence.host && local.computerId === evidence.computerId &&
+      local.version === evidence.version && local.protocol === evidence.protocol &&
+      evidence.issuedAt <= now && evidence.expiresAt > now &&
+      evidence.expiresAt - evidence.issuedAt <= HOST_READ_CONTROL_MS;
+  }
+
+  private async persist(record: Record) {
+    await assertPrivateControlPath(this.directory, true);
+    const temporary = join(this.directory, `grant-${randomUUID()}.tmp`);
+    const handle = await open(temporary, 'wx', 0o600);
+    try {
+      try {
+        const info = await handle.stat();
+        const verifiedFile = await assertPrivateControlPath(temporary, false);
+        if (info.dev !== verifiedFile.dev || info.ino !== verifiedFile.ino) throw Error('Host read grant staging path changed.');
+        await handle.writeFile(JSON.stringify(record));
+        await handle.sync();
+      } finally { await handle.close(); }
+      await rename(temporary, this.file);
+      await this.syncDirectory();
+    } finally { await unlink(temporary).catch(error => { if (!missing(error)) throw error; }); }
+  }
+
+  /** The HTTPS control client is the only caller for relay-issued grants.
+   * The requested Desktop bearer stays on the holder; the relay sends its digest.
+   */
+  acceptRelay(input: HostReadEvidence, allowed: HostReadScope) {
+    const relay = HostReadEvidenceSchema.parse(input);
+    const scope = scopeSchema.parse(allowed);
+    return this.change(async () => {
+      if (!this.relayCurrent(relay)) throw new OfflineReadDenied();
+      this.active = undefined;
+      const { accountId, computerId, deviceId, protocol, issuedAt, expiresAt, id, tokenDigest } = relay;
+      const record = recordSchema.parse({ version: 1, id, digest: tokenDigest, issuedAt, expiresAt,
+        validUntil: expiresAt, binding: id, peer: { accountId, computerId, deviceId, protocol }, scope, relay });
+      await this.persist(record);
+      if (!this.relayCurrent(relay)) throw new OfflineReadDenied();
+      this.active = record;
+    });
   }
 
   /** This is a daemon-only call site for verified enrollment. The socket does
@@ -113,20 +164,7 @@ export class HostReadGrants {
       const token = randomBytes(32).toString('hex');
       const record = recordSchema.parse({ ...verified, version: 1, id: randomUUID(),
         digest: digest(token).toString('hex'), issuedAt, expiresAt, scope });
-      await assertPrivateControlPath(this.directory, true);
-      const temporary = join(this.directory, `grant-${record.id}.tmp`);
-      const handle = await open(temporary, 'wx', 0o600);
-      try {
-        try {
-          const info = await handle.stat();
-          const verifiedFile = await assertPrivateControlPath(temporary, false);
-          if (info.dev !== verifiedFile.dev || info.ino !== verifiedFile.ino) throw Error('Host read grant staging path changed.');
-          await handle.writeFile(JSON.stringify(record));
-          await handle.sync();
-        } finally { await handle.close(); }
-        await rename(temporary, this.file);
-        await this.syncDirectory();
-      } finally { await unlink(temporary).catch(error => { if (!missing(error)) throw error; }); }
+      await this.persist(record);
       if (this.currentBinding(verified.peer) !== verified.binding || this.now() >= expiresAt) throw new OfflineReadDenied();
       this.active = record;
       return { peer: verified.peer, token, expiresAt };
@@ -144,12 +182,17 @@ export class HostReadGrants {
 
   session(token: unknown): OfflineReadSession | undefined {
     const record = this.active;
+    if (record?.relay && !this.relayCurrent(record.relay)) {
+      this.active = undefined;
+      void this.revoke().catch(() => { /* The in-memory grant remains invalid. */ });
+      return;
+    }
     if (!record || typeof token !== 'string' || !hexToken.test(token) ||
         !timingSafeEqual(digest(token), Buffer.from(record.digest, 'hex'))) return;
     const now = this.now();
     if (record.issuedAt > now || record.expiresAt <= now || record.expiresAt > record.validUntil ||
         record.expiresAt - record.issuedAt > OFFLINE_READ_LEASE_MS ||
-        this.currentBinding(record.peer) !== record.binding) return;
+        (!record.relay && this.currentBinding(record.peer) !== record.binding)) return;
     const peer = { ...record.peer };
     return { peer, compatible: true,
       lease: { ...peer, id: record.id, issuedAt: record.issuedAt, expiresAt: record.expiresAt, ...structuredClone(record.scope) } };
