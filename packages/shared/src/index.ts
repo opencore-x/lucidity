@@ -533,4 +533,5 @@ export { codeReceiptDecision, unconfirmedCodeError } from './codeDelivery.js';
 export { ConnectionSupervisor } from './connectionSupervisor.js';
 export { CodeReadRoutes, type CodeReadRequest, type CodeReadResult, type CodeReadScope, type DirectReadRoute, type VerifiedReadSession } from './codeReadRoutes.js';
 export { deliverFrozenCode, freezeCodeSend, type CodeSendRoute, type CodeSendReply, type FrozenCodeSend } from './verifiedCodeDelivery.js';
+export { RELAY_CODE_CONTROLLER_TYPE, RELAY_CODE_CONTROLLER_MS, RelayCodeControllerSchema, type RelayCodeControllerState } from './relayCodeController.js';
 export { HOST_READ_CONTROL_PATH, HOST_READ_CONTROL_MS, HostReadOfferSchema, HostReadEvidenceSchema, type HostReadEvidence } from './hostReadControl.js';
