@@ -16,6 +16,11 @@ export type CodeReadResult<T = HarnessResponse> = { state: 'ready'; value: T } |
 
 export type CodeReadScope = { accountId: string; deviceId: string; computerId: string; protocol: number };
 export type DirectReadRoute = 'same-host' | 'lan';
+export type DirectReadEvidence = {
+  route: DirectReadRoute;
+  state: 'verified' | 'denied' | 'unavailable';
+  verifiedUntil?: number;
+};
 export type VerifiedReadSession = {
   scope: CodeReadScope;
   expiresAt: number;
@@ -36,6 +41,7 @@ export class CodeReadRoutes {
   private epoch = 0;
   private sessions = new Map<DirectReadRoute, CodeReadResult<VerifiedReadSession>>();
   private probes = new Map<DirectReadRoute, Promise<CodeReadResult<VerifiedReadSession>>>();
+  private observations = new Map<DirectReadRoute, DirectReadEvidence>();
 
   constructor(private readonly now = Date.now) {}
 
@@ -45,6 +51,19 @@ export class CodeReadRoutes {
     this.epoch++;
     this.sessions.clear();
     this.probes.clear();
+    this.observations.clear();
+  }
+
+  /** Recent direct read evidence for display only. Reading it never opens a connection. */
+  directEvidence(scope: Omit<CodeReadScope, 'protocol'> & { protocol?: number }): DirectReadEvidence[] {
+    if (!this.scope || !sameScope(this.scope, { ...scope, protocol: scope.protocol ?? this.scope.protocol })) return [];
+    return Array.from(this.observations.values(), evidence => ({ ...evidence }));
+  }
+
+  private observe(route: DirectReadRoute, result: CodeReadResult<unknown>, expiresAt?: number) {
+    this.observations.set(route, result.state === 'ready'
+      ? { route, state: 'verified', verifiedUntil: Math.min(expiresAt ?? Infinity, this.now() + 30_000) }
+      : { route, state: result.state });
   }
 
   observePair(computerId?: string, protocol?: number) {
@@ -62,6 +81,7 @@ export class CodeReadRoutes {
       if (epoch !== this.epoch) return scopeChanged;
       if (result.state === 'ready' && (!sameScope(result.value.scope, scope) ||
           !Number.isFinite(result.value.expiresAt) || result.value.expiresAt <= this.now())) result = invalidSession;
+      this.observe(route, result, result.state === 'ready' ? result.value.expiresAt : undefined);
       if (result.state !== 'unavailable') this.sessions.set(route, result);
       return result;
     }).finally(() => { if (this.probes.get(route) === task) this.probes.delete(route); });
@@ -93,7 +113,9 @@ export class CodeReadRoutes {
       signal?.throwIfAborted();
       if (epoch !== this.epoch || this.sessions.get(route) !== session) return scopeChanged;
       if (session.value.expiresAt <= this.now()) return invalidSession;
-      if (result.state !== 'unavailable') return correlated(result);
+      const checked = correlated(result);
+      this.observe(route, checked, session.value.expiresAt);
+      if (checked.state !== 'unavailable') return checked;
     }
     signal?.throwIfAborted();
     const relayState = () => {

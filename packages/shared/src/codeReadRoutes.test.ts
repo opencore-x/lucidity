@@ -81,3 +81,46 @@ test('relay fallback needs a matching live pair before and after the read', asyn
   await routes.probe('same-host', async () => ({ state: 'ready', value: { scope, expiresAt: 200, read: async () => ready } }));
   assert.deepEqual(await routes.read(request, relay), ready);
 });
+
+test('display evidence expires, is scoped, and follows the latest verified observation across 20 reconnects', async () => {
+  let now = 100;
+  const routes = new CodeReadRoutes(() => now);
+  for (let generation = 0; generation < 20; generation++) {
+    routes.bind(scope);
+    assert.deepEqual(routes.directEvidence(scope), []);
+    const peer = await routes.probe('lan', async () => ({ state: 'ready', value: {
+      scope, expiresAt: now + 60_000, read: async () => ready,
+    } }));
+    assert.equal(peer.state, 'ready');
+    assert.deepEqual(routes.directEvidence(scope), [{ route: 'lan', state: 'verified', verifiedUntil: now + 30_000 }]);
+    assert.deepEqual(routes.directEvidence({ ...scope, accountId: 'previous-account' }), []);
+    assert.deepEqual(routes.directEvidence({ ...scope, computerId: 'previous-computer' }), []);
+    assert.deepEqual(routes.directEvidence({ ...scope, deviceId: 'previous-device' }), []);
+    assert.deepEqual(routes.directEvidence({ ...scope, protocol: 2 }), []);
+    now += 31_000;
+    const relay = { pair: () => undefined, read: async () => assert.fail('display must not need relay') };
+    await routes.read(request, relay);
+    assert.equal(routes.directEvidence(scope)[0]?.verifiedUntil, now + 29_000, 'lease caps fresh evidence');
+    await routes.probe('lan', async () => unavailable);
+    assert.deepEqual(routes.directEvidence(scope), [{ route: 'lan', state: 'unavailable' }]);
+    routes.bind();
+    assert.deepEqual(routes.directEvidence(scope), []);
+  }
+});
+
+test('late verification cannot publish display evidence into a new identity', async () => {
+  const routes = new CodeReadRoutes(() => 100);
+  routes.bind(scope);
+  let entered!: () => void;
+  let finish!: (result: CodeReadResult<VerifiedReadSession>) => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const held = new Promise<CodeReadResult<VerifiedReadSession>>(resolve => { finish = resolve; });
+  const probe = routes.probe('same-host', () => { entered(); return held; });
+  await started;
+  const next = { ...scope, computerId: 'new-host' };
+  routes.bind(next);
+  finish({ state: 'ready', value: { scope, expiresAt: 200, read: async () => ready } });
+  assert.equal((await probe).state, 'denied');
+  assert.deepEqual(routes.directEvidence(scope), []);
+  assert.deepEqual(routes.directEvidence(next), []);
+});
