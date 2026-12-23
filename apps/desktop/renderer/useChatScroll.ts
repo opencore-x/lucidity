@@ -104,8 +104,9 @@ export function useChatScroll(key: string | undefined, visible: boolean, follow:
       const distance = target - element.scrollTop;
       const elapsed = previous ? Math.min(now - previous, 64) : 16;
       previous = now;
-      write(Math.abs(distance) < 0.75 || motion.matches ? target
-        : element.scrollTop + distance * (1 - Math.exp(-elapsed / 65)));
+      // Keep the final easing steps moving when Chrome rounds scrollTop to a whole pixel.
+      const step = Math.max(1, Math.abs(distance) * (1 - Math.exp(-elapsed / 65)));
+      write(Math.abs(distance) <= 1 || motion.matches ? target : element.scrollTop + Math.sign(distance) * step);
       if (Math.abs(target - element.scrollTop) >= 0.75) frame = requestAnimationFrame(tick);
     };
     const grow = () => {
