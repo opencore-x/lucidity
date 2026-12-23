@@ -5,12 +5,13 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
-import { CodexAccountLookupError, encodeSession } from '@lucidity/runtime';
+import { CodexAccountLookupError, CodexRpcError, encodeSession, readCodexAccount } from '@lucidity/runtime';
 import type { ProviderAccountsRouting } from '@lucidity/shared';
 import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { conversationKey, RuntimeStore } from '../runtimeStore.js';
 import { ProviderAccountStore } from './store.js';
 import { ProviderAccountService } from './service.js';
+import { AccountExecutor } from './executor.js';
 import { workspaceAccountRoutes } from './workspaceRoutes.js';
 
 function fixture(t: TestContext) {
@@ -209,24 +210,103 @@ test('a competing edit while the provider is checking aborts the entire proposed
   assert.equal(store.get('codex', work.id).identityKey, undefined);
 });
 
-test('a temporary outage recovers a locked identity in the background without polling indefinitely', async t => {
+test('a temporary outage on cancellable execution recovers a locked identity without replaying work', async t => {
   const { store, work, identity, apply } = fixture(t);
   apply();
   let calls = 0;
   const service = new ProviderAccountService(store, {
-    async check() {
-      if (++calls === 1) throw new CodexAccountLookupError(true);
+    async check(_, _directory, _current, _token, signal, retryRead) {
+      assert.ok(signal);
+      assert.equal(retryRead, calls === 0);
+      if (++calls === 1) {
+        await readCodexAccount({
+          events: (async function* () {})(), respond() {}, close() {},
+          async request(method) { throw new CodexRpcError('Offline fixture', method, 'disconnected'); },
+        }, { signal, retry: () => assert.fail('A disconnect must not retry on the same connection') });
+      }
       return identity;
     },
     async login() {},
   });
-  t.after(() => service.dispose());
+  const controller = new AbortController();
+  t.mock.method(store, 'repository', () => 'github.com/flowbi/app');
+  const executor = new AccountExecutor('codex', store, () => assert.fail('Recovery must not start an executor'),
+    (id, signal) => {
+      assert.equal(signal, controller.signal);
+      return service.verify('codex', id, signal);
+    }, () => false);
+  t.after(async () => { service.dispose(); await executor.dispose(); });
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  await assert.rejects(service.verify('codex', work.id), /Could not read the Codex account/);
+  await assert.rejects(executor.run({ userPrompt: 'Do not replay', signal: controller.signal }), /Could not read the Codex account/);
   assert.equal(store.get('codex', work.id).status, 'unknown');
   t.mock.timers.tick(10_000);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(store.get('codex', work.id).status, 'signed-in');
   t.mock.timers.tick(60_000);
   assert.equal(calls, 2);
+});
+
+test('account recovery stops after cancellation, disposal, or a failed refresh', async t => {
+  for (const disposition of ['cancel the check', 'cancel the timer', 'dispose during the refresh', 'persistent outage'] as const) {
+    await t.test(disposition, async sub => {
+      const { store, work, identity, apply } = fixture(sub);
+      apply();
+      sub.mock.timers.enable({ apis: ['setTimeout'] });
+      const controller = new AbortController();
+      let calls = 0, refreshSignal: AbortSignal | undefined;
+      let complete!: () => void;
+      const held = new Promise<void>(resolve => { complete = resolve; });
+      const service = new ProviderAccountService(store, {
+        async check(_, _directory, _current, _token, signal) {
+          if (++calls === 1) {
+            if (disposition === 'cancel the check') controller.abort();
+            throw new CodexAccountLookupError(true);
+          }
+          if (disposition === 'persistent outage') throw new CodexAccountLookupError(true);
+          refreshSignal = signal;
+          await held;
+          return identity;
+        },
+        async login() {},
+      });
+      sub.after(() => { complete(); service.dispose(); });
+      const check = service.verify('codex', work.id, controller.signal);
+      await assert.rejects(check, disposition === 'cancel the check' ? { name: 'AbortError' } : /Could not read/);
+      if (disposition === 'cancel the timer') controller.abort();
+      sub.mock.timers.tick(10_000);
+      await new Promise(resolve => setImmediate(resolve));
+      if (disposition === 'dispose during the refresh') {
+        assert.ok(refreshSignal);
+        service.dispose();
+        assert.equal(refreshSignal.aborted, true);
+        complete();
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      sub.mock.timers.tick(60_000);
+      assert.equal(calls, disposition === 'dispose during the refresh' || disposition === 'persistent outage' ? 2 : 1);
+      assert.equal(store.get('codex', work.id).status, disposition === 'cancel the check' ? 'signed-in' : 'unknown');
+    });
+  }
+});
+
+test('login verification never retries the read or schedules account recovery', async t => {
+  const { store, work, apply } = fixture(t);
+  apply();
+  let calls = 0, retry: boolean | undefined;
+  const service = new ProviderAccountService(store, {
+    async check(_, _directory, _current, _token, _signal, retryRead) {
+      calls++;
+      retry = retryRead;
+      throw new CodexAccountLookupError(true);
+    },
+    async login() {},
+  });
+  t.after(() => service.dispose());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await service.command({ action: 'login', provider: 'codex', accountId: work.id });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(service.view().logins[0]?.state, 'failed');
+  assert.equal(retry, false);
+  t.mock.timers.tick(60_000);
+  assert.equal(calls, 1);
 });
