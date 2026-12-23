@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { givenName, mentionPeople, opensWithPerson, remarkPersonMentions, splitPersonMentions, type MentionPerson } from './personMentions.js';
+import { givenName, mentionPeople, messageMentionPeople, opensWithPerson, remarkPersonMentions, splitPersonMentions, type MentionPerson } from './personMentions.js';
 import { remarkTaskReferences } from './taskReferences.js';
 
 const arjun: MentionPerson = { id: '01a2a3c7-0000-7000-8000-000000000001', name: 'Arjun Mehta', handle: 'arjun', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
@@ -74,4 +74,13 @@ test('links, code and unrelated prose keep their literal text', () => {
   assert.equal(render('Arjun asked.', []), '<p>Arjun asked.</p>');
   // A link before the prose does not use up the first mention.
   assert.match(render('[Arjun](https://example.com) and Arjun.'), /<\/a> and <span class="person-mention-slot" data-person-id="[^"]+" data-first="true">Arjun<\/span>/);
+});
+
+test('only trusted participants of the message are candidates', () => {
+  const approver = { ...single, id: '01a2a3c7-0000-7000-8000-000000000004', name: 'Kavya Iyer' };
+  assert.deepEqual(messageMentionPeople({ agentHandoff: { owner: arjun, approvedBy: approver } }, single).map(person => person.name), ['Arjun Mehta', 'Kavya Iyer']);
+  assert.deepEqual(messageMentionPeople({ agentHandoff: {} }, single), []);
+  assert.deepEqual(messageMentionPeople({ agentReport: { label: 'Orchestrator · Reply received', body: '' } }, arjun).map(person => person.name), ['Arjun Mehta']);
+  assert.deepEqual(messageMentionPeople({ agentReport: { label: '', body: '' } }, undefined), []);
+  assert.deepEqual(messageMentionPeople({}, arjun), []);
 });

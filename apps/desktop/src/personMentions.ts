@@ -1,4 +1,4 @@
-import type { ParticipantIdentity } from '@lucidity/shared';
+import type { AgentHandoff, ParticipantIdentity } from '@lucidity/shared';
 
 export type MentionPerson = Pick<ParticipantIdentity, 'id' | 'name' | 'handle' | 'avatarUrl'>;
 export type PersonMentionSegment = { text: string; person?: MentionPerson; given?: string; rest?: string };
@@ -114,4 +114,16 @@ export function remarkPersonMentions(people: readonly MentionPerson[] = []) {
     };
     wrap(tree);
   };
+}
+
+/**
+ * Who a Code message may name inline. An incoming handoff carries its owner and approver from
+ * the authenticated account. A linked reply answers a message this computer's account sent, so
+ * that account is its source. Nothing else is looked up from the prose.
+ */
+export function messageMentionPeople(message: { agentHandoff?: Pick<AgentHandoff, 'owner' | 'approvedBy'>; agentReport?: unknown },
+  account?: MentionPerson | null): MentionPerson[] {
+  if (message.agentHandoff) return mentionPeople([message.agentHandoff.owner, message.agentHandoff.approvedBy]);
+  if (message.agentReport) return mentionPeople([account]);
+  return [];
 }
