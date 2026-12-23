@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LanEnrollment, PAIRED_LAN_LEASE_MS, sameLanRead } from './pairedLanEnrollment.js';
+import { LanEnrollment, PAIRED_LAN_LEASE_MS, sameLanRead, type LanPair } from './pairedLanEnrollment.js';
 import { samePairedLanScope } from './pairedLanReads.js';
 import type { LanClientSelection, PairedLanProtectedClient } from './pairedLanClientEnrollment.js';
 
@@ -25,6 +25,7 @@ export function pairedLanClientStore(options: {
 }): PairedLanProtectedClient {
   let queue: Promise<unknown> = Promise.resolve();
   let failed = false;
+  const withdrawing = new Set<string>();
   const now = options.now ?? Date.now;
   function serialize<T>(work: () => Promise<T>) {
     const next = queue.then(async () => {
@@ -44,7 +45,7 @@ export function pairedLanClientStore(options: {
     try { await options.storage.write(JSON.stringify(stored.parse(value))); }
     catch (error) { failed = true; throw error; }
   };
-  const binding = (enrollment: LanEnrollment) => enrollment.pair.generation + ':' + enrollment.pair.deviceRecord;
+  const binding = (pair: LanPair) => pair.generation + ':' + pair.deviceRecord;
   const selected = (revision: string, enrollment: LanEnrollment) => {
     const current = options.current();
     const { pair, lease } = enrollment;
@@ -66,13 +67,14 @@ export function pairedLanClientStore(options: {
     load: revision => serialize(async () => {
       const saved = await load();
       const active = saved.active;
-      if (!active || saved.revoked.includes(binding(active.enrollment)) || !selected(revision, active.enrollment)) return;
-      if (await options.native.matchesIdentity(active.handle, active.enrollment) && selected(revision, active.enrollment)) return active;
+      if (!active || saved.revoked.includes(binding(active.enrollment.pair)) || !selected(revision, active.enrollment)) return;
+      if (!withdrawing.has(active.handle) && await options.native.matchesIdentity(active.handle, active.enrollment) &&
+          !withdrawing.has(active.handle) && selected(revision, active.enrollment)) return active;
     }),
     install: (revision, handle, enrollment, signal) => serialize(async () => {
       const saved = await load();
-      const valid = () => !signal.aborted && selected(revision, enrollment) && !saved.revoked.includes(binding(enrollment));
-      if (!valid() || (saved.active && binding(saved.active.enrollment) === binding(enrollment) &&
+      const valid = () => !signal.aborted && selected(revision, enrollment) && !withdrawing.has(handle) && !saved.revoked.includes(binding(enrollment.pair));
+      if (!valid() || (saved.active && binding(saved.active.enrollment.pair) === binding(enrollment.pair) &&
           saved.active.enrollment.lease.issuedAt >= enrollment.lease.issuedAt)) return false;
       if (!await options.native.installIdentity(revision, handle, enrollment) || !valid()) return false;
       await persist({ ...saved, active: { handle, enrollment } });
@@ -86,14 +88,23 @@ export function pairedLanClientStore(options: {
       }
       return true;
     }),
-    retire: (revision, handle, reason) => serialize(async () => {
+    withdraw: (revision, handle) => {
+      withdrawing.add(handle);
+      return serialize(async () => {
+        const saved = await load();
+        if (saved.active?.handle !== handle) return;
+        await persist({ ...saved, active: undefined });
+        await options.native.discard(revision, handle);
+      }).finally(() => withdrawing.delete(handle));
+    },
+    revoke: (revision, pair) => serialize(async () => {
       const saved = await load();
-      if (saved.active?.handle !== handle) return;
-      const revoked = reason === 'revoked'
-        ? [...new Set([...saved.revoked, binding(saved.active.enrollment)])]
-        : saved.revoked;
-      await persist({ version: 1, revoked });
-      await options.native.discard(revision, handle);
+      const key = binding(pair);
+      const active = saved.active;
+      const retire = active && binding(active.enrollment.pair) === key;
+      if (!retire && saved.revoked.includes(key)) return;
+      await persist({ ...saved, active: retire ? undefined : active, revoked: [...new Set([...saved.revoked, key])] });
+      if (retire) await options.native.discard(options.current()?.revision ?? revision, active.handle);
     }),
   };
 }

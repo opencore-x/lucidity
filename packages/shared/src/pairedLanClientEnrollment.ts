@@ -28,8 +28,10 @@ export type PairedLanProtectedClient = {
   load(revision: string): Promise<InstalledLanEnrollment | undefined>;
   install(revision: string, handle: string, enrollment: LanEnrollment, signal: AbortSignal): Promise<boolean>;
   discard(revision: string, handle: string): Promise<void>;
-  /** Withdraw the key durably. Only confirmed revocation blocks fresh enrollment. */
-  retire(revision: string, handle: string, reason: 'denied' | 'revoked'): Promise<void>;
+  /** Withdraw this exact denied key before waiting for revocation evidence. */
+  withdraw(revision: string, handle: string): Promise<void>;
+  /** Permanently revoke the pairing named in confirmed evidence. */
+  revoke(revision: string, pair: LanPair): Promise<void>;
 };
 
 export async function loadLanClientPairing(apiUrl: string, identity: LanControlIdentity,
@@ -107,15 +109,18 @@ export function pairedLanClientEnrollment(options: {
       if (!valid()) return;
       if (saved) {
         const status = await control(identity, '/self', 'POST', signal, saved.enrollment.pair);
-        if (!valid()) return;
         if (status.status === 401 || status.status === 403) {
-          const evidence = LanSelfRevocation.safeParse(await status.json().catch(() => undefined));
-          const { pair } = saved.enrollment;
-          const confirmed = evidence.success && evidence.data.deviceRecord === pair.deviceRecord &&
-            evidence.data.generation === pair.generation;
-          if (validRevision(selection)) await store.retire(revision, saved.handle, confirmed ? 'revoked' : 'denied');
+          try {
+            await store.withdraw(revision, saved.handle);
+          } finally {
+            const evidence = LanSelfRevocation.safeParse(await status.json().catch(() => undefined));
+            const { pair } = saved.enrollment;
+            if (evidence.success && evidence.data.deviceRecord === pair.deviceRecord &&
+                evidence.data.generation === pair.generation) await store.revoke(revision, pair);
+          }
           return;
         }
+        if (!valid()) return;
         if (status.status !== 204 || saved.enrollment.lease.expiresAt > now() + 60_000) return;
       }
       const key = await store.prepare(revision);
