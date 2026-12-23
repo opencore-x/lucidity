@@ -12,7 +12,7 @@ import { AccountExecutor } from './providerAccounts/executor.js';
 import { ModelCatalog } from './models/modelCatalog.js';
 import { applyModelDefault, savedModelDefault } from './models/modelDefaults.js';
 import { effectiveModelLoadouts } from './models/loadouts.js';
-import { latestInFamily, MODEL_LOADOUT_ROLES, slotsForRole, type ModelLoadoutRole } from '@lucidity/shared';
+import { COMPUTER_PROTOCOL, latestInFamily, MODEL_LOADOUT_ROLES, slotsForRole, type ModelLoadoutRole } from '@lucidity/shared';
 import { COMPUTER_INSTALLATION_PROOF_FILE, loadOrCreateDeviceProof } from '@lucidity/shared/device-proof-file';
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
@@ -63,6 +63,8 @@ import { LaneQueue } from './queue.js';
 import { WorkAdmission } from './updates/admission.js';
 import { DevelopmentAdmission, developmentStartupNonce } from './updates/developmentAdmission.js';
 import { ManagedDaemonLifecycle, watchManagedPairing } from './updates/managedLifecycle.js';
+import { startDaemonHostReads } from './hostReads/lifecycle.js';
+import { OfflineReadDenied } from './scopedReads.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { LucidRepositoryWorker } from './coding/lucidRouting.js';
@@ -683,10 +685,28 @@ async function main(): Promise<void> {
     providerRoles: providerRoles(effectiveModelLoadouts(config), movedJobs),
     speech: speech.view(),
   });
+  const installationProof = loadOrCreateDeviceProof(join(CONFIG_DIR, COMPUTER_INSTALLATION_PROOF_FILE));
+  const hostReadError = () => console.warn('[host-reads] The private read endpoint or enrollment could not be maintained.');
+  const hostReads = await startDaemonHostReads({
+    enabled: process.env.LUCIDITY_DAEMON_HOST_READS === '1',
+    root: CONFIG_DIR,
+    installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
+      version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
+    history: process.env.LUCIDITY_DAEMON_HOST_READ_HISTORY,
+    sources: {
+      config: speechConfigView,
+      history: scope => {
+        if (!scope.workerId && !config.allowInPlace) throw new OfflineReadDenied();
+        return workspaces.readScopedHistory(scope);
+      },
+    },
+    signal: managed?.shutdownSignal ?? roomController.signal,
+    onError: hostReadError,
+  }).catch(() => { hostReadError(); return undefined; });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
     computerId: pairedComputerId,
-    installationProof: loadOrCreateDeviceProof(join(CONFIG_DIR, COMPUTER_INSTALLATION_PROOF_FILE)),
+    installationProof,
     modelLoadouts: true,
     workspaceIO: (command) => editor.command(command),
     memoryContext: query => recall.memoryContext(query),
@@ -694,9 +714,16 @@ async function main(): Promise<void> {
     recall: query => recallContext(recall, query),
     admission,
     updateReadiness: { managed: !!managed,
-      status: state => { relayStatus = state; },
+      status: state => {
+        relayStatus = state;
+        if (state === 'authentication' || state === 'compatibility') hostReads?.relayDenied();
+      },
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
-      changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
+      changed: (ready, capabilities) => {
+        managed?.relayChanged(ready, capabilities);
+        development?.relayChanged(ready);
+        hostReads?.setRelayAvailable(ready);
+      } },
     videos,
     attachments,
     attachmentSessions,
@@ -958,12 +985,14 @@ async function main(): Promise<void> {
     roomClient.stop();
     editor.close();
     roomController.abort();
+    const stoppedHostReads = hostReads?.close().catch(hostReadError);
     accountService.dispose();
     cleaningUp = (async () => {
       await Promise.all([
         drained,
         stoppedAutomations,
         stoppedAttachmentCleanup,
+        stoppedHostReads,
         roomClient.drain(),
         lucidInvocations.drain(),
         repositoryRequests.drain(),

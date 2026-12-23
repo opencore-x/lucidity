@@ -28,6 +28,8 @@ export function watchManagedPairing(path: string, credentials: { apiKey: string;
 /** Owns the interval between boot, relay authentication, draining and store closure. */
 export class ManagedDaemonLifecycle {
   readonly admission = new WorkAdmission();
+  private readonly closingController = new AbortController();
+  get shutdownSignal(): AbortSignal { return this.closingController.signal; }
   private relayReady = false;
   private capabilities?: { computerId: string; features: string[] };
   private initialized = false;
@@ -77,6 +79,7 @@ export class ManagedDaemonLifecycle {
   shutdown(): Promise<void> {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.closing = true;
+    this.closingController.abort();
     const drained = this.admission.pause();
     return this.shutdownPromise = (async () => {
       await drained;
