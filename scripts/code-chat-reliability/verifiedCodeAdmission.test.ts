@@ -22,6 +22,8 @@ import { FileDeliveryStore, isShellDelivery } from '../../apps/desktop/src/deliv
 import { fileOutbox } from '../../apps/mobile/lib/outboxStorage.js';
 import { makeMobileCodeRequest } from '../../apps/mobile/lib/roomClient.js';
 import { recoverOrSendCode } from '../../apps/mobile/lib/savedCodeDelivery.js';
+import { OutboxRejected, type OutboxItem } from '../../apps/mobile/lib/outbox.js';
+import type { VerifiedCodeWriteProvider } from '../../packages/shared/src/clientCodeWrites.js';
 
 let sequence = 0;
 const fixtureId = () => `01900000-0000-7000-8000-${(++sequence).toString(16).padStart(12, '0')}`;
@@ -264,6 +266,91 @@ test('the mobile saved wire survives a lost acknowledgement with absent or empty
     await f.lanes.drain();
     assert.equal(f.starts.filter(id => id === request.id).length, 1);
   }
+});
+
+test('eight mobile saved deliveries reload one scope and reconcile through the durable queue', async t => {
+  const f = fixture(t, 8);
+  const disk = fileOutbox(account => join(f.root, account + '.json'), {
+    exists: path => access(path).then(() => true, () => false),
+    read: path => readFile(path, 'utf8'), write: writeFile, move: rename, remove: path => rm(path, { force: true }),
+  });
+  const drafts: OutboxItem[] = f.workers.map(workerId => ({
+    id: fixtureId(), key: `worker:${workerId}`, computerId: alice.computerId, repoId, text: 'Saved mobile text',
+    createdAt: 0, revision: '0',
+  }));
+  const requests = drafts.map((item, index) => makeMobileCodeRequest({
+    id: item.id, repoId, workerId: f.workers[index], prompt: item.text, images: index % 2 ? [] : undefined, revision: '0',
+  }));
+  await disk.write(alice.accountId, drafts);
+
+  const calls = new Map<string, string[]>();
+  const latencies: number[] = [];
+  let restarted = false;
+  let writes = Promise.resolve();
+  const provider: VerifiedCodeWriteProvider = {
+    scope: () => alice,
+    grant(kind, input) {
+      const index = drafts.findIndex(item => item.id === input.id);
+      const alternate = index % 4 < 2 ? 'lan' : 'relay';
+      if (kind !== (restarted ? alternate : 'same-host')) return unavailable;
+      const log = calls.get(input.id) ?? [];
+      calls.set(input.id, log);
+      return { state: 'ready', scope: alice, generation: kind, expiresAt: Date.now() + 30_000, route: {
+        kind,
+        async receipt(saved) {
+          log.push(kind + ' receipt');
+          return f.gate.receipt(kind, alice.deviceId, saved);
+        },
+        async send(saved) {
+          log.push(kind + ' send');
+          await writes;
+          const record = (await disk.read(alice.accountId)).find(item => item.id === saved.id);
+          assert.deepEqual(record?.sent?.frozen, saved);
+          assert.equal(JSON.stringify(record?.sent?.wire), saved.body);
+          if (!restarted && index % 2 === 0) return unavailable;
+          const start = performance.now();
+          const result = await f.gate.send(kind, alice.deviceId, saved, f.gate.fence);
+          latencies.push(performance.now() - start);
+          assert.equal(result.state, 'receipt');
+          return restarted ? result : unavailable;
+        },
+      } };
+    },
+  };
+  const unexpected = () => assert.fail('verified recovery must not use an ordinary relay write');
+  const host = {
+    assertCurrent() {}, receipt: unexpected, send: unexpected,
+    verified: { target: () => alice, provider: () => provider },
+  };
+  await Promise.all(drafts.map((item, index) => assert.rejects(recoverOrSendCode(item, requests[index]!, '0', {
+    ...host, recover: unexpected,
+    save: (wire, frozen) => {
+      writes = writes.then(async () => {
+        const records = await disk.read(alice.accountId);
+        await disk.write(alice.accountId, records.map(record => record.id === item.id ? { ...record, sent: { wire, frozen } } : record));
+      });
+      return writes;
+    },
+  }), OutboxRejected)));
+
+  restarted = true;
+  const reloaded = await disk.read(alice.accountId);
+  const recovered: string[] = [];
+  await Promise.all(reloaded.map((item, index) => recoverOrSendCode(item, requests[index]!, '0', {
+    ...host, save: unexpected, recover: wire => { recovered.push(wire.id); },
+  })));
+  await f.lanes.drain();
+  assert.deepEqual(recovered.toSorted(), drafts.map(item => item.id).toSorted());
+  assert.deepEqual(f.starts.toSorted(), recovered.toSorted());
+  for (const [index, item] of drafts.entries()) {
+    const route = index % 4 < 2 ? 'lan' : 'relay';
+    assert.deepEqual(calls.get(item.id), ['same-host send', route + ' receipt', ...(index % 2 ? [] : [route + ' send'])]);
+    assert.equal(f.logs.read(item.id).frames.filter(frame => frame.type === 'accepted').length, 1);
+  }
+  assert.equal(latencies.length, 8);
+  const sorted = latencies.toSorted((a, b) => a - b);
+  t.diagnostic(JSON.stringify({ n: sorted.length, p50Ms: sorted[3], p95Ms: sorted[7],
+    interval: 'mobile fixture adapter send to in-process SQLite receipt' }));
 });
 
 test('stale competitors, wrong sessions and unscoped operations cannot reach the durable queue', async t => {

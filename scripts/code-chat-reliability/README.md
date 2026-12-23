@@ -45,6 +45,19 @@ pnpm --filter @lucidity/api exec tsx --test ../../scripts/code-chat-reliability/
 
 The first reply temporarily makes the sender's Workbench view read-only. The second restores it. The daemon generates both receipts and the relay retains its normal controller checks. The fixture still requires the same request body, one durable acceptance and counted provider invocation, an empty outbox, and both terminal projections.
 
+## Verified client outboxes (LUCI-643)
+
+```sh
+pnpm --filter @lucidity/api exec tsx --test --test-concurrency=1 ../../packages/shared/src/clientCodeWrites.test.ts ../../packages/shared/src/verifiedCodeDelivery.test.ts ../../scripts/code-chat-reliability/verifiedCodeAdmission.test.ts
+pnpm --filter @lucidity/desktop exec tsx --test --test-name-pattern='verified workbench|shell|outbox|saved message' src/workbench.test.ts src/deliveryStore.test.ts
+```
+
+The Desktop test reopens its protected outbox with a fake encryption adapter, resolves a lost acknowledgment through a second route, and hands the accepted ID to the existing RoomClient pull. The mobile fixture persists eight real mobile wire shapes through the file outbox, reloads them after four pre-commit and four post-commit losses, and verifies one SQLite acceptance and fake provider start per ID. Its timing starts at the in-process adapter send. It excludes protected storage, physical transports and provider startup.
+
+New verified delivery is opt-in through the Desktop workbench connection or a provider bound to the current mobile room client. Each route requires an explicit current write grant. The provider supplies authenticated pairing, per-request authorization and bounded transport operations. An unavailable route can only be followed by a verified receipt lookup. A saved verified request stays in review if its scope changes, authorization is denied or the outcome is ambiguous. The client does not switch that saved record back to ordinary relay dispatch. Main, attachments, provider changes, approvals and Terminal retain their existing paths.
+
+Installed clients supply no provider and continue using ordinary relay delivery. The fixtures retain the current readiness and conversation checks, so they do not establish WAN-independent startup, transport authorization on physical devices or safe rollback to a client predating the frozen record. Activation still needs compatible versions, authenticated send and receipt providers, and a rollback plan before freezing any installed client's draft.
+
 ## Daemon performance
 
 Run the same profiles on the baseline and candidate using the same Node version and Mac. Enable fixture-only timing with `LUCIDITY_FIXTURE_PROFILE=1`.
