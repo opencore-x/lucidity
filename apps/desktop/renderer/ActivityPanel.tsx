@@ -6,6 +6,7 @@ import type { Workspace } from '../src/protocol';
 import { api } from './api';
 import { computerIssue, type WorkbenchNotices } from '../src/workbenchNotices';
 import { activityOverviews } from './activityResources';
+import { TaskReferenceText } from './TaskReferenceText';
 
 export function ActivityPanel({ workspace, enabled = true, onReady, notices }: { workspace: Workspace; enabled?: boolean; onReady?: () => void; notices: WorkbenchNotices }) {
   const key = `${workspace.id}:${workspace.conversationRevision ?? '0'}${workspace.planRevision ? `:plan-${workspace.planRevision}` : ''}`;
@@ -82,17 +83,17 @@ export function ActivityPanel({ workspace, enabled = true, onReady, notices }: {
     <div className="activity-content">
     {!overview && !notice && busy && <div className="activity-status" role="status">{loading ? 'Loading…' : 'Creating…'}</div>}
     {!overview && !state?.plan && !busy && !notice && <p className="activity-empty">Your coding agent updates Activity as the conversation develops.</p>}
-    {overview && <><h2>{overview.title}</h2><ActivitySummary text={overview.summary} /></>}
+    {overview && <><h2><TaskReferenceText text={overview.title} /></h2><ActivitySummary text={overview.summary} /></>}
     {state?.plan && <WorktreePlan key={`${workspace.id}:${workspace.conversationRevision ?? '0'}`} plan={state.plan} />}
     {overview && <>
       <div className="activity-topics">{[...overview.topics].reverse().map((topic, index) => <details key={topic.id ?? topic.title} open={index === 0 ? true : undefined}>
-        <summary>{topic.title}{index === 0 && <small>Latest</small>}</summary>
-        <p>{topic.summary}</p>
+        <summary><TaskReferenceText text={topic.title} />{index === 0 && <small>Latest</small>}</summary>
+        <p><TaskReferenceText text={topic.summary} /></p>
         {!!topic.decisions.length && <ul>{topic.decisions.map((decision, i) => {
           const complete = !!topic.decisionCompletionSources?.[i]?.length;
           return <li key={`${i}:${decision}`} className={complete ? 'activity-item-complete' : undefined}>
             {complete && <span className="activity-complete-mark" role="img" aria-label="Reported complete" title="Reported complete in this conversation"><Check size={14} aria-hidden="true" /></span>}
-            {decision}
+            <TaskReferenceText text={decision} />
           </li>;
         })}</ul>}
       </details>)}</div>
@@ -117,7 +118,7 @@ function ActivitySummary({ text }: { text: string }) {
     return () => observer.disconnect();
   }, [text]);
   return <div className="activity-summary">
-    <p ref={paragraph} id={id} className={expanded ? '' : 'is-collapsed'}>{text}</p>
+    <p ref={paragraph} id={id} className={expanded ? '' : 'is-collapsed'}><TaskReferenceText text={text} /></p>
     {overflow && <button className="activity-read-more" aria-expanded={expanded} aria-controls={id}
       onClick={() => setExpanded(value => !value)}>{expanded ? 'Read less' : 'Read more'}</button>}
   </div>;
