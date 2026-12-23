@@ -2505,6 +2505,9 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 .message-image-open:hover { background: #ffffff0d; }
 .message-image-open:disabled { opacity: .7; cursor: default; }
 .message-image-retry { color: var(--muted); font-size: 11px; }
+/* Chips are taller than a transcript line, so wrapped rows would touch. 2px above and below
+   leaves 4px between rows and keeps them inline with the prose. */
+.message .message-image { margin-block: 2px; }
 /* Keep attachment availability inside the file chip, away from message text. */
 .chat-attachment { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 6px; background: #ffffff06; overflow: hidden; }
 .chat-attachment > .image-hover-target { display: flex; flex: 1; min-width: 0; }
