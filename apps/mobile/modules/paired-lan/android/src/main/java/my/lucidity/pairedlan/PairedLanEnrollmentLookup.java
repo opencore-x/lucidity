@@ -1,0 +1,167 @@
+package my.lucidity.pairedlan;
+
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.security.Principal;
+import java.security.PrivateKey;
+import java.security.cert.Certificate;
+import java.security.cert.X509Certificate;
+import java.net.Socket;
+import java.util.Date;
+import java.util.Objects;
+import java.util.function.LongSupplier;
+import javax.net.ssl.X509KeyManager;
+
+final class PairedLanEnrollmentLookup {
+  interface Store {
+    KeyStore.PrivateKeyEntry identity(String alias) throws Exception;
+  }
+
+  static final class AndroidKeyStore implements Store {
+    @Override public KeyStore.PrivateKeyEntry identity(String alias) throws Exception {
+      KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+      store.load(null);
+      KeyStore.Entry entry = store.getEntry(alias, null);
+      return entry instanceof KeyStore.PrivateKeyEntry ? (KeyStore.PrivateKeyEntry) entry : null;
+    }
+  }
+
+  static final class Scope {
+    final String accountId, deviceId, computerId;
+    final int protocol;
+
+    Scope(String accountId, String deviceId, String computerId, int protocol) {
+      this.accountId = accountId;
+      this.deviceId = deviceId;
+      this.computerId = computerId;
+      this.protocol = protocol;
+    }
+
+    boolean matches(Scope other) {
+      return other != null && protocol > 0 && protocol == other.protocol
+          && accountId != null && !accountId.isEmpty() && accountId.equals(other.accountId)
+          && deviceId != null && !deviceId.isEmpty() && deviceId.equals(other.deviceId)
+          && computerId != null && !computerId.isEmpty() && computerId.equals(other.computerId);
+    }
+  }
+
+  static final class Enrollment {
+    final String handle, hostname, serviceName, alias;
+    final Scope scope;
+    final int port;
+    final X509Certificate clientCertificate, root, peer;
+    final long expiresAt;
+
+    Enrollment(String handle, Scope scope, String hostname, String serviceName, int port, String alias,
+               X509Certificate clientCertificate, X509Certificate root, X509Certificate peer, long expiresAt) {
+      this.handle = handle;
+      this.scope = scope;
+      this.hostname = hostname;
+      this.serviceName = serviceName;
+      this.port = port;
+      this.alias = alias;
+      this.clientCertificate = clientCertificate;
+      this.root = root;
+      this.peer = peer;
+      this.expiresAt = expiresAt;
+    }
+  }
+
+  static final class Selection {
+    final Enrollment record;
+    private Selection(Enrollment record) { this.record = record; }
+  }
+
+  private final Store store;
+  private final LongSupplier now;
+  // The module orders policy updates on its handler. The TLS worker can read this
+  // reference to check that the same selection is still authorized.
+  private volatile Selection selected;
+  private long revision = -1;
+
+  PairedLanEnrollmentLookup() { this(new AndroidKeyStore(), System::currentTimeMillis); }
+
+  PairedLanEnrollmentLookup(Store store, LongSupplier now) {
+    this.store = store;
+    this.now = now;
+  }
+
+  boolean replace(long revision, Scope active, boolean approved, Enrollment record) {
+    if (revision <= this.revision) return false;
+    this.revision = revision;
+    selected = approved && record != null && record.scope != null && record.scope.matches(active)
+      ? new Selection(record) : null;
+    return true;
+  }
+
+  Selection selection(String handle, String hostname) {
+    Selection current = selected;
+    if (current == null || !isCurrent(current)) return null;
+    Enrollment record = current.record;
+    return handle.matches("[A-Za-z0-9_-]{1,128}") && PairedLanHttps.validHost(hostname)
+        && handle.equals(record.handle) && hostname.equals(record.hostname) && record.port > 0 && record.port <= 65535
+        && record.alias != null && !record.alias.isEmpty() && record.serviceName != null && !record.serviceName.isEmpty()
+        ? current : null;
+  }
+
+  boolean isCurrent(Selection selection) { return selected == selection && selection.record.expiresAt > now.getAsLong(); }
+
+  X509KeyManager load(Selection selection) {
+    if (!isCurrent(selection)) return null;
+    Enrollment record = selection.record;
+    try {
+      if (record.clientCertificate == null || record.root == null || record.peer == null) return null;
+      KeyStore.PrivateKeyEntry entry = store.identity(record.alias);
+      if (entry == null || !(entry.getCertificate() instanceof X509Certificate)) return null;
+      X509Certificate leaf = (X509Certificate) entry.getCertificate();
+      leaf.checkValidity(new Date(now.getAsLong()));
+      if (!MessageDigest.isEqual(leaf.getEncoded(), record.clientCertificate.getEncoded())) return null;
+      Certificate[] chain = entry.getCertificateChain();
+      X509Certificate[] certificates = new X509Certificate[chain.length];
+      for (int i = 0; i < chain.length; i++) {
+        if (!(chain[i] instanceof X509Certificate)) return null;
+        certificates[i] = (X509Certificate) chain[i];
+      }
+      return isCurrent(selection) ? new ClientIdentity(record.alias, entry.getPrivateKey(), certificates) : null;
+    } catch (Exception denied) {
+      return null;
+    }
+  }
+
+  private static final class ClientIdentity implements X509KeyManager {
+    private final String alias;
+    private final PrivateKey key;
+    private final X509Certificate[] chain;
+
+    ClientIdentity(String alias, PrivateKey key, X509Certificate[] chain) {
+      this.alias = alias;
+      this.key = key;
+      this.chain = chain;
+    }
+
+    @Override public String[] getClientAliases(String keyType, Principal[] issuers) {
+      if (!key.getAlgorithm().equalsIgnoreCase(keyType)) return null;
+      if (issuers != null && issuers.length != 0) {
+        for (Principal issuer : issuers) {
+          for (X509Certificate certificate : chain) {
+            if (Objects.equals(issuer, certificate.getIssuerX500Principal())) return new String[] {alias};
+          }
+        }
+        return null;
+      }
+      return new String[] {alias};
+    }
+
+    @Override public String chooseClientAlias(String[] keyTypes, Principal[] issuers, Socket socket) {
+      if (keyTypes != null) for (String keyType : keyTypes) {
+        if (getClientAliases(keyType, issuers) != null) return alias;
+      }
+      return null;
+    }
+
+    @Override public X509Certificate[] getCertificateChain(String selected) { return alias.equals(selected) ? chain.clone() : null; }
+    @Override public PrivateKey getPrivateKey(String selected) { return alias.equals(selected) ? key : null; }
+    @Override public String[] getServerAliases(String keyType, Principal[] issuers) { return null; }
+    @Override public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) { return null; }
+  }
+}

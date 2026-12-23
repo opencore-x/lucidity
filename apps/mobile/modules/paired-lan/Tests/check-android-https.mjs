@@ -32,6 +32,7 @@ try {
     }
   }
   run(java('javac'), ['-d', directory, resolve('AndroidHttpsFixture.java'),
+    resolve('../android/src/main/java/my/lucidity/pairedlan/PairedLanEnrollmentLookup.java'),
     resolve('../android/src/main/java/my/lucidity/pairedlan/PairedLanHttps.java')]);
   const read = name => readFileSync(join(directory, name));
   const options = name => ({ key: read(name + '.key'), cert: read(name + '.pem'), ca: read('ca.pem'), minVersion: 'TLSv1.3' });
@@ -83,7 +84,7 @@ try {
   server = undefined;
   rmSync(join(directory, 'withdrawn'));
   assert.equal(await probe('rotated'), 'LAN_UNREACHABLE');
-  console.log('Android HTTPS source fixture passed: mutual TLS, zero HTTP on missing or wrong client identity, peer rotation, revocation, framing and TCP refusal.');
+  console.log('Android HTTPS source fixture passed: protected lookup lifecycle, mutual TLS, zero HTTP on missing or wrong client identity, peer rotation, revocation, framing and TCP refusal.');
 } finally {
   server?.closeAllConnections();
   server?.close();
