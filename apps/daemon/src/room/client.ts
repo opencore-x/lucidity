@@ -1240,6 +1240,8 @@ export interface RoomClientOptions {
   vault: Vault;
   /** Daemon-shutdown signal; aborts in-flight runs and stops reconnecting. */
   signal?: AbortSignal;
+  /** How long one dial may wait for the relay's upgrade reply. Tests shorten it. */
+  handshakeTimeoutMs?: number;
   logger?: (msg: string) => void;
   /** Handle `code` turns (M7). Absent → coding disabled. */
   codeHandler?: CodeHandler;
@@ -1315,6 +1317,11 @@ const MAX_BACKOFF_MS = 30_000;
 // it only ticks while readyState is OPEN. So we also sweep on a timer and re-dial whenever no
 // live socket exists and no attempt is already armed.
 const REDIAL_WATCHDOG_MS = 30_000;
+
+// A network switch after TCP connects but before the upgrade reply leaves the socket CONNECTING
+// with no 'close' or 'error'. needsRedial treats that as a live dial and the heartbeat has not
+// started, so only a limit on the handshake itself gets the daemon back into the room.
+const HANDSHAKE_TIMEOUT_MS = 15_000;
 
 /**
  * Should we dial again right now? Pure so the "daemon never came back" class of bug is
@@ -1743,6 +1750,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function connect(): void {
     if (stopped) return;
     const ws = new WebSocket(url, {
+      handshakeTimeout: opts.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS,
       headers: { Authorization: `Bearer ${config.apiKey}`,
         ...(opts.installationProof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: opts.installationProof } : {}) },
     });
