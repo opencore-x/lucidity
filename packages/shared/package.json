@@ -43,6 +43,10 @@
       "types": "./dist/codeOutput.d.ts",
       "default": "./dist/codeOutput.js"
     },
+    "./code-output-watch": {
+      "types": "./dist/codeOutputWatch.d.ts",
+      "default": "./dist/codeOutputWatch.js"
+    },
     "./paired-lan-reads": {
       "types": "./dist/pairedLanReads.d.ts",
       "default": "./dist/pairedLanReads.js"
