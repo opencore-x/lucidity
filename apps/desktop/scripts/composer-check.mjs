@@ -2007,7 +2007,7 @@ try {
   await until(() => evaluate(`document.querySelector('${pastedMessage} .pasted-message-text')?.textContent === ${JSON.stringify(pasted)}`));
   await evaluate(`document.querySelector('${pastedMessage} .message-expand').click()`);
   assert.equal(await evaluate(`document.querySelector('${pastedMessage} .message-expand').getAttribute('aria-expanded')`), 'false');
-  const queuedPasteId = '01900000-0000-7000-8000-000000000099';
+  const queuedPasteId = '01900000-0000-7000-8000-000000000100';
   savedPastes.set(queuedPasteId, sent.at(-1));
   connection.view.presence.runtime.features.push('pasted-text-previews');
   queuedRuns.push({ requestId: queuedPasteId, prompt: 'Please read the attached files.',
