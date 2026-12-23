@@ -5,7 +5,7 @@ import { ClaudeAgentExecutor, CodexRpc, initializeCodex, claudeLoginBinary, isol
   CodexAccountLookupError, CodexRpcError, readCodexAccount, codexWorkspaceId } from '@lucidity/runtime';
 import { ProviderAccountCommandSchema, TOKEN_IDENTITY_LABEL, providerAccountTarget,
   type AccountWorkspace, type AccountWorkspaceRoute, type ProviderAccountCommand, type ProviderAccountsView, type ProviderAccount } from '@lucidity/shared';
-import { ProviderAccountStore, AccountPolicyError, matchesIdentity, type VerifiedIdentity as AccountIdentity } from './store.js';
+import { ProviderAccountStore, AccountPolicyError, CodexWorkspaceUnverified, matchesIdentity, type VerifiedIdentity as AccountIdentity } from './store.js';
 import { spawnLoginPty, signInUrl, tail, stripTerminalCodes, type LoginSpawn } from './loginPty.js';
 import { findToken, redactTokens, isPastedToken } from './claudeToken.js';
 import { discoverProfiles } from './discover.js';
@@ -56,13 +56,17 @@ export class ProviderAccountService {
       const identity = this.inspected.get(provider);
       const bound = this.store.get(provider, id);
       if (identity === undefined) return { ...account, status: 'unknown' as const };
+      if (!identity) return { ...account, status: 'sign-in-needed' as const };
       const byToken = isTokenIdentity(identity);
       // A token cannot say whose it is, so it is not held to the account the computer was first signed in to.
-      if (!identity || (!byToken && !matchesIdentity(bound, identity))) return { ...account, status: 'sign-in-needed' as const };
+      const matches = byToken || matchesIdentity(bound, identity);
       if (provider === 'codex') {
-        try { this.store.assertCodexIdentity(id, identity.workspaceId); }
-        catch { return { ...account, status: 'unknown' as const }; }
+        try { this.store.assertCodexIdentity(id, identity.workspaceId, !!bound.workspaceId); }
+        catch (error) {
+          return { ...account, status: error instanceof CodexWorkspaceUnverified || matches ? 'unknown' as const : 'sign-in-needed' as const };
+        }
       }
+      if (!matches) return { ...account, status: 'sign-in-needed' as const };
       // A token the computer is using but never stored lives in its config file.
       return { ...account, ...(byToken && !held ? { tokenStorage: 'config' as const } : {}), status: 'signed-in' as const, identity: identity.label, plan: identity.plan };
     });
@@ -111,7 +115,8 @@ export class ProviderAccountService {
     } catch (error) {
       signal.throwIfAborted();
       if (purpose === 'recovery' && !this.canRecover(id)) return;
-      this.store.unavailable(provider, id, error instanceof AccountPolicyError ? 'sign-in-needed' : 'unknown');
+      const needsSignIn = error instanceof AccountPolicyError && !(error instanceof CodexWorkspaceUnverified);
+      this.store.unavailable(provider, id, needsSignIn ? 'sign-in-needed' : 'unknown');
       if (error instanceof AccountPolicyError) throw error;
       if (error instanceof CodexAccountLookupError) {
         if (provider === 'codex' && error.transient && purpose === 'ordinary') this.scheduleRecovery(id, signal);

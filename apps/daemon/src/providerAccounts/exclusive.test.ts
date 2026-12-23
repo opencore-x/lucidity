@@ -9,7 +9,7 @@ import { CodexAccountLookupError, CodexRpcError, encodeSession, readCodexAccount
 import type { ProviderAccountsRouting } from '@lucidity/shared';
 import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import { conversationKey, RuntimeStore } from '../runtimeStore.js';
-import { ProviderAccountStore } from './store.js';
+import { ProviderAccountStore, type VerifiedIdentity } from './store.js';
 import { ProviderAccountService } from './service.js';
 import { AccountExecutor } from './executor.js';
 import { workspaceAccountRoutes } from './workspaceRoutes.js';
@@ -309,4 +309,45 @@ test('login verification never retries the read or schedules account recovery', 
   assert.equal(retry, false);
   t.mock.timers.tick(60_000);
   assert.equal(calls, 1);
+});
+
+test('missing workspace metadata leaves a signed-in profile unverified without scheduling a retry', async t => {
+  const { store, work, identity, apply } = fixture(t);
+  const current = { key: 'current-key', label: 'Current', workspaceId: 'current-workspace' };
+  store.verified('codex', 'current', current.key, current.label, undefined, current.workspaceId);
+  apply();
+  let reported: VerifiedIdentity | null = { ...identity, workspaceId: undefined };
+  let calls = 0;
+  const service = new ProviderAccountService(store, {
+    async check(provider, _directory, isCurrent) {
+      if (isCurrent) return provider === 'codex' ? { ...current, workspaceId: undefined } : null;
+      calls++;
+      return reported;
+    },
+    async login() {},
+  });
+  t.after(() => service.dispose());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = await service.command({ action: 'list', inspectCurrent: true });
+  assert.equal(view.accounts.find(account => account.provider === 'codex' && account.id === 'current')?.status, 'unknown');
+  assert.equal(store.get('codex', 'current').status, 'signed-in', 'passive inspection does not rewrite the record');
+  for (const workspaceId of [undefined, '   ']) {
+    reported = { ...identity, workspaceId };
+    await assert.rejects(service.verify('codex', work.id), { name: 'AccountPolicyError', message: /usable workspace/ });
+    assert.equal(store.get('codex', work.id).status, 'unknown');
+    assert.equal(store.get('codex', work.id).workspaceId, identity.workspaceId);
+  }
+  t.mock.timers.tick(60_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 2);
+
+  reported = null;
+  await assert.rejects(service.verify('codex', work.id), { name: 'AccountSignInRequired' });
+  assert.equal(store.get('codex', work.id).status, 'sign-in-needed');
+
+  reported = { ...identity, workspaceId: 'other-workspace' };
+  await assert.rejects(service.verify('codex', work.id), { name: 'AccountPolicyError', message: /different workspace/ });
+  t.mock.timers.tick(60_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 4);
 });
