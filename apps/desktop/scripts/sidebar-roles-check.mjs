@@ -25,6 +25,10 @@ const roleKey = (repoId, workerId) => JSON.stringify([repoId, workerId ?? null])
 const commands = [];
 const turns = [];
 let loseNextCreateReply = false;
+/** Answers nothing and lands later, like a create-role still waiting for the repository lane. */
+let delayNextCreate = false, delayedCreate;
+/** Reports the new worktree as an Agent, like an older computer whose parent changed during creation. */
+let releaseNextCreate = false;
 let mainRevision = '0';
 const titles = new Map();
 const addWorker = (repoId, workerId, title) => {
@@ -80,7 +84,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
   if (command.action === 'model-settings') return { kind: 'workspaces', snapshot: { workers: [], modelPreferences: null } };
   if (command.action === 'overview') return { kind: 'workspaces', snapshot: { workers: [], overviewState: { status: 'ready' } } };
   if (command.action === 'create-role') {
+    if (delayNextCreate) { delayNextCreate = false; delayedCreate = command; throw new RoomRequestTimeoutError(request); }
     createRole(command);
+    if (releaseNextCreate) { releaseNextCreate = false; roles.set(roleKey(command.repoId, command.workerId), { mode: 'direct' }); }
     if (loseNextCreateReply) { loseNextCreateReply = false; throw new RoomRequestTimeoutError(request); }
   }
   return { kind: 'workspaces', snapshot: list(command.repoId) };
@@ -89,7 +95,7 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
 const clients = new Set();
 const workbench = new RemoteWorkbench(connection, event => {
   for (const response of clients) response.write(`data: ${JSON.stringify(event)}\n\n`);
-});
+}, undefined, { retryMs: 100 });
 const bridge = `localStorage.setItem('desktop-onboarding:fixture', 'done'); const listeners = new Set(); new EventSource('/events').onmessage = event => { for (const listener of listeners) listener(JSON.parse(event.data)); };
 window.lucidityCode = { platform: 'darwin', subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
 async request(method, input) { const response = await fetch('/bridge', { method: 'POST', body: JSON.stringify({method, input}) });
@@ -257,6 +263,33 @@ try {
   assert.equal(workbench.snapshot.activeId, selectedBefore, 'a refused creation keeps the selection');
   await capture('changed-parent.png');
   console.log('PASS: a changed Orchestrator is refused with a clear message and no worktree.');
+
+  const dismiss = () => evaluate(`document.querySelectorAll('[aria-label="Dismiss message"]').forEach(button => button.click())`);
+  await dismiss();
+  const released = workers.length, releasedFrom = workbench.snapshot.activeId;
+  releaseNextCreate = true;
+  await click(button('New Worker for Orchestrator'));
+  await until(() => evaluate(`!!document.querySelector('.error-toast')`), 'unconfirmed role error');
+  assert.match(await evaluate(`document.querySelector('.error-toast').textContent`), /did not confirm/);
+  assert.equal(workers.length, released + 1);
+  assert.equal(workbench.snapshot.activeId, releasedFrom, 'an unconfirmed role never takes the composer');
+  console.log('PASS: a Worker the computer reports as an Agent is not selected.');
+
+  await dismiss();
+  const uncertain = workers.length, uncertainFrom = workbench.snapshot.activeId;
+  delayNextCreate = true;
+  await click(button('New Worker for Orchestrator'));
+  await until(() => evaluate(`!!document.querySelector('.error-toast')`), 'uncertain creation error');
+  assert.match(await evaluate(`document.querySelector('.error-toast').textContent`), /wasn’t created/);
+  createRole(delayedCreate);
+  await dismiss();
+  await click(button('New Worker for Orchestrator'));
+  await until(() => workbench.snapshot.activeId !== uncertainFrom, 'retried Worker selected');
+  const attempts = commands.filter(command => command.action === 'create-role').slice(-2);
+  assert.equal(attempts[1].workerId, attempts[0].workerId, 'a retry repeats the uncertain creation');
+  assert.equal(workers.length, uncertain + 1, 'an uncertain creation that landed late is not duplicated');
+  await until(() => evaluate(`!document.querySelector(${JSON.stringify(button('New Orchestrator in lucidity'))}).disabled`), 'creation finished');
+  console.log('PASS: retrying an unconfirmed creation reuses its ID.');
 
   connection.view.presence.runtime.features = ['workspaces'];
   workbench.reconcile();
