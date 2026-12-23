@@ -21,13 +21,15 @@ export function AgentReportLabel({ label, at }: { label: string; at?: number }) 
   </div>;
 }
 
-export function AgentMessageLabel({ handoff, at, steered = false, workspaces = [], onOpenWorkspace }: {
+export function AgentMessageLabel({ handoff, at, steered = false, ownerInline = false, workspaces = [], onOpenWorkspace }: {
   handoff: AgentHandoff; at?: number; steered?: boolean; workspaces?: Workspace[]; onOpenWorkspace?: (workspace: Workspace) => void;
+  /** The message opens by naming its owner, whose photo and profile are already there. */
+  ownerInline?: boolean;
 }) {
   const source = handoffWorkspace(handoff, workspaces);
   return <div className="agent-handoff-label">
     <div className="agent-handoff-identity">
-    {handoff.owner ? <PersonButton person={handoff.owner} /> : null}
+    {handoff.owner && !ownerInline ? <PersonButton person={handoff.owner} /> : null}
     <span className="agent-handoff-origin">{handoff.kind === 'team-request' ? <Check size={14} aria-hidden="true" /> : <Bot size={14} aria-hidden="true" />}
       <span>{handoff.continuationOf ? 'Linked continuation' : handoff.kind === 'team-request' ? `Approved by ${handoff.approvedBy?.name ?? 'you'}` : <>
         {steered ? 'Steered by' : handoff.owner ? 'Agent ·' : 'Agent message ·'} {source && onOpenWorkspace
