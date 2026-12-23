@@ -106,3 +106,11 @@ Production bootstrap and routing stay gated. To activate this path:
    scope-discovery operation. Existing hosted startup remains in place.
    The existing pipe simulation covers paired address changes. Physical LAN and
    discovery need a different transport and remain outstanding.
+
+## Desktop startup with a saved grant
+
+`hostReadStartup.test.ts` runs that path through a real `DesktopConnection` with `hostReadDirectory` set, which is what Desktop main passes when `LUCIDITY_DESKTOP_HOST_READS=1` on macOS. The profile is a synthetic, previously paired Desktop: a saved sign-in, the device identity and the daemon's local endpoint files, with no preview cache. The daemon fixture starts its grant clock at the real time (`wallClock` in the seed), so Desktop checks expiry against `Date.now()` as installed use does.
+
+A Desktop that starts before its grant exists gets `unavailable` locally, and Settings reports the computer offline. Once the daemon has polled the relay control handler and Desktop has verified and saved the grant, the same running Desktop reads Settings and history without restarting. After both processes restart against changed daemon data, a new Desktop reads the new machine name and saved reply. Repeated reconnect attempts keep the grant, and cancelling a held history read denies only that read. A locked credential store, a different saved sign-in, an older Desktop release, an expired grant and a revocation (also after another daemon restart) are each refused. Sign-out clears the grant even though its hosted revocation request is refused. None of these reach the relay adapter.
+
+The network guard refuses every hosted request the Desktop attempts (room and update sockets, profile and device refresh, and the sign-out cancellation), and the test reports their counts. The reads don't depend on any of them. Enrollment still uses the fixture's injected device and host identities and a synthetic ready view. The online path where `DesktopConnection` registers the device and reaches a managed compatibility verdict through the hosted room isn't exercised here.

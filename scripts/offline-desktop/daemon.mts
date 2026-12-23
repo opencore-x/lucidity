@@ -20,7 +20,7 @@ const root = process.argv[2]!;
 assert.ok(process.send && root);
 assert.equal(dirname(resolve(root)), resolve(process.env.LUCIDITY_OFFLINE_FIXTURE_ROOT!));
 const seed = JSON.parse(readFileSync(join(root, 'seed.json'), 'utf8')) as {
-  generation: number; revision?: string; grants: Record<string, string>;
+  generation: number; revision?: string; grants: Record<string, string>; wallClock?: boolean;
 };
 const revision = seed.revision ?? String(seed.generation);
 const repo = { id: repoId, path: join(root, 'repo') };
@@ -50,7 +50,10 @@ const audit = new DatabaseSync(join(root, 'turns', 'runtime.sqlite'), { readOnly
 const dataVersion = audit.prepare('PRAGMA data_version');
 const runtime = computerRuntime({ config, workspaces: registry } as Parameters<typeof computerRuntime>[0]);
 const grants = new Map(Object.values(devices).map(deviceId => [deviceId, seed.grants[deviceId]]));
-let address = firstAddress, now = 0, revoked = false, settingsOnly = false, incompatible = false;
+// Grants and leases use a fixed clock. A wall-clock fixture starts it at the real time, so a
+// Desktop that checks expiry against Date.now() sees the same leases as installed use.
+const epoch = seed.wallClock ? Date.now() : 0;
+let address = firstAddress, now = epoch, revoked = false, settingsOnly = false, incompatible = false;
 let held: Promise<void> | undefined, release: (() => void) | undefined;
 let historyOnly = false;
 let settingsReads = 0, historyReads = 0, denied = 0;
@@ -66,7 +69,7 @@ let hostIpc: Awaited<ReturnType<typeof startHostReadIpc>> | undefined;
 function authorize(target: string, identity: Identity) {
   if (target !== address) throw Error('Fixture address unavailable');
   if (identity.accountId !== account.id || identity.computerId !== computerId ||
-      !grants.has(identity.deviceId) || grants.get(identity.deviceId) !== identity.grant || revoked || now >= leaseMs)
+      !grants.has(identity.deviceId) || grants.get(identity.deviceId) !== identity.grant || revoked || now - epoch >= leaseMs)
     throw Error('Fixture authorization denied');
   if (incompatible || identity.protocol !== runtime.protocol) throw Error('Fixture compatibility denied');
 }
@@ -134,7 +137,7 @@ async function handle(request: Request): Promise<unknown> {
     switch (request.change) {
       case 'address': address = address === firstAddress ? secondAddress : firstAddress; break;
       case 'revoke': revoked = true; break;
-      case 'expire': now = leaseMs; break;
+      case 'expire': now = epoch + leaseMs; break;
       case 'settings-only': settingsOnly = true; break;
       case 'incompatible': incompatible = true; break;
       case 'hold':
@@ -143,7 +146,7 @@ async function handle(request: Request): Promise<unknown> {
         held = new Promise<void>(done => { release = done; });
         break;
       case 'release': release?.(); held = undefined; historyOnly = false; break;
-      case 'reset': now = 0; revoked = settingsOnly = incompatible = false; break;
+      case 'reset': now = epoch; revoked = settingsOnly = incompatible = false; break;
     }
     return true;
   }
