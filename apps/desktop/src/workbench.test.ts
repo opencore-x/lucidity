@@ -1559,7 +1559,7 @@ test('verified workbench delivery reloads the frozen receipt after a lost acknow
     const scope = { accountId: 'owner', computerId: 'host-one', protocol: 1, deviceId: 'desktop-pair' };
     const identity = JSON.stringify([scope.accountId, scope.computerId]);
     const disk = () => new FileDeliveryStore(directory, {
-      available: () => true, encrypt: async value => Buffer.from(value), decrypt: async value => value.toString(),
+      available: async () => true, encrypt: async value => Buffer.from(value), decrypt: async value => value.toString(),
     });
     let committed: FrozenCodeSend | undefined;
     let sends = 0, receipts = 0, restarted = false;
@@ -1593,7 +1593,7 @@ test('verified workbench delivery reloads the frozen receipt after a lost acknow
     const first = f.desktop('owner', undefined, undefined, disk(), undefined, provider);
     await until(() => !!first.current() && !first.current().historyLoading);
     first.client.takeControl();
-    await until(() => first.current().canSend);
+    await until(() => first.current().canSend === true);
     const created = await first.workbench.call('newTask', { workspaceId: first.current().id }) as Snapshot;
     await first.workbench.call('send', { workspaceId: created.activeId, text: 'A durable message' });
     await until(() => committed !== undefined);
@@ -1603,19 +1603,15 @@ test('verified workbench delivery reloads the frozen receipt after a lost acknow
     first.client.close();
     restarted = true;
     lostAck();
-    const second = f.desktop('owner', undefined, undefined, disk(), undefined, provider);
+    const reopened = disk();
+    const second = f.desktop('owner', undefined, undefined, reopened, undefined, provider);
     await until(() => !!second.current() && !second.current().historyLoading);
     second.client.takeControl();
-    await until(() => receipts === 1);
-    let empty = false;
-    for (let i = 0; i < 60 && !empty; i++) {
-      empty = !(await disk().list(identity)).length;
-      if (!empty) await new Promise(r => fixtureTimeout(r, 10));
-    }
-    assert.ok(empty, 'the exact verified receipt settles the outbox');
+    await until(() => f.requests.some(r => r.kind === 'pull' && r.targetId === id));
+    assert.deepEqual(await reopened.list(identity), [], 'the exact verified receipt settles the outbox');
+    assert.equal(receipts, 1);
     assert.equal(sends, 1);
     assert.equal(f.requests.filter(r => r.kind === 'code').length, 0);
-    await until(() => f.requests.some(r => r.kind === 'pull' && r.targetId === id));
   } finally { await f.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
