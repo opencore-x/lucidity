@@ -32,6 +32,8 @@ export class AccountPolicyError extends Error {
   override name = 'AccountPolicyError';
 }
 
+export class CodexWorkspaceUnverified extends AccountPolicyError {}
+
 export function repositoryFromOrigin(remote: string, exclusive: boolean) {
   if (exclusive && !/^(?:https?:\/\/|ssh:\/\/git@|git@[^:]+:)/.test(remote))
     throw new AccountPolicyError('An exclusive assignment requires a remote Git origin.');
@@ -103,7 +105,7 @@ export class ProviderAccountStore {
     if (!locks.length && !requireOriginal) return;
     const account = this.get('codex', id);
     if (!workspaceId?.trim() || workspaceId !== workspaceId.trim())
-      throw new AccountPolicyError('Codex did not report a usable workspace. Check this profile in AI providers, then try again.');
+      throw new CodexWorkspaceUnverified('Codex did not report a usable workspace. Check this profile in AI providers, then try again.');
     if (account.workspaceId && account.workspaceId !== workspaceId)
       throw new AccountPolicyError('This Codex profile is signed into a different workspace. Switch back to the original workspace before continuing.');
     if (locks.some(lock => lock.accountId !== id && this.get('codex', lock.accountId).workspaceId === workspaceId))
