@@ -33,11 +33,11 @@ const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { 
 
 test('Markdown keeps its structure and only text gains the treatment', () => {
   assert.equal(render('Own **LUCI-638** and LUCI-629.'),
-    '<p>Own <strong><span class="task-reference">LUCI-638</span></strong> and <span class="task-reference">LUCI-629</span>.</p>');
+    '<p>Own <strong><span class="task-reference"><span class="task-reference-key">LUCI-</span>638</span></strong> and <span class="task-reference"><span class="task-reference-key">LUCI-</span>629</span>.</p>');
   assert.equal(render('- LUCI-1 first\n- second'),
-    '<ul>\n<li><span class="task-reference">LUCI-1</span> first</li>\n<li>second</li>\n</ul>');
+    '<ul>\n<li><span class="task-reference"><span class="task-reference-key">LUCI-</span>1</span> first</li>\n<li>second</li>\n</ul>');
   assert.equal(render('| Task |\n| --- |\n| LUCI-9 |'),
-    '<table><thead><tr><th>Task</th></tr></thead><tbody><tr><td><span class="task-reference">LUCI-9</span></td></tr></tbody></table>');
+    '<table><thead><tr><th>Task</th></tr></thead><tbody><tr><td><span class="task-reference"><span class="task-reference-key">LUCI-</span>9</span></td></tr></tbody></table>');
 });
 
 test('links, code and autolinks keep their own rendering', () => {
