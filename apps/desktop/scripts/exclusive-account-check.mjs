@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 export async function checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, hover, key, checkAlignment, bridge }) {
   const { presence } = connection.view;
   const health = { auth: 'authenticated', allowance: 'unknown' };
-  presence.runtime = { protocol: 1, features: ['provider-accounts', 'code', 'models', 'steer'], permissions: ['coding'],
+  presence.runtime = { protocol: 1, features: ['provider-accounts', 'code', 'models', 'steer', 'worktree-roles'], permissions: ['coding'],
     defaults: { chat: 'claude', code: 'claude' }, providers: { claude: health, codex: health } };
   const request = connection.client.request;
   const work = { provider: 'codex', id: '01900000-0000-7000-8000-000000000012', status: 'signed-in', label: 'Work', source: 'managed' };
@@ -185,7 +185,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
 
 async function checkExclusiveHeader({ call, evaluate, until, captureRestore, click, hover, key }) {
   const toggle = '.is-exclusive .repository-toggle';
-  const action = '.is-exclusive .repository-row [aria-label="New worktree in lucidity"]';
+  const action = '.is-exclusive .repository-row [aria-label="New Orchestrator in lucidity"]';
   const layout = () => evaluate(`(() => {
     const button = document.querySelector('${toggle}');
     const name = button.querySelector('.repository-name');

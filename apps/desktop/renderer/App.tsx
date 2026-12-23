@@ -118,7 +118,7 @@ import { ConversationFind, useConversationFind } from './ConversationFind';
 import { Terminal } from './Terminal';
 import { languageFor } from './monaco';
 import { ConnectionBar } from './ConnectionBar';
-import { RepositorySidebar, RepositoryPicker, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
+import { RepositorySidebar, RepositoryPicker, type NewRole, repositoryId, repositoryName, worktreeName } from './RepositorySidebar';
 import { orderedIds } from './useSidebarReorder';
 import { workspaceStatusLabel as statusLabel } from './workspaceStatus';
 import { QueuedMessages } from './QueuedMessages';
@@ -385,6 +385,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const [busy, setBusy] = useState(false);
   const [changingOrchestration, setChangingOrchestration] = useState<string>();
   const [creatingRepository, setCreatingRepository] = useState<string>();
+  const [creatingWorkerFor, setCreatingWorkerFor] = useState<string>();
   const creatingWorktree = useRef(false);
   const archivingWorktrees = useRef(new Set<string>());
   const [archiving, setArchiving] = useState<ReadonlySet<string>>(new Set());
@@ -868,14 +869,15 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
       setArchiving(new Set(archivingWorktrees.current));
     }
   }
-  async function createWorktree(item: Workspace, asOrchestrator = false) {
+  async function createWorktree(item: Workspace, asOrchestrator = false, role?: NewRole) {
     if (away) return;
     if (creatingWorktree.current) return;
     creatingWorktree.current = true;
     setCreatingRepository(repositoryId(item));
+    if (role === 'worker') setCreatingWorkerFor(item.id);
     try {
       await act(async () => {
-        const state = await api.request('newTask', { workspaceId: item.id, ...(asOrchestrator && { asOrchestrator }) });
+        const state = await api.request('newTask', { workspaceId: item.id, ...(asOrchestrator && { asOrchestrator }), ...(role && { role }) });
         setSnapshot(state);
         setUI(current => ({ ...current, activeWorkspace: state.activeId,
           collapsedRepos: { ...current.collapsedRepos, [repositoryId(item)]: false } }));
@@ -886,6 +888,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     } finally {
       creatingWorktree.current = false;
       setCreatingRepository(undefined);
+      setCreatingWorkerFor(undefined);
     }
   }
   async function selectDiff(file: string, committed: boolean) {
@@ -1137,11 +1140,12 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
               onToggle={repo => setUI(current => ({ ...current, collapsedRepos: { ...current.collapsedRepos, [repo]: !current.collapsedRepos[repo] } }))}
               onSelect={item => void activateWorkspace(item)}
               creatingRepository={creatingRepository}
+              creatingWorkerFor={creatingWorkerFor}
               archiving={archiving}
               onClose={item => void closeRepository(item)}
               onArchive={item => void archiveWorkspace(item)}
               onSettings={item => setModal({ workspaceId: item.id, refresh: item.id !== wsId })}
-              onNew={item => void createWorktree(item)}
+              onNew={(item, role) => void createWorktree(item, false, role)}
               onBrowse={() => void openRepo()}
               onAnnounce={() => setAnnouncing(true)}
               onRequests={setRequestRepository}
