@@ -124,9 +124,9 @@ test('mounted host-read control checks registered devices, live compatibility an
     assert.deepEqual(JSON.parse(String(frame)), { type: 'update_connected', protocol: 1 });
     return { daemon, supervisor };
   }
-  async function publish(supervisor: WebSocket, protocol: number) {
+  async function publish(supervisor: WebSocket, protocol: number, installedVersion = version) {
     const frame: UpdatePublish = { type: 'update_status', protocol: 1,
-      status: { protocol: 1, phase: 'current', required: false, installedVersion: version },
+      status: { protocol: 1, phase: 'current', required: false, installedVersion },
       devices: [{ deviceId, releaseId: release, state: 'ready', protocol }],
     };
     const ack = once(supervisor, 'message', { signal: AbortSignal.timeout(2_000) });
@@ -174,10 +174,24 @@ test('mounted host-read control checks registered devices, live compatibility an
 
   await hello(daemon, { ...runtime, appVersion: '1.2.2' });
   await empty(await poll(hostKey), 204);
+  await t.test('a downgraded daemon cannot get a fresh offer using the prior compatibility verdict', async () => {
+    await empty(await submit(), 403);
+  });
   await hello(daemon, runtime);
   await empty(await poll(hostKey), 204);
   await empty(await submit(), 202);
   assert.notEqual((await read(hostKey)).id, id);
+
+  await publish(supervisor, runtime.protocol, '1.2.4');
+  await t.test('a supervisor-only version change clears a pending offer and blocks new offers', async () => {
+    await empty(await poll(hostKey), 204);
+    await empty(await submit(), 403);
+  });
+  await publish(supervisor, runtime.protocol);
+  await empty(await poll(hostKey), 204);
+  await empty(await submit(), 202);
+  assert.equal((await read(hostKey)).version, version);
+
   await publish(supervisor, runtime.protocol + 1);
   await empty(await submit(), 403);
   await empty(await poll(hostKey), 204);

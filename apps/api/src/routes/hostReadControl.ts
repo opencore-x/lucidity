@@ -7,7 +7,7 @@ import { db } from '../lib/db.js';
 import { devicePrincipal } from '../lib/devicePrincipal.js';
 import { createHostReadControl } from '../room/hostReadControl.js';
 import { hostReadRuntime } from '../room/index.js';
-import { updateWorkState } from '../room/updates.js';
+import { hostReadUpdateReady } from '../room/updates.js';
 
 async function principal(c: Context) {
   const auth = devicePrincipal(c);
@@ -38,7 +38,7 @@ async function pairedHost(accountId: string) {
 function ready(accountId: string, computerId: string, deviceId: string, release: string) {
   const runtime = hostReadRuntime?.(accountId, computerId);
   if (runtime?.managedUpdates === 1 && runtime.appVersion &&
-      updateWorkState(accountId, computerId, deviceId, release, runtime.protocol) === 'ready') return runtime;
+      hostReadUpdateReady(accountId, computerId, deviceId, release, runtime.appVersion, runtime.protocol)) return runtime;
 }
 
 async function current(e: HostReadEvidence) {
