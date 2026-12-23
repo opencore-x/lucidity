@@ -19,6 +19,8 @@
       "@lucidity/shared/paired-lan-reads": ["../../packages/shared/src/pairedLanReads.ts"],
       "@lucidity/shared/paired-lan-enrollment": ["../../packages/shared/src/pairedLanEnrollment.ts"],
       "@lucidity/shared/paired-lan-control-client": ["../../packages/shared/src/pairedLanControlClient.ts"],
+      "@lucidity/shared/paired-lan-client-enrollment": ["../../packages/shared/src/pairedLanClientEnrollment.ts"],
+      "@lucidity/shared/paired-lan-client-store": ["../../packages/shared/src/pairedLanClientStore.ts"],
       "@lucidity/shared/paired-lan-node": ["../../packages/shared/src/pairedLanNode.ts"]
     },
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
