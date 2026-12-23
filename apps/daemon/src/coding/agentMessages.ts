@@ -685,8 +685,9 @@ export class AgentMessages {
     if (handoff.continuation) return handoff.continuation.nextAction;
     const outcome = this.deps.store.terminal(this.answeredBy(id))?.type;
     const chain = handoff.dispatch?.chain;
-    const round = chain && chain.round > 1
-      ? ` (round ${chain.round}${chain.progressPolicy ? '' : ' of 3'}, first request ${chain.id})` : '';
+    // Existing clients recognize the bare notice and the legacy suffix.
+    const round = chain && chain.round > 1 && !chain.progressPolicy
+      ? ` (round ${chain.round} of 3, first request ${chain.id})` : '';
     return `${outcome === 'done' ? 'Another agent replied' : outcome === 'cancelled' ? 'A request to another agent was cancelled'
       : 'Another agent could not finish'}: ${JSON.stringify(handoff.dispatch?.target.title ?? 'Worker')}, request ${id}${round}.`;
   }
