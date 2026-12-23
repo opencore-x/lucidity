@@ -27,12 +27,13 @@ public class AndroidHttpsFixture {
     Path fixture = Path.of(args[0]);
     X509Certificate root = load(fixture.resolve("ca.pem"));
     X509Certificate peer = load(fixture.resolve(args[1] + ".pem"));
+    String clientName = args[4];
     var privateKey = KeyFactory.getInstance("EC").generatePrivate(
-        new PKCS8EncodedKeySpec(Files.readAllBytes(fixture.resolve("phone.der"))));
+        new PKCS8EncodedKeySpec(Files.readAllBytes(fixture.resolve(clientName + ".der"))));
     KeyStore keys = KeyStore.getInstance("PKCS12");
     keys.load(null, null);
     char[] password = new char[0];
-    keys.setKeyEntry("fixture", privateKey, password, new Certificate[] {load(fixture.resolve("phone.pem")), root});
+    keys.setKeyEntry("fixture", privateKey, password, new Certificate[] {load(fixture.resolve(clientName + ".pem")), root});
     KeyManagerFactory factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
     factory.init(keys, password);
     var client = (X509KeyManager) factory.getKeyManagers()[0];
@@ -52,7 +53,7 @@ public class AndroidHttpsFixture {
       try {
         var reply = PairedLanHttps.post(socket, PairedLanHttps.localAddress("127.0.0.1"), args[2],
             Integer.parseInt(args[3]), 250, "{\"kind\":\"paired-lan-probe\"}".getBytes(),
-            client, root, peer, () -> !Files.exists(fixture.resolve("withdrawn")));
+            client, load(fixture.resolve("phone.pem")), root, peer, () -> !Files.exists(fixture.resolve("withdrawn")));
         System.out.println(reply.status + " " + reply.body);
       } catch (PairedLanHttps.Failure failure) {
         System.out.println(failure.code);
