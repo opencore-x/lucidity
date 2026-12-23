@@ -65,6 +65,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0;
+const savedImageRequestId = '01900000-0000-7000-8000-000000000005';
 let historyImage, imageReads = 0;
 let replySourceMissing = false, rejectReplyLookup = false;
 let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
@@ -186,7 +187,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     }
     if (request.command.action === 'message-image') {
       imageReads++;
-      assert.equal(request.command.requestId, '01900000-0000-7000-8000-000000000005');
+      assert.equal(request.command.requestId, savedImageRequestId);
+      assert.equal(request.command.imageIndex, 0);
       return { kind: 'workspaces', snapshot: { workers: [], messageImage: `data:${historyImage.mediaType};base64,${historyImage.dataBase64}` } };
     }
     if (request.command.action === 'history') {
@@ -710,13 +712,32 @@ try {
   await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
   await until(() => evaluate(`!!document.querySelector('.chat-image-modal img')`));
   await evaluate(`document.querySelector('.chat-image-modal [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.chat-image-modal')`));
   historyImage = sent[0].images[0];
-  queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: sent[0].prompt,
+  queuedRuns.push({ requestId: savedImageRequestId, prompt: sent[0].prompt,
     imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: true, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
   await workbench.refresh();
   await until(() => evaluate(`document.querySelectorAll('.message-image').length === 2`));
-  await evaluate(`document.querySelector('.message-image').scrollIntoView({ block: 'center' })`);
-  await until(() => imageReads > 0);
+  const savedImageChip = `[data-message-id="${savedImageRequestId}:user"] .message-image-open`;
+  await until(() => evaluate(`!!document.querySelector('${savedImageChip}:not(:disabled)')`));
+  await evaluate(`document.querySelector('${savedImageChip}').scrollIntoView({ block: 'center' })`);
+  await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+  assert.equal(imageReads, 0, 'scrolling a saved image into view does not fetch the original');
+  const savedImagePoint = await evaluate(`(() => {
+    const rect = document.querySelector('${savedImageChip}').getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  })()`);
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...savedImagePoint });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...savedImagePoint });
+  const savedImageSource = `data:${historyImage.mediaType};base64,${historyImage.dataBase64}`;
+  await until(() => evaluate(`(() => {
+    const image = document.querySelector('.chat-image-modal img');
+    return image?.complete && image.naturalWidth === 40 && image.naturalHeight === 40 &&
+      image.src === ${JSON.stringify(savedImageSource)};
+  })()`));
+  assert.equal(imageReads, 1, 'opening the saved image fetches its original once');
+  await evaluate(`document.querySelector('.chat-image-modal [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.chat-image-modal')`));
   await until(() => evaluate(`document.querySelectorAll('.message.user .message-image-open:not(:disabled)').length === 2`));
   assert.equal(await evaluate(`window.messageEntrances`), 1, 'history refresh cannot replay the entrance or animate older messages');
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
@@ -1907,17 +1928,30 @@ try {
   assert.equal((await measure()).draft, '!git status');
   assert.equal(await evaluate(`!!document.querySelector('${tagChip}')`), true);
   await evaluate(`document.querySelector('[aria-label="Remove tagged message"]').click()`);
-  queuedRuns = queuedRuns.filter(run => run.requestId !== '01900000-0000-7000-8000-000000000005');
-  queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Can you explain this screenshot?',
+  queuedRuns = queuedRuns.filter(run => run.requestId !== savedImageRequestId);
+  queuedRuns.push({ requestId: savedImageRequestId, prompt: 'Can you explain this screenshot?',
     imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: false, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
   await workbench.refresh();
   await mentionDraft('Can we make this clearer?');
-  await evaluate(`document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000005:user"] [aria-label="Tag this message"]').click()`);
+  await evaluate(`document.querySelector('[data-message-id="${savedImageRequestId}:user"] [aria-label="Tag this message"]').click()`);
   await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
   assert.equal(await evaluate(`document.querySelector('${tagChip} img')`), null, 'the composer shows a chip, not the original image or text');
+  const beforeTaggedImageReads = imageReads;
+  const originalMessage = 'dialog[open]:has(.message-reference-text)';
+  const taggedImageChip = `${originalMessage} .message-image-open`;
   await evaluate(`document.querySelector('${tagChip} .message-reference').click()`);
-  await until(() => evaluate(`!!document.querySelector('dialog[open] .message-image-thumbnail')`));
-  await evaluate(`document.querySelector('dialog[open] [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('${taggedImageChip}:not(:disabled)')`));
+  assert.equal(imageReads, beforeTaggedImageReads, 'opening the original message does not fetch its image');
+  await evaluate(`document.querySelector('${taggedImageChip}').click()`);
+  await until(() => evaluate(`(() => {
+    const image = document.querySelector('.chat-image-modal img');
+    return image?.complete && image.naturalWidth > 0 && image.src === ${JSON.stringify(savedImageSource)};
+  })()`));
+  assert.equal(imageReads, beforeTaggedImageReads + 1);
+  await evaluate(`document.querySelector('.chat-image-modal [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.chat-image-modal') && !!document.querySelector('${originalMessage} .message-image-thumbnail')`));
+  await evaluate(`document.querySelector('${originalMessage} [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!document.querySelector('${originalMessage}')`));
   await evaluate(`document.querySelectorAll('.error-toast .notice-dismiss').forEach(button => button.click())`);
   await until(() => evaluate(`!document.querySelector('.error-toast')`));
   await evaluate(`(() => {
