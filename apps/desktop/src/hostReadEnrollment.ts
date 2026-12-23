@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, DeviceInstallationProofSchema,
@@ -14,6 +16,10 @@ const verificationTimeoutMs = 30_000;
 // The daemon polls every 15s with a 3s fetch budget. Allow another 2s for
 // scheduling and persistence when the offer lands just after a poll.
 const firstVerificationDelayMs = 20_000;
+// The daemon retires the previous bearer when it installs a new grant, so a
+// renewal checks for that install at this pace rather than waiting the full
+// delay. A changed grant file only prompts verification; it proves nothing.
+const installCheckMs = 250;
 // Renew while the current grant still has time for a full offer (15s) and
 // verification window (30s from acceptance), plus margin for a late poll.
 export const HOST_READ_RENEW_LEAD_MS = 75_000;
@@ -151,6 +157,14 @@ export class DesktopHostReadEnrollment {
     this.lifecycle.abort();
   }
 
+  /** Identifies the daemon's grant file without reading it. Any rename or removal changes it. */
+  private async grantStamp() {
+    try {
+      const info = await lstat(join(this.options.directory, 'grant.json'), { bigint: true });
+      return `${info.dev}:${info.ino}:${info.ctimeNs}:${info.size}`;
+    } catch { return 'absent'; }
+  }
+
   private async offer(registration: HostReadRegistration, peer: HostReadCredential['peer'], current: () => boolean,
     lifecycle: AbortSignal): Promise<Outcome> {
     const opts = this.options;
@@ -174,6 +188,8 @@ export class DesktopHostReadEnrollment {
     if (!endpoint || !usable()) return retry();
 
     const token = randomBytes(32).toString('hex');
+    const before = await this.grantStamp();
+    if (!usable()) return retry();
     const offer = HostReadOfferSchema.parse({ release: opts.release, tokenDigest: hostReadPrincipal(token) });
     let response: Response;
     try {
@@ -192,16 +208,15 @@ export class DesktopHostReadEnrollment {
     // the daemon's poll window. An unknown bearer and a denial both return 403.
     signal = AbortSignal.any([lifecycle, AbortSignal.timeout(verificationTimeoutMs)]);
     const wait = opts.wait ?? ((ms, signal) => delay(ms, undefined, { signal, ref: false }));
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await wait(attempt === 0 ? firstVerificationDelayMs : 2_000, signal);
-      if (!usable()) return retry();
+    const verify = async (final: boolean): Promise<Outcome | 'pending'> => {
       const socket = await discoverHostReadSocket(opts.directory);
       if (!usable()) return retry();
-      if (!socket) continue;
+      if (!socket) return 'pending';
       const result = await verifyOfferedHostRead(socket, token, peer.computerId, signal);
       if (!usable()) return retry();
-      if (result.status === 'unavailable') continue;
-      if (result.status === 'denied') return 'denied';
+      if (result.status === 'unavailable') return 'pending';
+      // Before the scheduled check a 403 may only mean the daemon has not activated this offer yet.
+      if (result.status === 'denied') return final ? 'denied' : 'pending';
       const verified = result.response;
       const currentExpiry = () => verified.expiresAt > now() && verified.expiresAt <= now() + HOST_READ_CONTROL_MS;
       if (!matches(verified.peer, peer) || !currentExpiry()) return 'denied';
@@ -210,6 +225,32 @@ export class DesktopHostReadEnrollment {
         credential: { ...verified, token } }, () => usable() && currentExpiry());
       // The daemon bounds each grant. Renewal is a new offer, never a local extension.
       return { renewAt: verified.expiresAt - HOST_READ_RENEW_LEAD_MS };
+    };
+    // At most one early check, made once the daemon has replaced its grant file.
+    // The verdict still comes from the original schedule below.
+    let waited = 0;
+    while (waited < firstVerificationDelayMs) {
+      if (await this.grantStamp() !== before) {
+        // The daemon activates a grant just after renaming it into place.
+        await wait(installCheckMs, signal);
+        waited += installCheckMs;
+        if (!usable()) return retry();
+        const early = await verify(false);
+        if (early !== 'pending') return early;
+        break;
+      }
+      if (!usable()) return retry();
+      const step = Math.min(installCheckMs, firstVerificationDelayMs - waited);
+      await wait(step, signal);
+      waited += step;
+      if (!usable()) return retry();
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const pause = attempt === 0 ? firstVerificationDelayMs - waited : 2_000;
+      if (pause > 0) await wait(pause, signal);
+      if (!usable()) return retry();
+      const outcome = await verify(true);
+      if (outcome !== 'pending') return outcome;
     }
     return retry();
   }

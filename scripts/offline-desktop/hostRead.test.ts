@@ -108,16 +108,17 @@ test('same-host IPC reads current Settings and history after restart with a pers
             return new Response(null, { status });
           },
         });
-        let deniedWaits = 0;
-        let revoked = false;
-        const denied = makeEnrollment(async () => {
-          deniedWaits++;
-          revoked = await host.call<boolean>({ kind: 'host-read-revoke' });
+        let deniedElapsed = 0;
+        let revocations = 0;
+        const denied = makeEnrollment(async ms => {
+          deniedElapsed += ms;
+          if (!revocations++) assert.equal(await host.call<boolean>({ kind: 'host-read-revoke' }), true);
         });
         await denied.update(registration);
         await denied.update({ ...registration });
-        assert.equal(revoked, true);
-        assert.equal(deniedWaits, 1);
+        assert.ok(revocations > 0);
+        // The refusal is final at the scheduled first verification, not before it.
+        assert.equal(deniedElapsed, 20_000);
         assert.equal(digests.size, 1);
         assert.equal(saves, 0);
         assert.equal(await store.load(), undefined);
@@ -145,20 +146,25 @@ test('same-host IPC reads current Settings and history after restart with a pers
         view.account = account;
         view.connected = true;
 
-        let elapsed = 0;
+        let elapsed = 0, polls = 0;
         // The offer just missed the previous poll. Model the next full
-        // polling interval plus response budget before the bearer is usable.
+        // polling interval plus response budget before the daemon installs it.
         const desktop = makeEnrollment(async ms => {
           assert.equal(await store.load(), undefined, 'An empty 202 must not commit a credential');
           elapsed += ms;
-          if (elapsed >= 18_000) assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready');
+          if (elapsed >= 18_000 && !polls) {
+            polls++;
+            assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready');
+          }
         });
         const enrolling = desktop.update(registration);
         assert.equal(desktop.update({ ...registration }), undefined);
         await enrolling;
         await desktop.update({ ...registration });
         assert.equal(saves, 1, 'The first verification must allow the next daemon poll to persist the grant');
-        assert.equal(elapsed, 20_000);
+        // Desktop verifies one install check after the daemon's poll instead of waiting the full 20 s.
+        assert.equal(polls, 1);
+        assert.equal(elapsed, 18_250);
         const saved = await store.load();
         assert.ok(saved);
         assert.equal(saved.credential.expiresAt, leaseMs);

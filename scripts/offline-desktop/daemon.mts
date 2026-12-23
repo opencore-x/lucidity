@@ -126,6 +126,7 @@ async function handle(request: Request): Promise<unknown> {
     assert.equal(await hostEnrollment.refresh(new AbortController().signal), 'denied');
     return true;
   }
+  if (request.kind === 'clock') { now = epoch + request.at; return true; }
   if (request.kind === 'state') return {
     address, settingsReads, historyReads, denied, dataVersion: dataVersion.get().data_version, networkAttempts: [...attempted],
     opened: !!logs.runtime.get('opened-checkouts', conversation),
