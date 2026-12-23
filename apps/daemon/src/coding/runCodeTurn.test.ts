@@ -84,6 +84,27 @@ test('agent turns retain attribution and get their own conversation MCP context 
 
 const UUID = '00000000-0000-7000-8000-000000000000';
 
+test('a linked stop during workspace preparation cancels without starting a provider', async () => {
+  const repo = initRepo();
+  try {
+    const executor = fakeExecutor([[{ type: 'done', text: 'Unexpected provider start' }]]);
+    const frames: unknown[] = [];
+    let stopped = false;
+    const terminal = { type: 'cancelled' as const, requestId: UUID, queueAction: 'cancel' as const };
+    await runCodeTurn({ id: UUID, repoId: 'repo', mode: 'in-place', senderKind: 'agent', agentContinuationOf: UUID,
+      linkedReply: true, linkedResult: '{"text":"Result remains in the linked report"}', prompt: 'Review the result.' }, {
+      repos: [{ id: 'repo', path: repo }], executor, allowInPlace: true, send: frame => frames.push(frame),
+      prepareWorkspace: async () => {
+        stopped = true;
+        return { path: repo, branch: 'dev', mode: 'in-place' };
+      },
+      stopBeforeProvider: () => stopped ? terminal : undefined,
+    });
+    assert.equal(executor.calls.length, 0);
+    assert.deepEqual(frames.at(-1), terminal);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
 test('linked continuations keep worker output in context and disable further agent handoffs', async () => {
   const repo = initRepo();
   try {

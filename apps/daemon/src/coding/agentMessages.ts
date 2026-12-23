@@ -36,6 +36,11 @@ const reports = (sourceId: string) => `agent-completions:${sourceId}`;
 type Completion = { id: string; handoffId: string; anchor?: string; continuationId?: string; blocker?: string };
 type Scope = Pick<CodeRequest, 'repoId' | 'workerId' | 'mode'>;
 
+function reportBlocker(report?: Completion) {
+  const reason = report?.blocker?.replace(/ Report the result and any remaining work to the person\.$/, '');
+  return reason === exchangeStopMessage('completed') ? undefined : reason;
+}
+
 export class AgentMessages {
   /** Requests whose sender has read the finished reply in its own turn and so needs no turn to be
    * handed it again. Kept in memory: after a restart the turn is delivered, never dropped. */
@@ -206,9 +211,24 @@ export class AgentMessages {
     return this.guard.status(exchange.id, exchange.round);
   }
 
-  executionStop(request: CodeRequest) {
+  skipStoppedExecution(request: CodeRequest) {
     const exchange = this.exchangeFor(request);
-    return exchange && this.guard.status(exchange.id, exchange.round).reason;
+    const policy = exchange && this.guard.status(exchange.id, exchange.round);
+    if (!policy?.stop) return undefined;
+    if (request.agentContinuationOf) {
+      const handoff = this.continuationOrigin(request);
+      const bucket = reports(handoff.sourceId);
+      const report = this.deps.store.get<Completion>(bucket, request.agentContinuationOf)!;
+      this.setStoppedReport(bucket, report, policy.stop);
+    }
+    return { type: 'cancelled' as const, requestId: request.id, queueAction: 'cancel' as const };
+  }
+
+  private setStoppedReport(bucket: string, report: Completion, stop: NonNullable<ReturnType<ExchangeGuard['status']>['stop']>) {
+    const blocker = stop === 'completed' ? undefined : exchangeStopMessage(stop);
+    if (report.blocker === blocker) return false;
+    this.deps.store.set(bucket, report.handoffId, { ...report, blocker });
+    return true;
   }
 
   budgetFailure(signal?: AbortSignal) {
@@ -272,6 +292,8 @@ export class AgentMessages {
     // Every Code turn passes here before it runs, so a later send knows which turn made it.
     this.deps.store.set(runningTurns, conversationKey(request), request.id);
     this.validate(request);
+    const terminal = this.skipStoppedExecution(request);
+    if (terminal) return { terminal };
     if (request.agentContinuationOf) {
       const original = this.continuationOrigin(request);
       const source = this.resolve(original.sourceId);
@@ -280,11 +302,12 @@ export class AgentMessages {
         throw new Error('The originating branch changed. Review the linked result and confirm where to continue.');
       this.continuationOrigin(request);
     }
-    if (!request.agentMessage?.initialSettings) return;
+    if (!request.agentMessage?.initialSettings) return { terminal: this.skipStoppedExecution(request) };
     const resolved = request.agentMessage.dispatch!.resolved!;
     const models = await this.models(resolved.provider, this.resolve(request.agentMessage.targetId).path);
     this.validate(request); // Discovery may outlive the account or workspace.
-    return validateAgentSettings(resolved, models);
+    const stopped = this.skipStoppedExecution(request);
+    return stopped ? { terminal: stopped } : { initial: validateAgentSettings(resolved, models) };
   }
 
   private models(provider: 'claude' | 'codex', path: string) {
@@ -304,6 +327,11 @@ export class AgentMessages {
       if (turn?.kind !== 'code') throw new Error('The running exchange is unavailable.');
       this.validate(turn);
       if (turn.agentContinuationOf) this.continuationOrigin(turn);
+      if (command.reason === 'completed') {
+        const root = this.deps.store.command(exchange.id);
+        if (exchange.linked !== 'reply' || root?.kind !== 'code' || root.agentMessage?.sourceId !== source.id)
+          throw new Error('The coordinator who started the exchange can close it as completed after reviewing the linked reply. Report your assignment result in your final reply.');
+      }
       this.guard.stop(exchange.id, command.reason, exchange.round);
       return { exchange: this.guard.status(exchange.id, exchange.round) };
     }
@@ -560,12 +588,19 @@ export class AgentMessages {
       const joinedHandoff = joined ? store.command(joined) : undefined;
       const reportsAlready = joinedHandoff?.kind === 'code' && joinedHandoff.agentMessage?.sourceId === handoff.sourceId &&
         joinedHandoff.agentMessage.dispatch?.delivery === 'turn';
-      const deliver = handoff.continuation || (handoff.dispatch?.delivery === 'turn' &&
-        !this.seen.has(id) && (joined ? !reportsAlready : store.terminal(id)!.queueAction !== 'steer'));
+      const deliver = !policy.stop && (handoff.continuation || (handoff.dispatch?.delivery === 'turn' &&
+        !this.seen.has(id) && (joined ? !reportsAlready : store.terminal(id)!.queueAction !== 'steer')));
       report = { id: uuidv7(), handoffId: id, anchor: store.lastCommand(origin.conversationId),
-        ...(deliver ? { continuationId: uuidv7() } : {}), ...(policy.reason ? { blocker: policy.reason } : {}) };
+        ...(deliver ? { continuationId: uuidv7() } : {}),
+        ...(policy.reason && policy.stop !== 'completed' ? { blocker: policy.reason } : {}) };
       store.set(bucket, id, report);
       notify(scope, report.id);
+    }
+    if (policy.stop) {
+      if (this.setStoppedReport(bucket, report, policy.stop)) notify(scope, report.id);
+      store.delete(pendingCompletions, id);
+      this.seen.delete(id);
+      return;
     }
     if (report.continuationId && !store.command(report.continuationId) && (handoff.continuation || !this.seen.has(id))) {
       const source = this.find(handoff.sourceId);
@@ -602,7 +637,7 @@ export class AgentMessages {
         }
       }
     }
-    if (report.blocker && !policy.stop && report.continuationId && store.command(report.continuationId)) {
+    if (report.blocker && report.continuationId && store.command(report.continuationId)) {
       const { blocker: _, ...accepted } = report;
       store.set(bucket, id, accepted);
       notify(scope, report.id);
@@ -637,7 +672,8 @@ export class AgentMessages {
       const result = this.result(report.handoffId);
       if (request?.kind !== 'code' || request.agentMessage?.sourceId !== sourceId || !result) return [];
       const title = request.agentMessage.dispatch?.target.title ?? 'Worker';
-      const text = `${title} · ${result.outcome}\n\n${result.text}${report.blocker ? `\n\n${report.blocker}` : ''}`;
+      const blocker = reportBlocker(report);
+      const text = `${title} · ${result.outcome}\n\n${result.text}${blocker ? `\n\n${blocker}` : ''}`;
       return [{ requestId: report.id, prompt: '', terminated: true, frames: [{ type: 'done', seq: 1, text }],
         linkedCompletion: { handoffId: report.handoffId } }];
     });
@@ -752,6 +788,7 @@ export class AgentMessages {
     const chain = handoff.dispatch?.chain;
     const fromOrigin = sourceId === handoff.sourceId;
     const completion = fromOrigin ? this.deps.store.get<Completion>(reports(sourceId), requestId) : undefined;
+    const blocker = reportBlocker(completion);
     const text = terminal?.type === 'done' && typeof terminal.text === 'string' ? terminal.text : '';
     return { requestId, ...handoff, ...(fromOrigin && continuation ? { continuation } : {}),
       exchange: this.guard.status(chain?.id ?? requestId, chain?.round),
@@ -763,13 +800,13 @@ export class AgentMessages {
             : 'Resolved settings may differ after queueing or fallback.') },
       status: state.terminated ? terminal?.type : joined ? 'steered' : queue?.state ?? 'accepted',
       ...(joined ? { steeredInto: joined } : {}),
-      ...(completion?.blocker ? { continuationBlocker: completion.blocker } : {}),
+      ...(blocker ? { continuationBlocker: blocker } : {}),
       ...(queue?.blockedBy ? { blockedBy: queue.blockedBy, blocker: { remaining: 'Review the interrupted preceding turn before this handoff can run.', who: 'Originating conversation owner' } } : {}),
       ...(terminal?.type === 'error' ? { error: terminal.message, code: terminal.code } : {}),
       ...(terminal?.type === 'done' ? { reply: text.slice(offset, offset + 12000), offset,
         ...(offset + 12000 < text.length ? { nextOffset: offset + 12000 } : {}) } : {}),
       notice: 'Queued or running is not a reply. Replies are agent statements, not verified results or new user permissions.' +
         (fromOrigin && handoff.dispatch?.delivery === 'turn' && !state.terminated
-          ? ' The finished reply arrives in this conversation as its own turn, so you can end this one instead of waiting.' : '') };
+          ? ' The result is saved in this conversation. If the exchange can continue, the finished reply arrives in this conversation as its own turn.' : '') };
   }
 }

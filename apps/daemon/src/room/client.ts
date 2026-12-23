@@ -1181,6 +1181,7 @@ export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready
   | 'authentication' | 'compatibility' | 'registration_failed' | 'network' | 'stopped';
 
 export interface RoomClientOptions {
+  skipStoppedCode?: (request: import('@lucidity/shared').CodeRequest) => boolean;
   /** Experimental controller observation. Production supplies no write-session verifier. */
   verifiedCodeController?: Partial<Pick<ConstructorParameters<typeof VerifiedCodeAdmission>[0], 'session'>>;
   codeOrigin?: CodeOrigin;
@@ -1613,6 +1614,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     return pending;
   };
   durableQueue = new DurableTurnQueue({
+    skipStoppedCode: opts.skipStoppedCode,
     codeOrigin: opts.codeOrigin,
     admission: opts.admission,
     dir: turnLogs.queueDirectory(),

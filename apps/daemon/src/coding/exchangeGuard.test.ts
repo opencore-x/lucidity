@@ -124,7 +124,7 @@ for (const reason of ['completed', 'blocked', 'approval', 'interrupted'] as cons
     guard.admit('one', 1);
     guard.stop('one', reason);
     assert.equal(guard.status('one').stop, reason);
-    assert.throws(() => guard.start('one'), /Report the result/);
-    assert.throws(() => guard.assertSend('one', 'parent'), /Report the result/);
+    assert.throws(() => guard.start('one'), new RegExp(guard.status('one').reason!.split('.')[0]!));
+    assert.throws(() => guard.assertSend('one', 'parent'), new RegExp(guard.status('one').reason!.split('.')[0]!));
   });
 }

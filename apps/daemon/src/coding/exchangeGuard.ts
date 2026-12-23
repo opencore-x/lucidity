@@ -16,7 +16,7 @@ const stopText = {
 };
 export type ExchangeStop = keyof typeof stopText;
 export function exchangeStopMessage(stop: ExchangeStop) {
-  return stopText[stop] + ' Report the result and any remaining work to the person.';
+  return stopText[stop];
 }
 
 type State = {

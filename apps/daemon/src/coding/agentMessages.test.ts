@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type WorkerWorkspace, type CodeRequest } from '@lucidity/shared';
 import { encodeSession } from '@lucidity/runtime';
+import { ExchangeGuard } from './exchangeGuard.js';
 import { AgentMessages, REPORT_FOOTER, asksForReportShape } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { RuntimeStore } from '../runtimeStore.js';
@@ -71,10 +72,15 @@ function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMes
     } });
   const start = () => {
     queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission, codeOrigin,
-      sendRaw: () => {}, steer: async (targetId, prompt) => { steered.push({ targetId, prompt }); }, execute: async request => {
+      sendRaw: () => {}, skipStoppedCode: request => !!service.skipStoppedExecution(request),
+      steer: async (targetId, prompt) => { steered.push({ targetId, prompt }); }, execute: async request => {
         assert.equal(request.kind, 'code');
-        const initial = await service.prepareExecution(request as CodeRequest);
-        if (initial) registry.initializeAgentSettings(request as CodeRequest, initial);
+        const prepared = await service.prepareExecution(request as CodeRequest);
+        if (prepared.terminal) {
+          logs.append(request.id, prepared.terminal);
+          return;
+        }
+        if (prepared.initial) registry.initializeAgentSettings(request as CodeRequest, prepared.initial);
         // Queue-empty markers after a batch are the queue's own turns, covered in turnQueue.test.ts.
         if (request.prompt !== QUEUE_EMPTY_MARKER) calls.push(request as CodeRequest);
         await execute(request as CodeRequest);
@@ -183,6 +189,13 @@ for (const outcome of ['error', 'cancelled'] as const) {
         : { type: 'done', text: 'Reported blocker.', sessionId: 'claude-session' });
     });
     await f.service.command({ ...f.send, continuation: { nextAction: 'Report the inspection status.' } });
+    if (outcome === 'cancelled') {
+      await until(() => !f.logs.runtime.get('pending-agent-completion', f.send.requestId));
+      assert.equal(delivered(f).length, 0);
+      const report = await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
+      assert.match(String(report.continuationBlocker), /cancelled or interrupted/);
+      return;
+    }
     await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
     const next = f.calls.find(call => call.agentContinuationOf === f.send.requestId)!;
     const result = JSON.parse(f.service.continuationContext(next)!);
@@ -893,19 +906,17 @@ test('a sender mid-turn gets the reply as one marked turn queued behind its curr
   } finally { release(); }
 });
 
-for (const [type, expected] of [['error', 'Another agent could not finish'], ['cancelled', 'A request to another agent was cancelled']] as const) {
-  test(`a request that ends in ${type} still reaches the sender`, async t => {
-    const f = fixture(t);
-    f.linkCompletions(() => {});
-    f.setExecute(async request => {
-      f.logs.append(request.id, request.id === f.send.requestId ? { type, message: 'Stopped.' }
-        : { type: 'done', text: 'Noted', sessionId: 'claude-session' });
-    });
-    await f.service.command(f.send);
-    await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
-    assert.ok(delivered(f)[0]!.prompt.startsWith(`${expected}: "Main checkout", request ${f.send.requestId}.`));
+test('a failure without a stop reaches the sender in a linked review turn', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  f.setExecute(async request => {
+    f.logs.append(request.id, request.id === f.send.requestId ? { type: 'error', message: 'Check the fixture.' }
+      : { type: 'done', text: 'Noted', sessionId: 'claude-session' });
   });
-}
+  await f.service.command(f.send);
+  await until(() => f.calls.some(call => call.agentContinuationOf === f.send.requestId));
+  assert.ok(delivered(f)[0]!.prompt.startsWith(`Another agent could not finish: "Main checkout", request ${f.send.requestId}.`));
+});
 
 test('a reply that a blocking wait received is not delivered again, but a wait that gave up is', async t => {
   const f = fixture(t);
@@ -961,7 +972,6 @@ test('an exchange continues through 22 productive rounds, resets stalls and even
     ...f.send, requestId: uuidv7(), message: 'Verify the next scoped change.', ...overrides,
   });
   const start = personTurn(f, 'Ask the reviewer');
-  const stopped = /Three consecutive rounds made no measurable progress/;
   f.setExecute(async request => {
     if (request.id === start.id) await send({ requestId: first });
     else if (request.agentMessage) {
@@ -975,15 +985,13 @@ test('an exchange continues through 22 productive rounds, resets stalls and even
       execution.finish();
     } else if (request.agentContinuationOf) {
       const policy = f.service.replyPolicy(request)!;
-      const execution = policy.stop ? undefined : f.service.startExecution(request);
+      assert.equal(policy.stop, undefined);
+      const execution = f.service.startExecution(request);
       stalls.push(policy.stalledRounds);
       const context = JSON.parse(f.service.continuationContext(request)!);
       assert.equal(context.exchange.originalRequestId, first);
       assert.equal(context.from.agentId, f.ids[1]);
-      if (policy.stop) {
-        assert.equal(policy.stop, 'stalled');
-        await assert.rejects(send(), stopped);
-      } else if (policy.round === 1) {
+      if (policy.round === 1) {
         await assert.rejects(send({ targetId: f.ids[2] }), /only be followed up/);
         await assert.rejects(send({ continuation: { nextAction: 'Publish.' } }), /only be followed up/);
         const id = uuidv7();
@@ -1005,9 +1013,12 @@ test('an exchange continues through 22 productive rounds, resets stalls and even
     f.logs.append(request.id, { type: 'done', text: `Reply ${request.id}`, sessionId: 'claude-session' });
   });
   f.queue().enqueue(start);
-  await until(() => stalls.length === 28 && delivered(f).every(turn => f.logs.runtime.status(turn.id).terminated));
+  await until(() => rounds.length === 28 && !f.logs.runtime.get('pending-agent-completion', f.calls.filter(call => call.agentMessage).at(-1)!.id));
+  assert.equal(delivered(f).length, 27);
+  const status = await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: first });
+  assert.match(JSON.stringify(status.exchange), /Three consecutive rounds made no measurable progress/);
   assert.deepEqual(rounds, Array.from({ length: 28 }, (_, index) => index + 1));
-  assert.deepEqual(stalls.slice(21), [0, 1, 2, 0, 1, 2, 3]);
+  assert.deepEqual(stalls.slice(21), [0, 1, 2, 0, 1, 2]);
   assert.match(delivered(f)[1]!.prompt, new RegExp(`round 2, first request ${first}`));
 
   const again = personTurn(f, 'Ask once more');
@@ -1039,50 +1050,115 @@ test('a queued legacy reply retains its saved prompt format and numeric position
   assert.equal(JSON.parse(f.service.continuationContext(reply)!).exchange.round, 5);
 });
 
-test('the active budget aborts the worker signal and survives linked delivery', async t => {
+test('budget exhaustion aborts execution and delivers exactly one report without starting review', async t => {
   const f = fixture(t, undefined, undefined, { budgetMs: 25, tree: () => 'fixture-tree' });
-  f.linkCompletions(() => {});
-  let refused = '';
+  const notices: string[] = [];
+  f.linkCompletions((_scope, id) => notices.push(id));
   f.setExecute(async request => {
-    if (request.agentMessage) {
-      const running = f.service.startExecution(request);
-      await new Promise<void>(resolve => running.signal!.addEventListener('abort', () => resolve(), { once: true }));
-      const message = f.service.budgetFailure(running.signal);
-      assert.match(message ?? '', /active execution time budget/);
-      running.finish();
-      f.logs.append(request.id, { type: 'error', code: 'agent_exchange_budget', message });
-    } else {
-      assert.equal(f.service.replyPolicy(request)?.stop, 'budget');
-      await f.service.command({ ...f.send, requestId: uuidv7() }).catch(error => { refused = error.message; });
-      f.logs.append(request.id, { type: 'done', text: 'Reported' });
-    }
+    assert.equal(request.id, f.send.requestId);
+    const running = f.service.startExecution(request);
+    await new Promise<void>(resolve => running.signal!.addEventListener('abort', () => resolve(), { once: true }));
+    const message = f.service.budgetFailure(running.signal);
+    assert.match(message ?? '', /active execution time budget/);
+    running.finish();
+    f.logs.append(request.id, { type: 'error', code: 'agent_exchange_budget', message });
   });
   await f.service.command(f.send);
-  await until(() => Boolean(refused));
-  assert.match(refused, /active execution time budget/);
+  await until(() => notices.length === 1);
+  assert.equal(delivered(f).length, 0);
   const report = await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
   assert.match(String(report.continuationBlocker), /active execution time budget/);
+  assert.doesNotMatch(String(report.continuationBlocker), /Report the result/);
+  assert.equal(notices.length, 1);
 });
 
-test('a worker can explicitly close its own exchange and still deliver its report', async t => {
+test('only the initiating coordinator can close a successful exchange after reviewing the worker result', async t => {
   const f = fixture(t);
-  f.linkCompletions(() => {});
-  await assert.rejects(f.service.command({ action: 'finish-exchange', sourceId: f.ids[1], reason: 'completed' }), /no running linked exchange/);
+  const notices: string[] = [];
+  f.linkCompletions((_scope, id) => notices.push(id));
   f.setExecute(async request => {
     if (request.agentMessage) {
-      const finish = { action: 'finish-exchange', sourceId: f.ids[1], reason: 'completed' };
-      await f.service.command(finish);
-      await f.service.command(finish);
+      await assert.rejects(f.service.command({ action: 'finish-exchange', sourceId: f.ids[1], reason: 'completed' }),
+        /coordinator who started the exchange/);
     } else {
-      assert.equal(f.service.replyPolicy(request)?.stop, 'completed');
+      assert.equal(f.service.replyPolicy(request)?.stop, undefined);
+      assert.equal(JSON.parse(f.service.continuationContext(request)!).text, 'Verified worker result');
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const closed = await f.service.command({ action: 'finish-exchange', sourceId: f.ids[0], reason: 'completed' });
+        assert.equal((closed.exchange as { stop: string }).stop, 'completed');
+      }
+      await assert.rejects(f.service.command({ ...f.send, requestId: uuidv7() }), /finished its authorized work/);
     }
-    f.logs.append(request.id, { type: 'done', text: 'Verified result' });
+    f.logs.append(request.id, { type: 'done', text: request.agentMessage ? 'Verified worker result' : 'Reviewed and integrated' });
   });
   await f.service.command(f.send);
   await until(() => delivered(f).length === 1 && f.logs.runtime.status(delivered(f)[0]!.id).terminated);
-  const report = await f.service.command({ action: 'read', sourceId: f.ids[0], requestId: f.send.requestId });
-  assert.equal(report.reply, 'Verified result');
-  assert.match(String(report.continuationBlocker), /finished its authorized work/);
+  assert.equal(f.logs.runtime.terminal(delivered(f)[0]!.id)?.type, 'done');
+  const report = await f.service.command(f.send);
+  assert.equal(report.reply, 'Verified worker result');
+  assert.equal(report.continuationBlocker, undefined);
+  assert.equal(notices.length, 1);
+});
+
+test('a worker can preserve a successful partial result while stopping for approval', async t => {
+  const f = fixture(t);
+  f.linkCompletions(() => {});
+  f.setExecute(async request => {
+    assert.equal(request.id, f.send.requestId);
+    const execution = f.service.startExecution(request);
+    execution.approval();
+    execution.finish();
+    f.logs.append(request.id, { type: 'done', text: 'Inspection ready for approval' });
+  });
+  await f.service.command(f.send);
+  await until(() => !f.logs.runtime.get('pending-agent-completion', f.send.requestId));
+  const report = await f.service.command(f.send);
+  assert.equal(report.reply, 'Inspection ready for approval');
+  assert.equal(report.continuationBlocker, 'The next step requires human approval.');
+  assert.deepEqual(delivered(f), []);
+});
+
+test('a previously queued review is skipped after reopening, preserves the report, and leaves the next human turn runnable', async t => {
+  const f = fixture(t);
+  const stopCompletions = f.linkCompletions(() => {});
+  const active = personTurn(f, 'Independent work');
+  let release!: () => void;
+  const running = new Promise<void>(resolve => { release = resolve; });
+  f.setExecute(async request => {
+    if (request.id === active.id) await running;
+    f.logs.append(request.id, { type: 'done', text: 'Saved result', sessionId: 'fixture-session' });
+  });
+  f.queue().enqueue(active);
+  try {
+    await until(() => f.calls.some(request => request.id === active.id));
+    await f.queue().control(active.id, 'pause');
+    await f.service.command(f.send);
+    await until(() => delivered(f).length === 1);
+    const reply = delivered(f)[0]!;
+    new ExchangeGuard(f.logs.runtime).stop(f.send.requestId, 'blocked');
+    const later = { ...personTurn(f, 'Independent follow-up'), afterRequestId: reply.id };
+    f.queue().enqueue(later);
+    release();
+    await until(() => f.logs.runtime.status(active.id).terminated);
+    stopCompletions();
+    f.stop();
+    f.start();
+    const notices: string[] = [];
+    f.linkCompletions((_scope, id) => notices.push(id));
+    await f.queue().control(reply.id, 'resume');
+    await until(() => f.logs.runtime.status(later.id).terminated);
+    assert.equal(f.logs.runtime.terminal(later.id)?.type, 'done');
+    assert.equal(f.logs.runtime.terminal(reply.id)?.queueAction, 'cancel');
+    assert.ok(f.calls.every(request => request.id !== reply.id));
+    const history = await f.registry.command({ action: 'history', repoId: f.repos[0]!.id, checkout: true });
+    const reports = history.runs?.filter(run => run.linkedCompletion);
+    assert.equal(reports?.length, 1);
+    assert.match(String(reports?.[0]?.frames[0]?.text), /Saved result.*exchange is blocked/s);
+    const retry = await f.service.command(f.send);
+    assert.equal(retry.reply, 'Saved result');
+    assert.equal(retry.continuationBlocker, 'The exchange is blocked and needs human direction.');
+    assert.deepEqual(notices, []);
+  } finally { release(); }
 });
 
 test('a daemon batch marker inherits the exchange and cannot open a new one', async t => {
