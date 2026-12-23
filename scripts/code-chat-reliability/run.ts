@@ -19,6 +19,7 @@ import type { DaemonProfile } from './profile.js';
 import { diagnoseTurn, inspectProjection, type DurableState, type Turn } from './convergence.js';
 import { assertWorkspaceIsolation, desktopPlacement } from './scope.js';
 import { CrashTimeline } from './crashTimeline.js';
+import { DaemonLifecycle, type BootReason, type DaemonMilestone } from './daemonLifecycle.js';
 
 type Scenario = 'baseline' | 'drop' | 'precommit' | 'precommit-overlap' | 'ack' | 'crash' | 'stale' | 'mobile';
 type Route = 'relay' | 'direct';
@@ -52,14 +53,22 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
   const root = mkdtempSync(join(tmpdir(), 'code-reliability-'));
   const marks: Mark[] = [];
   const sendChecks = new FixtureSendChecks();
+  const lifecycle = new DaemonLifecycle(() => performance.now());
   const multipleMissing = process.env.LUCIDITY_FIXTURE_MULTI_MISSING === '1';
   let holdControl = false;
-  const until = (predicate: () => boolean | Promise<boolean>, label: string) => poll(async () => {
-    sendChecks.check();
-    const ready = await predicate();
-    sendChecks.check();
-    return ready;
-  }, label);
+  let waitingFor: string | undefined;
+  const until = async (predicate: () => boolean | Promise<boolean>, label: string) => {
+    waitingFor = label;
+    await poll(async () => {
+      lifecycle.check();
+      sendChecks.check();
+      const ready = await predicate();
+      lifecycle.check();
+      sendChecks.check();
+      return ready;
+    }, label);
+    waitingFor = undefined;
+  };
   const profiling = process.env.LUCIDITY_FIXTURE_PROFILE === '1';
   const profiles: DaemonProfile[] = [];
   const turns = new Map<string, Turn>();
@@ -196,17 +205,28 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     return { client, bench, close() { bench.close(); client.close(); } };
   }
 
-  function boot() {
-    child = fork(childFile, [root, relay!.api], { env: {
+  function boot(reason: BootReason) {
+    const generation = lifecycle.boot(reason);
+    const daemon = child = fork(childFile, [root, relay!.api], { env: {
+      LUCIDITY_FIXTURE_LIFECYCLE: '1',
       LUCIDITY_FIXTURE_PROFILE: profiling ? '1' : undefined,
       LUCIDITY_MOBILE_REGRESSION: scenario === 'mobile' ? '1' : undefined,
       PATH: process.env.PATH, HOME: root, USERPROFILE: root, TMPDIR: root,
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(root, 'empty-git-config'),
     }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
-    exited = new Promise(resolve => child!.once('exit', () => resolve()));
-    child.on('message', (value: Mark | { armedWorkerId: string } | { profile: DaemonProfile }) => {
+    daemon.once('spawn', () => lifecycle.record({ stage: 'spawn' }, generation));
+    exited = new Promise(resolve => {
+      daemon.once('exit', (code, signal) => { lifecycle.exited(generation, code, signal); resolve(); });
+      daemon.once('error', (error: NodeJS.ErrnoException) => {
+        lifecycle.error(generation, error.code ?? 'unknown');
+        if (!daemon.pid) resolve();
+      });
+    });
+    daemon.on('message', (value: Mark | { armedWorkerId: string } | { profile: DaemonProfile } |
+      { milestone: DaemonMilestone; childMs: number }) => {
       if ('armedWorkerId' in value) armedWorkerId = value.armedWorkerId;
       else if ('profile' in value) profiles.push(value.profile);
+      else if ('milestone' in value) lifecycle.record({ stage: value.milestone, childMs: value.childMs }, generation);
       else {
         marks.push(value);
         if (process.env.LUCIDITY_FIXTURE_TRACE === '1')
@@ -217,9 +237,14 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
 
   async function stop(signal?: NodeJS.Signals) {
     if (!child) return;
-    if (child.exitCode === null && child.signalCode === null) {
-      if (signal) child.kill(signal);
-      else if (child.connected) child.send({ shutdown: true });
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      if (signal) {
+        lifecycle.stopRequested(signal);
+        child.kill(signal);
+      } else if (child.connected) {
+        lifecycle.stopRequested(null);
+        child.send({ shutdown: true });
+      }
     }
     await exited;
     child = undefined;
@@ -253,6 +278,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     relay = await startRelay((peer, raw, forward) => {
       if (mobileIn?.(peer, raw, forward)) return;
       const wire = JSON.parse(raw);
+      if (peer === 'daemon' && wire.type === 'computer_hello') lifecycle.record({ stage: 'hello' });
       const request = wire.request ?? wire;
       if (crashTimeline && (peer === 'sender' || peer === 'observer') &&
           request.kind === 'workspaces' && request.command.action === 'history') {
@@ -272,6 +298,8 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     }, (peer, raw, forward) => {
       if (mobileOut?.(peer, raw, forward)) return;
       const frame: RoomFrame = JSON.parse(raw);
+      if (frame.type === 'presence' && frame.daemonConnected === true && (peer === 'sender' || peer === 'observer' || peer === 'mobile'))
+        lifecycle.record({ stage: 'presence', peer, runtime: !!frame.runtime });
       if (peer === 'daemon' && frame.kind === 'code' && typeof frame.id === 'string') mark(frame.id, 'relayForward');
       const id = frame.requestId;
       if (typeof id !== 'string') return forward();
@@ -332,7 +360,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       if (requests.has(id) && frame.type === 'accepted') mark(id, `${peer}Ack`);
       forward();
     });
-    boot();
+    boot('initial');
     sender = desktop('sender');
     await until(() => sender!.client.presence?.readOnly === false &&
       sender!.client.presence.runtime?.features.includes('durable-delivery') === true, 'controller presence');
@@ -354,7 +382,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       observer.close();
       await stop();
       seeded = seedHistory(db, workerIds, events, sessions);
-      boot();
+      boot('history-seed');
       sender = desktop('sender');
       await until(() => sender!.client.presence?.daemonConnected === true &&
         sender!.client.presence.runtime?.features.includes('durable-delivery') === true, 'controller after history seed');
@@ -370,7 +398,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         assertRetryEvidence: id => assertRetryEvidence(marks, id),
         acceptedEvents: id => Number(db!.prepare("SELECT count(*) AS n FROM events WHERE run_id=? AND json_extract(frame, '$.type')='accepted'").get(id)?.n),
         release: ids => child!.send({ release: ids }),
-        stopDaemon: () => stop('SIGKILL'), bootDaemon: boot,
+        stopDaemon: () => stop('SIGKILL'), bootDaemon: () => boot('mobile-crash'),
         desktopOffline: () => observer!.client.presence?.daemonConnected === false,
         intercept(inbound, outbound) { mobileIn = inbound; mobileOut = outbound; },
         desktopScopeAudit: expected => desktopScopeAudit(workerIds, expected),
@@ -409,8 +437,9 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       });
       const elapsedMs = Math.round(now() - started);
       if (profiling) await stop();
+      lifecycle.check();
       sendChecks.check();
-      return { ...report(marks, { route, scenario, lanes, seeded, elapsedMs }), ...mobile };
+      return { ...report(marks, { route, scenario, lanes, seeded, elapsedMs, lifecycle: lifecycle.snapshot() }), ...mobile };
     }
     for (let round = 0; round < rounds; round++) {
       await Promise.all([sender.bench.refresh(), observer.bench.refresh()]);
@@ -485,7 +514,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
           observer!.client.presence?.daemonConnected === false, 'both clients see the daemon disconnect');
         assert.deepEqual((await outbox.list(identity)).map(item => item.request.id), [id]);
         reconnect = { ready: new Set() };
-        boot();
+        boot('precommit');
       }
       if (scenario === 'drop') {
         await until(() => ids.every(id => count(id, 'dropped') === 1), 'dropped first sends');
@@ -526,7 +555,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         await until(() => sender!.client.presence?.daemonConnected === false &&
           observer!.client.presence?.daemonConnected === false, 'both clients see crash disconnect');
         reconnect = { ready: new Set() };
-        boot();
+        boot('crash');
       } else child!.send({ release: ids });
 
       await until(() => ids.every(id => savedRun(id)?.terminal), 'durable terminal receipts');
@@ -589,8 +618,9 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
     const desktopSnapshotAbsenceChecks = desktopScopeAudit(workerIds, expectedScopes);
     sendChecks.check();
     if (profiling) await stop();
+    lifecycle.check();
     return report(marks, { route, scenario, lanes, seeded, sessions: seeded ? sessions : null, rounds,
-      controlTurnsPendingAtDisconnect, elapsedMs, convergence, desktopSnapshotAbsenceChecks, multipleMissing,
+      controlTurnsPendingAtDisconnect, elapsedMs, convergence, desktopSnapshotAbsenceChecks, multipleMissing, lifecycle: lifecycle.snapshot(),
       ...(crashTimeline ? { crashTimeline: crashTimeline.snapshot() } : {}), ...(profiling ? { profiles } : {}) });
   } catch (error) {
     const trace = marks.map(({ id, stage, ms, originMs, process: participant }) => ({
@@ -610,7 +640,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
       // Preserve the fixture error if reading diagnostic snapshots or SQLite fails.
     }
     if (profiling) await stop();
-    console.error(JSON.stringify({ environment, route, scenario, lanes, events, controlTurnsPendingAtDisconnect,
+    console.error(JSON.stringify({ environment, route, scenario, lanes, events, controlTurnsPendingAtDisconnect, waitingFor, lifecycle: lifecycle.snapshot(),
       ...(profiling ? { profiles } : {}),
       ...(crashTimeline ? { crashTimeline: crashTimeline.snapshot() } : {}),
       diagnostics: diagnostics ?? null, trace }));
