@@ -15,10 +15,14 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   const workspaceId = workbench.snapshot.activeId;
   const repoId = workbench.snapshot.workspaces.find(w => w.id === workspaceId).repoId;
   let mainState = 'exclusive', workerState = 'exclusive';
+  let otherRouteKnown = false;
+  const otherWorkspace = () => workbench.snapshot.workspaces.find(w => w.repoId !== repoId);
   const reads = [];
   const response = (scopes = []) => ({ kind: 'provider-accounts', accounts: { ...structuredClone(accounts),
     workspaceRoutes: scopes.map(scope => {
-      if (scope.repoId !== repoId) return { ...scope, state: 'unknown' };
+      if (scope.repoId !== repoId) return otherRouteKnown
+        ? { ...scope, state: 'ordinary', revision: '0' }
+        : { ...scope, state: 'unknown' };
       const state = scope.workerId ? workerState : mainState;
       return { ...scope, state, revision: '0', accountId: state === 'ordinary' ? undefined : work.id };
     }),
@@ -76,7 +80,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   assert.equal(dispatched.provider, 'codex');
   assert.equal(dispatched.handoff, undefined);
   delete connection.client.send;
-  assert.equal(workbench.snapshot.workspaces.find(w => w.repoId !== main.repoId).exclusiveAccount.state, 'repository-unknown');
+  assert.equal(otherWorkspace().exclusiveAccount.state, 'repository-unknown');
   await evaluate("document.querySelector('.composer-editor').focus()");
   await call('Input.insertText', { text: draft });
   await until(() => evaluate(`!${disabled}`));
@@ -88,8 +92,12 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   workerState = 'ordinary';
   mainState = 'conflict';
   work.status = 'sign-in-needed';
+  // Settle the unrelated route before testing exact activation scopes. An
+  // unknown route keeps retrying and shares the next batch with changed scopes.
+  otherRouteKnown = true;
   workbench.invalidateModelCatalogs();
   await until(() => evaluate(`${warning}?.includes('Start a new conversation')`));
+  assert.equal(otherWorkspace().exclusiveAccount, undefined, 'the unrelated route is verified before activation');
   assert.equal(await evaluate(pin), 'Work');
   assert.equal(await evaluate("document.querySelector('.exclusive-warning button').textContent"), 'New worktree');
   assert.equal(await evaluate("document.querySelector('.repository-lock').textContent"), 'Account restrictions');
