@@ -2,13 +2,39 @@ import {
   isPairedLanAddress, PAIRED_LAN_REPLY_BYTES, PAIRED_LAN_REQUEST_BYTES, pairedLanTarget,
   PairedLanReadError, throwIfLanReadAborted,
 } from '@lucidity/shared/paired-lan-reads';
-import type { MobileLanTransport } from '../../lib/pairedLanReadRoute';
+import type { CodeReadScope } from '@lucidity/shared';
+import type { MobileLanOwner } from '../../lib/mobileLanReads';
+import type { MobileLanEnrollment, MobileLanTransport } from '../../lib/pairedLanReadRoute';
 
 export interface PairedLanNative {
   resolve(id: string, handle: string, hostname: string): Promise<string[]>;
   post(id: string, handle: string, hostname: string, port: number, address: string, body: string, budget: number):
     Promise<{ status: number; body: string }>;
   cancel(id: string): void | Promise<void>;
+}
+
+export interface PairedLanSelectionNative extends PairedLanNative {
+  select(account: string, device: string, computer: string, protocol: number): Promise<MobileLanEnrollment>;
+  addListener(event: 'onSelectionChanged', listener: () => void): { remove(): void };
+}
+
+export function pairedLanOwner(native: PairedLanSelectionNative): MobileLanOwner {
+  return {
+    async select(scope: CodeReadScope, signal) {
+      const enrollment = await runNative(native, signal, () =>
+        native.select(scope.accountId, scope.deviceId, scope.computerId, scope.protocol));
+      const target = pairedLanTarget(enrollment);
+      const handle = enrollment.identityHandle;
+      const transport = typeof handle === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(handle) &&
+        bindPairedLanNative(native, handle);
+      if (!transport) throw new PairedLanReadError('denied');
+      return { enrollment: { ...target, identityHandle: handle }, transport };
+    },
+    subscribe(invalidate) {
+      const subscription = native.addListener('onSelectionChanged', invalidate);
+      return () => subscription.remove();
+    },
+  };
 }
 
 let nextRequestId = 0;

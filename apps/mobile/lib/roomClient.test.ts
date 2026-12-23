@@ -24,8 +24,59 @@ import { recoverOrSendCode } from './savedCodeDelivery';
 import type { OutboxItem } from './outbox';
 import { outOfOrderDeltas, turnId } from '../../../packages/shared/test/codeReplayCases';
 import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
+import { pairedLanOwner } from '../modules/paired-lan/transport';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
+
+test('enabled fixture routes Settings and revisioned history, while opening a checkout stays on relay', async t => {
+  const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
+  const trace: string[] = [];
+  const config = {
+    chatModel: 'fixture', codeModel: 'fixture', chatEffort: 'medium', codeEffort: 'medium',
+    reflect: false, allowInPlace: true, briefingTime: '09:00', weeklyReview: false, weeklyReviewDay: 0,
+    weeklyReviewTime: '09:00', delivery: 'stdout', machineName: 'Fixture', timezone: null,
+    capabilities: { tasks: false, memory: false, connected: true },
+    agentMode: 'off', apiUrl: '', chatPort: 0, shellCwd: '', vaultPath: '', notesPath: null,
+    workspaceRoot: null, repos: [], repoRoots: [], hasOauthToken: false,
+  };
+  const snapshot = { workers: [], checkout: { repoId: 'repo', conversationId: 'main', revision: '4' } };
+  const owner = pairedLanOwner({
+    async select(...args) {
+      assert.deepEqual(args, Object.values(scope));
+      return { identityHandle: 'native-selection', hostname: 'fixture.local', port: 3771 };
+    },
+    addListener: () => ({ remove() {} }),
+    async resolve() { return ['192.168.4.2']; },
+    async post(_id, _handle, _host, _port, _address, body) {
+      const message = JSON.parse(body);
+      if (message.kind === 'paired-lan-probe') {
+        trace.push('probe');
+        return { status: 200, body: JSON.stringify({ scope, leaseId: 'fixture-lease', expiresAt: Date.now() + 60_000 }) };
+      }
+      trace.push(message.request.kind);
+      const requestId = message.request.id;
+      if (message.request.kind === 'getConfig')
+        return { status: 200, body: JSON.stringify({ kind: 'config', requestId, config: { ...config, oauthToken: 'fixture-only' } }) };
+      assert.deepEqual(message.request.command, { action: 'history', repoId: 'repo', checkout: true, revision: '4' });
+      return { status: 200, body: JSON.stringify({ kind: 'workspaces', requestId, snapshot }) };
+    },
+    cancel() {},
+  });
+  const { client, socket } = await makeClient({ pairedLan: { accountId: scope.accountId, deviceId: scope.deviceId, owner } });
+  t.after(() => client.close());
+  socket().open();
+  const startingFrames = socket().sent.length;
+  assert.deepEqual(await new Promise((resolve, reject) => client.getConfig(resolve, reject)), config);
+  assert.deepEqual(await client.workspaces({ action: 'history', repoId: 'repo', checkout: true, revision: '4' }), snapshot);
+  assert.equal(socket().sent.length, startingFrames);
+  assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
+  const opening = client.workspaces({ action: 'history', repoId: 'repo', checkout: true, open: true });
+  const outgoing = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(outgoing.command.open, true);
+  socket().message({ kind: 'workspaces', requestId: outgoing.id, snapshot });
+  await opening;
+  assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
+});
 
 test('tagged Code turns carry the original source and workspace revision, and require reply support', async t => {
   const { client, socket } = await makeClient();
@@ -494,6 +545,7 @@ async function makeClient(
     onReposPush?: (repos: unknown[]) => void;
     onYield?: (outcome: DeviceYield | null) => void;
     onObservedEvent?: ConstructorParameters<typeof LucidRoomClient>[0]['onObservedEvent'];
+    pairedLan?: ConstructorParameters<typeof LucidRoomClient>[0]['pairedLan'];
   } = {}
 ) {
   const sockets: FakeSocket[] = [];
@@ -510,6 +562,7 @@ async function makeClient(
     onReposPush: opts.onReposPush,
     onYield: opts.onYield,
     onObservedEvent: opts.onObservedEvent,
+    pairedLan: opts.pairedLan,
     socketFactory: (url) => {
       urls.push(url);
       const s = new FakeSocket();

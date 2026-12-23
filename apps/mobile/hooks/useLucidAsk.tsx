@@ -40,6 +40,7 @@ import {
   type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
+import { installedMobileLanOwner } from '../modules/paired-lan';
 import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
 import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
@@ -377,9 +378,11 @@ function useLucidAskState() {
   }, [accountId]);
 
   React.useEffect(() => {
-    if (!url || !accountId) return;
+    if (!url || !accountId || !deviceId) return;
+    const lanOwner = installedMobileLanOwner();
     const client = new LucidRoomClient({
       url,
+      pairedLan: lanOwner && { owner: lanOwner, accountId, deviceId },
       getToken: () => getTokenRef.current(),
       getInstallationProof: getDeviceInstallationProof,
       recorderStore: fileFlightRecorderStore(accountId), // durable ledger (#314); the client stays expo-agnostic
@@ -431,7 +434,7 @@ function useLucidAskState() {
       if (clientRef.current === client) clientRef.current = null;
       client.close();
     };
-  }, [url, accountId]);
+  }, [url, accountId, deviceId]);
 
   // Re-dial when the app returns to the foreground (the #1 real drop: backgrounded long
   // enough that the socket went stale). We can't trust `status` here — a background freeze
