@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { HOSTED_API_URL, HOST_READ_CONTROL_PATH, type HostReadEvidence } from '@lucidity/shared';
 import { HostReadGrants } from './grants.js';
@@ -15,6 +16,7 @@ async function fixture(t: TestContext) {
   const root = await mkdtemp('/private/tmp/lucidity-enrollment.');
   t.after(() => rm(root, { recursive: true, force: true }));
   let installed = original;
+  let now = 100;
   const local = hostReadLocalBinding(original)!;
   const evidence: HostReadEvidence = {
     ...local, accountId: '10000000-0000-4000-8000-000000000010', deviceId: 'registered',
@@ -22,7 +24,7 @@ async function fixture(t: TestContext) {
     pairedAt: new Date(0).toISOString(), release: 'desktop-release', id: randomUUID(), issuedAt: 100, expiresAt: 5000,
     tokenDigest: createHash('sha256').update(token).digest('hex'),
   };
-  const open = () => HostReadGrants.open({ root, now: () => 100, currentBinding: () => undefined,
+  const open = () => HostReadGrants.open({ root, now: () => now, currentBinding: () => undefined,
     local: () => hostReadLocalBinding(installed) });
   const refresh = (grants: HostReadGrants, fetch: typeof globalThis.fetch = async (url, opts) => {
     assert.equal(String(url), HOSTED_API_URL + HOST_READ_CONTROL_PATH);
@@ -30,7 +32,8 @@ async function fixture(t: TestContext) {
     assert.equal(opts?.redirect, 'error');
     return Response.json(evidence);
   }) => new RelayHostReadEnrollment({ grants, fetch, scope: () => ({ settings: true }), installation: () => installed });
-  return { open, refresh, evidence, switchTo: (overrides: Partial<typeof original>) => { installed = { ...original, ...overrides }; } };
+  return { open, refresh, evidence, setTime: (time: number) => { now = time; },
+    switchTo: (overrides: Partial<typeof original>) => { installed = { ...original, ...overrides }; } };
 }
 
 test('observed device key, pair or version replacement durably invalidates the cached control grant', macOnly, async t => {
@@ -111,6 +114,39 @@ test('a replacement control offer retires the old bearer across restart', macOnl
   const reopened = await f.open();
   assert.equal(reopened.session(token), undefined);
   assert.ok(reopened.session(replacement));
+});
+
+test('an identical valid refresh keeps the grant readable and preserves its original expiry', macOnly, async t => {
+  const f = await fixture(t);
+  const store = await f.open();
+  const client = f.refresh(store);
+  assert.equal(await client.refresh(signal), 'ready');
+  const path = join(store.directory, 'grant.json');
+  const original = await stat(path);
+  const pending = client.refresh(signal);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const during = store.session(token);
+  assert.equal(await pending, 'ready');
+  assert.equal(during?.lease.expiresAt, f.evidence.expiresAt);
+  assert.equal((await stat(path)).ino, original.ino);
+  const reopened = await f.open();
+  assert.equal(reopened.session(token)?.lease.expiresAt, f.evidence.expiresAt);
+  assert.equal(await reopened.acceptRelay(f.evidence, { settings: true, history: undefined }, reopened.revision, () => true), true);
+  assert.equal((await stat(path)).ino, original.ino);
+  f.setTime(f.evidence.expiresAt);
+  assert.equal(await f.refresh(reopened).refresh(signal), 'denied');
+  assert.equal((await f.open()).session(token), undefined);
+});
+
+test('the same evidence with a changed scope replaces the stored permissions', macOnly, async t => {
+  const f = await fixture(t);
+  const store = await f.open();
+  assert.equal(await f.refresh(store).refresh(signal), 'ready');
+  const history = { repoId: 'fixture/repo', revision: 'r1' };
+  assert.equal(await store.acceptRelay(f.evidence, { history }, store.revision, () => true), true);
+  const reopened = await f.open();
+  assert.equal(reopened.session(token)?.lease.settings, undefined);
+  assert.deepEqual(reopened.session(token)?.lease.history, history);
 });
 
 test('network loss preserves the bounded grant and explicit control denial removes it', macOnly, async t => {
