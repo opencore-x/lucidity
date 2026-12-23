@@ -2338,6 +2338,8 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 }
 @media (hover: none) {
   .repository-toggle { grid-column-end: 2; }
+  /* Persistent touch actions leave no room for a third button beside Main; More offers New Worker. */
+  .workspace-row > .sidebar-row-actions > [aria-label^='New Worker for'] { display: none; }
   .sidebar-row-actions, .repository-row > .repository-inbox-button { opacity: 1; pointer-events: auto; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {

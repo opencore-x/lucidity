@@ -40,6 +40,7 @@ let orchestration;
 let orchestrationRows = [];
 let finishOrchestration;
 const orchestrationRequests = [];
+const createdRoles = new Map();
 function delayWorkspaceList() {
   let release;
   holdWorkspaceList = new Promise(resolve => { release = resolve; });
@@ -103,6 +104,10 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
       if (loseArchiveReply) throw new RoomRequestTimeoutError(request);
       workers.find(worker => worker.workerId === command.workerId).state = 'archived';
     }
+    if (command.action === 'create-role') {
+      workers.push({ ...workers[0], workerId: command.workerId, repoId: command.repoId, title: 'Worktree 2', state: 'ready' });
+      createdRoles.set(command.workerId, { repoId: command.repoId, workerId: command.workerId, mode: 'orchestrator' });
+    }
     if (command.action === 'create') workers.push({ ...workers[0], workerId: command.workerId, repoId: command.repoId, title: 'Worktree 2', state: 'ready' });
     if (command.action === 'rename') workers.find(worker => worker.workerId === command.workerId).title = command.title;
     if (command.action === 'refresh-title') {
@@ -110,7 +115,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
       if (rejectNameRefresh) throw Error('Name provider unavailable.');
       workers.find(worker => worker.workerId === command.workerId).title = 'Refine Activity';
     }
-    return { kind: 'workspaces', snapshot: { workers: structuredClone(workers), openedCheckouts: repos } };
+    return { kind: 'workspaces', snapshot: { workers: structuredClone(workers), openedCheckouts: repos,
+      ...(createdRoles.size ? { orchestration: structuredClone([...createdRoles.values()]) } : {}) } };
   }
   throw Error(`Unexpected fixture request: ${request.kind}`);
 } };
@@ -442,7 +448,8 @@ try {
       assert.equal(hovered.labelX, rest.labelX);
       assert.equal(hovered.rowHeight, rest.rowHeight);
       if (!hovered.truncated) assert.equal(hovered.iconX, rest.iconX, 'hover keeps a fitting title and glyph in place');
-      if (width === 1280 || title === 'Main') assert.equal(hovered.truncated, long, title);
+      // New Worker joins More and Archive on Orchestrator worktree rows, so a short title shortens while they show.
+      if (width === 1280 || title === 'Main') assert.equal(hovered.truncated, long || title === coordinator.name, title);
       assert.equal(await evaluate(`(() => {
         const button = document.querySelector(${JSON.stringify(action)});
         const {x, y, width, height} = button.getBoundingClientRect();
@@ -909,8 +916,8 @@ try {
   assert.equal(await evaluate(`document.querySelector('${row} .repository-toggle').title`), 'fixture/lucidity', 'repository tooltip keeps the owner without reorder instructions');
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(workerSelect)}).title`), 'Sidebar navigation and archive controls', 'worktree tooltip reveals the full name without generated identifiers or repeated metadata');
   assert.equal(await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`), before);
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .repository-inbox-button, ${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New worktree in lucidity', 'Requests for lucidity']);
-  await hover(action('New worktree in lucidity'));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .repository-inbox-button, ${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New Orchestrator in lucidity', 'Requests for lucidity']);
+  await hover(action('New Orchestrator in lucidity'));
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('${row}')).backgroundColor`), 'rgba(0, 0, 0, 0)', 'plus shares the full row hover');
   for (const [width, zoom] of [[1280, 1], [1000, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -1034,10 +1041,20 @@ try {
   assert.equal(commands.filter(command => command.action === 'archive').length, 3, 'only the two rejected attempts and explicit retry were sent');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), true);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
-  await click(action('New worktree in lucidity'));
+  connection.view.presence.runtime = { protocol: 1, features: ['worktree-roles'], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' },
+    providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } } };
+  workbench.reconcile();
+  await until(() => evaluate(`!document.querySelector('[aria-label="New Orchestrator in lucidity"]').disabled`));
+  await click(action('New Orchestrator in lucidity'));
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Worktree 2"]'))`));
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');
   assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent`), 'Worktree 2');
+  assert.deepEqual(commands.filter(command => command.action === 'create-role').map(({ orchestrationMode }) => orchestrationMode), ['orchestrator']);
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="New Worker for Worktree 2"]'))`), true, 'the new worktree is an Orchestrator');
+  // The person switches it to Agent in its composer; the rest of this fixture renames an Agent worktree.
+  for (const role of createdRoles.values()) role.mode = 'direct';
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('[aria-label="New Worker for Worktree 2"]')`));
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
   await click('.repository-group:first-child .repository-toggle');
   const activeBeforeAgent = workbench.snapshot.activeId;

@@ -26,16 +26,20 @@ function sidebarStatus(workspace: Workspace) {
   return workspace.providerTurnFailed ? 'Provider error stopped the turn' : workspaceStatusLabel[workspace.status];
 }
 
-export function RepositorySidebar({ workspaces, restoring, offline, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
+export type NewRole = 'orchestrator' | 'worker';
+
+export function RepositorySidebar({ workspaces, restoring, offline, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, creatingWorkerFor, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
   workspaces: Workspace[]; restoring?: boolean; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
   reviewedWorktreeRuns?: Record<string, string>;
   onReorder: (repo: string | undefined, ids: string[]) => void;
   creatingRepository?: string;
+  /** The Orchestrator row whose Worker is being created. */
+  creatingWorkerFor?: string;
   archiving: ReadonlySet<string>;
   onToggle: (repo: string) => void; onSelect: (workspace: Workspace) => void;
   offline?: boolean;
-  onNew: (workspace: Workspace) => void; onBrowse: () => void; onAnnounce?: () => void;
+  onNew: (workspace: Workspace, role: NewRole) => void; onBrowse: () => void; onAnnounce?: () => void;
   onRequests?: (repoId: string) => void;
   requestCounts?: RepositoryPendingCount;
   onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
@@ -60,6 +64,9 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
     catch (cause) { setNameError(errorText(cause)); }
     finally { setRefreshing(previous => { const next = new Set(previous); next.delete(workspace.id); return next; }); }
   };
+  const canAddWorker = (item: Workspace) => item.orchestrationMode === 'orchestrator' && !item.orchestrationPending &&
+    !offline && !creatingRepository && !!item.canCreateRoles && !item.preparing && !item.preparationError &&
+    !workspaces.some(other => repositoryId(other) === repositoryId(item) && archiving.has(other.id));
   const rows = useWorkspaceMotion(workspaces);
   const motion = new Map(rows.map(row => [row.workspace.id, row.phase]));
   const reorder = useSidebarReorder((scope, ids) => {
@@ -169,8 +176,10 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
             </button>
             <div className="sidebar-row-actions">
               <IconButton label={`Close ${name}`} title={`Close ${name} in this sidebar. Saved work is kept.`} disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>
-              <IconButton label={`New worktree in ${name}`} disabled={offline || !!creatingRepository || pending} onClick={() => onNew(main)}>
-                {creatingRepository === id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating worktree…" /> : <Plus size={15} />}
+              <IconButton label={`New Orchestrator in ${name}`}
+                title={main.canCreateRoles ? `New Orchestrator in ${name}` : 'Update Lucidity on your computer to create an Orchestrator here.'}
+                disabled={offline || !!creatingRepository || pending || !main.canCreateRoles} onClick={() => onNew(main, 'orchestrator')}>
+                {creatingRepository === id && !creatingWorkerFor ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating Orchestrator…" /> : <Plus size={15} />}
               </IconButton>
             </div>
             {main.repoId && onRequests && <button className={`repository-inbox-button${requestCount > 0 ? ' has-pending' : ''}`}
@@ -222,6 +231,12 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
                   {rowLock && <LockKeyhole className="workspace-account-lock" size={12} aria-hidden="true" />}
                 </button>
                 <div className="sidebar-row-actions">
+                  {orchestrator && <IconButton label={`New Worker for ${worktreeName(item)}`}
+                    title={item.canCreateRoles ? `New Worker for ${worktreeName(item)}` : 'Update Lucidity on your computer to add a Worker here.'}
+                    disabled={!canAddWorker(item)}
+                    onClick={() => onNew(item, 'worker')}>
+                    {creatingWorkerFor === item.id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating Worker…" /> : <Plus size={15} />}
+                  </IconButton>}
                   <IconButton label={`More actions for ${item.isolated ? worktreeName(item) : `Main in ${name}`}`} title="More actions" popup="menu"
                     onClick={event => {
                       const bounds = event.currentTarget.getBoundingClientRect();
@@ -245,6 +260,8 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
     <span className="sr-only" role="status">{reorder.announcement}</span>
     {menu && menuWorkspace && <WorkspaceContextMenu key={menuWorkspace.id} x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
       isolated={!!menuWorkspace.isolated} onSettings={() => onSettings(menuWorkspace)}
+      onNewWorker={menuWorkspace.orchestrationMode === 'orchestrator' && !menuWorkspace.orchestrationPending ? () => onNew(menuWorkspace, 'worker') : undefined}
+      canAddWorker={canAddWorker(menuWorkspace)}
       canRename={(menuWorkspace.orchestrationMode !== 'orchestrator' || !!menuWorkspace.orchestrationPending) &&
         !!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
         !workspaces.some(item => repositoryId(item) === repositoryId(menuWorkspace) && archiving.has(item.id))}
@@ -255,8 +272,10 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
   </>;
 }
 
-function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onRefresh, isolated, canRename, refreshing }: {
+function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onRefresh, onNewWorker, canAddWorker, isolated, canRename, refreshing }: {
   x: number; y: number; opener: HTMLElement; onClose: () => void; onRename: () => void; onRefresh: () => void;
+  /** Present on Orchestrator rows; touch layouts reach New Worker only here. */
+  onNewWorker?: () => void; canAddWorker: boolean;
   onSettings: () => void; isolated: boolean; canRename: boolean; refreshing: boolean;
 }) {
   const menu = useRef<HTMLDivElement>(null);
@@ -295,6 +314,8 @@ function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onR
         items[next]?.focus();
       }
     }}>
+    {onNewWorker && <button role="menuitem" tabIndex={-1} aria-disabled={!canAddWorker}
+      onClick={() => { if (canAddWorker) choose(onNewWorker); }}><Plus size={14} aria-hidden="true" />New Worker</button>}
     {isolated && <><button role="menuitem" tabIndex={-1} aria-disabled={!canRename}
       onClick={() => { if (canRename) choose(onRename); }}><Pencil size={14} />Rename…</button>
     <button role="menuitem" tabIndex={-1} aria-disabled={!canRename || refreshing}
