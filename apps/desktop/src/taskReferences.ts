@@ -33,6 +33,13 @@ export function splitTaskReferences(text: string): TaskReferenceSegment[] {
 }
 
 export const TASK_REFERENCE_CLASS = 'task-reference';
+export const TASK_REFERENCE_KEY_CLASS = 'task-reference-key';
+
+/** Splits LUCI-638 into its `LUCI-` key and `638` number, so the key can be drawn quieter. */
+export function taskReferenceParts(reference: string) {
+  const at = reference.lastIndexOf('-') + 1;
+  return { key: reference.slice(0, at), number: reference.slice(at) };
+}
 
 type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[]; data?: Record<string, unknown> };
 
@@ -46,9 +53,14 @@ function wrap(node: MarkdownNode) {
     if (child.type !== 'text' || !child.value) { wrap(child); return [child]; }
     const segments = splitTaskReferences(child.value);
     if (!segments.some(segment => segment.reference)) return [child];
-    return segments.map(segment => segment.reference
-      ? { type: 'taskReference', data: { hName: 'span', hProperties: { className: [TASK_REFERENCE_CLASS] } }, children: [{ type: 'text', value: segment.text }] }
-      : { type: 'text', value: segment.text });
+    return segments.map(segment => {
+      if (!segment.reference) return { type: 'text', value: segment.text };
+      const { key, number } = taskReferenceParts(segment.text);
+      return { type: 'taskReference', data: { hName: 'span', hProperties: { className: [TASK_REFERENCE_CLASS] } }, children: [
+        { type: 'taskReferenceKey', data: { hName: 'span', hProperties: { className: [TASK_REFERENCE_KEY_CLASS] } }, children: [{ type: 'text', value: key }] },
+        { type: 'text', value: number },
+      ] };
+    });
   });
 }
 
