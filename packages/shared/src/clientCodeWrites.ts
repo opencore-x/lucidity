@@ -77,13 +77,15 @@ export function verifiedCodeRoutes(provider: VerifiedCodeWriteProvider, now = Da
         if (before.state !== 'ready') return before;
         if (op === 'send' && receiptGeneration !== undefined && receiptGeneration !== before.generation)
           return review;
+        const originalExpiry = before.expiresAt;
         const result = await before.route[op](input);
         // A route can report transport loss explicitly. A denial, stale grant
         // or ambiguous reply must never be converted to a routing failure.
         if (result.state === 'denied' || result.state === 'review') return result;
         const after = current(input);
+        if (originalExpiry <= now()) return review;
         if (after.state === 'unavailable' && result.state === 'unavailable') return result;
-        if (after.state !== 'ready' || after.generation !== before.generation || before.expiresAt <= now()) return review;
+        if (after.state !== 'ready' || after.generation !== before.generation) return review;
         if (op === 'receipt' && result.state === 'receipt') receiptGeneration = before.generation;
         return result;
       } catch {

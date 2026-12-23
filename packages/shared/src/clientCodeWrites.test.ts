@@ -72,6 +72,57 @@ test('lease expiry, scope loss and transfer do not convert a reply into fallback
   }
 });
 
+for (const op of ['send', 'receipt'] as const) {
+  for (const scenario of [
+    { name: 'the grant expires', time: 200 },
+    { name: 'the provider extends the expired grant', time: 200, extend: true },
+    { name: 'the grant is still valid', time: 199 },
+  ]) {
+    test(`${op} becomes unavailable when ${scenario.name}`, async () => {
+      let time = 100, lost = false;
+      const fallbackCalls: string[] = [];
+      const expiresAt = 200;
+      const loseRoute = async () => {
+        time = scenario.time;
+        lost = true;
+        if (scenario.extend) localGrant.expiresAt = 400;
+        return unavailable;
+      };
+      const local: CodeSendRoute = {
+        kind: 'same-host',
+        send: op === 'send' ? loseRoute : never,
+        receipt: op === 'receipt' ? loseRoute : never,
+      };
+      const localGrant = { state: 'ready' as const, scope, generation: 'local', expiresAt, route: local };
+      const provider: VerifiedCodeWriteProvider = {
+        scope: () => scope,
+        grant(kind) {
+          if (kind === 'same-host') return lost ? unavailable : localGrant;
+          fallbackCalls.push(`grant ${kind}`);
+          return {
+            state: 'ready', scope, generation: kind, expiresAt: 300, route: {
+              kind,
+              async receipt() { fallbackCalls.push('receipt'); return missing; },
+              async send() { fallbackCalls.push('send'); return accepted; },
+            },
+          };
+        },
+      };
+      const result = await deliverFrozenCode(frozen, { recovering: op === 'receipt',
+        current: () => frozen, save: async () => {}, routes: verifiedCodeRoutes(provider, () => time),
+      });
+      assert.equal(time, scenario.time);
+      if (time < expiresAt) {
+        assert.deepEqual(result, accepted);
+        assert.deepEqual(fallbackCalls.filter(call => !call.startsWith('grant ')), ['receipt', 'send']);
+      } else {
+        assert.deepEqual(fallbackCalls, []);
+        assert.equal(result.state, 'review');
+      }
+    });
+  }
+}
+
 test('explicit denial forbids fallback and a missing receipt cannot cross a new controller grant', async () => {
   let generation = 'owner';
   const provider: VerifiedCodeWriteProvider = {
