@@ -624,6 +624,10 @@ export class RemoteWorkbench {
     return view;
   }
   private get shellAvailable() { return this.connection.view.presence?.runtime?.features.includes('shell-commands') ?? false; }
+  private shellRevision(entry: Conversation) {
+    // A Worker has a fixed revision. Only Main history carries a checkout revision.
+    return entry.workspace.workerId ? '0' : entry.revision;
+  }
   /** Read history a few times for a correction whose reply was lost; only a correction that never appears is reported. */
   private async confirmSteering(entry: Conversation, targetId: string, id: string): Promise<void> {
     const delivered = () => !!entry.runs.get(targetId)?.steering?.some(item => item.id === id);
@@ -662,12 +666,13 @@ export class RemoteWorkbench {
   }
   private async startShell(entry: Conversation, command: unknown): Promise<void> {
     this.requireControl(entry);
-    if (!entry.loaded || !this.identity) throw new Error('Wait for this conversation to reconnect.');
+    const revision = this.shellRevision(entry);
+    if (!entry.loaded || !this.identity || revision === undefined) throw new Error('Wait for this conversation to reconnect.');
     if (this.sending.has(entry) || [...this.deliveries.values()].some(item => isShellDelivery(item) && !item.error && item.workspaceId === entry.workspace.id))
       throw new Error('A command is already waiting for this computer.');
     const op = WorkspaceIOCommandSchema.parse({ ...this.scope(entry), operation: { action: 'shellStart', id: uuidv7(), command } }).operation;
     if (op.action !== 'shellStart') return;
-    const item: ShellDelivery = { version: 2, identity: this.identity, workspaceId: entry.workspace.id, revision: entry.revision ?? '0',
+    const item: ShellDelivery = { version: 2, identity: this.identity, workspaceId: entry.workspace.id, revision,
       createdAt: Date.now(), attempted: false, request: { kind: 'shell', id: op.id, command: op.command, ...this.scope(entry) } };
     this.sending.add(entry); this.publish();
     try {
@@ -704,7 +709,7 @@ export class RemoteWorkbench {
       }
       if (!this.ready || !entry.loaded) return;
       const scope: Pick<WorkspaceIOCommand, 'repoId' | 'workerId' | 'checkout'> = this.scope(entry), request = item.request;
-      if (scope.repoId !== request.repoId || scope.workerId !== request.workerId || scope.checkout !== request.checkout || entry.revision !== item.revision) {
+      if (scope.repoId !== request.repoId || scope.workerId !== request.workerId || scope.checkout !== request.checkout || this.shellRevision(entry) !== item.revision) {
         if (verifyOnly) return;
         this.failDelivery(item, 'This conversation or worktree changed. The saved command was not replayed.'); return;
       }
@@ -729,7 +734,7 @@ export class RemoteWorkbench {
       this.deliveries.set(id, attempted);
       // Persist before dispatch. A crash in this window stays uncertain, never replayed.
       this.requireControl(entry);
-      if (!this.ready || !entry.loaded || entry.revision !== item.revision) { this.scheduleDelivery(attempted); return; }
+      if (!this.ready || !entry.loaded || this.shellRevision(entry) !== item.revision) { this.scheduleDelivery(attempted); return; }
       try {
         const record = ShellCommandSchema.parse(await this.io(entry, { action: 'shellStart', id, command: request.command, expectedRevision: item.revision }));
         if (epoch !== this.epoch || this.deliveries.get(id) !== attempted || this.entries.get(item.workspaceId) !== entry) return;
