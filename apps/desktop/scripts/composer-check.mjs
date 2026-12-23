@@ -422,11 +422,14 @@ try {
       { requestId: id('16'), prompt: '', terminated: true, linkedCompletion: { handoffId: id('19') },
         frames: [{ seq: 1, type: 'done', at: clock + 60, text: 'Orchestrator 1 · Reply received\n\nI agree with Dev that the quiet badge reads better. Dev also asked for the plain heading.' }] },
       handoff('17', people.arjun, longText, 70),
+      handoff('18', people.arjun, 'Thanks for the review. Arjun wants the badge quiet, and Arjun will check it tomorrow.', 80),
+      handoff('19', people.arjun, '    Arjun asked me to check this indented line.\n\n```\nArjun\n```\n\nDone with `Arjun` and [Arjun](https://example.test/arjun).', 90),
+      handoff('20', people.arjun, 'Arjun Patel asked about the viewer, and I agree with Arjun’s note.', 100),
     ];
     await workbench.refresh();
     const message = n => `document.querySelector('[data-message-id="${id(n)}:user"]')`;
     const report = `document.querySelector('[data-message-id="${id('16')}:handoff-completion"]')`;
-    await until(() => evaluate(`!!${message('17')} && !!${report}`));
+    await until(() => evaluate(`!!${message('20')} && !!${report}`));
     await until(() => evaluate(`!!${report}.querySelector('.person-mention img')?.complete || ${inlineBefore}`));
     const shot = async name => writeFile(path.join(output, name), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
     const center = async selector => evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
@@ -515,7 +518,7 @@ try {
     assert.deepEqual(await evaluate(`(() => { const m = ${message('12')}; const b = [...m.querySelectorAll('.person-mention')];
       return { header: m.querySelector('.agent-handoff-label .person-button')?.textContent, count: b.length, name: b[0]?.textContent, photo: !!b[0]?.querySelector('img'),
         width: b[0] && Math.round(b[0].getBoundingClientRect().width) <= Math.round((() => { const r = document.createRange(); r.selectNodeContents(b[0]); return r.getBoundingClientRect().width; })()) }; })()`),
-      { header: 'PRPriya Rao', count: 1, name: 'Priya', photo: false, width: true });
+      { header: 'Priya Rao', count: 1, name: 'Priya', photo: false, width: true });
     await click(`${message('12')}.querySelector('.person-mention')`);
     await until(() => evaluate(`${dialog}?.textContent.includes('No public handle yet.')`));
     assert.equal(profileRequests.length, requests);
@@ -544,13 +547,37 @@ try {
     await until(() => evaluate(`!${dialog}`));
     assert.equal(await evaluate(`document.activeElement === ${report}.querySelector('.person-mention')`), true);
 
-    // A collapsed long handoff keeps the opening mention in its preview.
+    // Each person's photo appears at most once per message, header included, and the sender
+    // stays identified whatever the body renders.
+    const identity = n => evaluate(`(() => { const m = ${message(n)}; const header = m.querySelector('.agent-handoff-label .person-button');
+      return { header: header?.textContent ?? null, headerPhoto: !!header?.querySelector('.person-avatar'),
+        mentions: [...m.querySelectorAll('.person-mention')].map(b => b.textContent), photos: m.querySelectorAll('img[src*="fixture-avatar/arjun"]').length }; })()`);
+    // Opening mention: the body carries the photo and name.
+    assert.deepEqual(await identity('11'), { header: null, headerPhoto: false, mentions: ['Arjun'], photos: 1 });
+    // A later mention: the header keeps the name and profile, the body has the only photo.
+    assert.deepEqual(await identity('18'), { header: 'Arjun Mehta', headerPhoto: false, mentions: ['Arjun'], photos: 1 });
+    // Only code, a code block and a link name the owner: no rendered mention, so the usual header.
+    assert.deepEqual(await identity('19'), { header: 'Arjun Mehta', headerPhoto: true, mentions: [], photos: 1 });
+    // "Arjun Patel" is someone else and stays literal; the later "Arjun’s" is the owner.
+    assert.deepEqual(await identity('20'), { header: 'Arjun Mehta', headerPhoto: false, mentions: ['Arjun'], photos: 1 });
+    assert.equal(await evaluate(`${message('20')}.querySelector('p').textContent`), 'Arjun Patel asked about the viewer, and I agree with Arjun’s note.');
+    assert.equal(await evaluate(`${message('20')}.querySelector('.person-mention').previousSibling.textContent.endsWith('agree with ')`), true);
+
+    // A collapsed long handoff renders no Markdown, so it keeps the usual header; expanding it
+    // moves the photo and name into the opening words.
     assert.deepEqual(await evaluate(`(() => { const m = ${message('17')}; const preview = m.querySelector('.message-preview:not(.message-measure)');
-      return { header: !!m.querySelector('.agent-handoff-label .person-button'), preview: preview?.querySelector('.person-mention')?.textContent,
-        startsWith: preview?.textContent.startsWith('Arjun asked me') }; })()`), { header: false, preview: 'Arjun', startsWith: true });
+      return { collapsed: !!preview, mentions: m.querySelectorAll('.person-mention').length, startsWith: preview?.textContent.startsWith('Arjun asked me') }; })()`),
+      { collapsed: true, mentions: 0, startsWith: true });
+    assert.deepEqual(await identity('17'), { header: 'Arjun Mehta', headerPhoto: true, mentions: [], photos: 1 });
     await evaluate(`${message('17')}.querySelector('.message-expand').click()`);
     await until(() => evaluate(`${message('17')}.querySelectorAll('p .person-mention').length === 1`));
-    console.log('PASS: trusted participants appear once per message as photo and first name, open their profile by mouse and keyboard, and leave ambiguous names, prompts, links and code plain.');
+    assert.deepEqual(await identity('17'), { header: null, headerPhoto: false, mentions: ['Arjun'], photos: 1 });
+    await evaluate(`${message('17')}.querySelector('.message-expand').click()`);
+    await until(() => evaluate(`!${message('17')}.querySelector('.person-mention')`));
+    assert.deepEqual(await identity('17'), { header: 'Arjun Mehta', headerPhoto: true, mentions: [], photos: 1 });
+    await evaluate(`${message('18')}.scrollIntoView({ block: 'start' }); document.querySelector('.messages').scrollTop -= 20`);
+    await shot('desktop-inline-people-header.png');
+    console.log('PASS: each person\'s photo appears once per message including the header, open their profile by mouse and keyboard, and ambiguous names, other surnames, prompts, links and code stay plain.');
     break fixture;
   }
   if (process.argv.includes('--prompt-whitespace-only')) {
