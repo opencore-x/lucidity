@@ -3,6 +3,7 @@ import { relativeMessageTime } from '../src/messageTime';
 import { Bot, Check } from 'lucide-react';
 import type { AgentHandoff } from '@lucidity/shared';
 import { PersonButton } from './PersonButton';
+import { useRenderedMentions } from './renderedMentions';
 import { handoffWorkspace } from '../src/agentHandoff';
 import type { Workspace } from '../src/protocol';
 
@@ -21,15 +22,18 @@ export function AgentReportLabel({ label, at }: { label: string; at?: number }) 
   </div>;
 }
 
-export function AgentMessageLabel({ handoff, at, steered = false, ownerInline = false, workspaces = [], onOpenWorkspace }: {
+export function AgentMessageLabel({ handoff, at, steered = false, mentionKey, workspaces = [], onOpenWorkspace }: {
   handoff: AgentHandoff; at?: number; steered?: boolean; workspaces?: Workspace[]; onOpenWorkspace?: (workspace: Workspace) => void;
-  /** The message opens by naming its owner, whose photo and profile are already there. */
-  ownerInline?: boolean;
+  /** The message body's rendered-mentions key. */
+  mentionKey?: string;
 }) {
   const source = handoffWorkspace(handoff, workspaces);
+  // The body shows the owner's photo at most once. When it opens by naming them, the header
+  // name goes too; a later mention leaves the name here without the photo.
+  const owner = useRenderedMentions(mentionKey)?.find(item => item.id === handoff.owner?.id);
   return <div className="agent-handoff-label">
     <div className="agent-handoff-identity">
-    {handoff.owner && !ownerInline ? <PersonButton person={handoff.owner} /> : null}
+    {handoff.owner && !owner?.opening ? <PersonButton person={handoff.owner} avatar={!owner} /> : null}
     <span className="agent-handoff-origin">{handoff.kind === 'team-request' ? <Check size={14} aria-hidden="true" /> : <Bot size={14} aria-hidden="true" />}
       <span>{handoff.continuationOf ? 'Linked continuation' : handoff.kind === 'team-request' ? `Approved by ${handoff.approvedBy?.name ?? 'you'}` : <>
         {steered ? 'Steered by' : handoff.owner ? 'Agent ·' : 'Agent message ·'} {source && onOpenWorkspace

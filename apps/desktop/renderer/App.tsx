@@ -23,9 +23,8 @@ import { MessageMarkdown } from './MessageMarkdown';
 import { rendererCodeTrace, tracedReplyRequestId } from './codeTurnTrace';
 import { PastedMessage } from './PastedMessage';
 import { ExpandableMessage } from './ExpandableMessage';
-import { OpeningMentionPreview } from './PersonMention';
 import { useAccountProfile } from './AccountProfile';
-import { messageMentionPeople, opensWithPerson } from '../src/personMentions';
+import { messageMentionPeople } from '../src/personMentions';
 import { INLINE_TEXT_LIMIT, LONG_MESSAGE, pastedTextFile, isPastedTextName } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
@@ -1581,8 +1580,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                     {ws.messages.flatMap((message) => {
                       const people = messageMentionPeople(message, accountMe);
                       const peopleJson = people.length ? JSON.stringify(people) : undefined;
-                      const owner = message.agentHandoff?.owner;
-                      const ownerInline = !!owner && people.length > 0 && opensWithPerson(message.text, people, owner.id);
+                      const mentionKey = peopleJson && message.agentHandoff ? `${ws.id}:${message.id}` : undefined;
                       return message.shell ? (
                       <ShellCommandCard key={`${ws.id}:${message.id}`} command={message.shell} writable={!!ws.canStopShell}
                         onStop={async () => { const state = await act(() => api.request('shellStop', { workspaceId: ws.id, id: message.shell!.id })); if (state) setSnapshot(state); }} />
@@ -1596,7 +1594,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
                         {message.agentReport && <AgentReportLabel label={message.agentReport.label} at={message.at} />}
-                        {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} ownerInline={ownerInline && !!message.text} workspaces={snapshot?.workspaces}
+                        {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} mentionKey={mentionKey} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments
                           key={JSON.stringify([accountId, computerId, ws.id, message.attachmentRequestId])}
@@ -1608,9 +1606,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           index={index} name={name} /> : null)}
                         {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', LONG_MESSAGE].includes(message.text) ? null :
                         message.text || (message.live && message.role === 'assistant') ? (
-                          message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}
-                            preview={ownerInline && owner ? <OpeningMentionPreview text={message.text || ''} people={people} person={owner} /> : undefined}>
-                            <MessageMarkdown text={message.text || ''} people={peopleJson} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
+                          message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
+                            <MessageMarkdown text={message.text || ''} people={peopleJson} mentionKey={mentionKey} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
                               workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
                           </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} people={peopleJson} live={message.live && message.role === 'assistant' && active && content === 'conversation'}
                             traceRequestId={message.role === 'assistant' && !message.agentReport && active && content === 'conversation'
