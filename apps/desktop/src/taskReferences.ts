@@ -9,11 +9,12 @@ const NOT_TASK_KEYS = new Set([
   'IEEE', 'IPV', 'ISO', 'LTE', 'MD', 'PCIE', 'RFC', 'RSA', 'SHA', 'SSL', 'TLS', 'UTC', 'UTF', 'WCAG', 'X86',
 ]);
 
-// Mirrors the API's identifier route (`[A-Z][A-Z0-9]{1,5}-\d+`), as a standalone word. A neighbouring
-// path, branch or version character (`docs/LUCI-1`, `GPT-5.5`, `CVE-2024-1234`) means it is part of
-// something else.
+// Mirrors the API's identifier route (`[A-Z][A-Z0-9]{1,5}-\d+`), as a standalone word. A path,
+// filename, branch or version on either side (`docs/LUCI-1`, `LUCI-1.ts`, `LUCI-1/fix`, `LUCI-1-fix`,
+// `GPT-5.5`, `CVE-2024-1234`) means it is part of something else. Sentence punctuation followed by a
+// space or the end of the text (`LUCI-1. Next`, `(LUCI-1)`) still counts.
 const pattern = new RegExp(
-  `(?<![\\w./#@-])([A-Z][A-Z0-9]{${PROJECT_KEY_MIN_LENGTH - 1},${PROJECT_KEY_MAX_LENGTH - 1}})-([1-9]\\d{0,6})(?![\\w]|[-.]\\d)`,
+  `(?<![\\w./\\\\#@-])([A-Z][A-Z0-9]{${PROJECT_KEY_MIN_LENGTH - 1},${PROJECT_KEY_MAX_LENGTH - 1}})-([1-9]\\d{0,6})(?![\\w/\\\\]|[-.:]\\w)`,
   'g',
 );
 
