@@ -1893,7 +1893,9 @@ try {
   assert.equal(sent.at(-1).replyTo.messageId, '01900000-0000-7000-8000-000000000001');
   assert.equal(sent.at(-1).images.length, 1);
   assert.equal((await measure()).draft, '');
-  await evaluate(`document.querySelector('.message .message-reference').click()`);
+  const sentTag = `[data-message-id="${sent.at(-1).id}:user"] .message-reference`;
+  await until(() => evaluate(`!!document.querySelector('${sentTag}')`));
+  await evaluate(`document.querySelector('${sentTag}').click()`);
   await until(() => evaluate(`document.querySelector('.message-reference-text')?.textContent === 'Original saved message'`));
   await evaluate(`document.querySelector('dialog[open] [aria-label="Close dialog"]').click()`);
   await mentionDraft('Explain the agent response');
