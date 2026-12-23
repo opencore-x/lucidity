@@ -53,6 +53,20 @@ test('an opening mention identifies the header person only when it comes first',
   assert.equal(opensWithPerson('Arjun asked.', [arjun], single.id), false);
 });
 
+test('a different explicit surname is someone else', () => {
+  const kumar = { ...arjun, id: '01a2a3c7-0000-7000-8000-000000000005', name: 'Arjun Kumar Mehta' };
+  assert.deepEqual(names('Arjun Patel asked, then Arjun replied.', [arjun]), ['Arjun|']);
+  assert.equal(splitPersonMentions('Arjun Patel asked.', [arjun]).map(segment => segment.text).join(''), 'Arjun Patel asked.');
+  assert.deepEqual(names('Arjun Mehta and Arjun’s note. Arjun. Arjun, Arjun I think so, Arjun M. agreed.', [arjun]),
+    ['Arjun| Mehta', 'Arjun|', 'Arjun|', 'Arjun|', 'Arjun|', 'Arjun|']);
+  assert.deepEqual(names('Arjun Kumar asked; Arjun Kumar Mehta agreed; Arjun Kumar Patel did not.', [kumar]),
+    ['Arjun| Kumar', 'Arjun| Kumar Mehta']);
+  // A saved one-word name cannot tell a surname apart from the next word.
+  assert.deepEqual(names('Madonna Ciccone wrote it.', [single]), ['Madonna|']);
+  // Only a capitalised word on the same line reads as a surname.
+  assert.deepEqual(names('Arjun\nPatel and Arjun patches it.', [arjun]), ['Arjun|', 'Arjun|']);
+});
+
 const render = (text: string, people: MentionPerson[] = [arjun, lower]) =>
   renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkTaskReferences, [remarkPersonMentions, people]] }, text));
 
