@@ -146,8 +146,9 @@ export class RemoteWorkbench {
   private activeId?: string;
   /** `confirm` creations are selected only once their role is confirmed, never by a list along the way. */
   private creatingWorker?: { workerId: string; from?: string; confirm?: boolean };
-  /** A sidebar creation whose reply never arrived. Repeating it reuses its ID, so it cannot land twice. */
-  private uncertainRole?: { key: string; workerId: string };
+  /** Sidebar creations whose reply never arrived, by repository, role, parent and parent revision.
+   *  Repeating one reuses its ID, so it cannot land twice. Cleared with the account or computer. */
+  private uncertainRoles = new Map<string, string>();
   private entries = new Map<string, Conversation>();
   private runOwners = new Map<string, Conversation>();
   private receipts = new Map<string, Receipt>();
@@ -391,7 +392,7 @@ export class RemoteWorkbench {
       this.mcp.clear();
       this.usageReadings.clear();
       this.modelCatalogs.clear();
-      this.activeId = undefined; this.creatingWorker = undefined; this.uncertainRole = undefined; this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
+      this.activeId = undefined; this.creatingWorker = undefined; this.uncertainRoles.clear(); this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
       for (const id of this.watches) this.connection.client?.unwatchTurn(id);
       this.watches.clear();
       for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The signed-in account or paired computer changed.'));
@@ -1087,7 +1088,9 @@ export class RemoteWorkbench {
     }
     const parentId = entry.workspace.id;
     const key = JSON.stringify([repoId, role, orchestrationParent ? parentId : '', orchestrationParent?.revision ?? '']);
-    const workerId = this.uncertainRole?.key === key ? this.uncertainRole.workerId : uuidv7();
+    const epoch = this.epoch;
+    const workerId = this.uncertainRoles.get(key) ?? uuidv7();
+    const forget = () => { if (this.uncertainRoles.get(key) === workerId) this.uncertainRoles.delete(key); };
     const command: WorkspaceCommand = { action: 'create-role', repoId, workerId,
       ...(orchestrationParent ? { orchestrationParent } : { orchestrationMode: 'orchestrator' }) };
     const from = this.activeId;
@@ -1096,9 +1099,11 @@ export class RemoteWorkbench {
       let saved: SavedWorkspace;
       try { saved = await this.command(command); }
       catch (error) {
+        // A reply from a replaced account or computer must not be checked against the new one.
+        if (epoch !== this.epoch || this.closed) throw error;
         // Until the computer answers, the same click must not become a second worktree.
-        if (error instanceof RoomRequestTimeoutError && !error.readOnly) this.uncertainRole = { key, workerId };
-        else if (this.uncertainRole?.workerId === workerId) this.uncertainRole = undefined;
+        if (error instanceof RoomRequestTimeoutError && !error.readOnly) this.uncertainRoles.set(key, workerId);
+        else forget();
         let found: SavedWorkspace | undefined;
         await this.settle(error, async () => {
           found = await this.command({ action: 'list', repoId });
@@ -1106,7 +1111,7 @@ export class RemoteWorkbench {
         }, role === 'worker' ? 'The Worker wasn’t created. Try again.' : 'The Orchestrator wasn’t created. Try again.');
         saved = found!;
       }
-      if (this.uncertainRole?.workerId === workerId) this.uncertainRole = undefined;
+      forget();
       this.applyList(saved);
       const worker = saved.workers.find(item => item.workerId === workerId);
       const created = worker && this.entries.get(this.workspaceId(worker.repoId, worker.workerId));
