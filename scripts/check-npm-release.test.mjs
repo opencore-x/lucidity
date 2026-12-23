@@ -27,6 +27,7 @@ function fixture(t) {
     repository: { url: 'git+https://github.com/opencore-x/lucidity.git' },
   };
   write('npm/package.json', JSON.stringify(manifest));
+  write('apps/daemon/package.json', JSON.stringify({ name: '@lucidity/daemon', private: true, version: manifest.version }));
   write('package/package.json', JSON.stringify(manifest));
   write('package/vendor/mcp-server/package.json', JSON.stringify({ name: '@lucidity/mcp-server', version: manifest.version }));
   for (const path of [
@@ -57,6 +58,13 @@ function fixture(t) {
 test('accepts a matching stable release archive with speech support', (t) => {
   const { root, archive } = fixture(t);
   assert.equal(checkArchive('1.2.3', root), archive);
+});
+
+test('rejects preparing a release when the checkout daemon version has drifted', (t) => {
+  const { root, write } = fixture(t);
+  write('apps/daemon/package.json', JSON.stringify({ name: '@lucidity/daemon', private: true, version: '1.2.2' }));
+  assert.throws(() => checkSource('1.2.3', root), /apps\/daemon\/package\.json must match/);
+  assert.throws(() => checkArchive('1.2.3', root), /apps\/daemon\/package\.json must match/);
 });
 
 test('rejects an archive with a stale bundled MCP version', (t) => {
