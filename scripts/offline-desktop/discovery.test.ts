@@ -123,8 +123,11 @@ test('a Desktop with no saved workspace discovers its granted conversation and r
         if (generation === 2) {
           for (let i = 0; i < 20; i++) {
             const time = performance.now();
-            assert.equal((await select()).status, 'ready');
-            warm.push(performance.now() - time);
+            const status = (await select()).status;
+            const elapsed = performance.now() - time;
+            // Each read has a 3000 ms wall-clock budget. The time tells a budget expiry apart from a refusal.
+            assert.equal(status, 'ready', `Warm selection ${i + 1} of 20 took ${Math.round(elapsed)} ms`);
+            warm.push(elapsed);
           }
           // A saved choice the grant does not cover is ignored, never read.
           const other = await selectOfflineConversation(reader, { preferred: { repoId: 'fixture/other' }, signal: new AbortController().signal });
