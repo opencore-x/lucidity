@@ -156,12 +156,16 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
     },
 
     /** The TLS peer supplies the live lease binding before the supervisor marks LAN ready. */
-    async probe(scope: Readonly<CodeReadScope>, signal = new AbortController().signal): Promise<CodeReadResult<VerifiedReadSession>> {
+    async probe(scope: Readonly<CodeReadScope>, signal = new AbortController().signal,
+      expectedGrant?: Readonly<Pick<PairedLanBinding, 'leaseId' | 'expiresAt'>>): Promise<CodeReadResult<VerifiedReadSession>> {
       try {
         const expected = { ...scope };
+        const grant = expectedGrant && { ...expectedGrant };
         const body = JSON.stringify({ kind: 'paired-lan-probe', scope: expected });
         const binding = PairedLanBindingSchema.parse(JSON.parse(await exchange(body, signal)));
         if (!samePairedLanScope(expected, binding.scope) || binding.expiresAt <= Date.now())
+          throw new PairedLanReadError('denied');
+        if (grant && (binding.leaseId !== grant.leaseId || binding.expiresAt !== grant.expiresAt))
           throw new PairedLanReadError('denied');
         const expired = { state: 'denied', reason: 'The paired LAN read lease expired.' } as const;
         return { state: 'ready', value: {
