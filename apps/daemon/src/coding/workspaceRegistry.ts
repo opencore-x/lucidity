@@ -78,7 +78,7 @@ export function nextPortBlock(taken: Array<number | undefined>): number {
 }
 type ImportContext = { provider: 'claude' | 'codex'; transcript: string };
 type TitleSuggestion = { title: string; requestId: string; revision?: string };
-type SavedWorker = WorkerWorkspace & { titleSuggestion?: TitleSuggestion; pendingTitleSuggestion?: TitleSuggestion; titleSource?: 'default' | 'custom' | 'generated'; titleRequestId?: string; titleDeferredThrough?: string; titleRevision?: string; path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
+type SavedWorker = WorkerWorkspace & { titleSuggestion?: TitleSuggestion; pendingTitleSuggestion?: TitleSuggestion; titleSource?: 'default' | 'custom' | 'generated'; titleAssignment?: string; titleRequestId?: string; titleDeferredThrough?: string; titleRevision?: string; path?: string; externalDesktop?: boolean; importContext?: ImportContext; setupDeferred?: boolean; sessionCheckout?: boolean; legacy?: boolean; legacyMessages?: NonNullable<WorkspaceSnapshot['legacyMessages']> };
 type SavedOperation = WorktreeOperation & { force?: boolean };
 type CreationRequest = Extract<WorktreeLifecycleRequest, { action: 'create' }>;
 type SavedCreation = CreationRequest & { state: 'creating' | 'ready' | 'failed'; message?: string };
@@ -398,7 +398,7 @@ export class WorkspaceRegistry {
     ? this.namedWorkers(worker.repoId).find(w => w.workerId === worker.workerId)?.title ?? 'Orchestrator'
     : this.agentTitle(worker)): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____,
-      titleSuggestion: _suggestion, pendingTitleSuggestion: _pendingSuggestion, externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleRequestId: _titleRequestId, titleDeferredThrough: _titleDeferredThrough, titleRevision: _titleRevision, ...row } = worker;
+      titleSuggestion: _suggestion, pendingTitleSuggestion: _pendingSuggestion, externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleAssignment: _assignment, titleRequestId: _titleRequestId, titleDeferredThrough: _titleDeferredThrough, titleRevision: _titleRevision, ...row } = worker;
     return { ...row, title, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
       overview: this.overviews?.peek(worker.conversationId),
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
@@ -702,22 +702,46 @@ export class WorkspaceRegistry {
     return { saved: true };
   }
 
+  private titleAssignment(requestId: string): string | undefined {
+    const request = this.store.command(requestId);
+    if (request?.kind !== 'code' || !this.orchestration.isParentHandoff(request)) return;
+    const chain = request.agentMessage?.dispatch?.chain;
+    if (!chain) return;
+    const first = chain.id === requestId ? request : this.store.command(chain.id);
+    if (first?.kind !== 'code' || first.workerId !== request.workerId || first.repoId !== request.repoId ||
+        !this.orchestration.isParentHandoff(first)) return;
+    const taskId = first.agentMessage?.context?.taskId;
+    // Keep a tracked task stable across exchanges and an untracked task stable within its exchange.
+    return taskId ? `task:${taskId}` : `exchange:${chain.id}`;
+  }
+
   private nameWorktree(workerId: string): void {
     let worker = this.store.get<SavedWorker>('workers', workerId);
     if (!worker || worker.state !== 'ready' || this.pending(workerId) || this.archiving.has(workerId) ||
         this.store.get('memory-hidden-conversations', worker.conversationId)) return;
     const exchanges = this.store.completedText(worker.conversationId).filter(run =>
       run.outcome === 'done' && !run.queueAction && run.prompt?.trim() && !/^\s*\/[a-z-]+(?:\s|$)/i.test(run.prompt) && run.text.trim());
+    const unnamed = ((!worker.titleSource || worker.titleSource === 'default') && worker.title === worker.shortName) ||
+      (worker.titleSource === 'generated' && !worker.titleRevision && isGreetingTitle(worker.title));
     const pending = worker.pendingTitleSuggestion;
     if (pending && this.store.status(pending.requestId).terminated) {
-      const completed = exchanges.some(run => run.id === pending.requestId);
+      const index = exchanges.findIndex(run => run.id === pending.requestId);
+      const accepted = index >= 0 && pending.revision === worker.titleRevision;
+      const assignment = accepted && !isGreetingTitle(pending.title) && this.titleAssignment(pending.requestId);
+      const previousTurn = assignment && !worker.titleAssignment
+        ? exchanges.slice(0, index).reverse().find(run => run.senderKind === 'agent') : undefined;
+      const previous = worker.titleAssignment ?? (previousTurn && this.titleAssignment(previousTurn.id));
       worker = { ...worker, pendingTitleSuggestion: undefined,
-        ...(completed && pending.revision === worker.titleRevision ? { titleSuggestion: pending } : {}) };
+        ...(accepted ? { titleSuggestion: pending } : {}), ...(assignment ? { titleAssignment: assignment } : {}) };
+      // The first assignment still uses the initial naming rule below.
+      if (index > 0 && assignment && assignment !== previous && (unnamed || worker.titleSource === 'generated')) {
+        this.save({ ...worker, title: pending.title, titleSource: 'generated', titleAssignment: assignment,
+          titleRequestId: undefined, titleDeferredThrough: undefined });
+        return;
+      }
       this.store.set('workers', workerId, worker);
     }
     const suggestion = worker.titleSuggestion;
-    const unnamed = ((!worker.titleSource || worker.titleSource === 'default') && worker.title === worker.shortName) ||
-      (worker.titleSource === 'generated' && !worker.titleRevision && isGreetingTitle(worker.title));
     if (exchanges.length >= 3 && unnamed && suggestion && suggestion.revision === worker.titleRevision &&
         !isOrchestratorTitle(worker.repoId, suggestion.title)) {
       this.save({ ...worker, title: suggestion.title, titleSource: 'generated', titleRequestId: undefined, titleDeferredThrough: undefined });
@@ -735,6 +759,7 @@ export class WorkspaceRegistry {
       throw new Error('No name suggestion is ready yet. Try after the next completed reply.');
     const titleRevision = randomUUID();
     this.save({ ...worker, title: suggestion.title, titleSource: 'generated', titleRevision,
+      titleAssignment: this.titleAssignment(suggestion.requestId) ?? worker.titleAssignment,
       titleSuggestion: { ...suggestion, revision: titleRevision }, titleRequestId: undefined, titleDeferredThrough: undefined });
   }
 
