@@ -17,6 +17,57 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.X509KeyManager;
 
 public class AndroidHttpsFixture {
+  private static void check(boolean valid, String message) {
+    if (!valid) throw new AssertionError(message);
+  }
+
+  private static X509KeyManager enrolled(KeyStore.PrivateKeyEntry entry, X509Certificate root, X509Certificate peer) {
+    var leaf = (X509Certificate) entry.getCertificate();
+    var scope = new PairedLanEnrollmentLookup.Scope("account", "device", "computer", 1);
+    var otherDevice = new PairedLanEnrollmentLookup.Scope("account", "other", "computer", 1);
+    var otherAccount = new PairedLanEnrollmentLookup.Scope("other", "device", "computer", 1);
+    long[] now = { System.currentTimeMillis() };
+    var record = new PairedLanEnrollmentLookup.Enrollment("handle", scope, "fixture.local", "fixture", 1234,
+        "keystore-alias", leaf, root, peer, now[0] + 1000);
+    KeyStore.PrivateKeyEntry[] stored = { entry };
+    int[] lookups = { 0 };
+    var lookup = new PairedLanEnrollmentLookup(alias -> {
+      check(alias.equals("keystore-alias"), "JS handle selected a keystore alias");
+      lookups[0]++;
+      return stored[0];
+    }, () -> now[0]);
+    check(lookup.selection("handle", "fixture.local") == null && lookups[0] == 0, "default gate opened");
+    lookup.replace(1, scope, false, record);
+    check(lookup.selection("handle", "fixture.local") == null, "missing permission accepted");
+    lookup.replace(2, otherDevice, true, record);
+    check(lookup.selection("handle", "fixture.local") == null, "wrong device accepted");
+    lookup.replace(3, otherAccount, true, record);
+    check(lookup.selection("handle", "fixture.local") == null, "wrong account accepted");
+    lookup.replace(4, scope, true, record);
+    check(lookup.selection("other", "fixture.local") == null && lookup.selection("handle", "other.local") == null,
+        "other peer or handle accepted");
+    var first = lookup.selection("handle", "fixture.local");
+    var client = lookup.load(first);
+    check(client != null && client.getPrivateKey("other-alias") == null, "valid enrollment lookup failed");
+    stored[0] = null;
+    check(lookup.load(first) == null, "missing keystore entry accepted");
+    stored[0] = entry;
+    var mismatched = new PairedLanEnrollmentLookup.Enrollment("handle", scope, "fixture.local", "fixture", 1234,
+        "keystore-alias", peer, root, peer, now[0] + 1000);
+    lookup.replace(5, scope, true, mismatched);
+    check(!lookup.isCurrent(first) && lookup.load(first) == null, "rotated selection remained valid");
+    check(lookup.load(lookup.selection("handle", "fixture.local")) == null, "wrong local leaf accepted");
+    lookup.replace(6, scope, false, null);
+    check(!lookup.replace(5, scope, true, record) && lookup.selection("handle", "fixture.local") == null,
+        "retired policy revision restored credentials");
+    lookup.replace(7, scope, true, record);
+    check(!lookup.isCurrent(first), "restoring the same record revived an old selection");
+    var second = lookup.selection("handle", "fixture.local");
+    now[0] += 1000;
+    check(!lookup.isCurrent(second) && lookup.load(second) == null, "expired enrollment accepted");
+    return client;
+  }
+
   private static X509Certificate load(Path path) throws Exception {
     try (var input = Files.newInputStream(path)) {
       return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(input);
@@ -37,6 +88,8 @@ public class AndroidHttpsFixture {
     KeyManagerFactory factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
     factory.init(keys, password);
     var client = (X509KeyManager) factory.getKeyManagers()[0];
+    var enrolledClient = enrolled((KeyStore.PrivateKeyEntry) keys.getEntry("fixture", new KeyStore.PasswordProtection(password)), root, peer);
+    if (clientName.equals("phone")) client = enrolledClient;
 
     if (PairedLanHttps.localAddress("8.8.8.8") != null || PairedLanHttps.localAddress("127.000.0.1") != null)
       throw new AssertionError("Unexpected accepted address.");
