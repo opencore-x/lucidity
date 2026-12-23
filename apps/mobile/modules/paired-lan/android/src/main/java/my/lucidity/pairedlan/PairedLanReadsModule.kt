@@ -29,6 +29,7 @@ internal object PairedLanEnrollment {
     val serviceName: String,
     val port: Int,
     val client: X509KeyManager,
+    val clientCertificate: X509Certificate,
     val root: X509Certificate,
     val peer: X509Certificate,
   )
@@ -181,7 +182,7 @@ class PairedLanReadsModule : Module() {
       val current = { !socket.isClosed && credential(handle, hostname) === enrolled }
       try {
         val reply = PairedLanHttps.post(socket, numeric, hostname, port, budget, bytes,
-          enrolled.client, enrolled.root, enrolled.peer, current)
+          enrolled.client, enrolled.clientCertificate, enrolled.root, enrolled.peer, current)
         handler.post {
           if (credential(handle, hostname) !== enrolled) finish(job, error = DENIED)
           else finish(job, mapOf("status" to reply.status, "body" to reply.body))

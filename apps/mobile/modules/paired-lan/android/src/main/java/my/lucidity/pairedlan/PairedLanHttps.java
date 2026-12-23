@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Collection;
@@ -78,10 +79,12 @@ final class PairedLanHttps {
   }
 
   static Reply post(Socket tcp, InetAddress address, String hostname, int port, int connectMs, byte[] body,
-                    X509KeyManager client, X509Certificate root, X509Certificate peer, BooleanSupplier current)
+                    X509KeyManager client, X509Certificate enrolledClient, X509Certificate root, X509Certificate peer,
+                    BooleanSupplier current)
       throws IOException, GeneralSecurityException {
     if (!validHost(hostname) || port < 1 || port > 65535 || connectMs < 1 || connectMs > 800 ||
-        address == null || localAddress(address.getHostAddress()) == null || body.length < 1 || body.length > REQUEST_LIMIT)
+        address == null || localAddress(address.getHostAddress()) == null || body.length < 1 || body.length > REQUEST_LIMIT ||
+        enrolledClient == null)
       throw new Failure("LAN_DENIED");
     requireCurrent(current);
     SSLContext context = SSLContext.getInstance("TLSv1.3");
@@ -100,6 +103,9 @@ final class PairedLanHttps {
       tls.setSSLParameters(parameters);
       tls.setSoTimeout(5000);
       tls.startHandshake();
+      Certificate[] local = tls.getSession().getLocalCertificates();
+      if (local == null || local.length == 0 || !(local[0] instanceof X509Certificate) ||
+          !MessageDigest.isEqual(local[0].getEncoded(), enrolledClient.getEncoded())) throw new Failure("LAN_DENIED");
       requireCurrent(current);
       OutputStream output = tls.getOutputStream();
       String headers = "POST /v1/paired-reads HTTP/1.1\r\nHost: " + hostname + ":" + port +
