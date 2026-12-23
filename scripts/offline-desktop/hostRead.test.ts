@@ -47,6 +47,23 @@ test('same-host IPC reads current Settings and history after restart with a pers
   const openFile = () => new HostReadCredentialFile(desktopRoot, encryption);
   const cold: number[] = [];
   const pairs: number[] = [];
+  // Read budgets keep their 3000 ms values but run on this clock. A loaded runner took 21 to 31 s
+  // for this test, long enough for a held Settings or history reply to outlive a wall-clock budget
+  // and come back denied. Expiry is checked explicitly below instead.
+  const budgets: { due: number; controller: AbortController }[] = [];
+  let budgetClock = 0;
+  t.mock.method(AbortSignal, 'timeout', (milliseconds: number) => {
+    const controller = new AbortController();
+    budgets.push({ due: budgetClock + milliseconds, controller });
+    return controller.signal;
+  });
+  const advanceBudgets = (milliseconds: number) => {
+    budgetClock += milliseconds;
+    for (const budget of budgets.splice(0)) {
+      if (budget.due > budgetClock) budgets.push(budget);
+      else budget.controller.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+    }
+  };
 
   for (const generation of [1, 2, 3]) {
     const root = await mkdtemp(join(home, 'host-read-'));
@@ -237,6 +254,26 @@ test('same-host IPC reads current Settings and history after restart with a pers
             else await rename(locator + '.saved', locator);
           }
         }
+
+        // A reply that outlives its budget is a final denial. It never falls back to the
+        // verified relay, and the next request gets a budget of its own.
+        relayAvailable = true;
+        const beforeBudget = await host.call<{ historyReads: number }>({ kind: 'state' });
+        await host.call({ kind: 'change', change: 'hold-history' });
+        const overdue = client.read(history, signal);
+        let settled = false;
+        void overdue.then(() => { settled = true; });
+        try {
+          await waitForRead(host, 'historyReads', beforeBudget.historyReads);
+          advanceBudgets(2_999);
+          await new Promise(resolve => setTimeout(resolve, 20));
+          assert.equal(settled, false, 'A held reply inside its budget stays pending');
+          advanceBudgets(1);
+          assert.equal((await overdue).status, 'denied');
+        } finally { await host.call({ kind: 'change', change: 'release' }); }
+        assert.equal((await client.read(configRequest, signal)).status, 'ready');
+        assert.equal(relayRequests, 0);
+        relayAvailable = false;
       }
       if (generation === 2) {
         for (let i = 0; i < 20; i++) {
