@@ -1,5 +1,5 @@
 import { nodePairedLanReadClient, type PairedLanNodeEnrollment } from '@lucidity/shared/paired-lan-node';
-import { samePairedLanScope } from '@lucidity/shared/paired-lan-reads';
+import { matchesPairedLanHistoryScope, samePairedLanScope } from '@lucidity/shared/paired-lan-reads';
 import type { CodeReadRequest, CodeReadResult, CodeReadRoutes, CodeReadScope, VerifiedReadSession } from '@lucidity/shared';
 
 type Enrollment = {
@@ -82,12 +82,15 @@ export function startDesktopPairedLanReads(options: {
     async read(request: CodeReadRequest, abort: AbortSignal): Promise<CodeReadResult> {
       abort.throwIfAborted();
       if (!live() || (request.kind === 'workspaces' && !request.command.revision)) return denied;
+      const input = request.kind === 'workspaces' ? { ...request, command: { ...request.command } } : { ...request };
       const active = AbortSignal.any([abort, life]);
       try {
         const probe = await waitForProbe(verify(), active);
         if (!live() || probe.state === 'denied') return denied;
-        const reply = await options.route(request, active);
+        const reply = await options.route(input, active);
         abort.throwIfAborted();
+        if (reply.state === 'ready' && input.kind === 'workspaces' &&
+            (reply.value.kind !== 'workspaces' || !matchesPairedLanHistoryScope(input.command, reply.value.snapshot))) return denied;
         return live() ? reply : denied;
       } catch (error) {
         abort.throwIfAborted();

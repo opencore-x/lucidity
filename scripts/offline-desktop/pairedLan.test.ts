@@ -97,6 +97,9 @@ test('Desktop supervises cold paired LAN reads across 20 local discovery changes
       pair: () => relayReady ? peer : undefined,
       async read(input) {
         relayReads++;
+        if (input.kind === 'workspaces') return { state: 'ready', value: {
+          kind: 'workspaces', requestId: input.id, snapshot: await registry.readScopedHistory({ repoId }),
+        } };
         return { state: 'ready', value: { kind: 'config', requestId: input.id, config: configView(config) } };
       },
     }, signal),
@@ -137,6 +140,9 @@ test('Desktop supervises cold paired LAN reads across 20 local discovery changes
   relayReady = true;
   assert.equal((await panel.read(configRead, desktop.signal)).state, 'ready');
   assert.equal(relayReads, 1);
+  assert.equal((await panel.read({ ...historyRead, command: { ...historyRead.command, revision: '2' } }, desktop.signal)).state,
+    'denied', 'relay fallback must match the requested revision as well as the request ID');
+  assert.equal(relayReads, 2);
   addresses = ['127.0.0.1'];
   assert.equal((await panel.read({ ...historyRead, command: { ...historyRead.command, revision: '2' } }, desktop.signal)).state, 'denied');
 
@@ -185,6 +191,6 @@ test('Desktop supervises cold paired LAN reads across 20 local discovery changes
   assert.equal((await next.read(configRead, desktop.signal)).state, 'denied');
   active = true;
   assert.equal((await next.read(configRead, desktop.signal)).state, 'denied');
-  assert.equal(relayReads, 1, 'only the isolated-network case selects relay');
+  assert.equal(relayReads, 2, 'only the isolated-network cases select relay');
   assert.equal(external, 0);
 });
