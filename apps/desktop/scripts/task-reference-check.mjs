@@ -13,7 +13,7 @@ const profile = await mkdtemp(path.join(output, 'chrome-'));
 const fixture = `
 import React from 'react'; import { createRoot } from 'react-dom/client';
 import './renderer/styles.css';
-const prompt = 'Synthetic fixture. Own **LUCI-638** full conversation search beyond loaded pages, for Desktop Code Main and worker chats. Keep [LUCI-629](https://example.com/LUCI-629) as a link, \`LUCI-641\` as code, and UTF-8, SHA-256, GPT-5.5 and docs/LUCI-1 plain.';
+const prompt = 'Synthetic fixture. Own **LUCI-638** full conversation search beyond loaded pages, for Desktop Code Main and worker chats. Keep [LUCI-629](https://example.com/LUCI-629) as a link, \`LUCI-641\` as code, and UTF-8, SHA-256, GPT-5.5, docs/LUCI-1, LUCI-638.ts, LUCI-638/fix and LUCI-638-fix plain.';
 const reply = [
   'PR #965 is open against \`dev\` for LUCI-638. All three checks passed, and LUCI-644 mobile image Send verification is next.',
   '',
@@ -32,7 +32,7 @@ const overview = {title:'Desktop Code conversation search (LUCI-638)',
     {id:'a',title:'LUCI-638 saved conversation search',summary:'Saved search pages through history with bounded reads.',decisions:['Keep LUCI-638 scoped to Desktop Code']},
     {id:'b',title:'LUCI-644 mobile image Send verification',summary:'Waiting on a device.',decisions:[]},
     {id:'c',title:'LUCI-641 host-read API coverage',summary:'Covered by API tests.',decisions:[]},
-    {id:'d',title:'LUCI-629 combined connection validation',summary:'You first requested validation of already-pushed PRs, and the three-head overlay passed scoped tests and API-to-daemon enrollment for LUCI-629. UTF-8 output stayed plain.',decisions:['Retry the MacBook run for LUCI-629']}]};
+    {id:'d',title:'LUCI-629 combined connection validation',summary:'You first requested validation of already-pushed PRs, and the three-head overlay passed scoped tests and API-to-daemon enrollment for LUCI-629. UTF-8 output stayed plain, and LUCI-629.ts, LUCI-629/fix and LUCI-629-fix are not references.',decisions:['Retry the MacBook run for LUCI-629']}]};
 const state = {status:'ready',plan:null,overview};
 window.lucidityCode={platform:'darwin',subscribe(){return()=>{}},async request(method){
  if(method==='conversationOverview') return structuredClone(state);
@@ -98,12 +98,15 @@ try {
   assert.equal(await evaluate(`document.querySelector('.message.user strong > .task-reference')?.textContent`), 'LUCI-638', 'emphasis keeps its element around the reference');
   assert.equal(await evaluate(`[...document.querySelectorAll('.message a, .message code')].some(e => e.querySelector('.task-reference'))`), false, 'links and code stay unstyled');
   assert.equal(await evaluate(`document.querySelector('.message.user a').getAttribute('href')`), 'https://example.com/LUCI-629');
-  assert.equal(await evaluate(`document.querySelector('.message.user').textContent.includes('UTF-8, SHA-256, GPT-5.5 and docs/LUCI-1 plain')`), true, 'non-task text renders unchanged');
+  assert.equal(await evaluate(`document.querySelector('.message.user').textContent.includes('UTF-8, SHA-256, GPT-5.5, docs/LUCI-1, LUCI-638.ts, LUCI-638/fix and LUCI-638-fix plain')`), true, 'non-task text renders unchanged');
   assert.equal(await evaluate(`document.querySelector('.message.assistant td .task-reference')?.textContent`), 'LUCI-629', 'GFM tables still render');
 
   const activity = await evaluate(`[...document.querySelectorAll('.activity-panel .task-reference')].map(e => e.textContent)`);
   assert.ok(activity.length >= 9 && activity.every(text => /^[A-Z][A-Z0-9]+-\d+$/.test(text)), 'Activity marks identifiers in title, summary, topics and decisions');
   assert.equal(await evaluate(`[...document.querySelectorAll('.activity-panel .task-reference')].some(e => e.textContent === 'UTF-8')`), false);
+  for (const scope of ['.message.user', '.activity-topics details[open] p'])
+    assert.equal(await evaluate(`[...document.querySelectorAll(${JSON.stringify(scope + ' .task-reference')})].some(e => /^([.-]\\w|\\/)/.test(e.nextSibling?.textContent ?? ''))`), false, `${scope}: filenames, paths and branches stay plain`);
+  assert.equal(await evaluate(`document.querySelector('.activity-topics details[open] p').textContent.includes('LUCI-629.ts, LUCI-629/fix and LUCI-629-fix')`), true);
   for (const selector of ['.activity-panel h2', '.activity-summary p', '.activity-topics summary', '.activity-topics details[open] p', '.activity-topics li'])
     assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(selector + ' .task-reference')})`), true, selector);
 
