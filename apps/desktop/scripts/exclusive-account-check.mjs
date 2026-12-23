@@ -195,28 +195,32 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     const [label, badge, bounds] = [name, lock, button].map(element => element.getBoundingClientRect());
     const controls = button.nextElementSibling;
     const actions = controls.getBoundingClientRect();
-    const style = getComputedStyle(button);
     return { height: button.parentElement.getBoundingClientRect().height, inline: Math.abs((label.top + label.bottom) - (badge.top + badge.bottom)) < 2,
-      after: badge.left - label.right, trailing: bounds.right - parseFloat(style.paddingRight) - badge.right,
-      leading: badge.left - bounds.left - parseFloat(style.paddingLeft),
-      iconGap: text.getBoundingClientRect().left - icon.right, textClipped: text.scrollWidth > text.clientWidth,
+      after: badge.left - label.right, trailing: bounds.right - badge.right,
+      lockVisible: icon.top >= badge.top && icon.bottom <= badge.bottom + 1 && icon.right <= badge.right + 1,
+      textVisible: text.getBoundingClientRect().top < badge.bottom - 1,
       clearOfActions: badge.right <= actions.left || badge.top >= actions.bottom,
       nameClipped: name.scrollWidth > name.clientWidth, controls: getComputedStyle(controls).opacity };
   })()`);
-  for (const [width, height, scale] of [[1280, 800, 1], [620, 650, 1.3]]) {
-    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+  const originalSidebarWidth = await evaluate("document.querySelector('.workbench').style.getPropertyValue('--sidebar-width')");
+  for (const [width, sidebarWidth, zoom] of [[1280, 350, 1], [1200, 250, 1.3]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.workbench').style.setProperty('--sidebar-width', '${sidebarWidth}px')`);
     await hover('.composer-editor');
     const idle = await layout();
     assert.equal(idle.controls, '0');
-    assert.ok(idle.inline && idle.after > 0 && idle.clearOfActions, JSON.stringify({ width, idle }));
-    assert.ok(Math.abs(idle.trailing) < 1);
+    assert.ok(idle.inline && idle.after > 0 && idle.lockVisible && idle.textVisible && !idle.nameClipped, JSON.stringify({ width, idle }));
+    assert.ok(Math.abs(idle.trailing - 5 * zoom) < 1);
     assert.equal(await evaluate("document.querySelector('.repository-lock').title"), 'Work · Codex only');
     await captureRestore(`exclusive-header-idle-${width}.png`);
 
     await hover(action);
     await until(async () => (await layout()).controls === '1');
     const hovered = await layout();
-    assert.deepEqual(hovered, { ...idle, controls: '1' }, 'hover does not shift or wrap the badge');
+    assert.equal(hovered.height, idle.height, 'hover keeps a single header row');
+    assert.ok(hovered.inline && hovered.lockVisible && hovered.clearOfActions && !hovered.nameClipped, JSON.stringify({ width, hovered }));
+    assert.equal(hovered.textVisible, width === 1280, 'only hide the account text when the actions leave too little space');
+    assert.ok(Math.abs(hovered.trailing - 5 * zoom) < 1);
     assert.ok(await evaluate(`(() => {
       const button = document.querySelector(${JSON.stringify(action)});
       const {x, y, width, height} = button.getBoundingClientRect();
@@ -234,7 +238,7 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     await until(() => evaluate("matchMedia('(hover: none)').matches"));
     const touch = await layout();
     assert.equal(touch.controls, '1');
-    assert.ok(touch.inline && touch.clearOfActions, JSON.stringify({ width, touch }));
+    assert.ok(touch.inline && touch.lockVisible && touch.clearOfActions, JSON.stringify({ width, touch }));
     await call('Emulation.setTouchEmulationEnabled', { enabled: false });
     await until(() => evaluate("matchMedia('(hover: hover)').matches"));
   }
@@ -244,10 +248,13 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     name.firstChild.data = 'a-very-long-repository-name-without-any-breaks'.repeat(3);
     return original;
   })()`);
+  await hover(action);
   const long = await layout();
-  assert.ok(long.inline && long.nameClipped && long.clearOfActions, 'a very long name truncates beside the lock');
+  assert.ok(long.inline && long.nameClipped && long.lockVisible && !long.textVisible && long.clearOfActions, 'a very long name truncates beside the lock');
   await evaluate(`document.querySelector('${toggle} .repository-name').firstChild.data = ${JSON.stringify(originalName)}`);
   assert.equal(await evaluate("document.querySelector('.is-exclusive').getAttribute('aria-label')"), 'lucidity, Work · Codex only');
   assert.equal(await evaluate("document.querySelector('.repository-lock').getAttribute('aria-hidden')"), 'true');
+  assert.match(await evaluate(`document.querySelector('${toggle}').title`), /Work · Codex only/);
+  await evaluate(`document.body.style.removeProperty('zoom'); document.querySelector('.workbench').style.setProperty('--sidebar-width', ${JSON.stringify(originalSidebarWidth)})`);
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
 }
