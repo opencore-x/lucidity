@@ -100,21 +100,29 @@ export async function startDaemonHostReads(options: {
     });
   }
 
-  function pairingChanged() {
-    if (closed || pairingLost || matchesInstallation()) return;
+  function retireChangedInstallation() {
+    if (pairingLost || matchesInstallation()) return false;
     pairingLost = true;
     invalidate();
+    return true;
+  }
+
+  function pairingChanged() {
     // A new installation must start its own endpoint under the daemon lease.
-    void close().catch(onError);
+    if (!closed && retireChangedInstallation()) void close().catch(onError);
   }
 
   function close() {
     if (stopping) return stopping;
     closed = true;
-    cancelPoll();
+    if (!retireChangedInstallation()) cancelPoll();
     signal.removeEventListener('abort', aborted);
     for (const file of files) unwatchFile(file, pairingChanged);
-    stopping = Promise.all([ipc.close().catch(onError), refresh, revoking]).then(() => grants.drain());
+    stopping = Promise.all([ipc.close().catch(onError), refresh, revoking]).then(async () => {
+      await grants.drain();
+      // The saved pairing can change while the cancelled request or a write drains.
+      if (retireChangedInstallation()) await grants.drain();
+    });
     return stopping;
   }
   function aborted() { void close().catch(onError); }
