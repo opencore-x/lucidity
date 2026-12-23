@@ -1282,6 +1282,66 @@ test('sidebar creation saves the role before the first message and never moves i
   } finally { f.close(); }
 });
 
+test('a parent cannot change while its sidebar Worker is still being created', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const create = (workerId: string, extra: Record<string, unknown>) =>
+      f.registry.command(WorkspaceCommandSchema.parse({ action: 'create-role', repoId, workerId, ...extra }));
+    const lead = uuidv7();
+    await create(lead, { orchestrationMode: 'orchestrator' });
+    f.registry.orchestration.select({ repoId }, 'orchestrator');
+    // Holding the repository lane pauses creation after intake, where its Git work would run.
+    let release!: () => void;
+    const hold = () => f.registry.withEditorWorkspace({ repoId, checkout: true }, () => new Promise<void>(resolve => { release = resolve; }));
+    let held = hold();
+    const child = uuidv7();
+    const creating = create(child, { orchestrationParent: { workerId: lead, revision: '0' } });
+    const mainChild = uuidv7();
+    const creatingMain = create(mainChild, { orchestrationParent: { revision: '0' } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: child }).parentWorkerId, lead, 'the role is in place before the worktree');
+    await assert.rejects(f.registry.command({ action: 'set-orchestration-mode', repoId, workerId: lead, revision: '0', orchestrationMode: 'direct' }), /still being created/);
+    await assert.rejects(f.registry.command({ action: 'archive', repoId, workerId: lead }), /still being created/);
+    await assert.rejects(f.registry.command({ action: 'restore', repoId, workerId: lead }), /still being created/);
+    await assert.rejects(f.registry.command({ action: 'clear-history', repoId, checkout: true, revision: '0' }), /still being created/);
+    await assert.rejects(f.registry.command({ action: 'set-orchestration-mode', repoId, checkout: true, revision: '0', orchestrationMode: 'direct' }), /still being created/);
+    const archive = { action: 'archive' as const, id: uuidv7(), repoId, workerId: lead };
+    f.registry.requestLifecycle(archive);
+    await f.registry.processLifecycle();
+    assert.equal(f.registry.snapshot().operations?.find(op => op.id === archive.id)?.state, 'waiting', 'an agent archive waits for the Worker');
+    release(); await held;
+    await creating; await creatingMain;
+    const roles = f.registry.snapshot(repoId).orchestration;
+    assert.deepEqual(roles?.find(role => role.workerId === child), { repoId, workerId: child, mode: 'worker', parentWorkerId: lead });
+    assert.deepEqual(roles?.find(role => role.workerId === mainChild), { repoId, workerId: mainChild, mode: 'worker', parentWorkerId: undefined });
+    assert.equal(f.store.lastCommand(JSON.stringify(['code', repoId, child])), undefined, 'creation still starts no turn');
+
+    // A parent that changes after creation finished releases its Worker as a standalone Agent.
+    // Neither a new Main conversation nor a later Orchestrator adopts it.
+    await f.registry.command({ action: 'clear-history', repoId, checkout: true, revision: '0' });
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: mainChild }).mode, 'direct');
+    await f.registry.processLifecycle();
+    assert.equal(f.registry.snapshot().operations?.find(op => op.id === archive.id)?.state, 'done');
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: child }).mode, 'direct');
+    await assert.rejects(create(child, { orchestrationParent: { workerId: lead, revision: '0' } }), /kept as an Agent/);
+
+    // A restart forgets the in-flight claim, so creation checks the parent again before it answers.
+    const next = uuidv7();
+    await create(next, { orchestrationMode: 'orchestrator' });
+    held = hold();
+    const late = uuidv7();
+    const lateCreation = create(late, { orchestrationParent: { workerId: next, revision: '0' } });
+    await new Promise(resolve => setImmediate(resolve));
+    f.store.set('code-orchestration', JSON.stringify(['code', repoId, next]), { mode: 'direct' });
+    release(); await held;
+    await assert.rejects(lateCreation, /kept as an Agent/);
+    await assert.rejects(create(late, { orchestrationParent: { workerId: next, revision: '0' } }), /kept as an Agent/);
+    assert.equal(f.registry.list(repoId).filter(worker => worker.workerId === late).length, 1, 'a retry never duplicates it');
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: late }).mode, 'direct');
+  } finally { f.close(); }
+});
+
 test('create-role commands name exactly one role', () => {
   const base = { action: 'create-role', repoId: 'repo', workerId: uuidv7() };
   assert.equal(WorkspaceCommandSchema.safeParse({ ...base, orchestrationMode: 'orchestrator' }).success, true);

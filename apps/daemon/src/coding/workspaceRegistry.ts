@@ -94,6 +94,8 @@ export class WorkspaceRegistry {
   private listeners = new Set<() => void>();
   private processing = false;
   private archiving = new Set<string>();
+  /** Parent conversations of sidebar Workers still being created. In memory: a restart ends the creation too. */
+  private parentClaims = new Map<object, string>();
   private editorGuards = new Set<(repoId: string, workerId?: string) => boolean>();
   constructor(private readonly store: RuntimeStore, private readonly repos: () => RepoEntry[], private readonly baseDir?: string,
     private readonly overviews?: WorkspaceOverviews,
@@ -156,6 +158,13 @@ export class WorkspaceRegistry {
   }
   private bumpRevision(): void {
     this.store.set('workspace-revision', 'current', this.revision() + 1);
+  }
+  private parentClaimed(repoId: string, workerId?: string): boolean {
+    return [...this.parentClaims.values()].includes(conversationKey({ kind: 'code', repoId, workerId, mode: 'in-place' }));
+  }
+  private refuseParentChange(repoId: string, workerId?: string): void {
+    if (this.parentClaimed(repoId, workerId))
+      throw new Error('A Worker is still being created for this Orchestrator. Try again when it appears.');
   }
   private publish(): void {
     for (const listener of this.listeners) { try { listener(); } catch { /* Reconnect repairs a missed push. */ } }
@@ -358,7 +367,7 @@ export class WorkspaceRegistry {
       for (const operation of this.store.list<SavedOperation>('worktree-operations')) {
         if (operation.state !== 'waiting') continue;
         const worker = this.store.get<SavedWorker>('workers', operation.workerId);
-        if (worker && (this.archiving.has(worker.workerId) || worker.state === 'creating' || this.setups.has(worker.workerId) || this.store.unfinished(worker.conversationId) || this.editorActive(worker))) continue;
+        if (worker && (this.archiving.has(worker.workerId) || worker.state === 'creating' || this.parentClaimed(worker.repoId, worker.workerId) || this.setups.has(worker.workerId) || this.store.unfinished(worker.conversationId) || this.editorActive(worker))) continue;
         this.saveOperation({ ...operation, state: 'running',
           message: operation.action === 'delete' ? 'Deleting worktree…' : 'Archiving worktree…' });
         try {
@@ -769,6 +778,7 @@ export class WorkspaceRegistry {
   private async archive(worker: SavedWorker): Promise<void> {
     const { repoId, workerId } = worker;
     if (this.archiving.has(workerId)) throw new Error('This worktree is already being archived.');
+    this.refuseParentChange(repoId, workerId);
     this.archiving.add(workerId);
     try {
       await this.lanes.run(this.repo(repoId).root, async () => {
@@ -1057,6 +1067,7 @@ export class WorkspaceRegistry {
         if ((command.revision ?? '0') !== checkout.revision)
           throw new Error('This conversation changed on the computer. Refresh before changing its history.');
         if (command.action === 'clear-history') {
+          this.refuseParentChange(command.repoId!);
           if (this.store.unfinished(conversationId)) throw new Error('Finish or stop active and queued messages before clearing this conversation.');
           if ([...this.editorGuards].some(guard => guard(command.repoId!))) throw new Error('Stop active terminals and shell commands before clearing this conversation.');
           this.store.set('checkout-conversations', conversationId, {
@@ -1222,6 +1233,7 @@ export class WorkspaceRegistry {
       const workspace = this.editorWorkspace({ repoId, workerId, checkout: command.checkout });
       if (workspace.status !== 'idle') throw new Error('Finish active and queued messages before changing mode.');
       if (command.revision !== workspace.revision) throw new Error('This conversation changed. Refresh before changing mode.');
+      this.refuseParentChange(repoId, workerId);
       this.store.transaction(() => {
         this.orchestration.select({ repoId, workerId }, orchestrationMode);
         this.bumpRevision();
@@ -1283,14 +1295,26 @@ export class WorkspaceRegistry {
       const previous = this.store.get<SavedWorker>('workers', id);
       if (previous && (previous.repoId !== repoId || previous.state === 'archived'))
         throw new Error('This worktree is unavailable. Refresh before trying again.');
-      // The role is saved before the worktree so the first published row is already in place.
-      const assigned = this.store.transaction(() => {
-        const changed = this.orchestration.assign({ repoId, workerId: id }, !!previous, command.orchestrationParent);
-        if (changed) this.bumpRevision();
-        return changed;
-      });
-      if (assigned) this.publish();
-      await this.create(repoId, id, command.title);
+      const parent = command.orchestrationParent;
+      if (parent?.workerId && (this.archiving.has(parent.workerId) || this.pending(parent.workerId)))
+        throw new Error('That Orchestrator changed or is no longer available. Refresh before adding a Worker.');
+      // The parent is held from here until the Worker exists: archive, restore, clear or a mode
+      // change would otherwise land during the Git work and release the Worker as an Agent.
+      const claim = {};
+      if (parent) this.parentClaims.set(claim, conversationKey({ kind: 'code', repoId, workerId: parent.workerId, mode: 'in-place' }));
+      try {
+        // The role is saved before the worktree so the first published row is already in place.
+        const assigned = this.store.transaction(() => {
+          const changed = this.orchestration.assign({ repoId, workerId: id }, !!previous, parent);
+          if (changed) this.bumpRevision();
+          return changed;
+        });
+        if (assigned) this.publish();
+        await this.create(repoId, id, command.title);
+      } finally { this.parentClaims.delete(claim); }
+      // A restart drops the claim, and a parent can also change before a same-ID retry arrives.
+      if (parent && this.orchestration.view({ repoId, workerId: id }).mode !== 'worker')
+        throw new Error('That Orchestrator changed before this Worker was ready, so it was kept as an Agent. Refresh to see it.');
       return this.snapshot(repoId);
     }
     if (action === 'create') await this.create(repoId, workerId, command.title, command.brief);
@@ -1329,6 +1353,7 @@ export class WorkspaceRegistry {
         if (worker.state !== 'ready' || worker.sessionCheckout || !worker.path) throw new Error('This worktree is not ready for setup.');
         if (!this.setups.has(workerId)) this.setUp(this.repo(repoId).root, worker);
       } else if (action === 'restore') {
+        this.refuseParentChange(repoId, workerId);
         this.save({ ...worker, state: 'creating' });
         await this.create(repoId, workerId);
       }
