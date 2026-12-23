@@ -49,18 +49,21 @@ try {
   run('openssl', ['pkcs12', '-export', '-inkey', 'client.key', '-in', 'client.pem', '-out', 'client.p12', '-passout', 'pass:fixture']);
   const executable = join(directory, 'fixture');
   run('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(directory, 'cache'),
+    path('../ios/PairedLanCertificateValidity.swift'),
     path('../ios/PairedLanEnrollmentLookup.swift'),
     path('../ios/PairedLanHTTPS.swift'), path('IOSLoopbackFixture.swift'), '-o', executable]);
   const read = name => readFileSync(join(directory, name));
   const settings = name => ({ key: read(name + '.key'), cert: read(name + '.pem'), ca: read('ca.pem'), minVersion: 'TLSv1.3' });
   let reads = 0;
   let withdraw = false;
+  let expireCertificate = false;
   const handler = async (req, res) => {
     reads++;
     assert.equal(req.method, 'POST');
     assert.equal(req.url, '/v1/paired-reads');
     for await (const _chunk of req) { /* consume the complete request */ }
     if (withdraw) writeFileSync(join(directory, 'withdrawn'), '');
+    if (expireCertificate) writeFileSync(join(directory, 'certificate-expired'), '');
     res.writeHead(200, { 'Content-Length': 2, Connection: 'close' });
     res.end('{}');
   };
@@ -83,6 +86,11 @@ try {
   assert.equal(await probe(port), 'LAN_DENIED');
   assert.equal(await probe(port, 'normal', 'rotated'), '200 {}');
   assert.equal(reads, 2);
+  expireCertificate = true;
+  assert.equal(await probe(port, 'normal', 'rotated'), 'LAN_DENIED');
+  assert.equal(reads, 3, 'certificate expiry occurred during a read');
+  rmSync(join(directory, 'certificate-expired'));
+  expireCertificate = false;
   withdraw = true;
   assert.equal(await probe(port, 'normal', 'rotated'), 'LAN_DENIED');
   rmSync(join(directory, 'withdrawn'));
@@ -98,7 +106,7 @@ try {
   assert.equal(await probe(port, 'cancel'), 'LAN_FAILED');
   assert.ok(Date.now() - cancelling < 5000, 'cancellation must stop the stalled connection before the TLS watchdog');
   assert.equal(accepted, 2);
-  console.log('Apple Network.framework loopback passed: protected lookup lifecycle, TCP refusal, stalled TLS, cancellation, mutual TLS, missing client auth, expiry, rotation and withdrawal.');
+  console.log('Apple Network.framework loopback passed: certificate validity during lookup and reply, legacy date extraction, mutual TLS, denial, cancellation, rotation and withdrawal.');
 } finally {
   if (listener) await close();
   rmSync(directory, { recursive: true, force: true });

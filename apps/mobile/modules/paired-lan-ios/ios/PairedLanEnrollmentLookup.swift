@@ -84,7 +84,13 @@ final class PairedLanAppleEnrollmentLookup {
   private var revision: UInt64?
   final class Selection {
     let record: PairedLanAppleRecord
-    fileprivate init(_ record: PairedLanAppleRecord) { self.record = record }
+    let validity: PairedLanCertificateValidity
+
+    fileprivate init?(_ record: PairedLanAppleRecord) {
+      guard let validity = PairedLanCertificateValidity(certificate: record.clientCertificate) else { return nil }
+      self.record = record
+      self.validity = validity
+    }
   }
 
   private var activeSelection: Selection?
@@ -116,7 +122,9 @@ final class PairedLanAppleEnrollmentLookup {
   }
 
   func isCurrent(_ selected: Selection) -> Bool {
-    activeSelection === selected && selected.record.expiresAt > now()
+    guard activeSelection === selected else { return false }
+    let date = now()
+    return selected.record.expiresAt > date && selected.validity.contains(date)
   }
 
   func load(_ selected: Selection) -> PairedLanCredential? {
