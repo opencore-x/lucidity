@@ -15,6 +15,7 @@
       "@lucidity/shared/host-read-discovery": ["../../packages/shared/src/hostReadDiscovery.ts"],
       "@lucidity/shared/paired-lan-reads": ["../../packages/shared/src/pairedLanReads.ts"],
       "@lucidity/shared/paired-lan-enrollment": ["../../packages/shared/src/pairedLanEnrollment.ts"],
+      "@lucidity/shared/paired-lan-control-client": ["../../packages/shared/src/pairedLanControlClient.ts"],
       "@lucidity/shared/paired-lan-node": ["../../packages/shared/src/pairedLanNode.ts"]
     },
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
