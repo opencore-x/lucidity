@@ -30,6 +30,7 @@ import { handoffPrompt } from '../handoff.js';
 import { decodeSession, providerErrorFields, RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
 import { createHash } from 'node:crypto';
 import { delegationGuidance } from './delegationGuidance.js';
+import { openWorkerNamingTurn } from './workerNamingTurn.js';
 
 /** Part of the static workflow block, delivered as user text once per provider session
  * (see staticWorkflow). Some executors bind their system prompt when a session starts, so
@@ -383,6 +384,7 @@ export async function runCodeTurn(
     ...(deps.taskRunsComputer ? { taskSchedule: { computerId: deps.taskRunsComputer, workerId: req.workerId } } : {}),
   };
   let clearTurnIds: (() => void) | undefined;
+  let namingTurn: ReturnType<typeof openWorkerNamingTurn> | undefined;
   const run = () =>
     runStream({
       userPrompt:
@@ -421,8 +423,11 @@ export async function runCodeTurn(
 
   try {
     let completed = false;
-    if (deps.mcp && !review && (turnTools.title || turnTools.summary || turnTools.taskSchedule))
+    if (agentSource && role === 'orchestrator' && !command)
+      namingTurn = openWorkerNamingTurn(req.id, agentSource, signal);
+    if (deps.mcp && !review && (turnTools.title || turnTools.summary || turnTools.taskSchedule || namingTurn))
       clearTurnIds = publishTurnIds(deps.mcp, turnTools.conversation, {
+        workerNaming: namingTurn?.token,
         title: !command && req.workerId ? req.id : undefined,
         summary: !command && (req.workerId || mode === 'in-place') ? req.id : undefined,
         taskSchedule: turnTools.taskSchedule && !command && !req.scheduledTaskId && !req.agentMessage &&
@@ -466,7 +471,7 @@ export async function runCodeTurn(
       : { message: msg(err), ...providerErrorFields(err) }) });
   }
   finally {
-    observation?.close(); clearTurnIds?.();
+    namingTurn?.close(); clearTurnIds?.(); observation?.close();
     // Compaction may summarize the block away, so the next turn sends it again.
     if (compacted) for (const session of [...turnSessions, ...(resumed ? [resumed] : [])]) {
       try { deps.workflowSessions?.forget(session); } catch { /* the stale hash only delays a re-send */ }

@@ -16,7 +16,7 @@ export function turnToolsEnabled(kind: TurnTool) {
  * every turn and clears it at the end, so it is read on each call and never cached: a session
  * that stays warm across turns must not keep sending the id of an earlier one.
  */
-export function turnRequestId(kind: TurnTool | 'taskSchedule'): string | undefined {
+export function turnRequestId(kind: TurnTool | 'taskSchedule' | 'workerNaming'): string | undefined {
   const path = process.env.LUCIDITY_TURN_IDS_FILE;
   if (!path) return undefined;
   try {

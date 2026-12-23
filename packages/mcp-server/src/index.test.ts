@@ -37,7 +37,7 @@ async function connect(
     titleTools?: boolean;
     summaryTools?: boolean;
     /** The ids of the turn running now, as the daemon publishes them in the turn-ids file. */
-    turn?: { title?: string; summary?: string; taskSchedule?: string };
+    turn?: { title?: string; summary?: string; taskSchedule?: string; workerNaming?: string };
     taskRunContext?: { repoId: string; computerId: string; workerId?: string };
     agentSourceId?: string;
     orchestrationMode?: string;
@@ -168,6 +168,7 @@ test('orchestration mode scopes automatic delegation and leaves explicit lifecyc
     for (const name of ['list_agents', 'list_queued_messages', 'read_agent_message']) assert.ok(tool(name));
     assert.match(tool('manage_worktree')!.description!, /Only when the user explicitly asks/);
     assert.equal(!!tool('checkpoint_worker'), orchestrationMode === 'orchestrator');
+    assert.equal(!!tool('rename_worker'), orchestrationMode === 'orchestrator');
     assert.equal(!!tool('send_agent_message'), orchestrationMode !== 'direct');
     if (orchestrationMode === 'direct') assert.doesNotMatch(tool('create_worktree')!.description!, /send_agent_message/);
     for (const name of ['create_worktree', 'send_agent_message']) {
@@ -302,6 +303,15 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal((await coordinator.client.callTool({ name: 'checkpoint_worker', arguments: checkpoint })).isError, undefined);
   assert.deepEqual(bodies.at(-1), { action: 'checkpoint', sourceId, workerId: requestId, repoId: 'repo',
     taskId: explicit.request_id, context: checkpoint.context });
+  const rename = { worker_id: requestId, repo_id: 'repo', title_version: 'c'.repeat(64), title: 'Test queue recovery' };
+  const beforeRename = bodies.length;
+  assert.equal((await coordinator.client.callTool({ name: 'rename_worker', arguments: rename })).isError, true);
+  coordinator.publishTurn({ workerNaming: explicit.request_id });
+  assert.equal((await coordinator.client.callTool({ name: 'rename_worker', arguments: { ...rename, title: 'Two\nlines' } })).isError, true);
+  assert.equal(bodies.length, beforeRename, 'missing turn authorization and invalid input never reach the daemon');
+  assert.equal((await coordinator.client.callTool({ name: 'rename_worker', arguments: rename })).isError, undefined);
+  assert.deepEqual(bodies.at(-1), { action: 'rename-worker', sourceId, workerId: requestId, repoId: rename.repo_id,
+    titleVersion: rename.title_version, title: rename.title, turnToken: explicit.request_id });
   const changed = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId, offset: 42 } });
   assert.equal(changed.isError, true); assert.doesNotMatch((changed.content as any)[0].text, /Review result/);
   const count = bodies.length;

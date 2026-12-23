@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
 import { LocalDaemonRequestError } from '../localDaemonErrors.js';
+import { NO_ACTIVE_TURN, turnRequestId } from '../turnIds.js';
 
 const id = z.string().regex(/^[a-f0-9]{64}$/).describe('Exact agent id returned by list_agents. Names are not unique.');
 const requestId = z.string().uuid().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i)
@@ -67,6 +68,18 @@ export function registerAgentTools(server: McpServer) {
       offset: z.number().int().min(0).max(10000).optional().describe('Pagination offset: integer 0-10000; use nextOffset.') },
     readOnly, ({ repo_id, ...page }) => result({ action: 'list', repoId: repo_id, ...page }));
   const mode = process.env.LUCIDITY_ORCHESTRATION_MODE;
+  if (mode === 'orchestrator') server.tool('rename_worker',
+    'Change the display title of your own ready Worker in this repository. Use workerId, repoId and titleVersion from a fresh list_agents result. ' +
+    'Choose a short title for its current assignment. Manual names are protected. This neither starts nor interrupts a turn.',
+    { worker_id: requestId.describe('Exact Worker UUID from list_agents.'), repo_id: z.string().min(1).max(300),
+      title_version: z.string().regex(/^[a-f0-9]{64}$/).describe('Exact titleVersion from list_agents for this Worker.'),
+      title: z.string().trim().min(1).max(60).regex(/^[^\r\n\t]+$/) },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    ({ worker_id, repo_id, title_version, title }) => {
+      const turnToken = turnRequestId('workerNaming');
+      if (!turnToken) return localDaemonToolError(new Error(NO_ACTIVE_TURN));
+      return result({ action: 'rename-worker', workerId: worker_id, repoId: repo_id, titleVersion: title_version, title, turnToken });
+    });
   if (mode === 'orchestrator') server.tool('checkpoint_worker',
     'Park your own idle delegated worker in this repository when unfinished work belongs on an existing open Lucidity task. ' +
     'The latest assignment must include context.taskId and, for a project task, context.projectId. ' +

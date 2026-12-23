@@ -13,6 +13,13 @@ Use `list_agents` to select an exact target ID and obtain `nextRequestId`.
 identical message, context, images **and initial settings** after an uncertain response. Changing any
 under the same ID is rejected. Keep the ID for reconnect recovery.
 
+An active Orchestrator can use `rename_worker` on a ready direct Worker in the
+same repository. Pass the exact `workerId`, `repoId` and `titleVersion` from
+`list_agents`, with a descriptive title of up to 60 characters. The receipt
+includes the effective title and its version. Refresh the list if a newer title
+won. A rename preserves the worktree and any running turn, respects manual
+names, and leaves the title eligible for automatic naming on a future assignment.
+
 ## Transfer original screenshots
 
 For work that depends on screenshots, call `list_agent_images` in the source

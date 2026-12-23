@@ -33,6 +33,15 @@ export class CodeOrchestration {
     return revision === (this.store.get<{ revision: string }>('checkout-conversations', conversation)?.revision ?? '0');
   }
 
+  ownsWorker(parent: Scope & { revision: string }, workerId: string): boolean {
+    const parentKey = key(parent);
+    const child = key({ repoId: parent.repoId, workerId });
+    const role = this.store.get<Role>(roles, child);
+    return child !== parentKey && role?.mode === 'worker' && role.parent === parentKey &&
+      role.parentWorkerId === parent.workerId && role.parentRevision === parent.revision &&
+      this.parentAvailable(parent.repoId, parentKey, parent.revision, parent.workerId);
+  }
+
   select(scope: Scope, mode: 'direct' | 'orchestrator') {
     // The human-only mode command may promote a successor before its parent retires.
     if (this.view(scope).mode === 'worker' && mode !== 'orchestrator')

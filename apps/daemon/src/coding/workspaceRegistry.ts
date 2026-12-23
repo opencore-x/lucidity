@@ -58,6 +58,10 @@ export function nextWorkerTitle(titles: string[]): string {
   return `Worktree ${Math.max(0, ...used.filter(Number.isInteger)) + 1}`;
 }
 
+function workerTitleVersion(worker: SavedWorker): string {
+  return createHash('sha256').update(JSON.stringify([worker.workerId, worker.title, worker.titleRevision, worker.updatedAt])).digest('hex');
+}
+
 function isOrchestratorTitle(repoId: string, title: string): boolean {
   const prefix = `${repoId} / `;
   const name = title.trim();
@@ -254,9 +258,10 @@ export class WorkspaceRegistry {
     const allowlist = this.repos();
     const workers = this.namedWorkers().filter(w => w.state === 'ready');
     return allowlist.flatMap(repo => {
-      const scopes: { repoId: string; workerId?: string; title: string; shortName?: string; importedHistory?: boolean }[] = [
+      const scopes: { repoId: string; workerId?: string; title: string; shortName?: string; titleVersion?: string; importedHistory?: boolean }[] = [
         { repoId: repo.id, title: 'Main checkout' }, ...workers.filter(w => w.repoId === repo.id).map(w => ({
-          repoId: repo.id, workerId: w.workerId, title: w.title, shortName: w.shortName, importedHistory: !!w.legacyMessages?.length,
+          repoId: repo.id, workerId: w.workerId, title: w.title, shortName: w.shortName,
+          titleVersion: workerTitleVersion(w), importedHistory: !!w.legacyMessages?.length,
         }))];
       return scopes.flatMap(({ importedHistory, ...scope }) => {
         const mode = scope.workerId ? 'worktree' as const : 'in-place' as const;
@@ -696,6 +701,8 @@ export class WorkspaceRegistry {
       throw new Error('Title suggestions require the current worktree turn.');
     this.repo(worker.repoId);
     if (isOrchestratorTitle(worker.repoId, title)) throw new Error('Choose a name that describes the work. Orchestrator is reserved for that role.');
+    // A parent rename takes precedence over a suggestion from the turn already running.
+    if (worker.titleDeferredThrough === requestId) throw new Error('The Orchestrator named this Worker during this turn.');
     // Persist privately. Only a successfully completed turn can publish its suggestion.
     this.store.set('workers', worker.workerId, { ...worker,
       pendingTitleSuggestion: { title, requestId, revision: worker.titleRevision } });
@@ -854,9 +861,38 @@ export class WorkspaceRegistry {
     }
     return archived;
   }
-  private save(worker: SavedWorker): void {
-    this.store.set('workers', worker.workerId, { ...worker, updatedAt: new Date().toISOString() });
+  renameWorker(parent: { repoId: string; workerId?: string; revision: string }, input: {
+    repoId: string; workerId: string; title: string; titleVersion: string;
+  }) {
+    const { repoId, workerId, titleVersion } = input;
+    const title = worktreeTitleSchema.parse(input.title);
+    if (isOrchestratorTitle(repoId, title) || /^(?:Main(?: checkout)?|Agent|Worker)$/i.test(title))
+      throw new Error('Choose a descriptive Worker title. That name is reserved.');
+    if (parent.repoId !== repoId || !this.orchestration.ownsWorker(parent, workerId))
+      throw new Error('Only the current parent Orchestrator in this repository can rename this Worker.');
+    this.editorWorkspace({ repoId, workerId });
+    const worker = this.store.get<SavedWorker>('workers', workerId);
+    if (!worker || worker.sessionCheckout || worker.externalDesktop || !worker.branch ||
+        worker.conversationId !== conversationKey({ kind: 'code', repoId, workerId }) ||
+        this.store.get('memory-hidden-conversations', worker.conversationId))
+      throw new Error('Select a ready delegated Worker in this repository.');
+    if (worker.titleSource === 'custom' || (!worker.titleSource && worker.title !== worker.shortName))
+      throw new Error('This Worker has a manual title. Only its owner can change it.');
+    const result = { repoId, workerId, title };
+    if (worker.title === title) return { ...result, changed: false, titleVersion: workerTitleVersion(worker) };
+    if (workerTitleVersion(worker) !== titleVersion) throw new Error('The Worker title changed. Refresh list_agents and review the current title.');
+    // Generated titles stay eligible for automatic naming on a later assignment (#994).
+    const saved = this.save({ ...worker, title, titleSource: 'generated', titleRevision: randomUUID(),
+      titleSuggestion: undefined, pendingTitleSuggestion: undefined, titleRequestId: undefined,
+      titleDeferredThrough: this.store.get<string>('agent-current-turn', worker.conversationId) });
+    return { ...result, changed: true, titleVersion: workerTitleVersion(saved) };
+  }
+
+  private save(worker: SavedWorker): SavedWorker {
+    const saved = { ...worker, updatedAt: new Date().toISOString() };
+    this.store.set('workers', saved.workerId, saved);
     this.changed();
+    return saved;
   }
 
   resume(request: CodeTurnRequest): string | undefined {

@@ -186,7 +186,9 @@ export function scopeCodingMcpConfig<T extends { configPath: string }>(wiring: T
  * Tell a conversation's MCP server which turn is running. Returns a function that clears the ids
  * when the turn ends, unless a later turn has already replaced them.
  */
-export function publishTurnIds(wiring: { configPath: string }, conversation: string, ids: { title?: string; summary?: string; taskSchedule?: string }) {
+export function publishTurnIds(wiring: { configPath: string }, conversation: string, ids: {
+  title?: string; summary?: string; taskSchedule?: string; workerNaming?: string;
+}) {
   const path = turnIdsPath(wiring, conversation);
   const write = (content: string) => {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -195,7 +197,8 @@ export function publishTurnIds(wiring: { configPath: string }, conversation: str
     renameSync(temporary, path);
   };
   const content = JSON.stringify({ title: ids.title ?? '', summary: ids.summary ?? '',
-    ...(ids.taskSchedule ? { taskSchedule: ids.taskSchedule } : {}) });
+    ...(ids.taskSchedule ? { taskSchedule: ids.taskSchedule } : {}),
+    ...(ids.workerNaming ? { workerNaming: ids.workerNaming } : {}) });
   write(content);
   return () => {
     try {
