@@ -1,6 +1,11 @@
 import { requireOptionalNativeModule } from 'expo';
-import { bindPairedLanNative, type PairedLanNative } from './transport';
+import { pairedLanOwner, type PairedLanSelectionNative } from './transport';
 
-export function enrolledPairedLanTransport(identityHandle: string) {
-  return bindPairedLanNative(requireOptionalNativeModule<PairedLanNative>('PairedLanReads'), identityHandle);
+// Native pairing and device validation must precede rollout.
+const installedLanReadsEnabled = false;
+
+export function installedMobileLanOwner() {
+  if (!installedLanReadsEnabled) return;
+  const native = requireOptionalNativeModule<PairedLanSelectionNative>('PairedLanReads');
+  if (native?.select) return pairedLanOwner(native);
 }

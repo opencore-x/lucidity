@@ -24,6 +24,13 @@ type LanEnrollmentState = {
 const enrollments = new WeakMap<RouteProbe, LanEnrollmentState>();
 const withdrawn = { state: 'denied', reason: 'The paired LAN enrollment changed.' } as const;
 
+/** The caller also retires the supervisor binding when its scope changes. */
+export function retireMobileLanReadRoute(routes: RouteProbe) {
+  const previous = enrollments.get(routes);
+  enrollments.delete(routes);
+  previous?.lifetime.abort();
+}
+
 async function whileEnrolled<T>(lifetime: AbortSignal, signal: AbortSignal | undefined,
   run: (signal: AbortSignal) => Promise<CodeReadResult<T>>): Promise<CodeReadResult<T>> {
   if (signal) throwIfLanReadAborted(signal);
