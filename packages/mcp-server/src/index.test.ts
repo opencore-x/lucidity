@@ -212,7 +212,7 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   t.after(() => { server.closeAllConnections(); server.close(); rmSync(root, { recursive: true, force: true }); });
   saveConfig(); writeFileSync(join(root, 'chat-token'), 'local-token');
   const disabled = await connect(t, { daemonConfig: config });
-  assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'list_agents'), false);
+  assert.equal((await disabled.client.listTools()).tools.some(tool => ['list_agents', 'finish_agent_exchange'].includes(tool.name)), false);
   const { client } = await connect(t, { daemonConfig: config, agentSourceId: sourceId });
   const tools = (await client.listTools()).tools;
   const list = tools.find(tool => tool.name === 'list_agents')!;
@@ -223,6 +223,11 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal((send.inputSchema.properties!.message as any).maxLength, 6000);
   assert.match(send.description!, /Only when the user asks/);
   assert.match(send.description!, /nextRequestId/);
+  assert.match(send.description!, /active execution budget/);
+  assert.doesNotMatch(send.description!, /3 rounds, the first message/);
+  const finish = tools.find(tool => tool.name === 'finish_agent_exchange')!;
+  assert.deepEqual((finish.inputSchema.properties!.reason as { enum: string[] }).enum,
+    ['completed', 'blocked', 'approval']);
   assert.equal(send.annotations?.readOnlyHint, false);
   assert.equal((send.inputSchema.properties!.steer as any).type, 'boolean');
   assert.equal((send.inputSchema.properties!.batch as any).type, 'boolean');
@@ -288,6 +293,8 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal(bodies.at(-1).action, 'await');
   assert.equal(bodies.at(-1).timeoutMs, 50);
   assert.equal((await client.callTool({ name: 'await_agent_message', arguments: { request_id: requestId, timeout_ms: 50001 } })).isError, true);
+  assert.equal((await client.callTool({ name: 'finish_agent_exchange', arguments: { reason: 'approval' } })).isError, undefined);
+  assert.deepEqual(bodies.at(-1), { action: 'finish-exchange', sourceId, reason: 'approval' });
   assert.ok(!tools.some(tool => tool.name === 'checkpoint_worker'));
   const coordinator = await connect(t, { daemonConfig: config, agentSourceId: sourceId, orchestrationMode: 'orchestrator' });
   const checkpoint = { worker_id: requestId, repo_id: 'repo', task_id: explicit.request_id, context: 'Finish tests on feature.' };

@@ -41,6 +41,8 @@ export class RuntimeStore {
   private readonly changes = new EventEmitter().setMaxListeners(0);
   /** Persist the role in the admission transaction. Publish only once the receipt is durable. */
   onCodeAdmission?: (request: Extract<HarnessRequest, { kind: 'code' }>) => (() => void) | undefined;
+  /** Advance an agent exchange in the same transaction as accepting its follow-up. */
+  onAgentMessageAdmission?: (request: Extract<HarnessRequest, { kind: 'code' }>) => void;
 
   subscribe(id: string, listener: () => void): () => void {
     this.changes.on(id, listener);
@@ -232,6 +234,7 @@ export class RuntimeStore {
       }
       const references = attachments?.length ? ChatAttachmentSchema.array().max(12).parse(attachments) : undefined;
       if (references) this.set('request-attachments', request.id, references);
+      if (request.kind === 'code' && request.agentMessage) this.onAgentMessageAdmission?.(request);
       if (request.kind === 'code') publish = this.onCodeAdmission?.(request);
       this.db.prepare('INSERT INTO runs (id,command,conversation,updated) VALUES (?,?,?,?)')
         .run(request.id, payload, conversationKey(request), Date.now());

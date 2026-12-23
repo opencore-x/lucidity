@@ -114,20 +114,36 @@ in memory, so a restart delivers the turn rather than dropping it.
 
 ## Rounds
 
-An exchange allows three messages: the first, sent from a turn a person started,
-and up to two follow-ups. Each keeps its own request ID and records the first one
-with its round in `dispatch.chain`. The daemon reads which turn is running in the
-sending conversation, so any message from a reply turn or from a received request
-turn is counted against that exchange, including a delegation onwards to a third
-agent. The count is shared, not per branch. A turn a person starts opens new
-exchanges.
+Each dispatch records its position and first request ID in `dispatch.chain`.
+An automatic turn can admit one follow-up in the same exchange. A reply turn
+may follow up only with the replying agent, without a continuation. A person
+starting a new turn can open an independent exchange.
+Automatic follow-ups run in their own queued turn so the daemon can meter them.
+A daemon-generated batch marker after linked work shares the exchange budget
+and cannot initiate another exchange.
 
-A reply turn with rounds left gets the agent messaging tools and may follow up
-only with the agent that replied. With none left it gets
-no messaging tools, is told to report and ask the person, and the daemon refuses
-the send in any case. Continuation turns never send. One consequence: work handed
-out from a reply turn counts against that reply's exchange, so unattended
-orchestration stops after three messages down any one line.
+The daemon counts a novel committed Git tree or a new structured failure
+category observed during the worker turn or the automatic turn sending a
+follow-up as progress. A Git tree records contents
+without commit IDs or timestamps. Provider tool and availability events
+supply failure categories when present. Uncommitted edits, undifferentiated
+terminal errors and claims about checks or external work remain useful to the
+human reviewer and do not reset the guard. A repeated structured provider
+failure on the same tree or a return to a visited tree can stop the exchange early.
+Three consecutive completed rounds without measurable progress stop it.
+
+Set `agentExchangeBudgetMs` in daemon config to change the per-exchange
+budget. The default is 1,800,000 milliseconds (30 minutes). The daemon
+charges monotonic elapsed time while automatic execution is active, counting
+overlapping turns once. It includes provider and tool waits and excludes
+queued time and independent human turns. A restarted daemon closes an
+exchange with an unclosed active execution record for review. Older numeric
+records retain their round number and begin accumulating measurable progress
+and time under the new policy.
+
+Use `finish_agent_exchange` on completion, a blocker or a need for approval.
+Cancellation and an interrupted execution stop automatic follow-ups as well.
+The daemon records the reason alongside the linked result for the person.
 
 ## Completion
 

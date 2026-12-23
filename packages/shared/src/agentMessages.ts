@@ -72,7 +72,7 @@ export const AgentMessageSchema = z.object({
     /** The finished reply starts a turn for the sender. Absent on messages sent before that existed. */
     delivery: z.literal('turn').optional(),
     /** The exchange this message belongs to: its first request ID and this message's position. */
-    chain: z.object({ id: z.uuidv7(), round: z.number().int().min(1) }).optional(),
+    chain: z.object({ id: z.uuidv7(), round: z.number().int().min(1), progressPolicy: z.literal(true).optional() }).optional(),
     owner: ParticipantIdentitySchema.optional(),
     source: z.object({ title: z.string(), conversationId: z.string(), revision: z.string().optional(), branch: z.string().optional(),
       scope: z.object({ repoId: z.string(), workerId: z.uuidv7().optional(), mode: z.enum(['in-place', 'worktree']) }).optional() }),
@@ -83,6 +83,8 @@ export const AgentMessageSchema = z.object({
 export type AgentMessage = z.infer<typeof AgentMessageSchema>;
 
 export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('finish-exchange'), sourceId: agentId,
+    reason: z.enum(['completed', 'blocked', 'approval']) }).strict(),
   z.object({ action: z.literal('images'), sourceId: agentId,
     requestId: z.uuidv7().optional(), before: z.uuidv7().optional() }).strict(),
   z.object({ action: z.literal('models'), sourceId: agentId, provider: z.enum(['claude', 'codex']) }).strict(),
