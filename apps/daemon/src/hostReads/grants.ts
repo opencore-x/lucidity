@@ -26,6 +26,15 @@ const recordSchema = enrollmentSchema.extend({
   relay: HostReadEvidenceSchema.optional(),
 });
 type Record = z.infer<typeof recordSchema>;
+const retirementLimit = 32;
+const retirementsSchema = z.array(z.strictObject({
+  id: z.uuid(), digest: z.string().regex(hexToken), expiresAt: z.number().int().positive(),
+})).max(retirementLimit);
+type Retirements = z.infer<typeof retirementsSchema>;
+const storedSchema = z.union([
+  recordSchema.extend({ retired: retirementsSchema.optional() }),
+  z.strictObject({ retired: retirementsSchema }),
+]);
 
 export type HostReadEnrollment = z.infer<typeof enrollmentSchema>;
 export type HostReadScope = z.infer<typeof scopeSchema>;
@@ -54,7 +63,8 @@ async function readRecord(file: string) {
     const data = Buffer.alloc(fileLimit + 1);
     const { bytesRead } = await handle.read(data, 0, data.length, 0);
     if (bytesRead !== info.size) throw Error('Invalid host read grant file length.');
-    return recordSchema.parse(JSON.parse(data.subarray(0, bytesRead).toString('utf8')));
+    const { retired = [], ...saved } = storedSchema.parse(JSON.parse(data.subarray(0, bytesRead).toString('utf8')));
+    return { retired, record: 'peer' in saved ? saved : undefined };
   } finally { await handle.close(); }
 }
 
@@ -76,6 +86,7 @@ export class HostReadGrants {
   private constructor(
     readonly directory: string,
     private active: Record | undefined,
+    private retired: Retirements,
     private readonly currentBinding: (peer: OfflineReadPeer) => string | undefined,
     private readonly now: () => number,
     private readonly local?: () => HostReadLocalBinding | undefined,
@@ -93,9 +104,10 @@ export class HostReadGrants {
     // Directory fsync and the local UNIX transport are verified on macOS.
     if (process.platform !== 'darwin') throw Error('Host read storage is unavailable on this platform.');
     await privateDirectory(directory);
-    const record = await readRecord(join(directory, 'grant.json'));
-    const store = new HostReadGrants(directory, record, options.currentBinding, options.now ?? Date.now, options.local);
-    if (record?.relay && !store.relayCurrent(record.relay)) await store.revoke();
+    const stored = await readRecord(join(directory, 'grant.json'));
+    const record = stored?.record;
+    const store = new HostReadGrants(directory, record, stored?.retired ?? [], options.currentBinding, options.now ?? Date.now, options.local);
+    if (record?.relay && (store.isRetired(record.relay) || !store.relayCurrent(record.relay))) await store.revoke();
     return store;
   }
 
@@ -120,11 +132,27 @@ export class HostReadGrants {
     this.active = record;
   }
 
-  private async remove() {
+  private isRetired(offer: HostReadEvidence) {
+    const now = this.now();
+    return this.retired.some(entry => (entry.id === offer.id || entry.digest === offer.tokenDigest) && entry.expiresAt > now);
+  }
+
+  private retire(offer?: HostReadEvidence) {
+    const now = this.now();
+    this.retired = this.retired.filter(entry => entry.expiresAt > now);
+    if (offer && offer.expiresAt > now && !this.isRetired(offer))
+      this.retired.push({ id: offer.id, digest: offer.tokenDigest, expiresAt: offer.expiresAt });
+  }
+
+  private async remove(offer = this.active?.relay) {
     this.invalidate();
-    await assertPrivateControlPath(this.directory, true);
-    await unlink(this.file).catch(error => { if (!missing(error)) throw error; });
-    await this.syncDirectory();
+    this.retire(offer);
+    if (this.retired.length) await this.persist();
+    else {
+      await assertPrivateControlPath(this.directory, true);
+      await unlink(this.file).catch(error => { if (!missing(error)) throw error; });
+      await this.syncDirectory();
+    }
     this.generation++;
   }
 
@@ -137,7 +165,9 @@ export class HostReadGrants {
       evidence.expiresAt - evidence.issuedAt <= HOST_READ_CONTROL_MS;
   }
 
-  private async persist(record: Record) {
+  private async persist(record?: Record) {
+    // An active bearer and its predecessors' retirements commit together.
+    const saved = this.retired.length || !record ? { ...record, retired: retirementsSchema.parse(this.retired) } : record;
     await assertPrivateControlPath(this.directory, true);
     const temporary = join(this.directory, `grant-${randomUUID()}.tmp`);
     const handle = await open(temporary, 'wx', 0o600);
@@ -146,7 +176,7 @@ export class HostReadGrants {
         const info = await handle.stat();
         const verifiedFile = await assertPrivateControlPath(temporary, false);
         if (info.dev !== verifiedFile.dev || info.ino !== verifiedFile.ino) throw Error('Host read grant staging path changed.');
-        await handle.writeFile(JSON.stringify(record));
+        await handle.writeFile(JSON.stringify(saved));
         await handle.sync();
       } finally { await handle.close(); }
       await rename(temporary, this.file);
@@ -162,6 +192,7 @@ export class HostReadGrants {
     const scope = scopeSchema.safeParse(allowed);
     return this.change(async () => {
       if (this.revision !== expected) return false;
+      if (this.isRetired(relay)) return false;
       const valid = () => current() && this.relayCurrent(relay);
       if (!scope.success || !valid()) {
         await this.remove();
@@ -176,6 +207,14 @@ export class HostReadGrants {
         this.generation++;
         return true;
       }
+      const previous = this.active?.relay;
+      this.retire(previous?.id === relay.id ? undefined : previous);
+      // Reserve a slot for revoking the incoming offer. Never evict a live
+      // retirement to make room for a new grant.
+      if (this.isRetired(relay) || this.retired.length >= retirementLimit) {
+        await this.remove();
+        return false;
+      }
       this.invalidate();
       try {
         await this.persist(record);
@@ -184,7 +223,7 @@ export class HostReadGrants {
           return true;
         }
       } catch { /* Persistence may have reached rename before failing. */ }
-      await this.remove();
+      await this.remove(relay);
       return false;
     });
   }
@@ -199,6 +238,7 @@ export class HostReadGrants {
       const issuedAt = this.now();
       const expiresAt = Math.min(verified.validUntil, issuedAt + OFFLINE_READ_LEASE_MS);
       if (this.currentBinding(verified.peer) !== verified.binding || expiresAt <= issuedAt) throw new OfflineReadDenied();
+      this.retire(this.active?.relay);
       this.invalidate();
       const token = randomBytes(32).toString('hex');
       const record = recordSchema.parse({ ...verified, version: 1, id: randomUUID(),
@@ -220,8 +260,8 @@ export class HostReadGrants {
   session(token: unknown): OfflineReadSession | undefined {
     const record = this.active;
     if (record?.relay && !this.relayCurrent(record.relay)) {
-      this.active = undefined;
-      void this.revoke().catch(() => { /* The in-memory grant remains invalid. */ });
+      this.invalidate();
+      void this.change(() => this.remove(record.relay)).catch(() => { /* The in-memory grant remains invalid. */ });
       return;
     }
     if (!record || typeof token !== 'string' || !hexToken.test(token) ||
