@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -6,7 +7,11 @@ import { configView, type DaemonConfig } from '../../apps/daemon/src/config.js';
 import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
 import { ScopedComputerReads, type OfflineReadSession } from '../../apps/daemon/src/scopedReads.js';
 import { HostReadGrants } from '../../apps/daemon/src/hostReads/grants.js';
+import { HOSTED_API_URL } from '../../packages/shared/src/constants.js';
+import { DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER } from '../../packages/shared/src/accountDevices.js';
 import { startHostReadIpc } from '../../apps/daemon/src/hostReads/ipc.js';
+import { RelayHostReadEnrollment, hostReadLocalBinding } from '../../apps/daemon/src/hostReads/relayEnrollment.js';
+import { createHostReadControl } from '../../apps/api/src/room/hostReadControl.js';
 import { computerRuntime } from '../../apps/daemon/src/room/computer.js';
 import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
 import { account, computerId, devices, firstAddress, secondAddress, leaseMs, repoId, type Identity, type Request } from './fixture.js';
@@ -56,6 +61,7 @@ const reads = new ScopedComputerReads({
   async history(scope) { historyReads++; const result = await registry.readScopedHistory(scope); await held; return result; },
 });
 let hostGrants: HostReadGrants | undefined;
+let hostEnrollment: RelayHostReadEnrollment | undefined;
 let hostIpc: Awaited<ReturnType<typeof startHostReadIpc>> | undefined;
 function authorize(target: string, identity: Identity) {
   if (target !== address) throw Error('Fixture address unavailable');
@@ -76,18 +82,52 @@ async function handle(request: Request): Promise<unknown> {
   if (request.kind === 'host-read-start') {
     assert.ok(!hostIpc && /^\/private\/tmp\/lucidity-host-read\.[^/]+$/.test(request.grantRoot));
     const peer = { accountId: account.id, deviceId: devices.host, computerId, protocol: runtime.protocol };
-    const binding = 'synthetic installation and pairing';
-    hostGrants = await HostReadGrants.open({ root: request.grantRoot, now: () => now,
-      currentBinding: candidate => !incompatible && !revoked && candidate.accountId === peer.accountId &&
-        candidate.deviceId === peer.deviceId && candidate.computerId === peer.computerId && candidate.protocol === peer.protocol
-        ? binding : undefined,
+    const apiKey = 'luc_pc_' + 'ab'.repeat(32);
+    const installation = { apiUrl: HOSTED_API_URL, apiKey, computerId, protocol: runtime.protocol, version: '0.18.0' };
+    const local = () => incompatible ? undefined : hostReadLocalBinding(installation);
+    const hostBinding = hostReadLocalBinding(installation);
+    assert.ok(hostBinding);
+    const desktopProof = 'bc'.repeat(32), hostProof = 'cd'.repeat(32);
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+    const binding = { ...peer, ...hostBinding, desktop: '1'.repeat(64),
+      desktopProof: hash(desktopProof), hostProof: hash(hostProof), pairedAt: new Date(0).toISOString() };
+    const relay = createHostReadControl({
+      enabled: () => true,
+      desktop: async (c, release) => release === 'fixture-release' && c.req.header('authorization') === 'fixture-desktop' ? binding : undefined,
+      host: async c => c.req.header('authorization') === `Bearer ${apiKey}`
+        ? { accountId: peer.accountId, principal: binding.host } : undefined,
+      current: async () => !revoked && !incompatible,
+      now: () => now,
     });
-    const credential = request.enroll ? await hostGrants.issue({ peer, binding, validUntil: leaseMs },
-      { settings: true, history: { repoId, revision } }) : undefined;
+    hostGrants = await HostReadGrants.open({ root: request.grantRoot, now: () => now, currentBinding: () => undefined, local });
+    hostEnrollment = new RelayHostReadEnrollment({ grants: hostGrants, installation: () => installation,
+      scope: () => ({ settings: true, history: { repoId, revision } }),
+      // The test injects the authenticated transport at the fetch boundary.
+      fetch: (_url, init) => Promise.resolve(relay.request('/', init)),
+    });
+    let credential;
+    if (request.enroll) {
+      const token = randomBytes(32).toString('hex');
+      const payload = JSON.stringify({ release: 'fixture-release', tokenDigest: hash(token) });
+      const submit = (proof?: string) => relay.request('/', { method: 'POST', body: payload,
+        headers: { authorization: 'fixture-desktop', [DEVICE_INSTALLATION_PROOF_HEADER]: desktopProof,
+          ...(proof ? { [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: proof } : {}) } });
+      const signal = new AbortController().signal;
+      assert.equal((await submit()).status, 403);
+      assert.equal(await hostEnrollment.refresh(signal), 'denied');
+      assert.equal((await submit(hostProof)).status, 202);
+      assert.equal(await hostEnrollment.refresh(signal), 'ready');
+      credential = { peer, token, expiresAt: leaseMs };
+    }
     hostIpc = await startHostReadIpc(hostGrants, reads);
     return { socketPath: hostIpc.socketPath, credential };
   }
-  if (request.kind === 'host-read-revoke') { assert.ok(hostGrants); await hostGrants.revoke(); return true; }
+  if (request.kind === 'host-read-revoke') {
+    revoked = true;
+    assert.ok(hostEnrollment);
+    assert.equal(await hostEnrollment.refresh(new AbortController().signal), 'denied');
+    return true;
+  }
   if (request.kind === 'state') return {
     address, settingsReads, historyReads, denied, dataVersion: dataVersion.get().data_version, networkAttempts: [...attempted],
     opened: !!logs.runtime.get('opened-checkouts', conversation),

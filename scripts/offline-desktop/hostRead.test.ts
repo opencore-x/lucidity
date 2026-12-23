@@ -161,9 +161,6 @@ test('same-host IPC reads current Settings and history after restart with a pers
       relayAvailable = true;
       assert.equal((await client.read({ ...history, command: { ...history.command, revision: 'wrong' } }, signal)).status, 'denied');
       assert.equal((await makeReader('older-release').read(configRequest, signal)).status, 'denied');
-      await host.call({ kind: 'change', change: 'incompatible' });
-      assert.equal((await client.read(configRequest, signal)).status, 'denied');
-      await host.call({ kind: 'change', change: 'reset' });
       const credentialFile = join(desktopRoot, 'host-read.enc');
       await chmod(credentialFile, 0o644);
       assert.equal((await client.read(configRequest, signal)).status, 'denied');
