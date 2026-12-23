@@ -10,12 +10,14 @@ struct ComposerShellPrefix: UIViewRepresentable {
 /// paste, selection, undo, and marked text still use the original string.
 final class ShellPrefixView: UIView {
   private static let marker = NSAttributedString.Key("LucidityShellPrefix")
+  private weak var observedStorage: NSTextStorage?
   private var scheduled = false
   private var styling = false
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
     NotificationCenter.default.removeObserver(self)
+    observedStorage = nil
     guard window != nil else { return }
     for event in [UITextView.textDidBeginEditingNotification, UITextView.textDidChangeNotification] {
       NotificationCenter.default.addObserver(self, selector: #selector(textChanged(_:)), name: event, object: nil)
@@ -33,6 +35,11 @@ final class ShellPrefixView: UIView {
     refresh()
   }
 
+  @objc private func storageChanged(_ notification: Notification) {
+    // SwiftUI may apply its text attributes after the UIKit text-change notification.
+    if !styling { refresh() }
+  }
+
   func refresh() {
     guard !scheduled, window != nil else { return }
     scheduled = true
@@ -41,10 +48,23 @@ final class ShellPrefixView: UIView {
       scheduled = false
       var container = superview
       while let view = container, view !== window {
-        if let field = field(in: view) { style(field); return }
+        if let field = field(in: view) {
+          observe(field.textStorage)
+          style(field)
+          return
+        }
         container = view.superview
       }
     }
+  }
+
+  private func observe(_ storage: NSTextStorage) {
+    guard observedStorage !== storage else { return }
+    if let observedStorage {
+      NotificationCenter.default.removeObserver(self, name: NSTextStorage.didProcessEditingNotification, object: observedStorage)
+    }
+    observedStorage = storage
+    NotificationCenter.default.addObserver(self, selector: #selector(storageChanged(_:)), name: NSTextStorage.didProcessEditingNotification, object: storage)
   }
 
   private func field(in view: UIView) -> UITextView? {
@@ -84,7 +104,9 @@ final class ShellPrefixView: UIView {
       attributes.removeValue(forKey: .kern)
       field.typingAttributes = attributes
     }
-    if let prefix, marked == [prefix], (storage.attribute(.kern, at: prefix.location, effectiveRange: nil) as? NSNumber)?.doubleValue == Double(space) { return }
+    if let prefix, marked == [prefix],
+       (storage.attribute(.foregroundColor, at: prefix.location, effectiveRange: nil) as? UIColor)?.isEqual(UIColor.systemPink) == true,
+       (storage.attribute(.kern, at: prefix.location, effectiveRange: nil) as? NSNumber)?.doubleValue == Double(space) { return }
     guard !marked.isEmpty || prefix != nil else { return }
 
     styling = true
