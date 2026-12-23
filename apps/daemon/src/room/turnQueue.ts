@@ -89,6 +89,7 @@ export class DurableTurnQueue {
       sendRaw: (frame: unknown) => void;
       /** Keep accepted work queued and cancellable while startup prerequisites settle. */
       ready?: (request: Request) => boolean;
+      skipStoppedCode?: (request: Code) => boolean;
       codeOrigin?: CodeOrigin;
       execute: (request: Request) => Promise<void>;
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
@@ -121,14 +122,7 @@ export class DurableTurnQueue {
         throw new Error('Invalid queued turn');
       entry.request = parsed;
       if (entry.state === 'running' || entry.state === 'steering') {
-        const terminal = this.terminal(parsed.id);
-        if (terminal?.type === 'done') {
-          this.save({
-            ...entry,
-            state: 'done',
-            resume: this.session(parsed.id),
-          });
-        } else {
+        if (!this.saveTerminalState(entry)) {
           this.fail(
             entry,
             'Lucid restarted during this turn. It was not run again. Review its work before continuing.',
@@ -216,6 +210,16 @@ export class DurableTurnQueue {
       .reverse()
       .find((frame) => typeof frame.sessionId === 'string')?.sessionId;
     return typeof value === 'string' ? value : undefined;
+  }
+  private saveTerminalState(entry: Entry): boolean {
+    const id = entry.request.id;
+    const terminal = this.terminal(id);
+    if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel')
+      this.save({ ...entry, state: 'skipped', action: 'cancel' });
+    else if (terminal?.type === 'done')
+      this.save({ ...entry, state: 'done', resume: this.session(id) });
+    else return false;
+    return true;
   }
   private fail(entry: Entry, message: string, code?: string): void {
     const failure = { message, ...(code ? { code } : {}) };
@@ -418,6 +422,18 @@ export class DurableTurnQueue {
       for (const entry of this.activeEntries()) {
         const { id } = entry.request;
         const lane = turnLane(entry.request);
+        if ((entry.state === 'queued' || entry.state === 'held') && entry.request.kind === 'code' &&
+            (entry.request.agentMessage || entry.request.agentContinuationOf || entry.request.prompt === QUEUE_EMPTY_MARKER) && this.deps.skipStoppedCode) {
+          try {
+            if (this.deps.skipStoppedCode(entry.request)) {
+              void this.control(id, 'cancel').catch(() => {});
+              continue;
+            }
+          } catch (error) {
+            this.fail(entry, (error as Error).message, (error as { code?: string }).code);
+            continue;
+          }
+        }
         if (entry.state === 'held' || this.paused(entry.request)) continue;
         if (occupied.has(lane)) continue;
         if (entry.state !== 'queued' || this.scheduled.has(id)) { occupied.add(lane); continue; }
@@ -474,13 +490,7 @@ export class DurableTurnQueue {
                   queue: false,
                   afterRequestId: undefined,
                 });
-                if (this.terminal(id)?.type === 'done')
-                  this.save({
-                    ...current,
-                    state: 'done',
-                    resume: this.session(id),
-                  });
-                else
+                if (!this.saveTerminalState(current))
                   this.fail(
                     current,
                     'The turn ended before completion. Review it before resending.',

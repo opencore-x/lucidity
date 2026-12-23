@@ -782,6 +782,7 @@ async function main(): Promise<void> {
     queue,
     // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
+    skipStoppedCode: request => !!agents.skipStoppedExecution(request),
     codeOrigin: (request, phase) => {
       agents.checkRouting(request);
       return codeOrigin(request, phase);
@@ -802,17 +803,29 @@ async function main(): Promise<void> {
       };
       await repositoryRequests.validate(code);
       await taskAgentRunner.begin(request);
-      const initial = await agents.prepareExecution({ ...request, kind: 'code' });
-      if (initial) workspaces.initializeAgentSettings(request, initial);
+      const prepared = await agents.prepareExecution(code);
+      if (prepared.terminal) {
+        ctx.send(prepared.terminal);
+        return;
+      }
+      if (prepared.initial) workspaces.initializeAgentSettings(request, prepared.initial);
       const linkedResult = agents.continuationContext({ ...request, kind: 'code' });
       const linkedReply = agents.isReply({ ...request, kind: 'code' });
       const exchangePolicy = agents.replyPolicy(code);
-      const stopped = agents.executionStop(code);
+      const stopped = agents.skipStoppedExecution(code);
       if (stopped) {
-        ctx.send({ type: 'error', requestId: request.id, code: 'agent_exchange_stopped', message: stopped });
+        ctx.send(stopped);
         return;
       }
-      const execution = agents.startExecution(code, ctx.signal);
+      let execution;
+      try {
+        execution = agents.startExecution(code, ctx.signal);
+      } catch (error) {
+        const terminal = agents.skipStoppedExecution(code);
+        if (!terminal) throw error;
+        ctx.send(terminal);
+        return;
+      }
       let terminal = false;
       const send: typeof ctx.send = event => {
         const frame = event && typeof event === 'object' ? event as Record<string, unknown> : undefined;
@@ -821,7 +834,7 @@ async function main(): Promise<void> {
           terminal = true;
           execution.finish();
           const exhausted = agents.budgetFailure(execution.signal);
-          if (exhausted) {
+          if (exhausted && frame.queueAction !== 'cancel') {
             ctx.send({ type: 'error', requestId: request.id, code: 'agent_exchange_budget', message: exhausted });
             return;
           }
@@ -864,6 +877,7 @@ async function main(): Promise<void> {
           // ProviderRouter resolves live coding defaults and records their provenance.
           modelPreferences: workspaces.modelPreferences(request, effectiveModelLoadouts(config).code[0]!.provider),
           allowInPlace: config.allowInPlace,
+          stopBeforeProvider: () => agents.skipStoppedExecution(code),
         });
       } catch (error) {
         if (!agents.budgetFailure(execution.signal)) throw error;

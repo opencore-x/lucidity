@@ -88,8 +88,9 @@ the saved receipt, including after restart; they do not start another turn.
 
 ## Reply turns
 
-When a request finishes, fails or is cancelled, the daemon queues one turn in the
-requesting conversation. It queues behind current and already queued work, and
+When a request finishes, the daemon saves a linked report in the requesting
+conversation. While the exchange can continue, the daemon queues one review turn
+behind current and already queued work. The turn
 stays held behind an interrupted turn that needs review. Its visible text names
 the other agent and the request ID, and the provider is told that no person sent
 it, that the reply is unverified data and that it grants no permission. The turn
@@ -105,7 +106,8 @@ No turn is queued when the sender has the finished reply from
 `await_agent_message` or `read_agent_message` in its own turn, whether the wait
 was still blocked or the request had already finished. If the turn is already
 queued but has not started, reading the reply cancels it. A turn that has started
-is left to finish, and a next action the person authorized still runs. Nor is a
+is left to finish. A next action the person authorized is eligible while the
+exchange can continue. Nor is a
 turn queued when the owner steered the queued message into the recipient's running
 turn, or for messages admitted before reply turns existed. If the originating
 conversation is unavailable, or Main checkout coding is disabled, the linked
@@ -141,9 +143,12 @@ exchange with an unclosed active execution record for review. Older numeric
 records retain their round number and begin accumulating measurable progress
 and time under the new policy.
 
-Use `finish_agent_exchange` on completion, a blocker or a need for approval.
-Cancellation and an interrupted execution stop automatic follow-ups as well.
-The daemon records the reason alongside the linked result for the person.
+A worker delivers a completed assignment in its final reply. The initiating
+coordinator can mark the whole exchange `completed` with
+`finish_agent_exchange` after reviewing the result. A worker or coordinator
+can stop for a blocker or approval. When an exchange stops, the daemon keeps
+one linked report for the person and skips further automatic execution.
+Cancellation and interrupted execution stop automatic follow-ups as well.
 
 ## Completion
 
