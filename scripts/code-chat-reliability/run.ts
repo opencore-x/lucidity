@@ -555,6 +555,7 @@ async function exercise(route: Route, scenario: Scenario, lanes: number, events:
         await until(() => sender!.client.presence?.daemonConnected === false &&
           observer!.client.presence?.daemonConnected === false, 'both clients see crash disconnect');
         reconnect = { ready: new Set() };
+        crashTimeline.restarting();
         boot('crash');
       } else child!.send({ release: ids });
 
