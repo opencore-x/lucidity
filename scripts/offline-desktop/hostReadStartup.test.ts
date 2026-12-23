@@ -167,10 +167,13 @@ test('a paired Desktop reads current Settings and history from the daemon after 
     const cancel = new AbortController();
     const held = cold.desktop.hostReads!.read(history(), cancel.signal);
     try {
-      for (let i = 0; i < 200; i++) {
-        if ((await second.host.call<{ historyReads: number }>({ kind: 'state' })).historyReads > before.historyReads) break;
-        await new Promise(resolve => setTimeout(resolve, 5));
+      let reached = false;
+      for (let i = 0; i < 200 && !reached; i++) {
+        reached = (await second.host.call<{ historyReads: number }>({ kind: 'state' })).historyReads > before.historyReads;
+        if (!reached) await new Promise(resolve => setTimeout(resolve, 5));
       }
+      // Abort only once the daemon is holding this read, so the denial comes from cancellation.
+      assert.ok(reached, 'The held history read did not reach the daemon');
       cancel.abort();
       assert.equal((await held).status, 'denied');
     } finally { await second.host.call({ kind: 'change', change: 'release' }); }
