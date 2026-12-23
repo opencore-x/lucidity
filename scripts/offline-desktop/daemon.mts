@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { configView, type DaemonConfig } from '../../apps/daemon/src/config.js';
 import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
 import { ScopedComputerReads, type OfflineReadSession } from '../../apps/daemon/src/scopedReads.js';
+import { HostReadGrants } from '../../apps/daemon/src/hostReads/grants.js';
+import { HOSTED_API_URL } from '../../packages/shared/src/constants.js';
+import { DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER } from '../../packages/shared/src/accountDevices.js';
+import { startHostReadIpc } from '../../apps/daemon/src/hostReads/ipc.js';
+import { RelayHostReadEnrollment, hostReadLocalBinding } from '../../apps/daemon/src/hostReads/relayEnrollment.js';
+import { createHostReadControl } from '../../apps/api/src/room/hostReadControl.js';
 import { computerRuntime } from '../../apps/daemon/src/room/computer.js';
 import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
 import { account, computerId, devices, firstAddress, secondAddress, leaseMs, repoId, type Identity, type Request } from './fixture.js';
@@ -13,7 +20,10 @@ import { attempted } from './no-network.mjs';
 const root = process.argv[2]!;
 assert.ok(process.send && root);
 assert.equal(dirname(resolve(root)), resolve(process.env.LUCIDITY_OFFLINE_FIXTURE_ROOT!));
-const seed = JSON.parse(readFileSync(join(root, 'seed.json'), 'utf8')) as { generation: number; grants: Record<string, string> };
+const seed = JSON.parse(readFileSync(join(root, 'seed.json'), 'utf8')) as {
+  generation: number; revision?: string; grants: Record<string, string>;
+};
+const revision = seed.revision ?? String(seed.generation);
 const repo = { id: repoId, path: join(root, 'repo') };
 mkdirSync(join(repo.path, '.git'), { recursive: true });
 const config: DaemonConfig = {
@@ -30,7 +40,7 @@ const historyScope = { action: 'history', checkout: true, repoId } as const;
 const initial = await registry.command(historyScope);
 const conversation = initial.checkout!.conversationId;
 // Seed data through the real store. No provider is invoked and no Code request travels over the fixture transport.
-logs.runtime.set('checkout-conversations', conversation, { revision: String(seed.generation) });
+logs.runtime.set('checkout-conversations', conversation, { revision });
 const turnId = '01900000-0000-7000-8000-000000000001';
 logs.runtime.accept({ id: turnId, kind: 'code', senderKind: 'human', mode: 'in-place',
   repoId, prompt: 'Synthetic prompt', stream: true });
@@ -43,12 +53,16 @@ const runtime = computerRuntime({ config, workspaces: registry } as Parameters<t
 const grants = new Map(Object.values(devices).map(deviceId => [deviceId, seed.grants[deviceId]]));
 let address = firstAddress, now = 0, revoked = false, settingsOnly = false, incompatible = false;
 let held: Promise<void> | undefined, release: (() => void) | undefined;
+let historyOnly = false;
 let settingsReads = 0, historyReads = 0, denied = 0;
 const reads = new ScopedComputerReads({
   authority: () => ({ computerId, accountId: account.id, protocol: runtime.protocol }), now: () => now,
-  async config() { settingsReads++; const result = configView(config); await held; return result; },
+  async config() { settingsReads++; const result = configView(config); if (!historyOnly) await held; return result; },
   async history(scope) { historyReads++; const result = await registry.readScopedHistory(scope); await held; return result; },
 });
+let hostGrants: HostReadGrants | undefined;
+let hostEnrollment: RelayHostReadEnrollment | undefined;
+let hostIpc: Awaited<ReturnType<typeof startHostReadIpc>> | undefined;
 function authorize(target: string, identity: Identity) {
   if (target !== address) throw Error('Fixture address unavailable');
   if (identity.accountId !== account.id || identity.computerId !== computerId ||
@@ -64,7 +78,56 @@ function session(target: string, identity: Identity): OfflineReadSession | undef
 }
 async function handle(request: Request): Promise<unknown> {
   if (request.kind === 'bootstrap') return { runtime };
-  if (request.kind === 'shutdown') { audit.close(); logs.runtime.close(); return true; }
+  if (request.kind === 'shutdown') { await hostIpc?.close(); audit.close(); logs.runtime.close(); return true; }
+  if (request.kind === 'host-read-start') {
+    assert.ok(!hostIpc && /^\/private\/tmp\/lucidity-host-read\.[^/]+$/.test(request.grantRoot));
+    const peer = { accountId: account.id, deviceId: devices.host, computerId, protocol: runtime.protocol };
+    const apiKey = 'luc_pc_' + 'ab'.repeat(32);
+    const installation = { apiUrl: HOSTED_API_URL, apiKey, computerId, protocol: runtime.protocol, version: '0.18.0' };
+    const local = () => incompatible ? undefined : hostReadLocalBinding(installation);
+    const hostBinding = hostReadLocalBinding(installation);
+    assert.ok(hostBinding);
+    const desktopProof = 'bc'.repeat(32), hostProof = 'cd'.repeat(32);
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+    const binding = { ...peer, ...hostBinding, desktop: '1'.repeat(64),
+      desktopProof: hash(desktopProof), hostProof: hash(hostProof), pairedAt: new Date(0).toISOString() };
+    const relay = createHostReadControl({
+      enabled: () => true,
+      desktop: async (c, release) => release === 'fixture-release' && c.req.header('authorization') === 'fixture-desktop' ? binding : undefined,
+      host: async c => c.req.header('authorization') === `Bearer ${apiKey}`
+        ? { accountId: peer.accountId, principal: binding.host } : undefined,
+      current: async () => !revoked && !incompatible,
+      now: () => now,
+    });
+    hostGrants = await HostReadGrants.open({ root: request.grantRoot, now: () => now, currentBinding: () => undefined, local });
+    hostEnrollment = new RelayHostReadEnrollment({ grants: hostGrants, installation: () => installation,
+      scope: () => ({ settings: true, history: { repoId, revision } }),
+      // The test injects the authenticated transport at the fetch boundary.
+      fetch: (_url, init) => Promise.resolve(relay.request('/', init)),
+    });
+    let credential;
+    if (request.enroll) {
+      const token = randomBytes(32).toString('hex');
+      const payload = JSON.stringify({ release: 'fixture-release', tokenDigest: hash(token) });
+      const submit = (proof?: string) => relay.request('/', { method: 'POST', body: payload,
+        headers: { authorization: 'fixture-desktop', [DEVICE_INSTALLATION_PROOF_HEADER]: desktopProof,
+          ...(proof ? { [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: proof } : {}) } });
+      const signal = new AbortController().signal;
+      assert.equal((await submit()).status, 403);
+      assert.equal(await hostEnrollment.refresh(signal), 'denied');
+      assert.equal((await submit(hostProof)).status, 202);
+      assert.equal(await hostEnrollment.refresh(signal), 'ready');
+      credential = { peer, token, expiresAt: leaseMs };
+    }
+    hostIpc = await startHostReadIpc(hostGrants, reads);
+    return { socketPath: hostIpc.socketPath, credential };
+  }
+  if (request.kind === 'host-read-revoke') {
+    revoked = true;
+    assert.ok(hostEnrollment);
+    assert.equal(await hostEnrollment.refresh(new AbortController().signal), 'denied');
+    return true;
+  }
   if (request.kind === 'state') return {
     address, settingsReads, historyReads, denied, dataVersion: dataVersion.get().data_version, networkAttempts: [...attempted],
     opened: !!logs.runtime.get('opened-checkouts', conversation),
@@ -79,8 +142,12 @@ async function handle(request: Request): Promise<unknown> {
       case 'expire': now = leaseMs; break;
       case 'settings-only': settingsOnly = true; break;
       case 'incompatible': incompatible = true; break;
-      case 'hold': held = new Promise<void>(done => { release = done; }); break;
-      case 'release': release?.(); held = undefined; break;
+      case 'hold':
+      case 'hold-history':
+        historyOnly = request.change === 'hold-history';
+        held = new Promise<void>(done => { release = done; });
+        break;
+      case 'release': release?.(); held = undefined; historyOnly = false; break;
       case 'reset': now = 0; revoked = settingsOnly = incompatible = false; break;
     }
     return true;

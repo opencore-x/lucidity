@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import type { CodeReadResult, CodeReadScope, VerifiedReadSession } from './codeReadRoutes.js';
 import { ConfigResponseSchema } from './schemas/harness.js';
 import { WorkspaceSnapshotSchema } from './workspaces.js';
 
@@ -5,6 +7,23 @@ export const PAIRED_LAN_READ_PATH = '/v1/paired-reads';
 export const PAIRED_LAN_REQUEST_BYTES = 16 * 1024;
 export const PAIRED_LAN_REPLY_BYTES = 16 * 1024 * 1024;
 const DIAL_BUDGET_MS = 800;
+
+const peerScope = z.strictObject({
+  accountId: z.string().min(1), deviceId: z.string().min(1), computerId: z.string().min(1),
+  protocol: z.number().int().positive(),
+});
+export const PairedLanBindingSchema = z.strictObject({
+  scope: peerScope, leaseId: z.string().min(1), expiresAt: z.number().int().positive(),
+});
+export const PairedLanProbeSchema = z.strictObject({ kind: z.literal('paired-lan-probe'), scope: peerScope });
+export const PairedLanBoundReadSchema = z.strictObject({
+  kind: z.literal('paired-lan-read'), binding: PairedLanBindingSchema, request: z.unknown(),
+});
+type PairedLanBinding = z.infer<typeof PairedLanBindingSchema>;
+
+export function samePairedLanScope(a: CodeReadScope, b: CodeReadScope): boolean {
+  return a.accountId === b.accountId && a.deviceId === b.deviceId && a.computerId === b.computerId && a.protocol === b.protocol;
+}
 
 type History = { action: 'history'; repoId: string; revision?: string };
 export type PairedLanReadRequest = { id: string; senderKind?: 'human' } & (
@@ -91,38 +110,78 @@ function decodeReply(request: PairedLanReadRequest, body: string): PairedLanRead
 
 export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedLanReadIo) {
   const target = pairedLanTarget(enrolledTarget);
+  async function exchange(body: string, signal: AbortSignal): Promise<string> {
+    throwIfLanReadAborted(signal);
+    try {
+      const addresses = await io.resolveLocal(target.hostname, signal);
+      throwIfLanReadAborted(signal);
+      const endpoints = [...new Set(addresses.filter(isPairedLanAddress))].slice(0, 4);
+      const dialUntil = performance.now() + DIAL_BUDGET_MS;
+      for (const [index, address] of endpoints.entries()) {
+        // Reserve time for the other addresses if this one does not connect.
+        const connectTimeout = Math.floor((dialUntil - performance.now()) / (endpoints.length - index));
+        if (connectTimeout < 1) break;
+        let response;
+        try {
+          response = await io.post({ ...target, address }, body, signal, connectTimeout);
+        } catch (error) {
+          throwIfLanReadAborted(signal);
+          if (error instanceof PairedLanReadError && error.code === 'unreachable') continue;
+          throw error;
+        }
+        throwIfLanReadAborted(signal);
+        if (response.status === 401 || response.status === 403) throw new PairedLanReadError('denied');
+        if (response.status !== 200 || response.body.length > PAIRED_LAN_REPLY_BYTES)
+          throw new PairedLanReadError('failed');
+        return response.body;
+      }
+      throw new PairedLanReadError('unreachable');
+    } catch (error) {
+      throwIfLanReadAborted(signal);
+      throw error;
+    }
+  }
+
+  function failure(error: unknown, signal: AbortSignal): CodeReadResult<never> {
+    throwIfLanReadAborted(signal);
+    return error instanceof PairedLanReadError && error.code === 'unreachable'
+      ? { state: 'unavailable' }
+      : { state: 'denied', reason: 'Could not verify the paired LAN read.' };
+  }
+
   return {
     async read(request: PairedLanReadRequest, signal: AbortSignal): Promise<PairedLanReadReply> {
-      throwIfLanReadAborted(signal);
+      const body = JSON.stringify(request);
+      return decodeReply(JSON.parse(body), await exchange(body, signal));
+    },
+
+    /** The TLS peer supplies the live lease binding before the supervisor marks LAN ready. */
+    async probe(scope: Readonly<CodeReadScope>, signal = new AbortController().signal): Promise<CodeReadResult<VerifiedReadSession>> {
       try {
-        const body = JSON.stringify(request);
-        const expected: PairedLanReadRequest = JSON.parse(body);
-        const addresses = await io.resolveLocal(target.hostname, signal);
-        throwIfLanReadAborted(signal);
-        const endpoints = [...new Set(addresses.filter(isPairedLanAddress))].slice(0, 4);
-        const dialUntil = performance.now() + DIAL_BUDGET_MS;
-        for (const [index, address] of endpoints.entries()) {
-          // Reserve time for the other addresses if this one does not connect.
-          const connectTimeout = Math.floor((dialUntil - performance.now()) / (endpoints.length - index));
-          if (connectTimeout < 1) break;
-          let response;
-          try {
-            response = await io.post({ ...target, address }, body, signal, connectTimeout);
-          } catch (error) {
-            throwIfLanReadAborted(signal);
-            if (error instanceof PairedLanReadError && error.code === 'unreachable') continue;
-            throw error;
-          }
-          throwIfLanReadAborted(signal);
-          if (response.status === 401 || response.status === 403) throw new PairedLanReadError('denied');
-          if (response.status !== 200 || response.body.length > PAIRED_LAN_REPLY_BYTES)
-            throw new PairedLanReadError('failed');
-          return decodeReply(expected, response.body);
-        }
-        throw new PairedLanReadError('unreachable');
+        const expected = { ...scope };
+        const body = JSON.stringify({ kind: 'paired-lan-probe', scope: expected });
+        const binding = PairedLanBindingSchema.parse(JSON.parse(await exchange(body, signal)));
+        if (!samePairedLanScope(expected, binding.scope) || binding.expiresAt <= Date.now())
+          throw new PairedLanReadError('denied');
+        const expired = { state: 'denied', reason: 'The paired LAN read lease expired.' } as const;
+        return { state: 'ready', value: {
+          scope: { ...binding.scope },
+          expiresAt: binding.expiresAt,
+          async read(request, readSignal = new AbortController().signal) {
+            throwIfLanReadAborted(readSignal);
+            if (binding.expiresAt <= Date.now()) return expired;
+            try {
+              const body = JSON.stringify({ kind: 'paired-lan-read', binding, request });
+              const expected = JSON.parse(body).request;
+              const reply = await exchange(body, readSignal);
+              return binding.expiresAt <= Date.now() ? expired : { state: 'ready', value: decodeReply(expected, reply) };
+            } catch (error) {
+              return binding.expiresAt <= Date.now() && !readSignal.aborted ? expired : failure(error, readSignal);
+            }
+          },
+        } };
       } catch (error) {
-        throwIfLanReadAborted(signal);
-        throw error;
+        return failure(error, signal);
       }
     },
   };

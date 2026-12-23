@@ -19,6 +19,8 @@ export type Request =
   | { kind: 'bootstrap' }
   | { kind: 'dial'; address: string; identity: Identity }
   | { kind: 'read'; address: string; identity: Identity; input: HarnessRequestInput }
-  | { kind: 'change'; change: 'address' | 'revoke' | 'expire' | 'settings-only' | 'incompatible' | 'hold' | 'release' | 'reset' }
+  | { kind: 'change'; change: 'address' | 'revoke' | 'expire' | 'settings-only' | 'incompatible' | 'hold' | 'hold-history' | 'release' | 'reset' }
   | { kind: 'state' }
+  | { kind: 'host-read-start'; grantRoot: string; enroll: boolean }
+  | { kind: 'host-read-revoke' }
   | { kind: 'shutdown' };

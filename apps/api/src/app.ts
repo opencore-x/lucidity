@@ -25,6 +25,8 @@ import reminderDeviceRouter from './routes/reminderDevices.js';
 import taskReminderRouter from './routes/taskReminders.js';
 import userRouter from './routes/users.js';
 import accountDevicesRouter from './routes/accountDevices.js';
+import hostReadControl from './routes/hostReadControl.js';
+import { HOST_READ_CONTROL_PATH } from '@lucidity/shared';
 import repositoryRequestsRouter from './routes/repositoryRequests.js';
 import accountRouter from './routes/account.js';
 import projectRouter from './routes/projects.js';
@@ -149,6 +151,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/proposals', proposalRouter);
   app.route('/api/requests', requestRouter);
   app.route('/api/devices', accountDevicesRouter);
+  app.route(HOST_READ_CONTROL_PATH, hostReadControl);
   app.route('/api/agent-requests', repositoryRequestsRouter);
   app.route('/api/notifications', notificationRouter);
   app.route('/api/webhook-automations', webhookAutomationRouter);

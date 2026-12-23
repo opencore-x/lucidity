@@ -15,7 +15,8 @@ import { LocalWorkspaceReader } from './localWorkspace.js';
 import { LocalAttachments } from './localAttachments.js';
 import type { FileUploadCommand, AttachmentReadCommand } from '@lucidity/shared';
 import { loadDeviceProfile, saveDeviceProfile } from './deviceProfile.js';
-import { ControlDeviceProfileSchema, DEVICE_INSTALLATION_PROOF_HEADER, type ControlDeviceProfile } from '@lucidity/shared';
+import { CodeReadRoutes, ControlDeviceProfileSchema, DEVICE_INSTALLATION_PROOF_HEADER, type ControlDeviceProfile,
+  type CodeReadRequest } from '@lucidity/shared';
 
 interface Options {
   directory: string;
@@ -32,6 +33,7 @@ interface Options {
 /** Electron main owns credentials and the authenticated transport. No Node or
  * raw socket is exposed across preload, and no local host is started here. */
 export class DesktopConnection {
+  readonly codeReadRoutes = new CodeReadRoutes();
   private readonly local = new LocalWorkspaceReader();
   private readonly attachments = new LocalAttachments({
     identity: () => this.localAttachmentIdentity(),
@@ -111,6 +113,7 @@ export class DesktopConnection {
     this.publish();
   }
   async signOut(): Promise<ConnectionView> {
+    this.codeReadRoutes.bind();
     this.client?.close(); this.updates?.close();
     await this.auth.signOut();
     return this.view;
@@ -216,12 +219,33 @@ export class DesktopConnection {
     if (this.view.presence?.computer?.id !== computerId || this.localComputerId !== computerId) return;
     return this.attachments.source(computerId, command);
   }
-  close(): void { this.closed = true; this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
+  resume(): void { if (!this.closed) this.client?.resume(); }
+
+  readCode(request: CodeReadRequest, signal?: AbortSignal) {
+    if (this.closed || this.auth.view.status !== 'signed-in')
+      return Promise.resolve({ state: 'denied', reason: 'Sign in to read from your computer.' } as const);
+    return this.codeReadRoutes.read(request, {
+      pair: () => {
+        const presence = this.client?.presence;
+        if (this.client?.connected && presence?.daemonConnected)
+          return { computerId: presence.computer?.id, protocol: presence.runtime?.protocol };
+      },
+      read: async read => {
+        const client = this.client;
+        if (!client) return { state: 'unavailable' };
+        if (!this.view.workReady) return { state: 'denied', reason: 'The paired computer is not ready to serve this read.' };
+        return { state: 'ready', value: await client.request(read, signal) };
+      },
+    }, signal);
+  }
+
+  close(): void { this.closed = true; this.codeReadRoutes.bind(); this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
 
   private synchronize(): void {
     if (this.closed) return;
     const credential = this.auth.credential;
     if (credential !== this.credential) {
+      this.codeReadRoutes.bind();
       this.peer?.close(); this.peer = undefined;
       this.attachmentComputer = undefined;
       this.client?.close(); this.updates?.close(); this.updates = undefined;
@@ -251,6 +275,9 @@ export class DesktopConnection {
             this.peer = undefined;
           }
           if (event.type === 'connection') {
+            if (event.reason === 'Sign in to reconnect.' || event.reason === 'Connection refused. Reconnect to try again.')
+              this.codeReadRoutes.bind();
+            this.codeReadRoutes.observePair(event.presence?.computer?.id, event.presence?.runtime?.protocol);
             this.localAttachmentIdentity();
             this.message = event.reason; this.publish();
             void this.local.computerId().then(id => {

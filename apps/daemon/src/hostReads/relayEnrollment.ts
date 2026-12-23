@@ -1,0 +1,63 @@
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { HOST_READ_CONTROL_PATH, HostReadEvidenceSchema, isHostedApiUrl } from '@lucidity/shared';
+import type { HostReadGrants, HostReadLocalBinding, HostReadScope } from './grants.js';
+
+type Installation = { apiUrl: string; apiKey: string; computerId: string; version: string; protocol: number };
+
+export function hostReadLocalBinding({ apiUrl, apiKey, computerId, version, protocol }: Installation): HostReadLocalBinding | undefined {
+  if (!isHostedApiUrl(apiUrl) || !apiKey.startsWith('luc_pc_')) return;
+  return { host: createHash('sha256').update(apiKey).digest('hex'), computerId, version, protocol };
+}
+
+/** The control response arrives over a dedicated authenticated HTTPS request.
+ * No bridged room frame, socket request or local client can supply evidence.
+ * Installed startup does not create this poller while the feature is gated.
+ */
+export class RelayHostReadEnrollment {
+  private pending?: Promise<'ready' | 'denied' | 'unavailable'>;
+
+  constructor(private readonly options: {
+    installation(): Installation | undefined;
+    grants: HostReadGrants;
+    scope(): HostReadScope | undefined;
+    fetch?: typeof fetch;
+  }) {}
+
+  refresh(signal: AbortSignal) {
+    if (signal.aborted) return Promise.resolve('unavailable' as const);
+    if (this.pending) return this.pending;
+    const task = this.poll(signal).finally(() => { if (this.pending === task) this.pending = undefined; });
+    this.pending = task;
+    return task;
+  }
+
+  private async poll(signal: AbortSignal): Promise<'ready' | 'denied' | 'unavailable'> {
+    const { installation, grants, scope } = this.options;
+    const expected = grants.revision;
+    const installed = structuredClone(installation());
+    const allowed = structuredClone(scope());
+    const deny = async () => {
+      await grants.revoke(expected);
+      return 'denied' as const;
+    };
+    if (!installed || !allowed || !hostReadLocalBinding(installed)) return deny();
+    const current = () => isDeepStrictEqual(installed, installation()) && isDeepStrictEqual(allowed, scope());
+    const budget = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
+    let response: Response;
+    try {
+      response = await (this.options.fetch ?? fetch)(new URL(HOST_READ_CONTROL_PATH, installed.apiUrl), {
+        headers: { Authorization: `Bearer ${installed.apiKey}` }, redirect: 'error', signal: budget,
+      });
+    } catch { return current() ? 'unavailable' : deny(); }
+    if (grants.revision !== expected) return 'denied';
+    if (!current()) return deny();
+    if (budget.aborted || response.status >= 500 || response.status === 429) return 'unavailable';
+    if (response.status !== 200) return deny();
+    const parsed = HostReadEvidenceSchema.safeParse(await response.json().catch(() => undefined));
+    if (!current()) return deny();
+    if (budget.aborted) return 'unavailable';
+    if (!parsed.success) return deny();
+    return await grants.acceptRelay(parsed.data, allowed, expected, current) ? 'ready' : 'denied';
+  }
+}

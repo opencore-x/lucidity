@@ -1,0 +1,318 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test, { type TestContext } from 'node:test';
+import { URL } from 'node:url';
+import * as React from 'react';
+import * as jsx from 'react/jsx-runtime';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import ts from 'typescript';
+import { uuidv7 } from 'uuidv7';
+import { transferFiles } from './fileUpload';
+import { DraftUploads } from './draftUploads';
+import type { ComposerImage } from './imageAttachments';
+import type { ComputerDraft } from './computerDraftStorage';
+import type { LucidComposerHandle } from '../components/native/LucidComposer';
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const compile = (path: string) => ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const sources = {
+  ios: compile('../components/native/LucidComposer.tsx'),
+  android: compile('../components/native/LucidComposer.android.tsx'),
+  submission: compile('../hooks/useComposerSubmission.ts'),
+  upload: compile('../hooks/useVideoAttachment.ts'),
+  preupload: compile('./imagePreupload.ts'),
+};
+const noop = () => {};
+const image: ComposerImage = { uri: 'file://fixture-photo.jpg', mediaType: 'image/jpeg', dataBase64: 'aGVsbG8=' };
+const document: ComposerImage = {
+  uri: 'file://fixture-document.pdf', mediaType: 'image/jpeg', dataBase64: '',
+  file: { name: 'fixture-document.pdf', mediaType: 'application/pdf', dataBase64: '' },
+  upload: { fileId: uuidv7(), computerId: 'fixture-computer', uri: 'file://fixture-document.pdf',
+    name: 'fixture-document.pdf', mediaType: 'application/pdf', size: 5, md5: 'a'.repeat(32) },
+};
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+async function fixture(t: TestContext, platform: 'ios' | 'android', key: string, caption: string,
+  fromPicker = false, attachment = image) {
+  let account = 'fixture-account', computer = 'fixture-computer', scope = 'revision-1', connection = 'online';
+  let sessionId: string | undefined;
+  let transfer = deferred();
+  const takeover = deferred();
+  let takeoverSignal: AbortSignal | undefined;
+  let persist: () => Promise<void | false> = async () => {};
+  const calls: string[] = [];
+  const sent: { text: string; images?: ComposerImage[]; later?: string }[] = [];
+  const drafts: Record<string, ComputerDraft> = { [key]: { text: caption, images: fromPicker ? [] : [attachment] } };
+  const available = () => ({ canSend: connection === 'online', state: connection, title: 'Offline', detail: 'Fixture' });
+  const client = { availability: available, snapshot: () => ({}), activity: noop,
+    async useHereForSend(signal: AbortSignal) {
+      takeoverSignal = signal;
+      await takeover.promise;
+      connection = 'online';
+    },
+    async uploadFile(command: { action: string; fileId: string }) {
+      calls.push(command.action);
+      if (command.action === 'start') await transfer.promise;
+      return { fileId: command.fileId, offset: command.action === 'start' ? 0 : 5, ready: command.action === 'finish' };
+    },
+  };
+  const computerState = () => ({ account, presence: { computer: { id: computer } } });
+  const draftState = () => ({ account, hydrated: true, drafts, put(id: string, value: ComputerDraft) { drafts[id] = value; } });
+  const hosts = new Proxy({}, { get: (_, name) => String(name) });
+  const reactNative = new Proxy({
+    AppState: { addEventListener: () => ({ remove: noop }) },
+    StyleSheet: { create: (value: unknown) => value },
+    useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+    Alert: { alert: (_: string, message: string) => assert.fail(message) },
+  }, { get: (target, name) => Reflect.get(target, name) ?? String(name) });
+  const modules: Record<string, unknown> = {
+    react: React, 'react/jsx-runtime': jsx, 'react-native': reactNative, uuidv7: { uuidv7 },
+    '@expo/ui/swift-ui': new Proxy({ useNativeState: (initial: string) => React.useMemo(() => {
+      let text = initial;
+      return { set: (value: string) => { text = value; }, get: () => text };
+    }, [initial]) }, { get: (target, name) => Reflect.get(target, name) ?? String(name) }),
+    '@expo/ui/community/menu': hosts,
+    '@/lib/ui/modifiers': new Proxy({ shapes: { rectangle: noop, capsule: noop, roundedRectangle: noop } }, {
+      get: (target, name) => Reflect.get(target, name) ?? ((value: unknown) => ({ name, value })),
+    }),
+    'expo-image-picker': { VideoExportPreset: { Passthrough: 0 }, launchImageLibraryAsync: async () =>
+      ({ canceled: false, assets: [{ uri: image.uri, mimeType: 'image/jpeg' }] }) },
+    'expo-file-system/legacy': { EncodingType: { Base64: 'base64' },
+      getInfoAsync: async () => ({ exists: true, size: 5, md5: 'a'.repeat(32) }), readAsStringAsync: async () => image.dataBase64 },
+    './fileUpload': { transferFiles },
+    '@/lib/draftUploads': { DraftUploads },
+    '@/lib/outboxTransfer': {
+      async transferAttachment(_client: unknown, _attachment: unknown, _computer: string, assertActive: () => void) {
+        calls.push('document');
+        await transfer.promise;
+        assertActive();
+      },
+    },
+    '@/lib/attachmentPayload': { attachmentKind: () => 'image' },
+    '@/lib/outbox': { OutboxRejected: class extends Error {} },
+    '@/lib/imageAttachments': { MAX_IMAGES: 6, prepareImage: async () => image, hasClipboardImage: async () => false, watchClipboardImage: () => noop },
+    '@/lib/roomClient': { getSharedRoomClient: () => client },
+    '@/stores/computerStore': { useComputerAvailability: available,
+      useComputerStore: Object.assign((fn: (v: unknown) => unknown) => fn(computerState()), { getState: computerState }) },
+    '@/stores/computerDraftStore': { useComputerDraftStore: Object.assign((fn: (v: unknown) => unknown) => fn(draftState()), { getState: draftState }) },
+    '@/hooks/useOutbox': { queuesFor: () => connection === 'offline' },
+    '@/lib/perfMeter': { noteKeystroke: noop, perf: { time: (_: string, fn: () => void) => fn() } },
+    '@/hooks/useNativeTextChange': { useNativeTextChange: noop },
+    '@/hooks/useAgentCommands': { useAgentCommands: () => ({ commands: [] }) },
+    '@/hooks/useAgentModels': { useAgentModels: () => ({ models: [] }) },
+    '@/lib/agentModels': { agentModelLabel: () => 'Fixture model', composerModelPreferences: () => ({ effort: 'auto' }) },
+    '@/lib/agentCommands': { agentCommandHints: noop, commandDraftProblem: noop },
+    '@/hooks/useWorkspaceModelSettings': { useWorkspaceModelSettings: () => ({}) },
+    '@/hooks/useColorScheme': { useColorScheme: () => ({ colorScheme: 'dark' }) },
+    '@/stores/daemonConfigStore': { useDaemonConfigStore: noop },
+    '@/stores/envStore': { useEnvStore: () => noop },
+    '@/stores/modelSheetStore': { useModelSheetStore: () => noop },
+    '@/lib/providerHandoff': { otherProvider: () => 'codex', PROVIDER_NAMES: {} },
+    '@/lib/theme': { COLORS: { dark: { foreground: '#fff' } } },
+    '@/lib/androidTheme': { ANDROID_ACCENT: { dark: '#0a84ff' }, SURFACES: { dark: {} } },
+    '@/lib/icons/sfToLucide': hosts, '@/lib/shellCommands': { shellDraftCommand: noop },
+    '../../modules/composer-keyboard': { composerKeyboard: noop }, 'expo-router': { useRouter: () => ({}) },
+    './CommandHints': hosts, './ComposerPanel': hosts, './ComposerCard': hosts, './FileAttachment': hosts,
+  };
+  modules['./roomClient'] = modules['@/lib/roomClient'];
+  function load<T>(source: string): T {
+    const exports = {} as T;
+    new Function('exports', 'require', source)(exports, (name: string) => modules[name] ?? {});
+    return exports;
+  }
+  modules['@/lib/imagePreupload'] = load(sources.preupload);
+  modules['@/hooks/useVideoAttachment'] = load(sources.upload);
+  modules['@/hooks/useComposerSubmission'] = load(sources.submission);
+  const { LucidComposer } = load<typeof import('../components/native/LucidComposer')>(sources[platform]);
+  const ref = React.createRef<LucidComposerHandle>();
+  const onSubmit = (text: string, images?: ComposerImage[], later?: string) => {
+    sent.push({ text, images, later });
+    return persist();
+  };
+  const render = () => <LucidComposer ref={ref} draftKey={key} draftScope={scope} commandSessionId={sessionId} placeholder="Ask"
+    feature={key === 'chat' ? 'ask' : 'code'} role={key === 'chat' ? 'chat' : 'code'} onSubmit={onSubmit} />;
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(render()); });
+  t.after(() => act(() => view.unmount()));
+  const buttons = (label: string) => view.root.findAll(node => typeof node.type === 'string' &&
+    node.props.onPress && (node.props.accessibilityLabel === label || node.props.label === label ||
+      node.props.modifiers?.some?.((modifier: { name: string; value: unknown }) =>
+        modifier.name === 'accessibilityLabel' && modifier.value === label)));
+  const press = (label = 'Send message', times = 1) => act(async () => {
+    const [button] = buttons(label);
+    assert.ok(button, label);
+    for (let i = 0; i < times; i++) void button.props.onPress();
+  });
+  return {
+    sent, calls, draft: () => drafts[key], press, buttons,
+    release: () => act(async () => transfer.resolve()),
+    failUpload: () => act(async () => transfer.reject(new Error('Upload interrupted'))),
+    retryTransfer: () => { transfer = deferred(); },
+    takeoverSignal: () => takeoverSignal,
+    finishTakeover: () => act(async () => takeover.resolve()),
+    persist: (fn: typeof persist) => { persist = fn; },
+    edit: (value: string) => act(async () => ref.current?.setText(value, { focus: false })),
+    context: (change: { scope?: string; sessionId?: string; computer?: string; account?: string; connection?: string }) => act(async () => {
+      scope = change.scope ?? scope;
+      sessionId = change.sessionId ?? sessionId;
+      computer = change.computer ?? computer;
+      account = change.account ?? account;
+      connection = change.connection ?? connection;
+      view.update(render());
+    }),
+    pick: () => platform === 'ios' ? press('Gallery') : act(async () => {
+      const menu = view.root.find(node => String(node.type) === 'MenuView' &&
+        node.props.actions.some((action: { id: string }) => action.id === 'library'));
+      menu.props.onPressAction({ nativeEvent: { event: 'library' } });
+    }),
+  };
+}
+
+for (const platform of ['ios', 'android'] as const) {
+  test(`${platform}: the first tap after picking registers while transfer is held and submits once`, async t => {
+    const caption = platform === 'ios' ? '' : 'Keep this caption';
+    const f = await fixture(t, platform, platform === 'ios' ? 'code:example' : 'worker:example', caption, true);
+    await f.pick();
+    assert.deepEqual(f.calls, ['start']);
+    await f.press();
+    assert.equal(f.buttons('Sending message').length, 1);
+    assert.equal(f.sent.length, 0);
+    await f.press('Sending message', 2);
+    await f.release();
+    assert.deepEqual(f.calls, ['start', 'chunk', 'finish']);
+    assert.equal(f.sent.length, 1);
+    assert.equal(f.sent[0]?.text, caption);
+    assert.ok(f.sent[0]?.images?.[0]?.imageUpload?.fileId);
+    assert.deepEqual(f.draft(), { text: '' });
+    assert.equal(f.buttons('Sending message').length, 0);
+  });
+}
+
+test('Ask sends a ready photo directly and text-only needs no attachment transfer', async t => {
+  const f = await fixture(t, 'ios', 'chat', 'Describe it');
+  await f.release();
+  await f.press();
+  assert.equal(f.sent.length, 1);
+  await f.edit('Text-only follow-up');
+  await f.press();
+  assert.deepEqual(f.sent[1], { text: 'Text-only follow-up', images: undefined, later: undefined });
+  assert.deepEqual(f.calls, ['start', 'chunk', 'finish']);
+});
+
+test('cancellation retains the caption and retry joins the same photo transfer', async t => {
+  const f = await fixture(t, 'ios', 'code:example', 'Keep this caption');
+  await f.press();
+  await f.press('Cancel');
+  assert.equal(f.buttons('Sending message').length, 0);
+  assert.deepEqual(f.draft()?.images, [image]);
+  assert.equal(f.draft()?.text, 'Keep this caption');
+  await f.press();
+  await f.release();
+  assert.equal(f.sent.length, 1);
+  assert.deepEqual(f.calls, ['start', 'chunk', 'finish']);
+});
+
+test('caption edits and revision, computer or account changes invalidate pending sends', async t => {
+  for (const change of [{ scope: 'revision-2' }, { computer: 'another-computer' }, { account: 'another-account' }]) {
+    const f = await fixture(t, 'android', 'worker:example', 'Original');
+    await f.press();
+    await f.edit('New caption');
+    assert.equal(f.buttons('Sending message').length, 0);
+    await f.press();
+    await f.context(change);
+    await f.release();
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.buttons('Sending message').length, 0);
+    assert.deepEqual(f.draft()?.images, [image]);
+    assert.equal(f.draft()?.text, 'New caption');
+  }
+});
+
+test('a late photo receipt does not send after cancellation without a retry', async t => {
+  const f = await fixture(t, 'android', 'worker:example', 'Keep the photo');
+  await f.press();
+  await f.press('Cancel');
+  await f.release();
+  assert.equal(f.sent.length, 0);
+  assert.equal(f.buttons('Sending message').length, 0);
+  assert.deepEqual(f.draft(), { text: 'Keep the photo', images: [image] });
+});
+
+test('editing a caption during document preparation stops the original Send and reuses the completed transfer', async t => {
+  const f = await fixture(t, 'android', 'worker:example', 'Original caption', false, document);
+  assert.deepEqual(f.calls, ['document']);
+  await f.press();
+  assert.equal(f.buttons('Sending message').length, 1);
+  await f.edit('Updated caption');
+  await f.release();
+  assert.equal(f.buttons('Sending message').length, 0);
+  assert.equal(f.sent.length, 0);
+  assert.deepEqual(f.draft(), { text: 'Updated caption', images: [document] });
+  await f.press();
+  assert.deepEqual(f.sent, [{ text: 'Updated caption', images: [document], later: undefined }]);
+  assert.deepEqual(f.calls, ['document']);
+});
+
+test('upload failure uses the queue path and a rejected save retains the draft for retry', async t => {
+  const f = await fixture(t, 'android', 'worker:example', 'Save this');
+  const disk = deferred();
+  f.persist(async () => { await disk.promise; return false; });
+  await f.press();
+  await f.failUpload();
+  assert.equal(f.sent[0]?.later, 'Upload interrupted');
+  await f.press('Sending message', 3);
+  assert.equal(f.sent.length, 1);
+  await act(async () => disk.resolve());
+  assert.equal(f.draft()?.text, 'Save this');
+  assert.deepEqual(f.draft()?.images, [image]);
+  f.retryTransfer();
+  f.persist(async () => {});
+  await f.press();
+  await f.release();
+  assert.equal(f.sent.length, 2);
+  assert.ok(f.sent[1]?.images?.[0]?.imageUpload);
+  assert.deepEqual(f.draft(), { text: '' });
+});
+
+test('offline sends hand the local image to the outbox without waiting for a receipt', async t => {
+  const f = await fixture(t, 'android', 'worker:example', 'Queue this', true);
+  await f.context({ connection: 'offline' });
+  await f.pick();
+  await f.press();
+  assert.equal(f.sent.length, 1);
+  assert.deepEqual(f.sent[0]?.images, [image]);
+  assert.deepEqual(f.calls, []);
+});
+
+test('an accepted send clears its draft even if the conversation gains a provider session while saving', async t => {
+  const f = await fixture(t, 'ios', 'code:example', 'Start a new conversation');
+  const disk = deferred();
+  f.persist(() => disk.promise);
+  await f.release();
+  await f.press();
+  assert.equal(f.sent.length, 1);
+  await f.context({ sessionId: 'fixture-provider-session' });
+  await act(async () => disk.resolve());
+  assert.deepEqual(f.draft(), { text: '' });
+});
+
+test('changing workspaces aborts a pending control takeover before any image submission', async t => {
+  const f = await fixture(t, 'ios', 'code:example', 'Keep this draft', true);
+  await f.context({ connection: 'other_device' });
+  await f.pick();
+  await f.press();
+  const signal = f.takeoverSignal();
+  assert.equal(signal?.aborted, false);
+  await f.context({ scope: 'revision-2' });
+  assert.equal(signal?.aborted, true);
+  await f.finishTakeover();
+  assert.equal(f.sent.length, 0);
+  assert.deepEqual(f.draft(), { text: 'Keep this draft', images: [image] });
+});

@@ -10,6 +10,10 @@ import type { DiffChanges } from './diffChanges';
 import { perf } from './perfMeter';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER,
+  ConnectionSupervisor,
+  CodeReadRoutes,
+  type CodeReadRequest,
+  type CodeReadResult,
   interactiveRoomRequest,
   passiveRoomRequest,
   type DeviceActivity,
@@ -537,6 +541,7 @@ export function collapseHeartbeats(events: readonly RoomDiagEvent[]): RoomDiagEv
 }
 
 const MAX_RECONNECT_ATTEMPTS = 6;
+const SEND_CONTROL_TIMEOUT_MS = 10_000;
 
 // How long a "gave up" request (timeout or disconnect) stays recoverable before we
 // truly forget it. The daemon keeps running `claude -p` independent of the phone's
@@ -634,7 +639,8 @@ export class LucidRoomClient {
       if (Date.now() - this.lastInputAt < 1000) return;
       this.lastInputAt = Date.now();
     }
-    this.ws?.send(JSON.stringify({ type: 'client_activity', state }));
+    try { this.ws?.send(JSON.stringify({ type: 'client_activity', state })); }
+    catch { this.recoverLink('activity send failed'); }
   }
 
   private sendRequest(payload: string): void {
@@ -651,9 +657,41 @@ export class LucidRoomClient {
   private readonly codeReplays = new Map<string, TurnReplay<HarnessStreamEvent | null>>();
   private lastComputerId?: string;
   private computerEpoch = 0;
+  private verifiedPresenceEpoch?: number;
 
   codeDeliveryScope() {
-    return { connection: this.connectEpoch, computer: this.computerEpoch, ready: this.status === 'open' && this.daemonConnected };
+    return { connection: this.supervisor.epoch, computer: this.computerEpoch, ready: this.status === 'open' && this.daemonConnected };
+  }
+  readonly codeReadRoutes = new CodeReadRoutes();
+  readCode(request: CodeReadRequest, signal?: AbortSignal) {
+    if (this.closedByUser) return Promise.resolve({ state: 'denied', reason: 'The connection is closed.' } as const);
+    return this.codeReadRoutes.read(request, {
+      pair: () => {
+        if (this.status === 'open' && this.daemonConnected && this.verifiedPresenceEpoch === this.supervisor.epoch &&
+            !this.isSocketLikelyDead())
+          return { computerId: this.computerPresence?.computer?.id, protocol: this.computerPresence?.runtime?.protocol };
+      },
+      read: read => this.readCodeOverRelay(read, signal),
+    }, signal);
+  }
+
+  private async readCodeOverRelay(read: CodeReadRequest, signal?: AbortSignal) {
+    if (this.pending.has(read.id)) throw new Error('Request is already pending.');
+    let abort: (() => void) | undefined;
+    return new Promise<CodeReadResult>((resolve, reject) => {
+      abort = () => { this.finish(read.id); reject(signal?.reason); };
+      signal?.addEventListener('abort', abort, { once: true });
+      this.enqueue(read, {
+        onDelta: () => {}, onDone: () => {},
+        modelRequestFailure: 'Could not read from your computer.',
+        onError: message => reject(new Error(message)),
+        onInterrupted: message => reject(new Error(message)),
+        onGaveUp: () => reject(new Error('Could not read from your computer.')),
+        onConfig: (config, meta) => meta.error ? reject(new Error(meta.error)) :
+          resolve({ state: 'ready', value: { kind: 'config', requestId: read.id, config } }),
+        onWorkspaces: snapshot => resolve({ state: 'ready', value: { kind: 'workspaces', requestId: read.id, snapshot } }),
+      }, CODE_FIRST_TOKEN_TIMEOUT, read.id);
+    }).finally(() => { if (abort) signal?.removeEventListener('abort', abort); });
   }
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   // Payloads kept so a request that lands while the daemon is mid-reconnect (room
@@ -675,29 +713,16 @@ export class LucidRoomClient {
   private readonly probed = new Map<string, { at: number; runningAt?: number }>();
   private outbox: string[] = [];
   private closedByUser = false;
-  // Auto-reconnect state: a dropped socket heals itself with capped backoff, so
-  // there's no manual "Reconnect" in the common case. After MAX_RECONNECT_ATTEMPTS
-  // it gives up (status 'closed') and the UI offers a last-resort Retry.
-  private connecting = false;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private refused = false;
+  private readonly supervisor = new ConnectionSupervisor(attempt =>
+    Math.min(1000 * 2 ** attempt, 15_000) + Math.floor(Math.random() * 500));
+  private opening?: ReturnType<typeof setTimeout>;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
-  private attempt = 0;
-  // Monotonic dial counter. `connect()` awaits a token before opening its socket; a
-  // reconnect() (foreground resume, a send onto a stale socket) fired during that gap would
-  // otherwise start a SECOND dial while the first is still pending — and since the relay pairs
-  // exactly one phone per user, the two sockets evict each other in an endless "Reconnecting…"
-  // loop (the screen-off storm). Each dial claims an epoch; one superseded mid-await abandons
-  // itself so only a single socket is ever in flight.
-  private connectEpoch = 0;
   // Parked because another device holds the room (#221). Distinct from `closedByUser` because
   // `reconnect()` un-sets that one, and every automatic recovery path in here funnels through
   // reconnect — a park that any of them could clear would just restart the eviction duel. Only
   // an explicit `useHere()` (the toast's button, or the human sending a message) clears it.
   private yielded: DeviceYield | null = null;
-  // Ask the relay to take the room from whoever holds it on the NEXT dial only. Set by
-  // `useHere()`, cleared once that socket opens, so a later automatic reconnect can't steal
-  // the room back from a device the human has since moved to.
-  private takeoverNext = false;
   // — Diagnostics / liveness (dev transparency + half-open detection) —
   private readonly diagLog: RoomDiagEvent[] = [];
   private readonly counters: Record<string, number> = {};
@@ -773,31 +798,36 @@ export class LucidRoomClient {
     for (const ask of this.probed.values()) ask.at = -Infinity;
   }
 
-  /** Call when the app returns to the foreground. A background freeze can leave the socket
-   *  dead while `status` still reads 'open' (no `onclose` fired — our timers were frozen),
-   *  so don't trust the status: if we're not open, or we're "open" but the socket looks
-   *  dead, force a fresh dial NOW — before the user can send onto a corpse. This closes the
-   *  "sent right after unlocking → no reply" gap: the fresh open flushes the outbox, and a
-   *  send made in the meantime is routed there by `enqueue` instead of vanishing. Any turn that
-   *  was mid-stream when we froze is stranded recoverable first (see {@link strandInFlight}) so
-   *  the recovery pull picks it up once we're back — instead of leaving it a dead spinner. */
+  /** A platform freeze can suppress close callbacks. Probe an apparently live socket
+   * and preserve its turns if a frame arrives. Proven loss goes through normal recovery. */
   resumeForeground(): void {
-    this.activity('foreground');
+    this.foreground = true;
     // A parked client stays parked: picking the phone up is not the same as asking for the
     // room, and if both devices reclaimed on foreground they'd trade it back and forth.
-    if (this.closedByUser || this.yielded) return;
+    if (this.closedByUser || this.yielded || this.refused) return;
     this.diag('foreground');
     if (this.status !== 'open') {
       this.strandInFlight();
-      this.reconnect();
+      if (!this.supervisor.dialing) this.reconnect();
       return;
     }
     if (this.isSocketLikelyDead()) {
       const gap = Math.round((Date.now() - (this.lastInboundAt ?? Date.now())) / 1000);
-      this.diag('dead', `foreground: ${gap}s since inbound`);
-      this.strandInFlight();
-      this.reconnect();
+      this.recoverLink(`foreground: ${gap}s since inbound`);
+      return;
     }
+    const socket = this.ws;
+    if (!socket || this.supervisor.wakePending) return;
+    this.activity('foreground');
+    if (this.ws === socket)
+      this.supervisor.probeWake(() => socket.send('{"t":"ka"}'), () => this.recoverLink('wake probe unanswered'));
+  }
+
+  private recoverLink(reason: string) {
+    if (this.closedByUser || this.yielded || this.refused) return;
+    this.diag('dead', reason);
+    this.strandInFlight();
+    this.reconnect();
   }
 
   /** Log the app going to the background, so a gap in the event log reads as
@@ -818,7 +848,7 @@ export class LucidRoomClient {
       url: this.opts.url,
       daemonConnected: this.daemonConnected,
       machine: this.daemonMachine,
-      attempt: this.attempt,
+      attempt: this.supervisor.attempts,
       closeCode: this.lastCloseCode,
       pending: this.pending.size,
       lost: this.lost.size,
@@ -1003,12 +1033,17 @@ export class LucidRoomClient {
     this.opts.onDiag?.(e);
   }
 
-  async connect(): Promise<void> {
-    if (this.closedByUser || this.yielded || this.ws || this.connecting) return;
-    this.connecting = true;
-    // Claim this dial. If a reconnect() supersedes us while we await the token below, its
-    // fresh connect() bumps the epoch past ours and we abandon rather than open a rival socket.
-    const epoch = ++this.connectEpoch;
+  connect(): Promise<void> { return this.dial(); }
+
+  private async dial(canTakeover?: () => boolean): Promise<void> {
+    if (this.closedByUser || this.yielded || this.refused || this.ws) return;
+    const epoch = this.supervisor.begin();
+    if (epoch === undefined) return;
+    this.opening = setTimeout(() => {
+      if (!this.supervisor.current(epoch) || !this.supervisor.dialing) return;
+      this.detachSocket();
+      this.scheduleReconnect();
+    }, 15_000);
     this.diag('connect');
     this.setStatus('connecting');
     let token: string | null = null;
@@ -1019,35 +1054,33 @@ export class LucidRoomClient {
     } catch {
       // fall through with no token → the room rejects and we surface it via onClose
     }
-    if (epoch !== this.connectEpoch) {
-      // A newer dial (reconnect) started while we awaited the token — it now owns
-      // `this.ws`/`this.connecting`. Abandon silently so the two never race on the relay.
-      return;
-    }
-    if (this.closedByUser) {
-      this.connecting = false;
-      return;
-    }
+    if (!this.supervisor.current(epoch) || this.closedByUser || this.yielded) return;
 
     const makeSocket =
       this.opts.socketFactory ??
       ((url: string, options?: { headers?: Record<string, string> }) =>
         new (WebSocket as unknown as RNWebSocketCtor)(url, undefined, options));
-    const ws = makeSocket(
-      this.takeoverNext ? `${this.opts.url}&takeover=1` : this.opts.url,
-      token ? { headers: { Authorization: `Bearer ${token}`, ...(proof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: proof } : {}) } } : undefined
-    );
+    let ws: WebSocket;
+    try {
+      ws = makeSocket(
+        canTakeover?.() ? `${this.opts.url}&takeover=1` : this.opts.url,
+        token ? { headers: { Authorization: `Bearer ${token}`, ...(proof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: proof } : {}) } } : undefined
+      );
+    } catch {
+      this.detachSocket();
+      this.scheduleReconnect();
+      return;
+    }
     this.ws = ws;
-    this.connecting = false;
 
     // Every handler below is guarded on `this.ws === ws`: once a socket is superseded (a
     // reconnect detached and replaced it) its late open/message/close events must not touch
     // shared state — a stray onclose nulling the live `this.ws` or stopping its keepalive is
     // exactly what turned one drop into a self-sustaining reconnect storm.
     ws.onopen = () => {
-      if (this.ws !== ws) return;
-      this.takeoverNext = false; // the claim is spent; later reconnects dial as an ordinary peer
-      this.attempt = 0;
+      if (this.ws !== ws || !this.supervisor.opened(epoch)) return;
+      clearTimeout(this.opening);
+      this.supervisor.ready();
       this.keepalivesSinceProof = 0;
       this.lastOpenAt = Date.now();
       this.diag('open');
@@ -1072,8 +1105,12 @@ export class LucidRoomClient {
     ws.onclose = (e: WebSocketCloseEvent) => {
       if (this.ws !== ws) return; // a superseded/orphaned socket closing — leave live state alone
       this.ws = null;
+      clearTimeout(this.opening);
+      this.supervisor.retire();
       this.stopKeepalive();
       this.daemonConnected = false; // socket down → the Mac's presence in this room is unknown
+      this.refused = e?.code === 4401 || e?.code === 4403 || e?.code === 4410;
+      if (this.refused) this.codeReadRoutes.bind();
       if (typeof e?.code === 'number') this.lastCloseCode = e.code;
       this.diag('close', typeof e?.code === 'number' ? String(e.code) : undefined);
       // Quietly end any in-flight turns on a drop — the connection toast now owns all
@@ -1088,7 +1125,7 @@ export class LucidRoomClient {
       if (typeof e?.code === 'number') this.opts.onClose?.(e.code);
       // `yielded`: the close we were just told to expect — another device has the room, so
       // redialling would only evict it and start the duel again.
-      if (this.closedByUser || this.yielded) {
+      if (this.closedByUser || this.yielded || this.refused) {
         this.setStatus('closed');
         return;
       }
@@ -1103,7 +1140,7 @@ export class LucidRoomClient {
     this.stopKeepalive();
     this.lastKeepaliveAt = null; // fresh socket — don't inherit the previous one's clock
     this.keepaliveTimer = setInterval(() => {
-      if (!this.ws || this.status !== 'open') return;
+      if (!this.ws || this.status !== 'open' || this.supervisor.wakePending) return;
       // Timer-suspension fingerprint: if this fire is far later than KEEPALIVE_MS after the
       // previous one, the JS event loop was frozen (backgrounded/locked). Surface it so the
       // tell-tale multi-minute hole in the keepalive log reads as an explicit
@@ -1123,13 +1160,11 @@ export class LucidRoomClient {
       // reading 'open'. Guarded on pongsSeen so a non-echoing/older server (or an idle chat
       // that legitimately has no inbound) is never falsely reconnected.
       if (this.pongsSeen > 0 && this.keepalivesSinceProof >= DEAD_AFTER_KEEPALIVES) {
-        this.diag('dead', `${this.keepalivesSinceProof} keepalives unanswered`);
-        this.stopKeepalive();
-        this.strandInFlight(); // same corpse as a foreground freeze — keep in-flight turns recoverable
-        this.reconnect();
+        this.recoverLink(`${this.keepalivesSinceProof} keepalives unanswered`);
         return;
       }
-      this.ws.send('{"t":"ka"}');
+      try { this.ws.send('{"t":"ka"}'); }
+      catch { this.recoverLink('keepalive send failed'); return; }
       this.keepalivesSinceProof++;
       this.diag('keepalive');
     }, KEEPALIVE_MS);
@@ -1148,17 +1183,14 @@ export class LucidRoomClient {
    *  network/server returns. A dropped connection must never become permanently dead —
    *  that was the "Can't reach Lucid" that stuck until a manual retry. */
   private scheduleReconnect(): void {
-    if (this.closedByUser || this.yielded || this.reconnectTimer) return;
+    if (this.closedByUser || this.yielded || this.refused || this.supervisor.waiting) return;
     // 'connecting' → passive spinner while we're still within the fast retries;
     // 'closed' → degraded (show Retry) once we've missed enough, but we keep trying.
-    this.setStatus(this.attempt >= MAX_RECONNECT_ATTEMPTS ? 'closed' : 'connecting');
-    const delay = Math.min(1000 * 2 ** this.attempt, 15_000) + Math.floor(Math.random() * 500);
-    this.attempt++;
-    this.diag('reconnect', `#${this.attempt} in ${delay}ms`);
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      void this.connect();
-    }, delay);
+    const attempt = this.supervisor.attempts;
+    const delay = this.supervisor.retryAfter(() => void this.connect());
+    if (delay === undefined) return;
+    this.setStatus(attempt >= MAX_RECONNECT_ATTEMPTS ? 'closed' : 'connecting');
+    this.diag('reconnect', `#${attempt + 1} in ${delay}ms`);
   }
 
   /** Send a streamed ask. Pass `resume` (a prior Claude session id) to continue that thread,
@@ -1680,6 +1712,7 @@ export class LucidRoomClient {
 
   close(): void {
     this.closedByUser = true;
+    this.codeReadRoutes.bind();
     for (const finish of this.controlWaiters) finish(new Error('Connection closed. Your draft is kept.'));
     this.flushRecorder(); // persist the ledger before the client is torn down
     this.stopKeepalive();
@@ -1690,12 +1723,7 @@ export class LucidRoomClient {
       } else this.failModelRequest(id, cb);
     }
     this.clearAllTimers();
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    this.ws?.close();
-    this.ws = null;
+    this.detachSocket();
     this.setStatus('closed');
   }
 
@@ -1705,20 +1733,31 @@ export class LucidRoomClient {
    * socket's handlers so its late events can't clobber the new connection.
    */
   reconnect(): void {
-    if (this.yielded) return; // parked — only `useHere()` gets the room back
+    this.redial();
+  }
+
+  private redial(canTakeover?: () => boolean): void {
+    if (this.yielded && !canTakeover) return;
+    this.yielded = null;
     this.closedByUser = false;
-    this.attempt = 0;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    const stale = this.ws;
-    this.ws = null;
+    this.refused = false;
+    this.supervisor.ready();
+    this.detachSocket();
     this.daemonConnected = false;
     for (const [id, replay] of this.codeReplays) {
       this.pulling.delete(id);
       replay.pause();
     }
+    this.status = 'idle';
+    void this.dial(canTakeover);
+  }
+
+  private detachSocket() {
+    this.supervisor.retire();
+    clearTimeout(this.opening);
+    this.stopKeepalive();
+    const stale = this.ws;
+    this.ws = null;
     if (stale) {
       stale.onopen = null;
       stale.onmessage = null;
@@ -1730,9 +1769,6 @@ export class LucidRoomClient {
         // ignore — already closing
       }
     }
-    this.connecting = false;
-    this.status = 'idle';
-    void this.connect();
   }
 
   /**
@@ -1744,9 +1780,7 @@ export class LucidRoomClient {
    */
   useHere(): void {
     if (this.status === 'open' && this.computerPresence?.automaticControl) { this.activity('input'); return; }
-    this.yielded = null;
-    this.takeoverNext = true;
-    this.reconnect();
+    this.redial(() => true);
   }
 
   setDeviceProfile(profile: import('@lucidity/shared').ControlDeviceProfile): void {
@@ -1763,21 +1797,25 @@ export class LucidRoomClient {
     if (signal.aborted) return Promise.reject(new Error('Send cancelled. Your draft is kept.'));
     if (this.status === 'open' && this.computerPresence?.automaticControl) { this.activity('input'); return Promise.resolve(); }
     const computerId = this.computerPresence?.computer?.id;
+    const deadline = Date.now() + SEND_CONTROL_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
+      const timeoutError = () => new Error('Could not take control. Your draft is kept. Try Send again.');
       const finish = (error?: Error) => {
+        if (!this.controlWaiters.delete(finish)) return;
         clearTimeout(timer);
         signal.removeEventListener('abort', abort);
-        this.controlWaiters.delete(finish);
         if (error) reject(error);
+        else if (Date.now() >= deadline) reject(timeoutError());
         else if (this.computerPresence?.computer?.id !== computerId)
           reject(new Error('Computer changed. Your draft is kept; review it before sending.'));
         else resolve();
       };
       const abort = () => finish(new Error('Send cancelled. Your draft is kept.'));
-      const timer = setTimeout(() => finish(new Error('Could not take control. Your draft is kept. Try Send again.')), 10_000);
+      const timer = setTimeout(() => finish(timeoutError()), SEND_CONTROL_TIMEOUT_MS);
       signal.addEventListener('abort', abort, { once: true });
       this.controlWaiters.add(finish);
-      this.useHere();
+      // The dial can recover as an observer if this particular Send stops waiting for control.
+      this.redial(() => this.controlWaiters.has(finish) && !signal.aborted && Date.now() < deadline);
     });
   }
 
@@ -1788,7 +1826,7 @@ export class LucidRoomClient {
     } catch {
       return;
     }
-    if (typeof json !== 'object' || json === null) return;
+    if (typeof json !== 'object' || json === null || Array.isArray(json)) return;
     const msg = json as Record<string, unknown>;
 
     // Any inbound frame is proof the socket is alive → reset the half-open watchdog.
@@ -1797,6 +1835,7 @@ export class LucidRoomClient {
       this.longestInboundGapMs = Math.max(this.longestInboundGapMs, nowIn - this.lastInboundAt);
     }
     this.lastInboundAt = nowIn;
+    this.supervisor.inbound();
     this.keepalivesSinceProof = 0;
     this.counters['recv'] = (this.counters['recv'] ?? 0) + 1;
 
@@ -1812,8 +1851,10 @@ export class LucidRoomClient {
     // Server-pushed daemon presence (not tied to a request).
     if (msg.type === 'presence') {
       const parsed = ComputerPresenceSchema.safeParse(msg);
+      this.verifiedPresenceEpoch = parsed.success ? this.supervisor.epoch : undefined;
       if (parsed.success) {
         const computerId = parsed.data.computer?.id;
+        this.codeReadRoutes.observePair(computerId, parsed.data.runtime?.protocol);
         if (computerId && this.lastComputerId && this.lastComputerId !== computerId) {
           this.computerEpoch++;
           this.turnScopes.clear();
@@ -1831,7 +1872,9 @@ export class LucidRoomClient {
           this.yielded = null;
           if (!this.activityAnnounced) {
             this.activityAnnounced = true;
+            const socket = this.ws;
             this.activity(this.foreground ? 'foreground' : 'background');
+            if (this.ws !== socket) return;
           }
         }
         this.opts.onComputer?.(parsed.data);
@@ -2426,6 +2469,7 @@ export class LucidRoomClient {
       this.ws.send(payload);
     } else {
       this.outbox.push(payload);
+      if (this.closedByUser || this.yielded || this.refused) return;
       if (this.status === 'open' || this.status === 'closed') this.reconnect();
       else void this.connect();
     }

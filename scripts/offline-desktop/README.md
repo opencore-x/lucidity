@@ -43,3 +43,57 @@ The cold interval includes TSX, child startup and synthetic seeding. Read interv
 Before enabling host reads, bind issuance to the authenticated Desktop device and current account and daemon pairing. Store the bounded lease and its compatibility evidence through the platform credential store. Define how the daemon verifies expiry and invalidates leases on pairing replacement, known revocation or incompatible updates, including after a cold restart. Connect the read route to Desktop main with a typed distinction between an unavailable transport and an explicit denial. Only transport unavailability may choose the relay. Keep write, Terminal and approval paths on their existing control checks.
 
 Paired LAN reads also need a mutually authenticated transport using established device identity and a local address discovery mechanism. Cached addresses only locate the peer. Verify physical MacBook reconnects, Wi-Fi isolation, hosted fallback and the installed Desktop lifecycle before activation. The fixture keeps a controlled clock and one daemon authority, with no provider or hosted calls.
+
+## Same-host grant and UNIX socket (LUCI-641)
+
+The macOS-only case in `hostRead.test.ts` starts a private UNIX socket in each
+daemon fixture process. Desktop main uses `HostReadClient.read(request, signal)`
+and the Settings service over that socket. Only the enrolled bearer reaches
+`ScopedComputerReads`, with the same redacted config and SQLite history functions
+as the pipe fixture. The Node network block allows only the exact socket path
+published by the fixture. It still rejects every TCP connect and fetch. Cold
+samples include the child and TypeScript loader startup. Each timed warm pair
+includes protected discovery, grant verification and both reads.
+
+The fixture injects authenticated device and host identities, compatibility
+state, and Desktop credential encryption. It submits a bearer digest to the
+relay's HTTPS control handler and polls through the daemon's control client. The
+fixture nominates the sole socket allowed by its network guard. Actual Desktop
+discovery reads the daemon's owner-private locator
+and verifies its directory, file and socket before sending the bearer. The daemon
+authenticates the bearer and returns its bound peer and expiry before the shared
+`CodeReadRoutes` supervisor accepts the session. The daemon stores the bearer
+digest and bounded scope in an owner-private, synced record. A new process loads it against current
+authority. The test sees new config and history data under the same revision,
+withholds an in-flight reply after scope changes, and verifies revocation after
+another restart. The Desktop holder uses the existing credential encryption
+interface and binds the saved grant to the exact Desktop sign-in and build. It
+checks its lifecycle before sending and before returning a reply.
+Only a missing endpoint or refused connection can select the relay. An explicit
+denial, expired grant, stale scope, invalid response or aborted read stops there.
+
+Production bootstrap and routing stay gated. To activate this path:
+
+1. The dedicated HTTPS control endpoint is disabled by default. It uses the
+   authenticated Desktop credential, its active registered installation proof,
+   the canonical managed computer credential and local installation proof, and
+   the ready verdict for the exact Desktop release and host protocol. Desktop
+   submission and Keychain wiring are still required. The holder generates the
+   bearer and sends only its digest.
+2. Schedule the daemon control poll when installed routing is enabled. The
+   daemon only accepts evidence from separately authenticated HTTPS, compares
+   its current host credential, computer ID, version and protocol, and stores
+   the original bounded expiry. Explicit control denial removes the grant.
+   The daemon drops a stored binding when a changed local installation is
+   observed. A relay restart clears pending offers. During a hosted outage,
+   revocations the host has yet to learn may take effect at expiry.
+3. Start the private endpoint from installed daemon startup after establishing
+   directory ownership. The Desktop Settings adapter already uses the
+   supervisor behind a disabled gate. Feed it the verified enrollment via
+   Electron safe storage, wire the read-only history UI and keep history pinned
+   to the authorized revision. The same-OS-account boundary assumes other
+   processes running with that account are trusted.
+4. Exercise normal installed cold startup, the real keychain, Settings and
+   history request wiring, and update, repair and rollback before enabling it.
+   The existing pipe simulation covers paired address changes. Physical LAN and
+   discovery need a different transport and remain outstanding.

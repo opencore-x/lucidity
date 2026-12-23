@@ -14,6 +14,7 @@ import {
   nativeImage,
   nativeTheme,
   net,
+  powerMonitor,
   protocol,
   safeStorage,
   shell,
@@ -35,6 +36,8 @@ import { PeopleService } from './peopleService.js';
 import { RepositoryRequestService } from './repositoryRequestService.js';
 import { NotesService, noteMethods } from './notesService.js';
 import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
+import { SupervisedHostReads } from './supervisedHostReads.js';
+import { HostReadCredentialFile } from './hostReadCredential.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 import { applicationMenu } from './menu.js';
@@ -631,6 +634,9 @@ app.whenReady().then(async () => {
         }
       },
     });
+    const resumeCode = () => connection.resume();
+    powerMonitor.on('resume', resumeCode);
+    app.once('will-quit', () => powerMonitor.removeListener('resume', resumeCode));
     const localRepositories = new LocalWorkspaceReader();
     repositoryFolders = new RepositoryFolders({ view: () => connection.view,
       choose: async () => (await dialog.showOpenDialog(window!, { title: 'Choose folders to scan', buttonLabel: 'Scan folders', properties: ['openDirectory', 'multiSelections'] })).filePaths,
@@ -652,7 +658,19 @@ app.whenReady().then(async () => {
     chatAttachments = new ChatAttachmentCache(path.join(app.getPath('userData'), 'Cache', 'chat-attachments'),
       () => workbench.attachmentIdentity ? JSON.stringify([API_URL, workbench.attachmentIdentity]) : undefined,
       (workspaceId, command) => workbench.call('readChatAttachment', { workspaceId, command }) as Promise<import('@lucidity/shared').AttachmentReadResult>);
-    computerSettings = new ComputerSettingsService(connection);
+    // Enable only after the relay-owned enrollment and revocation path is wired.
+    const sameHostReadsEnabled: boolean = false;
+    const release = __LUCIDITY_CODE_RELEASE_ID__;
+    const hostReads = sameHostReadsEnabled && process.platform === 'darwin' && release ? new SupervisedHostReads({
+      directory: path.join(homedir(), '.lucidity', 'offline-reads'),
+      store: new HostReadCredentialFile(app.getPath('userData'), encryption),
+      routes: connection.codeReadRoutes,
+      view: () => connection.view,
+      credential: () => connection.auth.credential,
+      route: (read, signal) => connection.readCode(read, signal),
+      release,
+    }) : undefined;
+    computerSettings = new ComputerSettingsService(connection, hostReads);
     tasks = new TaskService({
       apiUrl: API_URL,
       session: () => {

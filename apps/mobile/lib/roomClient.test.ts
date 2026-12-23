@@ -2095,7 +2095,7 @@ for (const workerId of [undefined, '01900000-0000-7000-8000-000000000099']) {
 
 
 test('saved mobile Code resolves a lost acknowledgement before any identical resend', async t => {
-  const { client, socket } = await makeClient();
+  const { client, socket, sockets } = await makeClient();
   t.after(() => client.close());
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   socket().open();
@@ -2118,7 +2118,7 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
     },
   };
   const frames = () => socket().sent.map(line => JSON.parse(line));
-  const codeFrames = () => frames().filter(frame => frame.kind === 'code');
+  const codeFrames = () => sockets.flatMap(link => link.sent.map(line => JSON.parse(line))).filter(frame => frame.kind === 'code');
   const reply = (state: 'accepted' | 'missing', revision = '6') => {
     const requestId = frames().at(-1)!.id;
     assert.equal(frames().at(-1)!.command.requestId, turnId);
@@ -2132,6 +2132,12 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
   await recoverOrSendCode(item, make('Original'), '6', host);
   assert.equal(codeFrames().length, 1);
   client.forget(turnId);
+  socket().drop();
+  client.resumeForeground();
+  client.resumeForeground();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  socket().open();
   const acknowledged = recoverOrSendCode(item, make('Changed draft'), '6', host);
   reply('accepted'); await acknowledged;
   assert.equal(recoveries, 1);
@@ -2152,4 +2158,254 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
   const retry = recoverOrSendCode(item, make('Changed draft'), '6', host);
   reply('missing'); await retry;
   assert.deepEqual(codeFrames(), [codeFrames()[0], codeFrames()[0]]);
+});
+
+test('simultaneous foreground signals share one credentials lookup and late dials cannot replace it', async t => {
+  let finishToken!: (token: string) => void;
+  let calls = 0;
+  const sockets: FakeSocket[] = [];
+  const client = new LucidRoomClient({
+    url: 'ws://fixture?role=phone',
+    getToken: () => { calls++; return new Promise(resolve => { finishToken = resolve; }); },
+    socketFactory: () => { const socket = new FakeSocket(); sockets.push(socket); return socket as unknown as WebSocket; },
+  });
+  t.after(() => client.close());
+  const first = client.connect();
+  const lateToken = finishToken;
+  for (let i = 0; i < 8; i++) client.resumeForeground();
+  assert.equal(calls, 1);
+  client.reconnect();
+  assert.equal(calls, 2);
+  lateToken('retired');
+  await first;
+  assert.equal(sockets.length, 0);
+  finishToken('current');
+  await tick();
+  assert.equal(sockets.length, 1);
+  sockets[0]!.open();
+  assert.equal(client.getStatus(), 'open');
+});
+
+test('scoped reads upgrade off the mobile relay without claiming control or moving live Code', async t => {
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const runtime = client.getComputerPresence()!.runtime!;
+  const scope = { accountId: 'fixture-account', deviceId: 'this-one', computerId: 'c1', protocol: runtime.protocol };
+  const read = { id: '01900000-0000-7000-8000-000000000099', kind: 'workspaces',
+    command: { action: 'history', checkout: true, repoId: 'repo', revision: '6' } } as const;
+  const value = { kind: 'workspaces' as const, requestId: read.id, snapshot: { workers: [] } };
+  client.codeReadRoutes.bind(scope);
+  const relay = client.readCode(read);
+  assert.equal(JSON.parse(socket().sent.at(-1)!).id, read.id);
+  socket().message(value);
+  assert.deepEqual(await relay, { state: 'ready', value });
+  client.code('repo', 'Keep working', NOOP);
+  const sent = socket().sent.length;
+  const accepted = await client.codeReadRoutes.probe('lan', async () => ({ state: 'ready', value: {
+    scope, expiresAt: Date.now() + 5000,
+    read: async input => {
+      assert.deepEqual(input, read);
+      return { state: 'ready', value };
+    },
+  } }));
+  assert.equal(accepted.state, 'ready');
+  assert.deepEqual(await client.readCode(read), { state: 'ready', value });
+  assert.equal(socket().sent.length, sent);
+  assert.equal(sockets.length, 1);
+  assert.equal(client.snapshot().pending, 1);
+  client.close();
+  assert.equal((await client.readCode(read)).state, 'denied');
+});
+
+test('a timed-out explicit takeover cannot attach its claim to the automatic retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+  let resolveTakeover!: (token: string) => void;
+  let lookups = 0;
+  const urls: string[] = [];
+  const client = new LucidRoomClient({
+    url: 'ws://fixture?role=phone',
+    getToken: () => ++lookups === 1 ? new Promise(resolve => { resolveTakeover = resolve; }) : Promise.resolve('next'),
+    socketFactory: url => { urls.push(url); return new FakeSocket() as unknown as WebSocket; },
+  });
+  t.after(() => client.close());
+  client.useHere();
+  t.mock.timers.tick(15_001);
+  t.mock.timers.tick(2000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(lookups, 2);
+  assert.deepEqual(urls, ['ws://fixture?role=phone']);
+
+  resolveTakeover('late');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(urls.length, 1);
+  client.useHere();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(urls, ['ws://fixture?role=phone', 'ws://fixture?role=phone&takeover=1']);
+});
+
+test('foreground wake coalesces a silent half-open link and recovers without resubmitting', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10_000 });
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const first = socket();
+  const id = client.ask('Keep working', NOOP);
+  first.message({ type: 'delta', requestId: id, text: 'partial', seq: 1 });
+  const late = first.onmessage!;
+  for (let i = 0; i < 8; i++) client.resumeForeground();
+  assert.equal(first.sent.filter(frame => JSON.parse(frame).t === 'ka').length, 1);
+  t.mock.timers.tick(749);
+  assert.equal(turn(client, id)!.state, 'streaming');
+  t.mock.timers.tick(1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  assert.equal(turn(client, id)!.state, 'lost');
+  socket().open();
+  late({ data: JSON.stringify({ type: 'done', requestId: id, seq: 2, text: 'old socket' }) });
+  assert.equal(turn(client, id)!.state, 'lost');
+  assert.equal(socket().sent.some(frame => JSON.parse(frame).kind === 'ask'), false);
+});
+
+test('foreground proof keeps the mobile socket and a failed keepalive does not wait for close', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10_000 });
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  client.resumeForeground();
+  t.mock.timers.tick(100);
+  socket().message({ t: 'kb' });
+  t.mock.timers.tick(750);
+  assert.equal(sockets.length, 1);
+  socket().send = () => { throw new Error('closed pipe'); };
+  t.mock.timers.tick(10_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  socket().drop(4403);
+  client.resumeForeground();
+  t.mock.timers.tick(5000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+});
+
+test('a failed foreground activity frame produces one replacement dial', async t => {
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const old = socket();
+  old.message({ ...client.getComputerPresence(), automaticControl: 1 });
+  old.send = () => { throw new Error('closed pipe'); };
+  for (let i = 0; i < 8; i++) client.resumeForeground();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  assert.ok(old.closed);
+});
+
+test('a late binding cannot fall back to a different live pairing, and offline verified reads still work', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const runtime = client.getComputerPresence()!.runtime!;
+  const scope = { accountId: 'fixture', deviceId: 'device', computerId: 'c1', protocol: runtime.protocol };
+  const request = { id: '01900000-0000-7000-8000-000000000097', kind: 'workspaces',
+    command: { action: 'history', checkout: true, repoId: 'repo', revision: '6' } } as const;
+  const sent = socket().sent.length;
+  client.codeReadRoutes.bind({ ...scope, computerId: 'other' });
+  assert.equal((await client.readCode(request)).state, 'denied');
+  client.codeReadRoutes.bind({ ...scope, protocol: runtime.protocol + 1 });
+  assert.equal((await client.readCode(request)).state, 'denied');
+  client.codeReadRoutes.bind(scope);
+  socket().message({ type: 'presence', daemonConnected: true, computer: { id: 42 } });
+  assert.equal((await client.readCode(request)).state, 'unavailable');
+  assert.equal(socket().sent.length, sent);
+
+  socket().drop();
+  client.codeReadRoutes.bind(scope);
+  const value = { kind: 'workspaces' as const, requestId: request.id, snapshot: { workers: [] } };
+  await client.codeReadRoutes.probe('same-host', async () => ({
+    state: 'ready', value: { scope, expiresAt: Date.now() + 5000, read: async () => ({ state: 'ready', value }) },
+  }));
+  assert.deepEqual(await client.readCode(request), { state: 'ready', value });
+  assert.equal(socket().sent.length, sent);
+});
+
+for (const stage of ['token', 'proof'] as const) {
+  for (const end of ['abort', 'timeout'] as const) {
+    test(`Send ${end} during ${stage} lookup dials only as an observer`, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+      let release!: (value: string) => void;
+      const held = new Promise<string>(resolve => { release = resolve; });
+      let proofLookups = 0;
+      const urls: string[] = [];
+      const sockets: FakeSocket[] = [];
+      const client = new LucidRoomClient({
+        url: 'ws://fixture?role=phone',
+        getToken: async () => stage === 'token' ? held : 'token',
+        getInstallationProof: async () => { proofLookups++; return stage === 'proof' ? held : 'proof'; },
+        socketFactory: url => {
+          urls.push(url);
+          const socket = new FakeSocket();
+          sockets.push(socket);
+          return socket as unknown as WebSocket;
+        },
+      });
+      t.after(() => client.close());
+      const controller = new AbortController();
+      const rejected = assert.rejects(client.useHereForSend(controller.signal),
+        end === 'abort' ? /Send cancelled/ : /Could not take control/);
+      await Promise.resolve();
+      assert.equal(proofLookups, stage === 'proof' ? 1 : 0);
+      if (end === 'abort') controller.abort();
+      else t.mock.timers.tick(10_001);
+      await rejected;
+      assert.deepEqual(urls, []);
+      release('late-credential');
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.deepEqual(urls, ['ws://fixture?role=phone']);
+      sockets[0]!.open();
+      sockets[0]!.message({ ...client.getComputerPresence(), readOnly: true });
+      const fresh = client.useHereForSend(new AbortController().signal);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(urls[1], 'ws://fixture?role=phone&takeover=1');
+      sockets[1]!.open();
+      await fresh;
+    });
+  }
+}
+
+test('cancelling an older Send preserves a newer takeover and ignores the old credential', async t => {
+  const sockets: FakeSocket[] = [], urls: string[] = [];
+  const held: ((token: string) => void)[] = [];
+  let initial = true;
+  const client = new LucidRoomClient({
+    url: 'ws://fixture?role=phone',
+    getToken: () => {
+      if (!initial) return new Promise(resolve => { held.push(resolve); });
+      initial = false;
+      return Promise.resolve('initial');
+    },
+    socketFactory: url => {
+      urls.push(url);
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket as unknown as WebSocket;
+    },
+  });
+  t.after(() => client.close());
+  await client.connect();
+  sockets[0]!.open();
+  const older = new AbortController();
+  const rejected = assert.rejects(client.useHereForSend(older.signal), /Send cancelled/);
+  const newer = client.useHereForSend(new AbortController().signal);
+  older.abort();
+  await rejected;
+  held[0]!('old');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(urls.length, 1);
+  held[1]!('fresh');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(urls, ['ws://fixture?role=phone', 'ws://fixture?role=phone&takeover=1']);
+  sockets[1]!.open();
+  await newer;
+  assert.deepEqual(sockets[1]!.sent, []);
 });

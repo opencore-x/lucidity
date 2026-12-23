@@ -1753,6 +1753,7 @@ export function ChatSurface({
                   role={composerRole}
                   feature={feature}
                   draftKey={draftKey}
+                  draftScope={codeReply?.scopeKey}
                   commandSessionId={commandSessionId}
                   commandContext={commandContext}
                   provider={provider}
