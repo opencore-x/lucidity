@@ -27,14 +27,15 @@ export type HostReadCredential = z.infer<typeof hostReadCredentialSchema>;
 type Target = { socketPath: string; credential: HostReadCredential };
 
 const verification = hostReadCredentialSchema.omit({ token: true });
-function exchange<T>(target: Target, path: '/read' | '/verify', body: HostReadRequest | undefined, signal: AbortSignal,
+function exchange<T>(target: { socketPath: string; token: string; computerId: string },
+  path: '/read' | '/verify', body: HostReadRequest | undefined, signal: AbortSignal,
   parse: (payload: unknown) => T): Promise<Result<T>> {
   return new Promise(resolve => {
     const json = body === undefined ? '' : JSON.stringify(body);
     let received = false;
     const req = request({
       socketPath: target.socketPath, path, method: 'POST', agent: false, signal,
-      headers: { authorization: `Bearer ${target.credential.token}`, 'content-type': 'application/json',
+      headers: { authorization: `Bearer ${target.token}`, 'content-type': 'application/json',
         'content-length': Buffer.byteLength(json) },
     }, res => {
       received = true;
@@ -57,7 +58,7 @@ function exchange<T>(target: Target, path: '/read' | '/verify', body: HostReadRe
         try {
           const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           const response = parse(payload);
-          resolve({ status: 'ready', computerId: target.credential.peer.computerId, response });
+          resolve({ status: 'ready', computerId: target.computerId, response });
         } catch { resolve({ status: 'denied' }); }
       });
     });
@@ -67,6 +68,16 @@ function exchange<T>(target: Target, path: '/read' | '/verify', body: HostReadRe
     });
     req.end(json);
   });
+}
+
+export async function verifyOfferedHostRead(socketPath: string, token: string, computerId: string, signal: AbortSignal) {
+  if (!isAbsolute(socketPath) || Buffer.byteLength(socketPath) >= 104 || !hostReadCredentialSchema.shape.token.safeParse(token).success)
+    return { status: 'denied' } as const;
+  return exchange({ socketPath, token, computerId }, '/verify', undefined, signal, payload => verification.parse(payload));
+}
+
+function socketTarget({ socketPath, credential }: Target) {
+  return { socketPath, token: credential.token, computerId: credential.peer.computerId };
 }
 
 /** Desktop main only. Provision must validate the owner-private socket location
@@ -81,7 +92,7 @@ export class HostReadClient {
   }) {}
 
   read(body: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> {
-    return this.send(signal, (target, budget) => exchange(target, '/read', body, budget, payload => {
+    return this.send(signal, (target, budget) => exchange(socketTarget(target), '/read', body, budget, payload => {
       const response = body.kind === 'getConfig' ? ConfigResponseSchema.parse(payload) : historyResponse.parse(payload);
       if (response.requestId !== body.id) throw Error('Unexpected host read response.');
       return response;
@@ -89,7 +100,7 @@ export class HostReadClient {
   }
 
   verify(signal: AbortSignal) {
-    return this.send(signal, (target, budget) => exchange(target, '/verify', undefined, budget, payload => {
+    return this.send(signal, (target, budget) => exchange(socketTarget(target), '/verify', undefined, budget, payload => {
       const verified = verification.parse(payload);
       const { peer, expiresAt } = target.credential;
       if (peer.accountId !== verified.peer.accountId || peer.computerId !== verified.peer.computerId ||
