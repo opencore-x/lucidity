@@ -81,7 +81,7 @@ export function throwIfLanReadAborted(signal: AbortSignal): void {
   if (signal.aborted) throw signal.reason ?? new Error('Paired LAN read cancelled.');
 }
 
-function matchesHistoryScope(command: Extract<PairedLanReadRequest, { kind: 'workspaces' }>['command'],
+export function matchesPairedLanHistoryScope(command: Extract<PairedLanReadRequest, { kind: 'workspaces' }>['command'],
   { checkout, workers }: ReturnType<typeof historyReply.parse>): boolean {
   if ('workerId' in command) {
     const worker = workers[0];
@@ -101,7 +101,7 @@ function decodeReply(request: PairedLanReadRequest, body: string): PairedLanRead
     if (request.kind === 'getConfig') return ConfigResponseSchema.parse(reply);
     if (request.kind !== 'workspaces' || reply.kind !== 'workspaces') throw new PairedLanReadError('failed');
     const snapshot = historyReply.parse(reply.snapshot);
-    if (!matchesHistoryScope(request.command, snapshot)) throw new PairedLanReadError('failed');
+    if (!matchesPairedLanHistoryScope(request.command, snapshot)) throw new PairedLanReadError('failed');
     return { kind: 'workspaces', requestId: request.id, snapshot };
   } catch (cause) {
     throw new PairedLanReadError('failed', { cause });
