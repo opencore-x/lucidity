@@ -151,7 +151,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   await until(() => evaluate("!document.querySelector('.settings-page')"));
   await click('.is-exclusive .repository-toggle');
   await until(() => evaluate("!document.querySelector('.is-exclusive .workspace-row')"));
-  assert.equal(await evaluate("document.querySelector('.repository-lock').textContent"), 'Work · Codex only');
+  assert.equal(await evaluate("document.querySelector('.repository-lock').textContent"), 'Work · Codex');
   work.status = 'unknown';
   workbench.invalidateModelCatalogs();
   await until(() => evaluate(`${warning}?.includes('Couldn’t verify Work')`));
@@ -227,7 +227,7 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     assert.equal(idle.controls, '0');
     assert.ok(idle.inline && idle.after > 0 && idle.lockVisible && idle.textVisible && !idle.nameClipped, JSON.stringify({ width, idle }));
     assert.ok(Math.abs(idle.trailing - 5 * zoom) < 1);
-    assert.equal(await evaluate("document.querySelector('.repository-lock').title"), 'Work · Codex only');
+    assert.equal(await evaluate("document.querySelector('.repository-lock').title"), 'Work · Codex');
     await captureRestore(`exclusive-header-idle-${width}.png`);
 
     await hover(action);
@@ -268,9 +268,10 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
   const long = await layout();
   assert.ok(long.inline && long.nameClipped && long.lockVisible && !long.textVisible && long.clearOfActions, 'a very long name truncates beside the lock');
   await evaluate(`document.querySelector('${toggle} .repository-name').firstChild.data = ${JSON.stringify(originalName)}`);
-  assert.equal(await evaluate("document.querySelector('.is-exclusive').getAttribute('aria-label')"), 'lucidity, Work · Codex only');
+  assert.equal(await evaluate("document.querySelector('.is-exclusive').getAttribute('aria-label')"), 'lucidity, restricted to Work in Codex');
   assert.equal(await evaluate("document.querySelector('.repository-lock').getAttribute('aria-hidden')"), 'true');
-  assert.match(await evaluate(`document.querySelector('${toggle}').title`), /Work · Codex only/);
+  const title = await evaluate(`document.querySelector('${toggle}').title`);
+  assert.equal(title.split('\n')[1], 'Work · Codex');
   await evaluate(`document.body.style.removeProperty('zoom'); document.querySelector('.workbench').style.setProperty('--sidebar-width', ${JSON.stringify(originalSidebarWidth)})`);
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
 }

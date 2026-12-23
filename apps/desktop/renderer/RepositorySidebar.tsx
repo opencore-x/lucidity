@@ -153,10 +153,10 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         });
         const mixed = !uniform && items.some(item => item.exclusiveAccountDisplay || item.exclusiveAccount?.id ||
           item.exclusiveAccount?.state === 'conflict' || item.exclusiveAccount?.state === 'unverified');
-        const restriction = uniform ? `${lock.label} · Codex only` : mixed ? 'Account restrictions' : undefined;
+        const restriction = uniform ? `${lock.label} · Codex` : mixed ? 'Account restrictions' : undefined;
         return <section className={`repository-group${restriction ? ' is-exclusive' : ''}`} key={id}
           style={{ '--repository-tint': repositoryTint(id) } as CSSProperties}
-          aria-label={restriction && `${name}, ${restriction}`} {...reorder.containerProps(undefined, id, groupIds)}>
+          aria-label={restriction && `${name}, ${uniform ? `restricted to ${lock.label} in Codex` : restriction}`} {...reorder.containerProps(undefined, id, groupIds)}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
               {...reorder.props(undefined, id, groupIds, name)}
