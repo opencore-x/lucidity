@@ -791,6 +791,8 @@ hide a missing reset signal.
 
 The 19 November repository-request review found the yellow inbox badge floating inward because invisible hover actions still reserved space after it. Place persistent controls last in the row and keep their position stable when hover actions appear. Approval and decline belong in a separate modal footer so long prompts and short windows cannot push them out of view. The repository request browser fixture checks the resting and hovered badge position, wide/narrow/short-window footer visibility, selection, failed-action retry and opener focus restoration. Its screenshots use synthetic accounts, not live delivery.
 
+In the desktop repository header, let the name use the available width before the account label. Keep the lock beside the visible actions and hide the account text as a unit if it cannot fit on the same line. Check the actual pointer and keyboard focus at narrow width, and retain the full account label in the tooltip.
+
 ## Retain attention styling when adding row metadata
 
 The 20 November Main branch-label check caught a new label wrapper dropping the shared worktree-title class, which also carries approval, failure and interruption emphasis. Preserve the existing state hooks when changing label markup. Verify the live state matrix as well as alignment, truncation and keyboard actions; a correct resting screenshot alone misses this regression.

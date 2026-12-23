@@ -160,7 +160,7 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
               {...reorder.props(undefined, id, groupIds, name)}
-              title={`${id}${statusSummary ? `\n${statusSummary}` : ''}`}
+              title={[id, restriction, statusSummary].filter(Boolean).join('\n')}
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
               <span className="repository-label">
