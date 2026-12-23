@@ -1,5 +1,6 @@
-import test, { before, after } from 'node:test';
+import test, { before, after, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { serve, type ServerType } from '@hono/node-server';
 import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
@@ -8,6 +9,7 @@ import { createError } from '../lib/errors.js';
 import { createRoomHandler, type RoomAuthenticator } from './index.js';
 import { reserveComputerSetup } from './computerSetupGate.js';
 import { verifiedRoomDevice } from './codeController.js';
+import { createUpdateHandler, hostReadUpdateReady } from './updates.js';
 import { disconnectCredential } from './credentialSockets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Computer } from '@lucidity/shared';
@@ -75,11 +77,14 @@ before(async () => {
     if (credential === 'fixture-access') return { id, principal: 'verified-access', verifiedCodeDevice: group };
     return { id, principal: 'unverified-access' };
   };
-  const ready = () => 'ready' as const;
+  const ready = () => true;
   app.get('/api/code-controller', createRoomHandler(upgradeWebSocket, codeAuth, computers,
     undefined, undefined, undefined, undefined, { enabled: true, ready }));
   app.get('/api/code-controller-disabled', createRoomHandler(upgradeWebSocket, codeAuth, computers,
     undefined, undefined, undefined, undefined, { enabled: false, ready }));
+  app.get('/api/code-controller-compat', createRoomHandler(upgradeWebSocket, codeAuth, computers,
+    undefined, undefined, undefined, undefined, { enabled: true, ready: hostReadUpdateReady }));
+  app.get('/api/code-controller-updates', createUpdateHandler(upgradeWebSocket, codeAuth, computers));
 
   port = await new Promise<number>((resolve) => {
     server = serve(
@@ -149,7 +154,7 @@ test('opted-in room publishes verified controller transitions only to the regist
       };
       const daemon = open({ role: 'daemon', device: 'paired', registration: 'routed', codeController: '1' },
         hostVerified ? 'fixture-daemon' : 'fixture-unverified-host');
-      const first = open({ role: 'phone', device: 'verified-phone', control: 'automatic' }, 'fixture-access');
+      const first = open({ role: 'phone', device: 'verified-phone', release: 'fixture-release', control: 'automatic' }, 'fixture-access');
       const second = open({ role: 'phone', device: 'unverified-phone', control: 'automatic' }, 'fixture-unverified');
       await Promise.all([daemon.open, first.open, second.open]);
       const hello = registration('paired');
@@ -189,6 +194,113 @@ test('opted-in room publishes verified controller transitions only to the regist
       daemon.send({ type: 'daemon_update_probe', protocol: 1, version: '0.18.0', nonce });
       await waitFor(() => daemon.frames.filter(frame => frame.type === 'daemon_update_ready').length === 2);
       assert.equal(state().length, 6, 'a committed re-pair retires the old registered link');
+    });
+  }
+});
+
+async function controllerCompatibilityFixture(t: TestContext) {
+  const userId = randomUUID(), version = '0.18.0', otherVersion = '0.18.1';
+  const device = 'verified-phone', release = 'fixture-release';
+  const open = (path: string, params: Record<string, string>, credential: string) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/${path}?${new URLSearchParams({ userId, ...params })}`,
+      { headers: { Authorization: credential } });
+    t.after(() => ws.terminate());
+    const frames: Array<{ type?: string; t?: string; nonce?: string }> = [];
+    ws.on('message', raw => frames.push(JSON.parse(raw.toString())));
+    return { ws, open: once(ws, 'open'), frames, send: (frame: unknown) => ws.send(JSON.stringify(frame)) };
+  };
+  await computers.observe(userId, 'paired', 'Fixture computer');
+  const supervisor = open('code-controller-updates', { role: 'supervisor', device: 'paired', protocol: '1' }, 'Bearer luc_pc_fixture');
+  const phone = open('code-controller-compat', { role: 'phone', device, release }, 'fixture-access');
+  await Promise.all([supervisor.open, phone.open]);
+  const approve = async (installedVersion: string) => {
+    supervisor.send({ type: 'update_status', protocol: 1, status: { protocol: 1, installedVersion, phase: 'current', required: false },
+      devices: [{ deviceId: device, releaseId: release, protocol: 1, state: 'ready' }] });
+    await waitFor(() => hostReadUpdateReady(userId, 'paired', device, release, installedVersion, 1));
+  };
+  const daemon = async () => {
+    const peer = open('code-controller-compat', { role: 'daemon', device: 'paired', registration: 'routed', codeController: '1' }, 'fixture-daemon');
+    await peer.open;
+    const state = () => peer.frames.filter(frame => frame.type === 'relay_code_controller')
+      .map(frame => RelayCodeControllerSchema.parse(frame));
+    const hello = (appVersion: string | undefined, managedUpdates = 1, protocol = 1) => {
+      const frame = registration('paired');
+      peer.send({ ...frame, runtime: { ...frame.runtime, managedUpdates: managedUpdates || undefined, protocol, appVersion } });
+    };
+    const probe = async (requestedVersion = version, nonce = randomUUID()) => {
+      const ready = () => peer.frames.filter(frame => frame.type === 'daemon_update_ready' && frame.nonce === nonce).length;
+      const before = ready();
+      peer.send({ type: 'daemon_update_probe', protocol: 1, version: requestedVersion, nonce });
+      await waitFor(() => ready() > before);
+      return nonce;
+    };
+    const pong = async () => {
+      const replies = () => peer.frames.filter(frame => frame.t === 'kb').length;
+      const before = replies();
+      peer.ws.pong();
+      peer.send({ t: 'ka' });
+      await waitFor(() => replies() > before);
+    };
+    return { ...peer, state, hello, probe, pong };
+  };
+  return { daemon, approve, version, otherVersion };
+}
+
+test('controller negotiation requires the supervisor to approve the probe version', async t => {
+  const { daemon, approve, version, otherVersion } = await controllerCompatibilityFixture(t);
+  await approve(otherVersion);
+  const peer = await daemon();
+  peer.hello(version);
+  const nonce = await peer.probe();
+  assert.equal(peer.state().at(-1)?.controller, null, 'device readiness for a different daemon version gives no authority');
+  await approve(version);
+  await peer.pong();
+  const grant = peer.state().at(-1);
+  assert.equal(grant?.nonce, nonce);
+  assert.equal(grant?.controller?.deviceId, group);
+});
+
+test('supervisor-only version change revokes controller authority on pong', async t => {
+  const { daemon, approve, version, otherVersion } = await controllerCompatibilityFixture(t);
+  await approve(version);
+  const peer = await daemon();
+  peer.hello(version);
+  await peer.probe();
+  assert.equal(peer.state().at(-1)?.controller?.deviceId, group);
+  await approve(otherVersion);
+  await peer.pong();
+  assert.equal(peer.state().at(-1)?.controller, null);
+});
+
+test('incompatible hello retires controller authority until a fresh compatible socket registers', async t => {
+  for (const change of ['missing version', 'changed version', 'unmanaged', 'different protocol'] as const) {
+    await t.test(change, async sub => {
+      const { daemon, approve, version, otherVersion } = await controllerCompatibilityFixture(sub);
+      await approve(version);
+      const peer = await daemon();
+      peer.hello(version);
+      const oldNonce = await peer.probe();
+      assert.equal(peer.state().at(-1)?.controller?.deviceId, group);
+      const activeSequence = peer.state().at(-1)!.sequence;
+      peer.hello(change === 'missing version' ? undefined : change === 'changed version' ? otherVersion : version,
+        change === 'unmanaged' ? 0 : 1, change === 'different protocol' ? 2 : 1);
+      await waitFor(() => (peer.state().at(-1)?.sequence ?? 0) > activeSequence, 3000, 'hello revocation before pong');
+      assert.equal(peer.state().at(-1)?.controller, null);
+      const retired = peer.state();
+      peer.hello(version);
+      await peer.probe(version, oldNonce);
+      await peer.pong();
+      assert.deepEqual(peer.state(), retired, 'a retired socket cannot refresh its old controller observation');
+      const closed = once(peer.ws, 'close');
+      peer.ws.close();
+      await closed;
+
+      const replacement = await daemon();
+      replacement.hello(version);
+      const freshNonce = await replacement.probe();
+      assert.notEqual(freshNonce, oldNonce);
+      assert.equal(replacement.state().at(-1)?.nonce, freshNonce);
+      assert.equal(replacement.state().at(-1)?.controller?.deviceId, group);
     });
   }
 });
