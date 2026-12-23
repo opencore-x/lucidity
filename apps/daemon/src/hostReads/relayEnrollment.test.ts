@@ -65,6 +65,41 @@ test('a delayed control reply cannot restore a grant after the installation chan
   assert.equal((await f.open()).session(token), undefined);
 });
 
+test('a delayed valid poll cannot undo local revocation', macOnly, async t => {
+  const f = await fixture(t);
+  const store = await f.open();
+  assert.equal(await f.refresh(store).refresh(signal), 'ready');
+  let reply!: (response: Response) => void;
+  const waiting = f.refresh(store, () => new Promise(resolve => { reply = resolve; })).refresh(signal);
+  await store.revoke();
+  reply(Response.json(f.evidence));
+  assert.equal(await waiting, 'denied');
+  assert.equal(store.session(token), undefined);
+  assert.equal((await f.open()).session(token), undefined);
+});
+
+test('a delayed poll cannot overwrite or revoke a newer grant', macOnly, async t => {
+  for (const status of [200, 204]) {
+    await t.test(String(status), async sub => {
+      const f = await fixture(sub);
+      const store = await f.open();
+      assert.equal(await f.refresh(store).refresh(signal), 'ready');
+      let reply!: (response: Response) => void;
+      const waiting = f.refresh(store, () => new Promise(resolve => { reply = resolve; })).refresh(signal);
+      const replacement = 'b'.repeat(64);
+      const renew = f.refresh(store, async () => Response.json({ ...f.evidence, id: randomUUID(),
+        tokenDigest: createHash('sha256').update(replacement).digest('hex') }));
+      assert.equal(await renew.refresh(signal), 'ready');
+      reply(status === 200 ? Response.json(f.evidence) : new Response(null, { status }));
+      assert.equal(await waiting, 'denied');
+      assert.ok(store.session(replacement));
+      const reopened = await f.open();
+      assert.equal(reopened.session(token), undefined);
+      assert.ok(reopened.session(replacement));
+    });
+  }
+});
+
 test('a replacement control offer retires the old bearer across restart', macOnly, async t => {
   const f = await fixture(t);
   const store = await f.open();
