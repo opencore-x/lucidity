@@ -1026,6 +1026,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
       if (req.command.action === 'set-orchestration-mode' && req.senderKind !== 'human')
         throw new Error('Only a person can change the conversation mode.');
+      if (req.command.action === 'create-role' && req.senderKind !== 'human')
+        throw new Error('Agents create workers with a handoff. Only a person can add one from the sidebar.');
       if (req.command.action === 'continue-run') {
         if (!deps.turnQueue) throw new Error('The computer queue is unavailable.');
         deps.turnQueue.enqueue(deps.workspaces.continuation(req.command));
