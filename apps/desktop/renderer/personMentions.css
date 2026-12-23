@@ -1,0 +1,36 @@
+/* A person's first mention in a Code message. It keeps the paragraph's font and line height,
+   so the photo and name sit in the line without moving the text around them. */
+.person-mention {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  white-space: nowrap;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: pointer;
+}
+.person-mention:hover:not(:disabled) { background: transparent; text-decoration: underline; text-decoration-color: #ffffff59; text-underline-offset: 3px; }
+.person-mention:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.person-mention > img {
+  display: inline-block;
+  width: 1.2em;
+  height: 1.2em;
+  margin-right: 0.3em;
+  border-radius: 50%;
+  object-fit: cover;
+  vertical-align: -0.25em;
+  background: #ffffff0f;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* The rest of a full name stays in the copied text but only the first name shows. */
+.person-mention-rest { font-size: 0; }
