@@ -563,8 +563,8 @@ test('Claude discovery rejects invalid authentication and closes on catalog fail
 test('Claude 5.6 dispatch uses exact catalog IDs and leaves adaptive thinking to Claude Code', async t => {
   const model = (value: string, resolvedModel: string, displayName: string, supportedEffortLevels: string[]) =>
     ({ value, resolvedModel, displayName, supportedEffortLevels, description: '' });
-  const sonnet = model('sonnet', 'claude-sonnet-5-6', 'Sonnet 5.6', ['low', 'medium', 'high', 'xhigh', 'max']);
-  const opus = model('opus', 'claude-opus-5-6', 'Opus 5.6', ['low', 'medium', 'high', 'xhigh', 'max']);
+  const sonnet = model('sonnet', 'claude-sonnet-5-6', 'Sonnet', ['low', 'medium', 'high', 'xhigh', 'max']);
+  const opus = model('opus', 'claude-opus-5-6', 'Opus', ['low', 'medium', 'high', 'xhigh', 'max']);
   const previous = model('claude-sonnet-5-5', 'claude-sonnet-5-5', 'Sonnet 5.5', ['low', 'high']);
   let available = [sonnet, opus, previous];
   const dispatched: (string | undefined)[][] = [];
@@ -594,6 +594,7 @@ test('Claude 5.6 dispatch uses exact catalog IDs and leaves adaptive thinking to
     available.map(item => [item.value, item.resolvedModel, item.supportedEffortLevels]));
   const automatic = await router.run({ userPrompt: 'Fixture turn', noTools: true });
   assert.equal(decodeSession(automatic.sessionId!).model, sonnet.resolvedModel);
+  assert.deepEqual(models.map(item => item.label), ['Sonnet 5.6', 'Opus 5.6', 'Sonnet 5.5']);
   await send(sonnet.resolvedModel, 'auto');
   await send('opus', 'max');
   await send(previous.value, 'low');

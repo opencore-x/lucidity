@@ -338,19 +338,27 @@ export class ClaudeAgentExecutor implements AgentExecutor {
             ? await active.initializationResult() : undefined;
           const available = !status?.fast_mode_disabled_reason &&
             (status?.fast_mode_state === 'off' || status?.fast_mode_state === 'on');
-          return models.map((model) => ({
-            ...(available && model.supportsFastMode && (model.resolvedModel ?? model.value) !== 'default'
-              ? { supportsFastMode: true } : {}),
-            id: model.value,
-            label: model.displayName,
-            description: model.description,
-            resolvedId: model.resolvedModel,
-            isDefault: model.value === 'default',
-            efforts:
-              model.supportsEffort === false
-                ? []
-                : (model.supportedEffortLevels ?? []),
-          }));
+          return models.map((model) => {
+            // Some SDK catalogs give current aliases a bare family label.
+            // The version used for family selection must come from that account's resolved ID.
+            const version = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?$/.exec(model.resolvedModel ?? '');
+            const label = version && model.displayName.toLowerCase() === version[1]
+              ? `${model.displayName} ${version[2]}.${version[3]}`
+              : model.displayName;
+            return {
+              ...(available && model.supportsFastMode && (model.resolvedModel ?? model.value) !== 'default'
+                ? { supportsFastMode: true } : {}),
+              id: model.value,
+              label,
+              description: model.description,
+              resolvedId: model.resolvedModel,
+              isDefault: model.value === 'default',
+              efforts:
+                model.supportsEffort === false
+                  ? []
+                  : (model.supportedEffortLevels ?? []),
+            };
+          });
         })(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
