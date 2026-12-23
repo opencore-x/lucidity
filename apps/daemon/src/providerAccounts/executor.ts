@@ -16,7 +16,7 @@ export class AccountExecutor implements AgentExecutor {
   private unsubscribe: () => void;
   constructor(private provider: AgentProvider, private store: ProviderAccountStore,
     private factory: (id: string) => HealthAwareExecutor,
-    private verify: (id: string) => Promise<void>, private signingIn: (id: string) => boolean,
+    private verify: (id: string, signal?: AbortSignal) => Promise<void>, private signingIn: (id: string) => boolean,
     private catalog?: { cache: ModelCatalog; /** Applied to every read, so a changed default shows at once. */ decorate?: (models: AgentModelOption[]) => AgentModelOption[] }) {
     this.name = `${provider}-accounts`;
     this.unsubscribe = store.subscribe(() => { this.listeners.forEach(listener => listener()); this.warmModels(); });
@@ -61,14 +61,15 @@ export class AccountExecutor implements AgentExecutor {
       if (this.signingIn(id)) throw new AccountPolicyError('Finish this account’s sign-in before starting work.');
     };
     if (this.provider !== 'codex') return { assertRoute };
-    return { assertRoute, assertCodexIdentity: (workspaceId: string | undefined) => {
+    const codexWorkspaceRequired = () => this.store.view().routing.rules.some(rule => rule.exclusive);
+    return { assertRoute, codexWorkspaceRequired, assertCodexIdentity: (workspaceId: string | undefined) => {
       assertRoute();
       const store: ProviderAccountStore & {
         assertCodexIdentity?: (id: string, workspaceId: string | undefined) => void;
       } = this.store;
       try {
         if (store.assertCodexIdentity) store.assertCodexIdentity(id, workspaceId);
-        else if (store.view().routing.rules.some(rule => 'exclusive' in rule && rule.exclusive))
+        else if (codexWorkspaceRequired())
           throw new AccountPolicyError('Cannot verify the exclusive Codex workspace.');
       } catch (error) {
         if (error instanceof AccountPolicyError) error.name = 'AccountPolicyError';
@@ -84,7 +85,7 @@ export class AccountExecutor implements AgentExecutor {
     const release = () => this.active.set(id, (this.active.get(id) ?? 1) - 1);
     try {
       const guards = this.guards(input, id);
-      if (id !== 'current' || account.identity || restricted) await this.verify(id);
+      if (id !== 'current' || account.identity || restricted) await this.verify(id, this.provider === 'codex' ? input.signal : undefined);
       guards.assertRoute();
       return { bound: { ...input, accountId: id, ...guards }, entry: this.entry(id), release };
     } catch (error) { release(); throw error; }
@@ -139,8 +140,8 @@ export class AccountExecutor implements AgentExecutor {
   async inspect(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }) {
     const selected = await this.acquire({ userPrompt: '', cwd: options?.cwd, accountId: ref.accountId ?? 'current' });
     try {
-      const { assertRoute, assertCodexIdentity } = selected.bound;
-      const result = await selected.entry.inspect(ref, { ...options, assertRoute, assertCodexIdentity });
+      const { assertRoute, assertCodexIdentity, codexWorkspaceRequired } = selected.bound;
+      const result = await selected.entry.inspect(ref, { ...options, assertRoute, assertCodexIdentity, codexWorkspaceRequired });
       assertRoute();
       return result;
     } finally { selected.release(); }

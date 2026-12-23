@@ -290,7 +290,7 @@ test('cached models are served without a provider query, per account, and a fail
   assert.equal(calls.length, 2, 'a recent failure is left alone');
 });
 
-test('concurrent Codex callers share only the live identity check and retry an inconclusive read once', async t => {
+test('concurrent Codex callers share only the live identity check without restarting a failed check', async t => {
   const store = fixture(t);
   const work = store.add('codex', 'Work');
   store.verified('codex', work.id, 'work', 'Work');
@@ -299,13 +299,16 @@ test('concurrent Codex callers share only the live identity check and retry an i
     async check(_, _directory, current) {
       if (current) return { key: 'personal', label: 'Personal' };
       if (++calls === 1) throw Error('connection lost');
-      assert.equal(store.get('codex', work.id).status, 'signed-in');
       return { key: calls === 2 ? 'work' : 'different', label: 'Work' };
     },
     async login() {},
   });
   t.after(() => service.dispose());
-  await Promise.all([service.verify('codex', work.id), service.verify('codex', work.id), service.verify('codex', 'current')]);
+  const pending = service.verify('codex', work.id);
+  assert.equal(service.verify('codex', work.id), pending);
+  await assert.rejects(pending, /Could not verify this account/);
+  assert.equal(calls, 1);
+  await Promise.all([service.verify('codex', work.id), service.verify('codex', 'current')]);
   assert.equal(calls, 2);
   assert.equal(store.get('codex', 'current').identity, 'Personal');
   await assert.rejects(service.verify('codex', work.id), /different account/);

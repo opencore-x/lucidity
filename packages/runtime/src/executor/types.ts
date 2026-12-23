@@ -39,6 +39,8 @@ export interface ExecutionGuards {
   assertRoute?: () => void;
   /** Check the workspace reported by the Codex connection about to receive work. */
   assertCodexIdentity?: (workspaceId: string | undefined) => void;
+  /** Whether a signed-out profile must stop without provider fallback. */
+  codexWorkspaceRequired?: () => boolean;
 }
 
 export interface ExecutorRunInput extends ExecutionGuards {
