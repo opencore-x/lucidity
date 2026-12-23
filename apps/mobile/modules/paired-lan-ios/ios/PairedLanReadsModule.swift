@@ -1,22 +1,15 @@
 import Foundation
 import ExpoModulesCore
 
-enum PairedLanAppleEnrollment {
-  // Only a native owner can supply identities, and only after enrollment and
-  // local-network permission review. No provider is installed by default.
-  // Lookup is called on the transport queue and must return the same object
-  // only while the enrolled identity and permission are current.
-  static var approved: ((String) -> PairedLanCredential?)?
-}
-
 public final class PairedLanReadsModule: Module {
   private let queue = DispatchQueue(label: "lucidity.paired-lan-ios")
+  private let enrollment = PairedLanAppleEnrollmentLookup()
   private var jobs: [String: () -> Void] = [:]
   private var discoveries: [String: Discovery] = [:]
   private var stopped = false
 
   private struct Discovery {
-    let credential: PairedLanCredential
+    let selected: PairedLanAppleEnrollmentLookup.Selection
     let addresses: [String]
     let expiresAt: DispatchTime
   }
@@ -43,23 +36,27 @@ public final class PairedLanReadsModule: Module {
     }
   }
 
-  private func credential(_ handle: String, _ hostname: String) -> PairedLanCredential? {
-    guard !stopped, PairedLanCredential.validHostname(hostname),
-          handle.range(of: #"\A[A-Za-z0-9_-]{1,128}\z"#, options: .regularExpression) != nil,
-          let current = PairedLanAppleEnrollment.approved?(handle),
-          current.valid, current.hostname == hostname, current.port > 0 else { return nil }
-    return current
+  // Native-only entry point. No enrollment owner is wired into the installed app.
+  func updateEnrollment(revision: UInt64, active: PairedLanAppleScope?, localNetworkApproved: Bool,
+                        record: PairedLanAppleRecord?) {
+    queue.async {
+      guard !self.stopped, self.enrollment.replace(revision: revision, active: active,
+          localNetworkApproved: localNetworkApproved, record: record) else { return }
+      self.discoveries.removeAll()
+      Array(self.jobs.values).forEach { $0() }
+    }
   }
 
   private func accepts(_ id: String) -> Bool { !stopped && jobs[id] == nil && jobs.count < 8 }
 
   private func resolve(_ id: String, _ handle: String, _ hostname: String, _ promise: Promise) {
     guard accepts(id) else { reject(promise, .failed); return }
-    guard let enrolled = credential(handle, hostname) else { reject(promise, .denied); return }
+    guard let enrolled = enrollment.selection(handle: handle, hostname: hostname),
+          enrollment.load(enrolled) != nil else { reject(promise, .denied); return }
     let lookup = PairedLanDiscovery(queue: queue) { [weak self] result in
       guard let self else { return }
       self.jobs.removeValue(forKey: id)
-      guard self.credential(handle, hostname) === enrolled else { self.reject(promise, .denied); return }
+      guard !self.stopped && self.enrollment.isCurrent(enrolled) else { self.reject(promise, .denied); return }
       switch result {
       case .success(let addresses):
         self.discoveries = self.discoveries.filter { $0.value.expiresAt > .now() }
@@ -67,7 +64,7 @@ public final class PairedLanReadsModule: Module {
           self.reject(promise, .failed)
           return
         }
-        self.discoveries[handle] = Discovery(credential: enrolled, addresses: addresses, expiresAt: .now() + .seconds(5))
+        self.discoveries[handle] = Discovery(selected: enrolled, addresses: addresses, expiresAt: .now() + .seconds(5))
         promise.resolve(addresses)
       case .failure(let error): self.reject(promise, error)
       }
@@ -79,11 +76,13 @@ public final class PairedLanReadsModule: Module {
   private func post(_ id: String, _ handle: String, _ hostname: String, _ port: Int, _ address: String,
                     _ body: String, _ budget: Int, _ promise: Promise) {
     guard accepts(id) else { reject(promise, .failed); return }
-    guard let enrolled = credential(handle, hostname), port == enrolled.port,
-          let discovery = discoveries[handle], discovery.credential === enrolled, discovery.expiresAt > .now(),
-          discovery.addresses.contains(address) else { reject(promise, .denied); return }
-    let read = PairedLanHTTPS(queue: queue, credential: enrolled, current: { [weak self] in
-      self?.credential(handle, hostname) === enrolled
+    guard let enrolled = enrollment.selection(handle: handle, hostname: hostname), port == enrolled.record.port,
+          enrolled.record.matchesBody(body),
+          let discovery = discoveries[handle], discovery.selected === enrolled, discovery.expiresAt > .now(),
+          discovery.addresses.contains(address), let credential = enrollment.load(enrolled) else { reject(promise, .denied); return }
+    let read = PairedLanHTTPS(queue: queue, credential: credential, current: { [weak self] in
+      guard let self else { return false }
+      return !self.stopped && self.enrollment.isCurrent(enrolled)
     }) { [weak self] result in
       guard let self else { return }
       self.jobs.removeValue(forKey: id)
