@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { remarkTaskReferences, splitTaskReferences } from './taskReferences.js';
+
+const references = (text: string) => splitTaskReferences(text).filter(segment => segment.reference).map(segment => segment.text);
+
+test('task identifiers are found as standalone words', () => {
+  assert.deepEqual(references('Own LUCI-638 for Desktop. LUCI-629 combined (OPEN-11), PROC-142.'), ['LUCI-638', 'LUCI-629', 'OPEN-11', 'PROC-142']);
+  assert.deepEqual(references('LUCI-638'), ['LUCI-638']);
+  assert.deepEqual(references('A2B-7 and AB-1'), ['A2B-7', 'AB-1']);
+  const text = 'See LUCI-1, then LUCI-2.';
+  assert.equal(splitTaskReferences(text).map(segment => segment.text).join(''), text);
+});
+
+test('standards, versions, paths and other hyphenated codes stay plain', () => {
+  for (const text of [
+    'UTF-8', 'SHA-256', 'ISO-8601', 'RFC-3339', 'AES-256', 'CVE-2024-1234', 'GPT-5', 'GPT-5.5', 'UTC-5',
+    'LUCI-0', 'LUCI-007', 'luci-638', 'Luci-638', 'TOOLONGKEY-1', 'A-1', '1AB-2', 'LUCI-12a', 'LUCI-12_x',
+    'docs/LUCI-638', 'feat-LUCI-638', 'v.LUCI-1', '#LUCI-1', '@LUCI-1', 'LUCI-1.2', 'LUCI-1-2',
+  ]) assert.deepEqual(references(text), [], text);
+});
+
+const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkTaskReferences] }, text));
+
+test('Markdown keeps its structure and only text gains the treatment', () => {
+  assert.equal(render('Own **LUCI-638** and LUCI-629.'),
+    '<p>Own <strong><span class="task-reference">LUCI-638</span></strong> and <span class="task-reference">LUCI-629</span>.</p>');
+  assert.equal(render('- LUCI-1 first\n- second'),
+    '<ul>\n<li><span class="task-reference">LUCI-1</span> first</li>\n<li>second</li>\n</ul>');
+  assert.equal(render('| Task |\n| --- |\n| LUCI-9 |'),
+    '<table><thead><tr><th>Task</th></tr></thead><tbody><tr><td><span class="task-reference">LUCI-9</span></td></tr></tbody></table>');
+});
+
+test('links, code and autolinks keep their own rendering', () => {
+  assert.equal(render('[LUCI-638](https://example.com/LUCI-638) and `LUCI-1`'),
+    '<p><a href="https://example.com/LUCI-638">LUCI-638</a> and <code>LUCI-1</code></p>');
+  assert.equal(render('```\nLUCI-2\n```'), '<pre><code>LUCI-2\n</code></pre>');
+  assert.equal(render('https://github.com/x/LUCI-3'), '<p><a href="https://github.com/x/LUCI-3">https://github.com/x/LUCI-3</a></p>');
+  assert.equal(render('UTF-8 and SHA-256'), '<p>UTF-8 and SHA-256</p>');
+});

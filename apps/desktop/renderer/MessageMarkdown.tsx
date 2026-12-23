@@ -7,8 +7,10 @@ import { rendererCodeTrace } from './codeTurnTrace';
 import { useStreamingText } from './useStreamingText';
 import { resolveMessageLink } from '../src/messageLinks';
 import { codePromptDisplay } from '../src/codePromptDisplay';
+import { remarkTaskReferences } from '../src/taskReferences';
+import './taskReferences.css';
 
-const plugins = [remarkGfm];
+const plugins = [remarkGfm, remarkTaskReferences];
 
 function MarkdownTable({ children }: { children?: ReactNode }) {
   return <div className="markdown-table" role="region" aria-label="Table" tabIndex={0}>
