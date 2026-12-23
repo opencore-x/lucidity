@@ -55,6 +55,10 @@
       "types": "./dist/pairedLanReads.d.ts",
       "default": "./dist/pairedLanReads.js"
     },
+    "./paired-lan-enrollment": {
+      "types": "./dist/pairedLanEnrollment.d.ts",
+      "default": "./dist/pairedLanEnrollment.js"
+    },
     "./paired-lan-node": {
       "types": "./dist/pairedLanNode.d.ts",
       "default": "./dist/pairedLanNode.js"

@@ -9,6 +9,7 @@ import {
   HOST_READ_CONTROL_MS, HOST_READ_CONTROL_PATH, HostReadEvidenceSchema,
   type ComputerRuntime, type UpdatePublish,
 } from '@lucidity/shared';
+import { LanChallenge, PAIRED_LAN_ENROLLMENT_PATH } from '@lucidity/shared/paired-lan-enrollment';
 import { uuidv7 } from 'uuidv7';
 import { WebSocket } from 'ws';
 import { ALICE, hasDb, resetDatabase, setTestEnv } from '../test/harness.js';
@@ -146,7 +147,7 @@ test('mounted host-read control checks registered devices, live compatibility an
   await empty(await poll(hostKey), 204);
 
   const registration = await request('PUT', '/api/devices/current', desktopKey, {
-    name: 'Fixture Desktop', kind: 'desktop', installationId: deviceId, localComputerId: computerId,
+    name: 'Fixture Desktop', kind: 'desktop', installationId: deviceId, localComputerId: computerId, appVersion: release,
   }, proofs);
   assert.equal(registration.status, 200);
   const { id: desktopRow } = await registration.json() as { id: string };
@@ -210,7 +211,40 @@ test('mounted host-read control checks registered devices, live compatibility an
   assert.equal(updated.pairedAt, replacedAt);
   assert.equal(updated.host, hash(replacementKey));
 
+  const lan = PAIRED_LAN_ENROLLMENT_PATH;
+  const lanOffer = { computerId, release, publicKey: 'dGVzdA==', read: { settings: true } };
+  await empty(await request('POST', lan, desktopKey, lanOffer, proofs), 404);
+  const lanFlag = process.env.LUCIDITY_PAIRED_LAN_ENROLLMENT;
+  process.env.LUCIDITY_PAIRED_LAN_ENROLLMENT = '1';
+  t.after(() => {
+    if (lanFlag === undefined) delete process.env.LUCIDITY_PAIRED_LAN_ENROLLMENT;
+    else process.env.LUCIDITY_PAIRED_LAN_ENROLLMENT = lanFlag;
+  });
+  const hostHeaders = { [DEVICE_INSTALLATION_PROOF_HEADER]: hostProof };
+  await empty(await request('POST', lan, desktopKey, lanOffer), 403);
+  await empty(await request('POST', lan, ALICE.key, lanOffer, proofs), 403);
+  await empty(await request('GET', lan + '/host', replacementKey, undefined, proofs), 403);
+  const selected = await request('GET', lan + '/host', replacementKey, undefined, hostHeaders);
+  assert.equal(selected.status, 200);
+  const hostBinding = await selected.json() as { generation: string };
+  await publish(replacement.supervisor, runtime.protocol, '1.2.4');
+  await empty(await request('POST', lan, desktopKey, lanOffer, proofs), 409);
+  await publish(replacement.supervisor, runtime.protocol);
+  const start = await request('POST', lan, desktopKey, lanOffer, proofs);
+  assert.equal(start.status, 201);
+  const challenge = LanChallenge.parse(await start.json());
+  assert.equal(challenge.pair.deviceRecord, desktopRow);
+  assert.equal(challenge.pair.generation, hostBinding.generation);
+  const lanProof = { signature: 'dGVzdA==' };
+  await empty(await request('PUT', lan + '/requests/' + challenge.id + '/proof', desktopKey, lanProof, proofs), 204);
+  const pending = await request('GET', lan + '/pending', replacementKey, undefined, hostHeaders);
+  assert.equal(pending.status, 200);
+  assert.deepEqual(await pending.json(), { ...challenge, ...lanProof });
+
   assert.equal((await request('DELETE', '/api/devices/' + desktopRow, accessKey)).status, 204);
+  const status = await request('POST', lan + '/status', replacementKey, [challenge.pair], hostHeaders);
+  assert.deepEqual(await status.json(), { revoked: [{ deviceRecord: desktopRow, generation: hostBinding.generation }] });
+  await empty(await request('GET', lan + '/pending', replacementKey, undefined, hostHeaders), 204);
   assert.equal((await submit()).status, 401);
   await empty(await poll(replacementKey), 204);
 });

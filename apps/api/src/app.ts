@@ -26,6 +26,8 @@ import taskReminderRouter from './routes/taskReminders.js';
 import userRouter from './routes/users.js';
 import accountDevicesRouter from './routes/accountDevices.js';
 import hostReadControl from './routes/hostReadControl.js';
+import pairedLanEnrollment from './routes/pairedLanEnrollment.js';
+import { PAIRED_LAN_ENROLLMENT_PATH } from '@lucidity/shared/paired-lan-enrollment';
 import { HOST_READ_CONTROL_PATH } from '@lucidity/shared';
 import repositoryRequestsRouter from './routes/repositoryRequests.js';
 import accountRouter from './routes/account.js';
@@ -152,6 +154,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/requests', requestRouter);
   app.route('/api/devices', accountDevicesRouter);
   app.route(HOST_READ_CONTROL_PATH, hostReadControl);
+  app.route(PAIRED_LAN_ENROLLMENT_PATH, pairedLanEnrollment);
   app.route('/api/agent-requests', repositoryRequestsRouter);
   app.route('/api/notifications', notificationRouter);
   app.route('/api/webhook-automations', webhookAutomationRouter);
