@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { givenName, mentionPeople, messageMentionPeople, opensWithPerson, remarkPersonMentions, splitPersonMentions, type MentionPerson } from './personMentions.js';
+import { givenName, mentionPeople, messageMentionPeople, remarkPersonMentions, splitPersonMentions, type MentionPerson, type PersonMentionReport } from './personMentions.js';
 import { remarkTaskReferences } from './taskReferences.js';
 
 const arjun: MentionPerson = { id: '01a2a3c7-0000-7000-8000-000000000001', name: 'Arjun Mehta', handle: 'arjun', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
@@ -45,14 +45,6 @@ test('names inside other words, handles, paths and addresses stay plain', () => 
   assert.deepEqual(names('Ends with Arjun.', [arjun]), ['Arjun|']);
 });
 
-test('an opening mention identifies the header person only when it comes first', () => {
-  assert.equal(opensWithPerson('  Arjun asked me to check.', [arjun], arjun.id), true);
-  assert.equal(opensWithPerson('I agree with Arjun.', [arjun], arjun.id), false);
-  assert.equal(opensWithPerson('**Arjun** asked.', [arjun], arjun.id), false);
-  assert.equal(opensWithPerson('Arjun asked.', [], arjun.id), false);
-  assert.equal(opensWithPerson('Arjun asked.', [arjun], single.id), false);
-});
-
 test('a different explicit surname is someone else', () => {
   const kumar = { ...arjun, id: '01a2a3c7-0000-7000-8000-000000000005', name: 'Arjun Kumar Mehta' };
   assert.deepEqual(names('Arjun Patel asked, then Arjun replied.', [arjun]), ['Arjun|']);
@@ -67,8 +59,13 @@ test('a different explicit surname is someone else', () => {
   assert.deepEqual(names('Arjun\nPatel and Arjun patches it.', [arjun]), ['Arjun|', 'Arjun|']);
 });
 
-const render = (text: string, people: MentionPerson[] = [arjun, lower]) =>
-  renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkTaskReferences, [remarkPersonMentions, people]] }, text));
+const render = (text: string, people: MentionPerson[] = [arjun, lower], report?: PersonMentionReport) =>
+  renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkTaskReferences, [remarkPersonMentions, { people, report }]] }, text));
+const reported = (text: string, people: MentionPerson[] = [arjun, lower]) => {
+  const report: PersonMentionReport = { first: [] };
+  render(text, people, report);
+  return report.first.map(item => `${item.id === arjun.id ? 'arjun' : 'priya'}${item.opening ? ':opening' : ''}`);
+};
 
 test('Markdown marks only the first mention of each person', () => {
   assert.equal(render('Arjun asked. I agree with Arjun, and priya too. Priya agreed.'),
@@ -97,4 +94,19 @@ test('only trusted participants of the message are candidates', () => {
   assert.deepEqual(messageMentionPeople({ agentReport: { label: 'Orchestrator · Reply received', body: '' } }, arjun).map(person => person.name), ['Arjun Mehta']);
   assert.deepEqual(messageMentionPeople({ agentReport: { label: '', body: '' } }, undefined), []);
   assert.deepEqual(messageMentionPeople({}, arjun), []);
+});
+
+test('the report lists only rendered first mentions and whether they open the message', () => {
+  assert.deepEqual(reported('  Arjun asked. Arjun again, and priya.'), ['arjun:opening', 'priya']);
+  assert.deepEqual(reported('Thanks for the review. Arjun wants the badge quiet.'), ['arjun']);
+  assert.deepEqual(reported('**Arjun** asked.'), ['arjun']);
+  // A heading's marker comes first, so the header keeps the name.
+  assert.deepEqual(reported('# Arjun\n\nasked'), ['arjun']);
+  // Names in code are never rendered as mentions, so they cannot stand in for the header.
+  assert.deepEqual(reported('    Arjun asked me to check this.\n\nDone.'), []);
+  assert.deepEqual(reported('```\nArjun\n```\n\n`Arjun` and [Arjun](https://example.test).'), []);
+  assert.deepEqual(reported('    Arjun in code.\n\nThen Arjun in prose.'), ['arjun']);
+  assert.deepEqual(reported('\\*Arjun asked.'), ['arjun']);
+  assert.deepEqual(reported('Arjun Patel asked.'), []);
+  assert.deepEqual(reported('Arjun asked.', []), []);
 });
