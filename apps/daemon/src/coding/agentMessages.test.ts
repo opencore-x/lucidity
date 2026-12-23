@@ -9,7 +9,8 @@ import { HarnessRequestSchema, type WorkerWorkspace, type CodeRequest } from '@l
 import { encodeSession } from '@lucidity/runtime';
 import { AgentMessages, REPORT_FOOTER, asksForReportShape } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
-import { RuntimeStore } from '../runtimeStore.js';
+import { conversationKey, RuntimeStore } from '../runtimeStore.js';
+import { openWorkerNamingTurn } from './workerNamingTurn.js';
 import { TurnLogStore } from '../turnLog.js';
 import { DurableTurnQueue, QUEUE_EMPTY_MARKER } from '../room/turnQueue.js';
 import { LaneQueue } from '../queue.js';
@@ -107,6 +108,88 @@ async function until(check: () => boolean) {
   for (let i = 0; i < 2000 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(check());
 }
+
+test('only the active, account-bound parent can rename a ready Worker, including while it runs', async t => {
+  const f = fixture(t);
+  const store = f.logs.runtime;
+  const repoId = f.repos[0]!.id, workerId = uuidv7();
+  const sourceId = f.ids[0]!, path = f.repos[0]!.path;
+  const parent = { id: uuidv7(), kind: 'code' as const, repoId, mode: 'in-place' as const,
+    senderKind: 'human' as const, prompt: 'Review the worktree title', stream: true };
+  store.accept(parent);
+  await f.service.prepareExecution(parent);
+  const parentKey = conversationKey(parent);
+  const target = { kind: 'code' as const, repoId, workerId };
+  const worker = { ...target, path, branch: 'feature/fixture', shortName: 'Worktree 1', title: 'Worktree 1',
+    state: 'ready', createdAt: '2026-12-01', updatedAt: '2026-12-01', conversationId: conversationKey(target) };
+  f.registry.orchestration.assign({ repoId, workerId }, false, { revision: '0' });
+  store.set('workers', workerId, worker);
+  const run = { ...parent, ...target, id: uuidv7(), mode: 'worktree' as const };
+  store.accept(run);
+  await f.service.prepareExecution(run);
+  f.registry.suggestTitle(run.id, 'Old assignment work');
+  const before = f.registry.agentConversations().find(row => row.workerId === workerId)!;
+  assert.equal(before.status, 'running');
+  const controller = new AbortController();
+  const permit = openWorkerNamingTurn(parent.id, sourceId, controller.signal);
+  const other = openWorkerNamingTurn(parent.id, f.ids[1]!, new AbortController().signal);
+  t.after(() => { permit.close(); other.close(); });
+  const input = { action: 'rename-worker', sourceId, workerId, repoId, title: 'Review new assignments',
+    titleVersion: before.titleVersion, turnToken: permit.token };
+  const rename = (patch: Record<string, unknown> = {}) => f.service.command({ ...input, ...patch });
+
+  await assert.rejects(rename({ turnToken: uuidv7() }), /active Orchestrator/);
+  await assert.rejects(rename({ sourceId: f.ids[1], turnToken: other.token }), /active Orchestrator/);
+  await assert.rejects(rename({ workerId: uuidv7() }), /current parent/);
+  await assert.rejects(rename({ repoId: f.repos[1]!.id }), /current parent/);
+  await assert.rejects(rename({ title: `${repoId} / Orchestrator 2` }), /reserved/);
+  await assert.rejects(rename({ title: 'Worktree 2' }));
+  f.setAccount('another-account');
+  await assert.rejects(rename(), /local history belongs to another pairing/);
+  f.setAccount('owner');
+  const savedRole = store.get('code-orchestration', worker.conversationId);
+  assert.ok(savedRole);
+  store.set('code-orchestration', worker.conversationId, { mode: 'worker', parent: conversationKey(f.requests[1]!), parentRevision: '0' });
+  await assert.rejects(rename(), /current parent/);
+  store.set('code-orchestration', worker.conversationId, savedRole);
+  store.set('code-orchestration', parentKey, { mode: 'direct' });
+  await assert.rejects(rename(), /current parent/);
+  store.set('code-orchestration', parentKey, { mode: 'orchestrator' });
+  store.set('workers', workerId, { ...worker, state: 'archived' });
+  await assert.rejects(rename(), /not ready/);
+  store.set('workers', workerId, worker);
+
+  const updates: string[] = [];
+  const unsubscribe = f.registry.subscribe(() => {
+    updates.push(f.registry.toolRecords().worktrees.find(row => row.workerId === workerId)!.title);
+  });
+  const saved = await rename();
+  assert.deepEqual(saved, { repoId, workerId, title: input.title, changed: true,
+    titleVersion: f.registry.agentConversations().find(row => row.workerId === workerId)!.titleVersion });
+  assert.deepEqual(await rename(), { ...saved, changed: false });
+  assert.deepEqual(updates, [input.title]);
+  unsubscribe();
+  const reopened = new RuntimeStore(join(f.root, 'logs', 'runtime.sqlite'));
+  try {
+    const restarted = new WorkspaceRegistry(reopened, () => f.repos);
+    const row = restarted.agentConversations().find(item => item.workerId === workerId);
+    assert.equal(row?.title, input.title);
+    assert.equal(row?.titleVersion, saved.titleVersion);
+  } finally { reopened.close(); }
+  assert.equal(f.registry.snapshot(repoId).workers[0]?.title, input.title);
+  assert.equal(store.get<{ titleSource: string }>('workers', workerId)?.titleSource, 'generated');
+  assert.deepEqual(store.command(run.id), run);
+  assert.equal(f.registry.editorWorkspace({ repoId, workerId }).branch, worker.branch);
+  assert.throws(() => f.registry.suggestTitle(run.id, 'Late old assignment'), /named this Worker during this turn/);
+  assert.equal(store.get<{ pendingTitleSuggestion?: unknown }>('workers', workerId)?.pendingTitleSuggestion, undefined);
+  await assert.rejects(rename({ title: 'Stale replacement' }), /title changed/);
+  const newer = await rename({ titleVersion: saved.titleVersion, title: 'Later assignment' });
+  await assert.rejects(rename(), /title changed/, 'replaying an earlier rename cannot overwrite the newer title');
+  await f.registry.command({ action: 'rename', repoId, workerId, title: 'Human title' });
+  await assert.rejects(rename({ titleVersion: newer.titleVersion }), /manual title/);
+  controller.abort();
+  await assert.rejects(rename(), /active Orchestrator/);
+});
 
 test('a saved terminal handoff appears once in the originating history and starts one turn', async t => {
   const f = fixture(t);

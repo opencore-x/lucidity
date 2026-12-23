@@ -12,6 +12,7 @@ import type { DaemonConfig } from '../config.js';
 import { RuntimeStore } from '../runtimeStore.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { claudeSessionExists } from './claudeSession.js';
+import { canNameWorker } from './workerNamingTurn.js';
 import {
   RESUME_FIRST_OUTPUT_MS,
   RESUME_CODE_FIRST_OUTPUT_MS,
@@ -46,6 +47,36 @@ function fakeExecutor(scripts: ExecutorStreamEvent[][]): AgentExecutor & { calls
 }
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+test('Worker naming authority is published only for a live Orchestrator turn', async () => {
+  const repo = initRepo();
+  try {
+    const mcp = buildCodingMcpConfig({ apiKey: 'test', apiUrl: 'https://fixture.invalid', repos: [], repoRoots: [],
+      capabilities: { memory: true } } as unknown as DaemonConfig, repo);
+    const sourceId = 'a'.repeat(64);
+    const controller = new AbortController();
+    let token: string | undefined, turnFile: string | undefined;
+    const executor = fakeExecutor([[{ type: 'done', text: 'Done', sessionId: 'fixture' }]]);
+    const stream = executor.runStream!.bind(executor);
+    executor.runStream = input => {
+      const env = JSON.parse(readFileSync(input.mcp!.configPath, 'utf8')).mcpServers.lucidity.env;
+      turnFile = env.LUCIDITY_TURN_IDS_FILE;
+      assert.ok(turnFile);
+      token = JSON.parse(readFileSync(turnFile, 'utf8')).workerNaming;
+      assert.ok(token);
+      assert.equal(canNameWorker(token, UUID, sourceId), true);
+      assert.equal(canNameWorker(token, UUID, 'b'.repeat(64)), false);
+      return stream(input);
+    };
+    await runCodeTurn({ id: UUID, repoId: 'repo', mode: 'in-place', prompt: 'Review the project' }, {
+      repos: [{ id: 'repo', path: repo }], executor, send: () => {}, allowInPlace: true, mcp,
+      agentSourceId: () => sourceId, orchestrationMode: 'orchestrator', signal: controller.signal,
+    });
+    assert.ok(token && turnFile);
+    assert.equal(canNameWorker(token, UUID, sourceId), false);
+    assert.equal(JSON.parse(readFileSync(turnFile, 'utf8')).workerNaming, undefined);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
 
 test('agent turns retain attribution and get their own conversation MCP context on resume', async () => {
   const repo = initRepo();

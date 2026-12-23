@@ -181,6 +181,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
         };
         const execute = async () => {
           checkAccount();
+          if (input.action === 'rename-worker')
+            return deps.agents!.command(input, deps.signal ? AbortSignal.any([controller.signal, deps.signal]) : controller.signal);
           if (input.action === 'checkpoint') {
             if (!deps.checkpoint || !deps.workspaces || !deps.agents?.sourceFor)
               throw Error('Worker checkpointing is unavailable on this computer.');
@@ -192,7 +194,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
           }
           return deps.agents!.command(input, controller.signal);
         };
-        const result = deps.admission && (input.action === 'send' || input.action === 'checkpoint') ? await deps.admission.run(execute) : await execute();
+        const mutation = input.action === 'send' || input.action === 'checkpoint' || input.action === 'rename-worker';
+        const result = deps.admission && mutation ? await deps.admission.run(execute) : await execute();
         if (owner !== account()) throw new Error('The account changed. Reconnect before reading the reply.');
         res.writeHead(200); res.end(JSON.stringify(result));
       } catch (error) {

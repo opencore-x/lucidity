@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { uuidv7 } from 'uuidv7';
 import { AgentMessageCommandSchema, ParticipantIdentitySchema, type ParticipantIdentity, type AgentExecutionSettings, type AgentInitialSettings, type AgentMessage, type AgentModelOption, type CodeRequest, type WorkspaceRun } from '@lucidity/shared';
+import { canNameWorker } from './workerNamingTurn.js';
 import { initialAgentSettings, validateAgentSettings } from './agentSettings.js';
 import { currentBranch } from './worktree.js';
 import { conversationKey, type RuntimeStore } from '../runtimeStore.js';
@@ -41,7 +42,7 @@ export class AgentMessages {
   private readonly seen = new Set<string>();
   constructor(private readonly deps: {
     store: RuntimeStore;
-    workspaces: Pick<WorkspaceRegistry, 'agentConversations' | 'messageImages'>;
+    workspaces: Pick<WorkspaceRegistry, 'agentConversations' | 'messageImages' | 'renameWorker'>;
     /** Existing recall ownership check; re-pairing must not transfer local conversations. */
     account: () => string;
     identity?: () => Promise<ParticipantIdentity | undefined>;
@@ -245,6 +246,13 @@ export class AgentMessages {
         agents: agents.slice(command.offset, command.offset + command.limit).map(({ revision, lastRequestId, ...agent }) => agent),
         ...(command.offset + command.limit < agents.length ? { nextOffset: command.offset + command.limit } : {}),
         coverage: 'Existing Code conversations and ready worktrees on this computer. Sending to a worktree with started=false starts its first conversation. Archived and unavailable worktrees and cleared main conversations are excluded.' };
+    }
+    if (command.action === 'rename-worker') {
+      signal?.throwIfAborted();
+      const turnId = this.deps.store.get<string>(runningTurns, source.conversationId);
+      if (!turnId || this.deps.store.status(turnId).terminated || !canNameWorker(command.turnToken, turnId, source.id))
+        throw new Error('Only the active Orchestrator turn can rename its own Worker.');
+      return this.deps.workspaces.renameWorker(source, command);
     }
     if (command.action === 'await') {
       const { sourceId } = this.read(source.id, command.requestId, command.offset); // Authorize before subscribing.
