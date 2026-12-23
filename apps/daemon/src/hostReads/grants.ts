@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { HostReadEvidenceSchema, HOST_READ_CONTROL_MS, type HostReadEvidence } from '@lucidity/shared';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
@@ -38,7 +39,8 @@ const storedSchema = z.union([
 
 export type HostReadEnrollment = z.infer<typeof enrollmentSchema>;
 export type HostReadScope = z.infer<typeof scopeSchema>;
-export type HostReadLocalBinding = Pick<HostReadEvidence, 'host' | 'computerId' | 'version' | 'protocol'>;
+export type HostReadLocalBinding = Pick<HostReadEvidence, 'host' | 'computerId' | 'version' | 'protocol'> &
+  Partial<Pick<HostReadEvidence, 'hostProof'>>;
 
 const fileLimit = 16_384;
 const digest = (token: string) => createHash('sha256').update(token).digest();
@@ -90,6 +92,7 @@ export class HostReadGrants {
     private readonly currentBinding: (peer: OfflineReadPeer) => string | undefined,
     private readonly now: () => number,
     private readonly local?: () => HostReadLocalBinding | undefined,
+    private readonly allowed?: () => HostReadScope | undefined,
   ) {
     this.file = join(directory, 'grant.json');
   }
@@ -99,6 +102,7 @@ export class HostReadGrants {
     currentBinding(peer: OfflineReadPeer): string | undefined;
     now?: () => number;
     local?: () => HostReadLocalBinding | undefined;
+    allowed?: () => HostReadScope | undefined;
   }) {
     const directory = join(options.root, 'offline-reads');
     // Directory fsync and the local UNIX transport are verified on macOS.
@@ -106,8 +110,9 @@ export class HostReadGrants {
     await privateDirectory(directory);
     const stored = await readRecord(join(directory, 'grant.json'));
     const record = stored?.record;
-    const store = new HostReadGrants(directory, record, stored?.retired ?? [], options.currentBinding, options.now ?? Date.now, options.local);
-    if (record?.relay && (store.isRetired(record.relay) || !store.relayCurrent(record.relay))) await store.revoke();
+    const store = new HostReadGrants(directory, record, stored?.retired ?? [], options.currentBinding,
+      options.now ?? Date.now, options.local, options.allowed);
+    if (record?.relay && (store.isRetired(record.relay) || !store.relayCurrent(record.relay, record.scope))) await store.revoke();
     return store;
   }
 
@@ -156,11 +161,13 @@ export class HostReadGrants {
     this.generation++;
   }
 
-  private relayCurrent(evidence: HostReadEvidence) {
+  private relayCurrent(evidence: HostReadEvidence, scope: HostReadScope) {
     const local = this.local?.();
     const now = this.now();
     return local?.host === evidence.host && local.computerId === evidence.computerId &&
       local.version === evidence.version && local.protocol === evidence.protocol &&
+      (local.hostProof === undefined || local.hostProof === evidence.hostProof) &&
+      (!this.allowed || isDeepStrictEqual(this.allowed(), scope)) &&
       evidence.issuedAt <= now && evidence.expiresAt > now &&
       evidence.expiresAt - evidence.issuedAt <= HOST_READ_CONTROL_MS;
   }
@@ -193,7 +200,7 @@ export class HostReadGrants {
     return this.change(async () => {
       if (this.revision !== expected) return false;
       if (this.isRetired(relay)) return false;
-      const valid = () => current() && this.relayCurrent(relay);
+      const valid = () => current() && scope.success && this.relayCurrent(relay, scope.data);
       if (!scope.success || !valid()) {
         await this.remove();
         return false;
@@ -257,9 +264,18 @@ export class HostReadGrants {
     });
   }
 
+  async drain() { await this.writing; }
+
+  relayAuthority(): Omit<OfflineReadPeer, 'deviceId'> | undefined {
+    const record = this.active;
+    if (!record?.relay || !this.relayCurrent(record.relay, record.scope)) return;
+    const { accountId, computerId, protocol } = record.peer;
+    return { accountId, computerId, protocol };
+  }
+
   session(token: unknown): OfflineReadSession | undefined {
     const record = this.active;
-    if (record?.relay && !this.relayCurrent(record.relay)) {
+    if (record?.relay && !this.relayCurrent(record.relay, record.scope)) {
       this.invalidate();
       void this.change(() => this.remove(record.relay)).catch(() => { /* The in-memory grant remains invalid. */ });
       return;

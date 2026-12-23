@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { readFile, unlink } from 'node:fs/promises';
 import { once } from 'node:events';
 import { publishHostReadSocket } from '@lucidity/shared/host-read-discovery';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
@@ -31,7 +32,7 @@ function reply(res: ServerResponse, status: number, body?: unknown) {
 /** Serve one read route under the daemon-owned private directory. No TCP
  * listener and no IPC method can issue a grant or run a control command.
  */
-export async function startHostReadIpc(grants: HostReadGrants, reads: ScopedComputerReads) {
+export async function startHostReadIpc(grants: HostReadGrants, reads: ScopedComputerReads, signal?: AbortSignal) {
   await assertPrivateControlPath(grants.directory, true);
   const socketPath = join(grants.directory, `r-${randomUUID().slice(0, 8)}.sock`);
   if (Buffer.byteLength(socketPath) >= 104) throw Error('Host read socket path is too long.');
@@ -41,7 +42,7 @@ export async function startHostReadIpc(grants: HostReadGrants, reads: ScopedComp
   });
   async function serve(req: IncomingMessage, res: ServerResponse) {
     const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
-    const current = () => !closed && !res.destroyed ? grants.session(token) : undefined;
+    const current = () => !closed && !signal?.aborted && !res.destroyed ? grants.session(token) : undefined;
     const session = current();
     if (req.method !== 'POST' || req.headers.origin !== undefined || !session)
       throw new OfflineReadDenied();
@@ -59,8 +60,9 @@ export async function startHostReadIpc(grants: HostReadGrants, reads: ScopedComp
   await once(server, 'listening');
   try { await publishHostReadSocket(grants.directory, socketPath); }
   catch (error) {
-    server.close();
+    const stopped = new Promise<void>(resolve => server.close(() => resolve()));
     server.closeAllConnections();
+    await stopped;
     throw error;
   }
   let closing: Promise<void> | undefined;
@@ -70,7 +72,17 @@ export async function startHostReadIpc(grants: HostReadGrants, reads: ScopedComp
       if (!closing) {
         closed = true;
         closing = new Promise<void>((resolve, reject) =>
-          server.close(error => error ? reject(error) : resolve()));
+          server.close(error => error ? reject(error) : resolve())).then(async () => {
+          // The installation lease still belongs to this process.
+          const locator = join(grants.directory, 'socket');
+          try {
+            const info = await assertPrivateControlPath(locator, false);
+            if (info.size === 15 && join(grants.directory, await readFile(locator, 'utf8')) === socketPath)
+              await unlink(locator);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+          }
+        });
         server.closeAllConnections();
       }
       return closing;
