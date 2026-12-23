@@ -151,6 +151,24 @@ function lineChanges(value: unknown): Message['changes'] {
   return { added, removed };
 }
 
+const continuationNotice = /^(Another agent replied|A request to another agent was cancelled|Another agent could not finish): ("(?:[^"\\]|\\.)*"), request ([\da-f-]+)(?: \(round \d+ of \d+, first request [\da-f-]+\))?\.$/;
+
+function duplicatesLinkedReport(run: ConversationRun, report: Message | null | undefined) {
+  const handoff = run.agentHandoff;
+  if (!report?.agentReport?.body.trim() || !handoff || handoff.sender !== 'Lucidity' ||
+      handoff.kind || handoff.owner || handoff.approvedBy || handoff.sourceConversationId ||
+      handoff.message !== run.prompt || run.replyTo || run.localDraft || run.images?.length ||
+      run.imageCount || run.attachments?.length || run.fileNames?.length || run.files?.length || run.uploadedDocuments?.length) return false;
+  const notice = continuationNotice.exec(run.prompt);
+  if (!notice || notice[3] !== handoff.continuationOf) return false;
+  const outcome = notice[1] === 'Another agent replied' ? 'Reply received'
+    : notice[1] === 'A request to another agent was cancelled' ? 'Cancelled' : 'Could not finish';
+  try {
+    const worker = JSON.parse(notice[2]);
+    return typeof worker === 'string' && report.agentReport.label === `${worker} · ${outcome}`;
+  } catch { return false; }
+}
+
 /** Render durable history and live events identically. The daemon owns the
  * conversation; this projection contains no executor or executable queue. */
 export function conversationView(workspaceId: string, runs: ConversationRun[], legacy: WorkspaceSnapshot['legacyMessages'] = [], fallback: Provider = 'claude',
@@ -162,6 +180,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
   const linkedCompletions: Message[] = [];
+  const linkedReports = new Map<string, Message | null>();
+  const hiddenMessageIds = new Set<string>();
   const transcript: { id: string; at?: number; pending: boolean; messages: Message[] }[] = [];
   const ranks = new Map(historyOrder.map((id, index) => [id, index]));
   const comparePosition = (a: string, b: string) => (ranks.get(a) ?? Infinity) - (ranks.get(b) ?? Infinity) || a.localeCompare(b);
@@ -182,7 +202,13 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         const agentReport = split > 0 && text.slice(0, split).includes(' · ')
           ? { label: text.slice(0, split), body: text.slice(split + 2) }
           : { label: 'Agent report', body: text };
-        linkedCompletions.push({ id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at, agentReport });
+        const message: Message = { id: `${run.requestId}:handoff-completion`, role: 'assistant', text, at, agentReport };
+        linkedCompletions.push(message);
+        const { handoffId } = run.linkedCompletion;
+        const previous = linkedReports.get(handoffId);
+        if (previous?.text === text && previous.id !== message.id) hiddenMessageIds.add(message.id);
+        else if (run.terminated && run.frames.at(-1)?.type === 'done')
+          linkedReports.set(handoffId, previous === undefined ? message : null);
       }
       continue;
     }
@@ -342,10 +368,14 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   if (queue.length && !activeId && !queuePaused) status = 'running';
   const pendingMessages: Message[] = [];
   for (const turn of transcript.sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || comparePosition(a.id, b.id))) {
+    const run = runsById.get(turn.id)!;
+    const handoffId = run.agentHandoff?.continuationOf;
+    if (handoffId && duplicatesLinkedReport(run, linkedReports.get(handoffId)))
+      hiddenMessageIds.add(`${turn.id}:user`);
     (turn.pending ? pendingMessages : messages).push(...turn.messages);
   }
   const ordered = linkedCompletions.length ? insertConversationOverlays(messages, linkedCompletions) : messages;
-  return { messages: ordered.concat(pendingMessages),
+  return { messages: ordered.concat(pendingMessages), hiddenMessageIds,
     queue, approvals, status, error, activity, resume, activeId, reviewRequestId, queuePaused, queueManuallyPaused, queueBlocked,
     completedTurnId: status === 'idle' && !hasWaitingTurn ? completedTurnId : undefined,
     ...(batch ? { batch } : {}),

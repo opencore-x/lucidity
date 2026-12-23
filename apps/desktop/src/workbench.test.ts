@@ -866,6 +866,28 @@ test('ordinary drafts survive repeated reconnect checks and only dispatch after 
   }
 });
 
+test('Desktop snapshots hide a generated notice only after its linked report arrives', async () => {
+  const f = await fixture(true);
+  try {
+    const handoffId = uuidv7(), continuationId = uuidv7(), reportId = uuidv7();
+    const prompt = `Another agent replied: "Build review", request ${handoffId}.`;
+    f.runs.set(continuationId, { requestId: continuationId, prompt, terminated: true,
+      agentHandoff: { sender: 'Lucidity', message: prompt, continuationOf: handoffId },
+      frames: [{ type: 'done', seq: 1, text: 'Coordinator response' }] });
+    const d = f.desktop();
+    const texts = () => d.current()?.messages.map(message => message.text) ?? [];
+    await until(() => texts().includes(prompt));
+    f.runs.set(reportId, { requestId: reportId, prompt: '', terminated: true, linkedCompletion: { handoffId },
+      frames: [{ type: 'done', seq: 1, text: 'Build review · Reply received\n\nWorker response' }] });
+    await d.workbench.call('activate', { workspaceId: d.current().id });
+    await until(() => texts().includes('Build review · Reply received\n\nWorker response'));
+    assert.ok(texts().includes('Coordinator response'));
+    assert.ok(!texts().includes(prompt));
+    assert.equal(f.runs.get(continuationId)?.prompt, prompt);
+    assert.deepEqual(d.current().queue, []);
+  } finally { await f.close(); }
+});
+
 test('an unknown ordinary route keeps saved messages and linked continuations queued until verified with control', async () => {
   const f = await fixture(true, false, undefined, false, true);
   const store = new MemoryDeliveryStore();
