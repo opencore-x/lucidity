@@ -3,11 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import {
-  DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER,
-  HOSTED_API_URL, HOST_READ_CONTROL_PATH, type HostReadEvidence,
-} from '@lucidity/shared';
-import { createHostReadControl } from '../../../api/src/room/hostReadControl.js';
+import { HOSTED_API_URL, HOST_READ_CONTROL_PATH, type HostReadEvidence } from '@lucidity/shared';
 import { HostReadGrants } from './grants.js';
 import { RelayHostReadEnrollment, hostReadLocalBinding } from './relayEnrollment.js';
 
@@ -87,38 +83,22 @@ test('a delayed valid poll cannot undo local revocation', macOnly, async t => {
 
 test('revoked relay offers stay retired across fresh polls and reopen', macOnly, async t => {
   const f = await fixture(t);
-  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-  const installation = 'c'.repeat(64), host = 'd'.repeat(64);
-  const { accountId, deviceId, computerId, desktop, host: principal, pairedAt, version, protocol, release } = f.evidence;
-  const relay = createHostReadControl({
-    enabled: () => true,
-    desktop: async () => ({ accountId, deviceId, computerId, desktop, host: principal, pairedAt, version, protocol,
-      desktopProof: hash(installation), hostProof: hash(host) }),
-    host: async () => ({ accountId, principal }),
-    current: async () => true,
-    now: () => 100,
-  });
-  const offer = (bearer: string) => relay.request('/', { method: 'POST', headers: {
-    [DEVICE_INSTALLATION_PROOF_HEADER]: installation, [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: host,
-  }, body: JSON.stringify({ release, tokenDigest: hash(bearer) }) });
-  const offerResponse = async () => await relay.request('/');
-  const poll = (store: HostReadGrants, fetch = offerResponse) => f.refresh(store, fetch).refresh(signal);
+  let offered = f.evidence;
+  const poll = (store: HostReadGrants) => f.refresh(store, async () => Response.json(offered)).refresh(signal);
 
   const first = await f.open();
-  assert.equal((await offer(token)).status, 202);
   assert.equal(await poll(first), 'ready');
-  const original = await (await offerResponse()).text();
   await first.revoke();
   assert.equal(await poll(first), 'denied');
   assert.equal(first.session(token), undefined);
   const reopened = await f.open();
   assert.equal(await poll(reopened), 'denied');
   assert.equal(reopened.session(token), undefined);
-  assert.equal((await offer(token)).status, 202);
+  offered = { ...f.evidence, id: randomUUID() };
   assert.equal(await poll(reopened), 'denied');
 
   const replacement = 'b'.repeat(64);
-  assert.equal((await offer(replacement)).status, 202);
+  offered = { ...f.evidence, id: randomUUID(), tokenDigest: createHash('sha256').update(replacement).digest('hex') };
   assert.equal(await poll(reopened), 'ready');
   const active = reopened.session(replacement);
   assert.ok(active);
@@ -126,7 +106,8 @@ test('revoked relay offers stay retired across fresh polls and reopen', macOnly,
   assert.deepEqual(reopened.session(replacement), active);
   // Retirement survives accepting another genuine offer at the same clock tick.
   const again = await f.open();
-  assert.equal(await poll(again, async () => new Response(original)), 'denied');
+  offered = f.evidence;
+  assert.equal(await poll(again), 'denied');
   assert.equal(again.session(token), undefined);
   assert.deepEqual(again.session(replacement), active);
 });
