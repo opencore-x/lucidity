@@ -101,8 +101,31 @@ Production bootstrap and routing stay gated. To activate this path:
    processes running with that account are trusted.
 4. Exercise normal installed cold startup, the real keychain, Settings and
    loaded Main and worker history, and update, repair and rollback before
-   enabling it. Offline history requires a workspace and revision already
-   known to the Desktop. The host read API has no cold workspace listing or
-   scope-discovery operation. Existing hosted startup remains in place.
+   enabling it. A Desktop with nothing saved can discover the conversation its
+   grant covers and read it at the discovered revision (below), but the
+   workbench still loads offline history only for a workspace and revision it
+   already knows. Existing hosted startup remains in place.
    The existing pipe simulation covers paired address changes. Physical LAN and
    discovery need a different transport and remain outstanding.
+
+## Discovery from an empty cache
+
+`discovery.test.ts` persists a grant for Main at revision 1 through the real
+enrollment, then starts three daemon generations. Each generation gets a new
+`SupervisedHostReads` and `CodeReadRoutes` with no saved repository, Worker or
+revision. `selectOfflineConversation` asks the daemon over the private socket
+which conversation the grant covers (`discoverWorkspaces`), then reads that
+history at the discovered revision. Generations 1 and 2 return each
+generation's own saved reply. In generation 3 the Main conversation has been
+cleared to revision 2, so the grant no longer covers it: discovery lists
+nothing and both revisions are refused. Cancellation, a replaced sign-in,
+another device, expiry and revocation are refused, and no read reaches the
+relay adapter, writes to the daemon's SQLite store or makes a hosted request.
+
+Discovery returns only the lease's own history scope: repository ID, the
+Worker ID for a Worker, a label (`Main` or the Worker's title) and the current
+revision. It reads through the daemon's existing history source, so the Main
+checkout policy applies and nothing opens a workspace. The relay is never asked
+for discovery. The same read works over paired LAN reads
+(`apps/daemon/src/pairedLanReadServer.test.ts`). The Desktop workbench and
+the phone don't call it yet.
