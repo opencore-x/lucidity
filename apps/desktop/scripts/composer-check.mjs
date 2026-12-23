@@ -441,6 +441,70 @@ try {
     console.log('PASS: saved and new human prompts render accidental indentation as prose, retain selectable and submitted text, and preserve code and attachments.');
     break fixture;
   }
+  if (process.argv.includes('--prompt-bubble-only')) {
+    const ids = { short: '01900000-0000-7000-8000-000000000081', wrapped: '01900000-0000-7000-8000-000000000082',
+      image: '01900000-0000-7000-8000-000000000083', file: '01900000-0000-7000-8000-000000000084',
+      handoff: '01900000-0000-7000-8000-000000000085' };
+    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jHXsAAAAASUVORK5CYII=';
+    queuedRuns = [
+      { requestId: ids.short, prompt: 'Can you check the sidebar spacing?', terminated: true,
+        frames: [{ seq: 1, type: 'done', text: 'The sidebar spacing matches the design reference.' }] },
+      { requestId: ids.wrapped, prompt: 'When the orchestrator reuses a worker for a different task, rename it after the worker’s first successful reply on the new task, keep any name set by hand, and use Activity history only to tell a new assignment from a follow-up.',
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'I’ll rename it once per assignment.' }] },
+      { requestId: ids.image, prompt: 'Please look at the attached images.', imageOnly: true,
+        images: [{ mediaType: 'image/png', dataBase64: pixel, name: 'Screenshot 2026-12-23 at 7.25.37 PM.png' }],
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'The screenshot shows the current bubble.' }] },
+      { requestId: ids.file, prompt: 'Please look at the attached files.', imageOnly: true, terminated: true, frames: [
+        { seq: 1, type: 'accepted', attachments: [{ id: '01900000-0000-7000-8000-000000000086', name: 'Release notes.pdf',
+          mediaType: 'application/pdf', size: 3, sha256: 'a'.repeat(64), origin: 'upload' }] },
+        { seq: 2, type: 'done', text: 'The release notes are attached.' }] },
+      { requestId: ids.handoff, prompt: 'Fixture handoff', agentHandoff: { sender: 'Fixture worker', message: 'The sidebar fixture passed.' },
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'Handoff reviewed.' }] },
+    ];
+    await workbench.refresh();
+    const users = [ids.short, ids.wrapped, ids.image, ids.file].map(id => `${id}:user`);
+    await until(() => evaluate(`${JSON.stringify([...users, `${ids.handoff}:user`])}.every(id => document.querySelector('[data-message-id="' + id + '"]'))`));
+    const styles = () => evaluate(`(() => {
+      const read = id => { const node = document.querySelector('[data-message-id="' + id + '"]'), style = getComputedStyle(node);
+        return { background: style.backgroundColor, border: style.borderTopColor, width: style.borderTopWidth, radius: style.borderTopLeftRadius,
+          padding: style.paddingTop + ' ' + style.paddingLeft, shadow: style.boxShadow, blur: style.backdropFilter }; };
+      const text = document.querySelector('[data-message-id="${ids.wrapped}:user"] p'), range = document.createRange();
+      range.selectNodeContents(text);
+      return { users: ${JSON.stringify(users)}.map(read), handoff: read('${ids.handoff}:user'),
+        assistant: getComputedStyle(document.querySelector('[data-message-id="${ids.short}:reply"]')).backgroundColor,
+        image: document.querySelector('[data-message-id="${ids.image}:user"]:not(:has(p)) .message-image-name')?.textContent,
+        file: document.querySelector('[data-message-id="${ids.file}:user"]:not(:has(p)) .message-image-name')?.textContent,
+        lines: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size };
+    })()`);
+    const bubble = (background, border) => ({ background, border, width: '1px', radius: '12px', padding: '12px 18px', shadow: 'none', blur: 'none' });
+    const capture = async name => {
+      await evaluate(`document.querySelector('[data-message-id="${ids.short}:user"]').scrollIntoView({ block: 'start' })`);
+      await writeFile(path.join(output, `prompt-bubble-${name}.png`), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+      await evaluate(`document.querySelector('[data-message-id="${ids.handoff}:user"]').scrollIntoView({ block: 'center' })`);
+      await writeFile(path.join(output, `prompt-bubble-${name}-handoff.png`), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    };
+    for (const [name, width] of [['normal', 1100], ['narrow', 560]]) {
+      await call('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 2, mobile: false });
+      const seen = await styles();
+      for (const user of seen.users) assert.deepEqual(user, bubble('rgb(30, 30, 30)', 'rgb(51, 51, 51)'), `${name} prompt bubble`);
+      assert.equal(seen.handoff.background, 'rgba(147, 211, 174, 0.047)', 'the handoff keeps its fill');
+      assert.equal(seen.handoff.border, 'rgb(199, 163, 62)', 'the handoff keeps its gold rim');
+      assert.notEqual(seen.handoff.blur, 'none');
+      assert.equal(seen.assistant, 'rgba(0, 0, 0, 0)', 'replies stay unboxed');
+      assert.equal(seen.image, 'Screenshot 2026-12-23 at 7.25.37 PM.png', 'the image-only prompt shows only its image');
+      assert.equal(seen.file, 'Release notes.pdf');
+      assert.ok(seen.lines > 1, `${name} long prompt wraps inside the bubble`);
+      await capture(name);
+    }
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'more' }] });
+    const contrast = await styles();
+    for (const user of contrast.users) assert.deepEqual(user, bubble('rgb(37, 37, 37)', 'rgb(119, 119, 119)'), 'increased contrast prompt bubble');
+    assert.equal(contrast.handoff.border, 'rgb(199, 163, 62)');
+    await capture('contrast');
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'no-preference' }] });
+    console.log('PASS: prompt bubbles, including wrapped, image-only and file-only prompts, use the neutral fill and rim, increased contrast keeps its stronger surface, and handoffs and replies are unchanged.');
+    break fixture;
+  }
   if (findOnly) {
     await checkConversationFind({ call, evaluate, until, output, workbench, replaceDraft, historyReads: () => historyReads,
       startStream: async () => {

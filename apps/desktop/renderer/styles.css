@@ -961,12 +961,15 @@ kbd {
   max-width: 100%;
   padding: 12px 18px;
   margin: 22px 0 0;
-  background: #93d3ae0c;
-  border: 1px solid #ffffff1f;
-  box-shadow: inset 0 1px 0 #ffffff08;
-  backdrop-filter: blur(8px) saturate(120%);
+  background: #1e1e1e;
+  border: 1px solid #333;
   border-radius: 12px;
   color: var(--text);
+}
+.message.agent-handoff {
+  background: #93d3ae0c;
+  box-shadow: inset 0 1px 0 #ffffff08;
+  backdrop-filter: blur(8px) saturate(120%);
 }
 .message.user > :last-child { margin-bottom: 0; }
 .message.user > .expandable-message > :last-child { margin-bottom: 0; }
