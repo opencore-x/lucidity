@@ -36,7 +36,7 @@ test('Desktop supervises cold paired LAN reads across 20 local discovery changes
     codeModel: 'sonnet', codeEffort: 'low', delivery: 'stdout', vaultPath: root, shellCwd: root,
     reflect: false, chatPort: 0, weeklyReview: false, weeklyReviewDay: 0, weeklyReviewTime: '18:00',
     repos: [repo], repoRoots: [], allowInPlace: true, agentMode: 'off',
-    capabilities: { tasks: false, memory: false, connected: false },
+    capabilities: { tasks: false, memory: false, connected: false, automations: false },
   };
   const registry = new WorkspaceRegistry(store, () => config.repos, join(root, 'worktrees'));
   const seed = await registry.readScopedHistory({ repoId });
