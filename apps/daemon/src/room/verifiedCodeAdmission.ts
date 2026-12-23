@@ -4,26 +4,16 @@ import type { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
 import type { TurnLogStore } from '../turnLog.js';
 import type { WorkAdmission } from '../updates/admission.js';
 import type { DurableTurnQueue } from './turnQueue.js';
+import { sameCodeDaemon, verifyCodeWriteSession, type CodeWriteAuthority } from './codeWriteSessions.js';
 
 type Route = CodeSendRoute['kind'];
-type DaemonIdentity = Omit<CodeReadScope, 'deviceId'>;
-export type VerifiedCodeSession = {
-  peer: CodeReadScope;
-  compatible: boolean;
-  codeWrite: boolean;
-  expiresAt: number;
-  worktrees: ReadonlyArray<{ repoId: string; workerId: string }>;
-};
+type DaemonIdentity = Omit<CodeReadScope, 'deviceId'> & { runtimeVersion: string };
 
 const allowed = new Set(['id', 'kind', 'repoId', 'workerId', 'mode', 'queue', 'stream', 'prompt',
   'senderKind', 'expectedConversationRevision', 'afterRequestId', 'imageOnly', 'images', 'files', 'videos']);
 const digest = (body: string) => createHash('sha256').update(body).digest('hex');
 const denied = { state: 'denied', reason: 'The current Code write authorization does not cover this operation.' } as const;
 const review = { state: 'review', reason: 'The computer could not safely confirm this Code message. Review saved output.' } as const;
-
-function sameDaemon(a: DaemonIdentity, b: DaemonIdentity) {
-  return a.accountId === b.accountId && a.computerId === b.computerId && a.protocol === b.protocol;
-}
 
 /** One instance per daemon and durable queue. Transport verification and controller
  * assignment are trusted daemon inputs. No installed listener invokes this gate. */
@@ -33,7 +23,7 @@ export class VerifiedCodeAdmission {
 
   constructor(private readonly deps: {
     identity(): DaemonIdentity | undefined;
-    session(route: Route, sessionId: string): VerifiedCodeSession | undefined;
+    authority?: CodeWriteAuthority;
     now?: () => number;
     admission: WorkAdmission;
     logs: TurnLogStore;
@@ -52,15 +42,25 @@ export class VerifiedCodeAdmission {
     return true;
   }
 
-  private authorize(route: Route, sessionId: string, input: FrozenCodeSend, fence?: string) {
-    const session = this.deps.session(route, sessionId), daemon = this.deps.identity();
-    if (session?.compatible !== true || session.codeWrite !== true || !daemon || !Number.isFinite(session.expiresAt) ||
-      session.expiresAt <= (this.deps.now ?? Date.now)() ||
-      !sameDaemon(daemon, session.peer) || !sameDaemon(daemon, input.scope) ||
-      session.peer.deviceId !== input.scope.deviceId ||
-      !session.worktrees.some(worktree => worktree.repoId === input.repoId && worktree.workerId === input.workerId)) return false;
-    return fence === undefined || (fence === this.generation && this.holder?.deviceId === session.peer.deviceId &&
-      sameDaemon(this.holder.daemon, daemon));
+  private authorize(route: Route, sessionId: string, input: FrozenCodeSend, fence: string) {
+    const { holder } = this, daemon = this.deps.identity();
+    return fence === this.generation && !!holder && !!daemon &&
+      sameCodeDaemon(holder.daemon, daemon) && holder.daemon.runtimeVersion === daemon.runtimeVersion &&
+      verifyCodeWriteSession(this.deps.authority, route, sessionId, {
+        peer: { accountId: daemon.accountId, computerId: daemon.computerId, protocol: daemon.protocol, deviceId: holder.deviceId },
+        runtimeVersion: daemon.runtimeVersion, generation: fence,
+      }, input, (this.deps.now ?? Date.now)()) && fence === this.generation;
+  }
+
+  /** Bind delivery to one authenticated channel and the controller at dispatch.
+   * The transport must discard this adapter when the channel closes. */
+  route(kind: Route, sessionId: string): CodeSendRoute {
+    const fence = this.fence;
+    return {
+      kind,
+      receipt: input => this.readReceipt(kind, sessionId, input, fence),
+      send: input => this.send(kind, sessionId, input, fence),
+    };
   }
 
   private parse(input: FrozenCodeSend): ReturnType<typeof CodeRequestSchema.parse> | undefined {
@@ -80,13 +80,17 @@ export class VerifiedCodeAdmission {
   }
 
   async receipt(route: Route, sessionId: string, input: FrozenCodeSend): Promise<CodeSendReply> {
-    if (!this.authorize(route, sessionId, input) || !this.parse(input)) return denied;
+    return this.readReceipt(route, sessionId, input, this.fence);
+  }
+
+  private async readReceipt(route: Route, sessionId: string, input: FrozenCodeSend, fence: string): Promise<CodeSendReply> {
+    if (!this.authorize(route, sessionId, input, fence) || !this.parse(input)) return denied;
     try {
       // Adopt any legacy log before allowing the workspace receipt to report absence.
       const state = this.deps.logs.read(input.id, Number.MAX_SAFE_INTEGER);
       const { delivery } = await this.deps.workspaces.command({ action: 'delivery-status',
         repoId: input.repoId, workerId: input.workerId, requestId: input.id });
-      if (!this.authorize(route, sessionId, input)) return denied;
+      if (!this.authorize(route, sessionId, input, fence)) return denied;
       if (!delivery || (state.exists && delivery.state === 'missing') ||
           this.deps.logs.runtime.terminal(input.id)?.code === 'interrupted_unknown') return review;
       return { state: 'receipt', value: delivery };
@@ -107,6 +111,9 @@ export class VerifiedCodeAdmission {
       });
       if (!submitted) return denied;
     } catch { return review; }
-    return this.receipt(route, sessionId, input);
+    const reply = await this.readReceipt(route, sessionId, input, fence);
+    // A controller transfer may happen after commit. Do not expose a receipt to
+    // retired authority or suggest that the request was definitively rejected.
+    return reply.state === 'denied' ? review : reply;
   }
 }
