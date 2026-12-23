@@ -102,12 +102,13 @@ try {
   assert.equal(await evaluate(`document.querySelector('.message.assistant td .task-reference')?.textContent`), 'LUCI-629', 'GFM tables still render');
 
   const activity = await evaluate(`[...document.querySelectorAll('.activity-panel .task-reference')].map(e => e.textContent)`);
-  assert.ok(activity.length >= 9 && activity.every(text => /^[A-Z][A-Z0-9]+-\d+$/.test(text)), 'Activity marks identifiers in title, summary, topics and decisions');
+  assert.ok(activity.length >= 9 && activity.every(text => /^[A-Z][A-Z0-9]+-\d+$/.test(text)), 'Activity marks identifiers in summary, topics and decisions');
   assert.equal(await evaluate(`[...document.querySelectorAll('.activity-panel .task-reference')].some(e => e.textContent === 'UTF-8')`), false);
   for (const scope of ['.message.user', '.activity-topics details[open] p'])
     assert.equal(await evaluate(`[...document.querySelectorAll(${JSON.stringify(scope + ' .task-reference')})].some(e => /^([.-]\\w|\\/)/.test(e.nextSibling?.textContent ?? ''))`), false, `${scope}: filenames, paths and branches stay plain`);
   assert.equal(await evaluate(`document.querySelector('.activity-topics details[open] p').textContent.includes('LUCI-629.ts, LUCI-629/fix and LUCI-629-fix')`), true);
-  for (const selector of ['.activity-panel h2', '.activity-summary p', '.activity-topics summary', '.activity-topics details[open] p', '.activity-topics li'])
+  assert.equal(await evaluate(`!!document.querySelector('.activity-panel h2 .task-reference')`), false, 'the Activity heading stays plain');
+  for (const selector of ['.activity-summary p', '.activity-topics summary', '.activity-topics details[open] p', '.activity-topics li'])
     assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(selector + ' .task-reference')})`), true, selector);
 
   const style = await evaluate(`(() => { const s = getComputedStyle(document.querySelector('.message.assistant p .task-reference'));
