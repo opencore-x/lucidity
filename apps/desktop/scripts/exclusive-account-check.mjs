@@ -203,6 +203,18 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
       nameClipped: name.scrollWidth > name.clientWidth, controls: getComputedStyle(controls).opacity };
   })()`);
   const originalSidebarWidth = await evaluate("document.querySelector('.workbench').style.getPropertyValue('--sidebar-width')");
+  const badgeColors = await evaluate(`(() => {
+    const badge = document.querySelector('.repository-lock');
+    const style = getComputedStyle(badge);
+    const context = document.createElement('canvas').getContext('2d');
+    const rgba = color => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return Array.from(context.getImageData(0, 0, 1, 1).data);
+    };
+    return { badge: rgba(style.color), repository: rgba(style.getPropertyValue('--repository-tint').trim()) };
+  })()`);
+  assert.deepEqual(badgeColors.badge, badgeColors.repository, 'the badge uses the repository’s assigned warm tint');
   for (const [width, sidebarWidth, zoom] of [[1280, 350, 1], [1200, 250, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
     await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.workbench').style.setProperty('--sidebar-width', '${sidebarWidth}px')`);

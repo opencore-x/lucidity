@@ -3,7 +3,6 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  color: #a8dfbf;
   font-weight: 500;
 }
 .is-exclusive > .repository-row:is(:hover, :has(:focus-visible), .is-creating) > .repository-toggle {
@@ -13,6 +12,7 @@
 .is-exclusive .repository-label { flex: 0 0 auto; max-inline-size: calc(100% - 20px); }
 .is-exclusive .repository-name small { display: inline; margin-left: 4px; }
 .repository-lock {
+  color: rgb(from var(--repository-tint) max(r, 152) max(g, 152) max(b, 152));
   flex: 0 1 auto;
   min-inline-size: 12px;
   margin-inline-start: auto;
@@ -35,7 +35,7 @@
   white-space: nowrap;
 }
 .composer-actions:has(.exclusive-pin) { flex-wrap: wrap; row-gap: 4px; }
-.exclusive-pin { padding: 5px; border-radius: 5px; font-size: 12px; max-width: 100%; }
+.exclusive-pin { padding: 5px; border-radius: 5px; color: #a8dfbf; font-size: 12px; max-width: 100%; }
 .composer-actions:has(.exclusive-pin) .mode-button { max-width: 100%; }
 .exclusive-warning {
   pointer-events: auto;
