@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentExecutor, AgentProvider, ExecutorRunInput, ProviderRunRef } from '@lucidity/runtime';
 import { HealthAwareExecutor } from '@lucidity/runtime';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
-import { ModelCatalog } from '../models/modelCatalog.js';
+import type { ModelCatalog } from '../models/modelCatalog.js';
 import type { AgentModelOption } from '@lucidity/shared';
 
 /** Each profile owns its transport, retained sessions, health and credentials. */
@@ -44,14 +44,14 @@ export class AccountExecutor implements AgentExecutor {
     if (this.isActive(id)) throw new AccountPolicyError('Wait for this account’s running work to finish.');
     await this.entries.get(id)?.dispose(); this.entries.delete(id);
     // A new sign-in or token changes what the account may use, so its list is read again now.
-    if (this.catalog) void this.catalog.cache.refresh(ModelCatalog.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id })).catch(() => {});
+    if (this.catalog) void this.catalog.cache.refresh(this.catalog.cache.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id })).catch(() => {});
   }
   /** Read the default account's models into the catalog without waiting, at daemon start and when accounts change. */
   warmModels() {
     if (!this.catalog) return;
     try {
       const id = this.store.view().routing.defaults[this.provider];
-      if (!this.signingIn(id)) this.catalog.cache.warm(ModelCatalog.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id }));
+      if (!this.signingIn(id)) this.catalog.cache.warm(this.catalog.cache.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id }));
     } catch { /* No usable default account yet. */ }
   }
   private guards(input: ExecutorRunInput, id: string) {
@@ -92,7 +92,7 @@ export class AccountExecutor implements AgentExecutor {
   async models(input: ExecutorRunInput = { userPrompt: '' }) {
     if (!this.catalog) return this.fetchModels(input);
     const accountId = this.bindInput(input).accountId;
-    const models = await this.catalog.cache.get(ModelCatalog.key(this.provider, accountId), () => this.fetchModels({ ...input, accountId }));
+    const models = await this.catalog.cache.get(this.catalog.cache.key(this.provider, accountId), () => this.fetchModels({ ...input, accountId }));
     return this.catalog.decorate?.(models) ?? models;
   }
   private async fetchModels(input: ExecutorRunInput) {

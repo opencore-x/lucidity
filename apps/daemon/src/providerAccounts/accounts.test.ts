@@ -281,9 +281,10 @@ test('cached models are served without a provider query, per account, and a fail
   assert.deepEqual((await executor.models()).map(model => [model.id, model.label]), [['model-' + work.id, 'Decorated']]);
   failing = true; clock = 5000;
   assert.deepEqual((await executor.models()).map(model => model.id), ['model-' + work.id], 'stale list returned while the refresh fails');
-  assert.equal(cache.snapshot(ModelCatalog.key('codex', work.id))!.models[0]!.label, 'Model', 'decoration is applied on read, not stored');
-  for (let i = 0; i < 100 && !cache.snapshot(ModelCatalog.key('codex', work.id))!.error; i++) await new Promise(resolve => setTimeout(resolve, 5));
-  assert.equal(cache.snapshot(ModelCatalog.key('codex', work.id))!.error, 'timed out');
+  const key = cache.key('codex', work.id);
+  assert.equal(cache.snapshot(key)!.models[0]!.label, 'Model', 'decoration is applied on read, not stored');
+  for (let i = 0; i < 100 && !cache.snapshot(key)!.error; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(cache.snapshot(key)!.error, 'timed out');
   assert.equal(calls.length, 2);
   executor.warmModels();
   assert.equal(calls.length, 2, 'a recent failure is left alone');

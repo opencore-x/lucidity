@@ -71,3 +71,28 @@ test('the catalog survives a restart', async t => {
   assert.deepEqual((await restarted.get('codex:current', async () => { calls++; return [model('gpt-y')]; })).map(m => m.id), ['gpt-x']);
   assert.equal(calls, 0, 'a fresh saved copy needs no provider query');
 });
+
+test('new Claude runtimes refresh old aliases without dropping other providers or sharing catalogs across accounts', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lucidity-model-runtime-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'models.json');
+  const cached = new ModelCatalog({ file, now: () => 0 });
+  const sonnet = (minor: number) => ({ ...model('sonnet'), label: `Sonnet 5.${minor}`, resolvedId: `claude-sonnet-5-${minor}` });
+  for (const account of ['current', 'work']) await cached.get(cached.key('claude', account), async () => [sonnet(5)]);
+  await cached.get(cached.key('codex', 'current'), async () => [model('gpt-x')]);
+
+  const options = { file, now: () => 1, runtimeVersions: { claude: '0.3.357' } };
+  const updated = new ModelCatalog(options);
+  const current = updated.key('claude', 'current'), work = updated.key('claude', 'work');
+  assert.equal(updated.snapshot(current), undefined);
+  assert.equal(updated.snapshot(work), undefined);
+  assert.equal(updated.snapshot(updated.key('codex', 'current'))?.models[0]?.id, 'gpt-x');
+  assert.deepEqual(await updated.get(current, async () => [sonnet(6)]), [sonnet(6)]);
+  assert.deepEqual(await updated.get(work, async () => [sonnet(5)]), [sonnet(5)]);
+
+  const restarted = new ModelCatalog(options);
+  assert.deepEqual(await restarted.get(current, async () => assert.fail('current SDK cache should be fresh')), [sonnet(6)]);
+  assert.deepEqual(await restarted.get(work, async () => assert.fail('work account cache should be fresh')), [sonnet(5)]);
+  const rollback = new ModelCatalog({ ...options, runtimeVersions: { claude: '0.3.346' } });
+  assert.equal(rollback.snapshot(rollback.key('claude', 'current')), undefined);
+});
