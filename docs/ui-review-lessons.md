@@ -115,12 +115,12 @@ timestamps so reconnecting does not make an old message appear new. Legacy linke
 replies can lack trusted sender metadata; do not reconstruct identity from their prose.
 
 In iPhone Code, render the worker's report body with the transcript Markdown renderer
-and keep the sender, outcome, and time above the disclosure. Compact a generated
-continuation only when its saved provenance and envelope agree. Keep a person's
-actual next action visible. When a receipt is replayed, fold it in the transcript
-only if its handoff ID and payload match. Independent requests can return identical
-text. On iPhone, place the avatar, name, and robot attribution above the bordered
-body. An attribution-only continuation needs no bordered container. Let the
+and keep the sender, outcome, and time above the disclosure. Hide a generated
+continuation prompt only when its saved provenance and envelope agree. Keep it
+in history and show the continuation's activity, output, and any authorized next
+action. When a receipt is replayed, fold it in the transcript only if its handoff
+ID and payload match. Independent requests can return identical text. On iPhone,
+place the avatar, name, and robot attribution above the bordered body. Let the
 disclosure's touch target supply the bottom inset when it ends the bubble. Check
 short, collapsed, and expanded messages so the inset appears only once.
 

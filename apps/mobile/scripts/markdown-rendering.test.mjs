@@ -237,23 +237,6 @@ test('short agent handoff keeps avatar and robot above the Markdown body on both
   }
 });
 
-test('metadata-only iPhone continuation shows attribution without an empty bubble', async t => {
-  const { CodeAgentCard } = await renderer('ios');
-  const label = 'Linked continuation · Release review · Reply received';
-  let root;
-  await act(() => { root = create(React.createElement(CodeAgentCard, { scheme: 'dark', selectable: true,
-    message: { requestId: '01900000-0000-7000-8000-000000000007' }, content: { body: '', label },
-  })); });
-  t.after(() => act(() => root.unmount()));
-  const attribution = root.root.findByType('Text');
-  assert.equal(attribution.props.children, `${label} · 2 min ago`);
-  assert.deepEqual({ ...attribution.props.modifiers.find(modifier => modifier.name === 'font').value }, { size: 12 });
-  assert.equal(root.root.findAllByType('Bot').length, 1);
-  assert.equal(root.root.findAllByType('Monogram').length, 0);
-  assert.equal(root.root.findAllByType('Button').length, 0);
-  assert.equal(agentBubbles(root).length, 0);
-});
-
 for (const platform of ['ios', 'android']) {
   const { MarkdownView, CodeSelectionContext } = await renderer(platform, {
     keyboard: { supportsCodeTextSelection: true, supportsCodeTextSelectionTypography: true },

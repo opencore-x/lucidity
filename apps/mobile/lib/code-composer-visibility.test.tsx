@@ -13,7 +13,7 @@ import type { ChatSurface as NativeChatSurface } from '@/components/native/lucid
 import type { LucidComposerHandle } from '@/components/native/LucidComposer';
 import { tabBarHiddenDuringScroll, useTabBarStore } from '@/stores/tabBarStore';
 import { codeReplyMessageId } from './codeMessageReply';
-import { agentCardContent, distinctAgentReports } from './agentMessagePresentation';
+import { agentCardContent, visibleCodeAgentMessages } from './agentMessagePresentation';
 import * as codeTaskLinks from './codeTaskLinks';
 import * as chatTranscript from './chat-transcript';
 import * as historyGap from './historyGap';
@@ -114,7 +114,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     '@/lib/retryStatus': { retryLine: noOp },
     '@/lib/workingLog': { workingLogText: noOp },
     '@/lib/codeMessageReply': { codeReplyMessageId },
-    '@/lib/agentMessagePresentation': { agentCardContent, distinctAgentReports },
+    '@/lib/agentMessagePresentation': { agentCardContent, visibleCodeAgentMessages },
     '@/components/code/chat-attachments': { ChatAttachments: 'ChatAttachments' },
     '@/components/code/CodeReplyReference': { SentCodeReplyReference: 'SentCodeReplyReference' },
     './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0, content: 358 }),
@@ -304,26 +304,28 @@ test('linked report cards appear above the single live orb in selectable and ord
   }
 });
 
-test('iPhone Code gives a worker report and the linked reply the same bubble treatment', async t => {
+test('iPhone Code hides the generated prompt and shows the worker report and linked turn', async t => {
   const handoffId = '01900000-0000-7000-8000-000000000001';
   const message = `Another agent replied: "Worker", request ${handoffId}.`;
   const report = workerRunMessages({ requestId: 'report', prompt: '', terminated: true,
     linkedCompletion: { handoffId }, frames: [{ seq: 1, type: 'done', text: 'Worker · Reply received\n\nReady.' }],
   });
-  for (const frame of ['delta', 'done']) {
+  for (const frame of ['queue_state', 'delta', 'done']) {
     const continuation = workerRunMessages({ requestId: 'continuation', prompt: message, terminated: frame === 'done',
       agentHandoff: { sender: 'Lucidity', message, continuationOf: handoffId },
-      frames: [{ seq: 1, type: frame, text: 'Reviewed and merged.' }],
+      frames: [frame === 'queue_state' ? { seq: 1, type: frame, state: 'running' }
+        : { seq: 1, type: frame, text: 'Reviewed and merged.' }],
     });
     const f = await mount(t, { messages: [...report, ...continuation,
       { id: 'ordinary', role: 'lucid', text: 'Ordinary reply.', state: 'done' },
     ] });
     assert.deepEqual(f.transcript().findAll(isHost('CodeAgentCard')).map(card => card.props.content), [
       { label: 'Worker · Reply received', body: 'Ready.' },
-      { label: 'Linked continuation · Worker · Reply received', body: '' },
     ]);
-    const bubble = f.transcript().find(isHost('CodeAgentBubble'));
-    assert.equal(bubble.find(isHost('MarkdownView')).props.content, 'Reviewed and merged.');
+    assert.equal(f.transcript().findAll(isHost('ThinkingOrb')).length, frame === 'done' ? 0 : 1);
+    const bubbles = f.transcript().findAll(isHost('CodeAgentBubble'));
+    assert.equal(bubbles.length, frame === 'queue_state' ? 0 : 1);
+    if (bubbles[0]) assert.equal(bubbles[0].find(isHost('MarkdownView')).props.content, 'Reviewed and merged.');
     await f.unmount();
   }
 });
