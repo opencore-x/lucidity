@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { CodeReadResult, CodeReadScope, VerifiedReadSession } from './codeReadRoutes.js';
 import { ConfigResponseSchema } from './schemas/harness.js';
 import { WorkspaceSnapshotSchema } from './workspaces.js';
+import { parseDiscoveryReply, type WorkspaceDiscoveryPage, type WorkspaceDiscoveryReply } from './workspaceDiscovery.js';
 
 export const PAIRED_LAN_READ_PATH = '/v1/paired-reads';
 export const PAIRED_LAN_REQUEST_BYTES = 16 * 1024;
@@ -29,6 +30,7 @@ type History = { action: 'history'; repoId: string; revision?: string };
 export type PairedLanReadRequest = { id: string; senderKind?: 'human' } & (
   | { kind: 'getConfig' }
   | { kind: 'workspaces'; command: History & ({ checkout: true } | { workerId: string }) }
+  | { kind: 'discoverWorkspaces'; page?: WorkspaceDiscoveryPage }
 );
 
 const historyReply = WorkspaceSnapshotSchema.pick({
@@ -36,7 +38,8 @@ const historyReply = WorkspaceSnapshotSchema.pick({
 }).strict();
 export type PairedLanReadReply =
   | ReturnType<typeof ConfigResponseSchema.parse>
-  | { kind: 'workspaces'; requestId: string; snapshot: ReturnType<typeof historyReply.parse> };
+  | { kind: 'workspaces'; requestId: string; snapshot: ReturnType<typeof historyReply.parse> }
+  | WorkspaceDiscoveryReply;
 
 export class PairedLanReadError extends Error {
   constructor(readonly code: 'unreachable' | 'denied' | 'failed', options?: ErrorOptions) {
@@ -99,6 +102,11 @@ function decodeReply(request: PairedLanReadRequest, body: string): PairedLanRead
     const reply = JSON.parse(body);
     if (reply.requestId !== request.id) throw new PairedLanReadError('failed');
     if (request.kind === 'getConfig') return ConfigResponseSchema.parse(reply);
+    if (request.kind === 'discoverWorkspaces') {
+      const listed = parseDiscoveryReply(reply, request.id, request.page);
+      if (!listed) throw new PairedLanReadError('failed');
+      return listed;
+    }
     if (request.kind !== 'workspaces' || reply.kind !== 'workspaces') throw new PairedLanReadError('failed');
     const snapshot = historyReply.parse(reply.snapshot);
     if (!matchesHistoryScope(request.command, snapshot)) throw new PairedLanReadError('failed');
