@@ -11,6 +11,10 @@ import { WorkAdmission } from '../../apps/daemon/src/updates/admission.js';
 import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
 import { DurableTurnQueue } from '../../apps/daemon/src/room/turnQueue.js';
 import { VerifiedCodeAdmission, type VerifiedCodeSession } from '../../apps/daemon/src/room/verifiedCodeAdmission.js';
+import { RelayCodeController } from '../../apps/daemon/src/room/relayCodeController.js';
+import { RoomRegistry } from '../../apps/api/src/room/registry.js';
+import { RelayCodeControllerPublisher } from '../../apps/api/src/room/codeController.js';
+import { RELAY_CODE_CONTROLLER_MS } from '../../packages/shared/src/relayCodeController.js';
 import { deliverFrozenCode, freezeCodeSend, type CodeSendRoute, type FrozenCodeSend } from '../../packages/shared/src/verifiedCodeDelivery.js';
 import { ConnectionSupervisor } from '../../packages/shared/src/connectionSupervisor.js';
 import { CodeRequestSchema } from '../../packages/shared/src/schemas/harness.js';
@@ -62,16 +66,83 @@ function fixture(t: TestContext, count: number) {
       peer, expiresAt: 100, compatible: true, codeWrite: true, worktrees: workers.map(workerId => ({ repoId, workerId })),
     });
   }
-  const gate = new VerifiedCodeAdmission({ identity: () => alice, now: () => clock, workspaces, logs, queue, admission,
+  const deps = { now: () => clock, workspaces, logs, queue, admission,
     session: (route, sessionId) => sessions.get(`${route}:${sessionId}`),
-  });
+  } satisfies Omit<ConstructorParameters<typeof VerifiedCodeAdmission>[0], 'identity'>;
+  const gate = new VerifiedCodeAdmission({ ...deps, identity: () => alice });
   assert.ok(gate.assignController(gate.fence, alice.deviceId));
   const request = (workerId: string, peer = alice, changes: Record<string, unknown> = {}) => freezeCodeSend(peer, {
     id: fixtureId(), kind: 'code', prompt: 'Fixture prompt', repoId, workerId, stream: true, queue: true,
     expectedConversationRevision: '0', ...changes,
   }, digest);
-  return { gate, logs, workers, starts, sessions, root, lanes, admission, request, expire: () => { clock = 100; } };
+  return { gate, deps, logs, workers, starts, sessions, root, lanes, admission, request,
+    expire: () => { clock = 100; }, setTime: (time: number) => { clock = time; } };
 }
+
+test('relay ownership transfers and disconnects fence writes while a lost receipt reconciles through SQLite', async t => {
+  const f = fixture(t, 1), [workerId] = f.workers;
+  const first = { ...alice, deviceId: fixtureId() }, second = { ...bob, deviceId: fixtureId() };
+  const receiver = new RelayCodeController(alice.computerId, alice.protocol, f.deps);
+  const { gate } = receiver;
+  const rooms = new RoomRegistry();
+  const relay = new RelayCodeControllerPublisher(rooms, () => true, f.deps.now);
+  const frames: unknown[] = [];
+  const daemon = { send(data: string) { frames.push(JSON.parse(data)); receiver.accept(frames.at(-1)); }, close() {} };
+  const left = { send() {}, close() {} }, right = { send() {}, close() {} };
+  rooms.join(alice.accountId, 'daemon', daemon);
+  for (const [socket, peer, installationId] of [[left, first, 'client-a'], [right, second, 'client-b']] as const) {
+    rooms.join(alice.accountId, 'phone', socket, { deviceId: installationId, automaticControl: true });
+    relay.registerAccess(socket, { deviceId: peer.deviceId, installationId });
+  }
+  const nonce = fixtureId();
+  receiver.connected(nonce);
+  relay.attach(alice.accountId, daemon, { computerId: alice.computerId, protocol: alice.protocol, nonce });
+  assert.ok(rooms.activity(alice.accountId, left, 'input'));
+  relay.publish(alice.accountId);
+  const firstState = frames.at(-1), firstFence = gate.fence;
+  const request = f.request(workerId!, first);
+  assert.equal((await gate.send('relay', first.deviceId, request, firstFence)).state, 'denied',
+    'controller identity does not issue a write lease');
+  for (const peer of [first, second]) f.sessions.set(`relay:${peer.deviceId}`, {
+    peer, expiresAt: RELAY_CODE_CONTROLLER_MS * 2, compatible: true, codeWrite: true, worktrees: [{ repoId, workerId: workerId! }],
+  });
+  assert.equal((await gate.send('relay', first.deviceId, request, firstFence)).state, 'receipt');
+  relay.publish(alice.accountId, true);
+  assert.equal(gate.fence, firstFence, 'renewing the same controller does not retire the fence');
+
+  assert.ok(rooms.activity(alice.accountId, right, 'input'));
+  relay.publish(alice.accountId);
+  const secondState = frames.at(-1), secondFence = gate.fence;
+  assert.notEqual(secondFence, firstFence);
+  receiver.accept(firstState);
+  assert.equal(gate.fence, secondFence);
+  assert.equal((await gate.send('relay', first.deviceId, f.request(workerId!, first), secondFence)).state, 'denied');
+
+  const recovered = await deliverFrozenCode(request, {
+    current: () => ({ scope: first, repoId, workerId: workerId!, revision: '0' }),
+    recovering: true,
+    save: async () => assert.fail('the frozen request was already saved'),
+    routes: [{ kind: 'relay', receipt: input => gate.receipt('relay', first.deviceId, input),
+      send: async () => assert.fail('the accepted turn must not be resent') }],
+  });
+  assert.equal(recovered.state, 'receipt');
+  assert.equal(recovered.value.requestDigest, request.digest);
+  await f.lanes.drain();
+  assert.deepEqual(f.starts, [request.id]);
+  assert.equal(f.logs.read(request.id).frames.filter(frame => frame.type === 'accepted').length, 1);
+
+  rooms.leave(alice.accountId, 'phone', right);
+  relay.publish(alice.accountId);
+  receiver.accept(secondState);
+  assert.equal((await gate.send('relay', second.deviceId, f.request(workerId!, second), gate.fence)).state, 'denied');
+  assert.ok(rooms.activity(alice.accountId, left, 'input'));
+  relay.publish(alice.accountId);
+  f.setTime(1 + RELAY_CODE_CONTROLLER_MS);
+  assert.equal((await gate.send('relay', first.deviceId, f.request(workerId!, first), gate.fence)).state, 'denied');
+  receiver.connected(fixtureId());
+  receiver.accept(frames.at(-1));
+  assert.equal((await gate.receipt('relay', first.deviceId, request)).state, 'denied');
+});
 
 test('injected routes share eight SQLite admissions and recover pre- and post-commit loss from the file outbox', async t => {
   const f = fixture(t, 8);
