@@ -20,11 +20,16 @@ window.lucidityCode = { platform:'darwin', subscribe(listener) { window.identity
   return {...owner, bio:'Designer and developer. Working together on Lucidity.'};
 }};
 const { AgentMessageLabel } = await import('./renderer/AgentMessageLabel');
+const { QueuedMessages } = await import('./renderer/QueuedMessages');
+const queued = { id:'019c3705-bee7-7d39-aed8-18bfd0344af1', text:'Queued from Worktree51.', agentHandoff:{ sender:'Worktree51', message:'Queued from Worktree51.', owner } };
+const workspace = { id:'fixture', name:'Fixture', queue:[queued], writable:true, canEditQueued:true, canSteerQueued:true, canReorderQueue:false };
+const noop = async () => {};
 createRoot(document.getElementById('root')).render(<main style={{maxWidth:780,margin:'50px auto',padding:24}}>
   <div className="message user agent-handoff" style={{padding:18}}><AgentMessageLabel handoff={{sender:'Worktree49',message:'',owner,kind:'team-request',approvedBy:{...owner,id:'019c3705-bee7-7d39-aed8-18bfd0344ae2',name:'Ben Ortiz',handle:'ben'}}} /><p>I checked the settings flow. The change is ready for your review.</p></div>
-  <div className="message user agent-handoff ordinary" style={{padding:18}}><AgentMessageLabel handoff={{sender:'Worktree50',message:'',owner}} /><p>An agent wrote this one.</p></div>
+  <div className="message user agent-handoff ordinary" style={{padding:18}}><AgentMessageLabel agentOnly handoff={{sender:'Worktree50',message:'',owner}} /><p>An agent wrote this one.</p></div>
   <p style={{margin:'24px 0'}}>I’ll inspect the changes and run the relevant checks.</p>
   <div className="message user agent-handoff" style={{padding:18}}><AgentMessageLabel handoff={{sender:'Main',message:''}} /><p>Older handoff without a recorded account.</p></div>
+  <QueuedMessages workspace={workspace} batchMode={false} onAction={noop} onBatchMode={noop} onQueuePaused={noop} />
 </main>);
 `;
 await build({ stdin: { contents: fixture, resolveDir: root, loader: 'tsx' }, bundle: true, jsx: 'automatic', outfile: path.join(output, 'fixture.js'), platform: 'browser', format: 'esm', loader: { '.woff2': 'file', '.woff': 'file', '.ttf': 'file', '.svg': 'file' } });
@@ -57,12 +62,22 @@ try {
   };
   await call('Emulation.setDeviceMetricsOverride', {width: 1180, height: 820, deviceScaleFactor: 1, mobile: false});
   await call('Page.navigate', {url: `http://127.0.0.1:${server.address().port}`});
-  await until(() => evaluate(`document.querySelectorAll('.agent-handoff-label').length === 3`));
+  await until(() => evaluate(`document.querySelectorAll('.agent-handoff-label').length === 4`));
   await until(() => evaluate(`document.querySelector('.person-avatar').textContent === 'AM'`));
   assert.match(await evaluate(`document.querySelector('.agent-handoff-label').textContent`), /Alice Morgan.*Approved by Ben Ortiz/);
-  // An ordinary agent handoff carries agent metadata only, even with a recorded owner.
+  // An ordinary agent handoff in the transcript carries agent metadata only, even with a recorded owner.
   assert.deepEqual(await evaluate(`(() => { const l = document.querySelector('.ordinary .agent-handoff-label'); return [!!l.querySelector('.person-button, .person-avatar'), l.textContent]; })()`),
     [false, 'Agent · Worktree50']);
+  // The queue row and its full-message dialog still name the owner.
+  const queueOwner = scope => evaluate(`(() => { const l = document.querySelector(${JSON.stringify(scope)} + ' .agent-handoff-label'); return [l.querySelector('.person-button')?.textContent, !!l.querySelector('.person-avatar'), l.querySelector('.agent-handoff-origin').textContent]; })()`);
+  assert.deepEqual(await queueOwner('.queue-message'), ['AMAlice Morgan', true, 'Agent · Worktree51']);
+  // The row's actions appear on hover, so press the button directly.
+  await evaluate(`document.querySelector('[aria-label="View full agent message"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('.queued-agent-message .agent-handoff-label')`));
+  assert.deepEqual(await queueOwner('.queued-agent-message'), ['AMAlice Morgan', true, 'Agent · Worktree51']);
+  await writeFile(path.join(output, 'queue-owner-desktop.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+  await click('[aria-label="Close dialog"]');
+  await until(() => evaluate(`!document.querySelector('.queued-agent-message')`));
   await writeFile(path.join(output, 'handoff-desktop.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await evaluate(`window.failProfile=true`);
   await click('.person-button');
@@ -80,5 +95,5 @@ try {
   await until(() => evaluate(`!!document.querySelector('.modal')`));
   await evaluate(`window.identityEvent({type:'connection',connection:{auth:'signed-out'}})`);
   await until(() => evaluate(`!document.querySelector('.modal')`));
-  console.log('Team-request identity, ordinary agent metadata, avatar fallback, profile failure/retry, focus restoration, sign-out and narrow layout passed.');
+  console.log('Team-request identity, agent-only transcript handoffs, queue row and dialog owners, avatar fallback, profile failure/retry, focus restoration, sign-out and narrow layout passed.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

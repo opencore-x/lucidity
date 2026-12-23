@@ -1593,7 +1593,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
                         {message.agentReport && <AgentReportLabel label={message.agentReport.label} at={message.at} />}
-                        {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
+                        {message.agentHandoff && <AgentMessageLabel agentOnly at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments
                           key={JSON.stringify([accountId, computerId, ws.id, message.attachmentRequestId])}
