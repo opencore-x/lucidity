@@ -16,7 +16,7 @@ import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
 import { CodingActivityTracker } from './codingActivity.js';
 import { computerId, computerRuntime } from './computer.js';
-import { DurableTurnQueue } from './turnQueue.js';
+import { DurableTurnQueue, QueuedSteeringUnavailable } from './turnQueue.js';
 import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { WorkPausedError, type WorkAdmission } from '../updates/admission.js';
 import { STEER_UNAVAILABLE, type AgentControls } from '../agentControls.js';
@@ -477,6 +477,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         requestId: req.id,
         accepted: false,
         message: (error as Error).message,
+        ...(error instanceof QueuedSteeringUnavailable ? { queueSteerUnavailable: error.reason } : {}),
       });
     }
     return;
