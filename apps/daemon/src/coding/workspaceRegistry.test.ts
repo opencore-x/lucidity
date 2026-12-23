@@ -170,6 +170,57 @@ function finishTitleTurn(f: ReturnType<typeof fixture>, request: ReturnType<type
   f.registry.refreshOverview(request);
 }
 
+test('parent rename records the assignment from the trusted root of a tracked or untracked handoff', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const parent = await f.registry.create(repoId, uuidv7());
+    const worker = await f.registry.create(repoId, uuidv7());
+    const { workerId, conversationId } = worker;
+    f.registry.orchestration.select(parent, 'orchestrator');
+    f.registry.orchestration.assign(worker, false, { workerId: parent.workerId, revision: '0' });
+    let registry = f.registry;
+    const rename = (title: string) => registry.renameWorker({ ...parent, revision: '0' }, {
+      repoId, workerId, title, titleVersion: registry.agentConversations().find(row => row.workerId === workerId)!.titleVersion!,
+    });
+    const handoff = (id: string, rootId: string, taskId?: string, sourceConversationId = parent.conversationId) => {
+      f.store.accept({ id, kind: 'code', repoId, workerId, senderKind: 'agent', prompt: 'Continue the assignment', agentMessage: {
+        sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Continue the assignment',
+        context: taskId ? { taskId } : undefined,
+        dispatch: { at: '2026-12-23', chain: { id: rootId, round: rootId === id ? 1 : 2 },
+          source: { title: 'Orchestrator', conversationId: sourceConversationId,
+            revision: '0', scope: { repoId, workerId: parent.workerId, mode: 'worktree' } },
+          target: { title: worker.title, conversationId, revision: '0' }, resolved: null },
+      } });
+      f.store.set('agent-current-turn', conversationId, id);
+    };
+    const savedAssignment = () => f.store.get<{ titleAssignment?: string }>('workers', workerId)?.titleAssignment;
+    const trackedTask = uuidv7();
+    for (const [taskId, title] of [[trackedTask, 'Check permissions'], [undefined, 'Improve contrast']] as const) {
+      const root = uuidv7(), review = uuidv7();
+      handoff(root, root, taskId);
+      f.store.append(root, { type: 'error', message: 'Interrupted' });
+      // A later handoff can omit the task or supply a different one. The exchange root decides.
+      handoff(review, root, uuidv7());
+      rename(title);
+      const assignment = taskId ? `task:${taskId}` : `exchange:${root}`;
+      assert.equal(savedAssignment(), assignment);
+      assert.throws(() => registry.suggestTitle(review, 'Late suggestion'), /named this Worker during this turn/);
+      f.store.append(review, { type: 'error', message: 'Interrupted again' });
+      registry = new WorkspaceRegistry(f.store, f.repos, f.base);
+      assert.equal(registry.list(repoId).find(row => row.workerId === workerId)?.title, title);
+      assert.equal(savedAssignment(), assignment);
+      assert.doesNotMatch(JSON.stringify(registry.snapshot(repoId)), /titleAssignment/);
+    }
+    const previousAssignment = savedAssignment();
+    const wrongRoot = uuidv7();
+    handoff(wrongRoot, wrongRoot, uuidv7(), 'unrelated-parent');
+    handoff(uuidv7(), wrongRoot);
+    rename('Review contrast');
+    assert.equal(savedAssignment(), previousAssignment, 'an unrelated exchange root cannot replace the verified assignment');
+  } finally { f.close(); }
+});
+
 test('orchestrator titles follow the current peers and preserve the underlying task name', async () => {
   const f = fixture();
   try {

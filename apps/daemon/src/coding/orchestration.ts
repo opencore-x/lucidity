@@ -78,6 +78,15 @@ export class CodeOrchestration {
     this.store.delete(roles, conversation);
   }
 
+  isParentHandoff(request: CodeRequest): boolean {
+    const source = request.agentMessage?.dispatch?.source;
+    const role = this.store.get<Role>(roles, key(request));
+    return request.senderKind === 'agent' && !!request.workerId && role?.mode === 'worker' &&
+      source?.scope?.repoId === request.repoId && source.conversationId === key(source.scope) &&
+      source.conversationId === role.parent && source.revision === role.parentRevision &&
+      this.parentAvailable(request.repoId, role.parent, role.parentRevision, role.parentWorkerId);
+  }
+
   /** Called once for new receipts, before inserting the run, including offline queue deliveries. */
   admit(request: CodeRequest): boolean {
     const { workerId, repoId, agentMessage } = request;
