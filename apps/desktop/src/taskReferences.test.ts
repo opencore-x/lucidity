@@ -12,6 +12,9 @@ test('task identifiers are found as standalone words', () => {
   assert.deepEqual(references('Own LUCI-638 for Desktop. LUCI-629 combined (OPEN-11), PROC-142.'), ['LUCI-638', 'LUCI-629', 'OPEN-11', 'PROC-142']);
   assert.deepEqual(references('LUCI-638'), ['LUCI-638']);
   assert.deepEqual(references('A2B-7 and AB-1'), ['A2B-7', 'AB-1']);
+  assert.deepEqual(references('Done with LUCI-638. Next LUCI-639: ready; LUCI-640! "LUCI-641" LUCI-642?'), ['LUCI-638', 'LUCI-639', 'LUCI-640', 'LUCI-641', 'LUCI-642']);
+  assert.deepEqual(references('(LUCI-638), [LUCI-639] and LUCI-640…'), ['LUCI-638', 'LUCI-639', 'LUCI-640']);
+  assert.deepEqual(references('Ends with LUCI-638.'), ['LUCI-638']);
   const text = 'See LUCI-1, then LUCI-2.';
   assert.equal(splitTaskReferences(text).map(segment => segment.text).join(''), text);
 });
@@ -21,6 +24,8 @@ test('standards, versions, paths and other hyphenated codes stay plain', () => {
     'UTF-8', 'SHA-256', 'ISO-8601', 'RFC-3339', 'AES-256', 'CVE-2024-1234', 'GPT-5', 'GPT-5.5', 'UTC-5',
     'LUCI-0', 'LUCI-007', 'luci-638', 'Luci-638', 'TOOLONGKEY-1', 'A-1', '1AB-2', 'LUCI-12a', 'LUCI-12_x',
     'docs/LUCI-638', 'feat-LUCI-638', 'v.LUCI-1', '#LUCI-1', '@LUCI-1', 'LUCI-1.2', 'LUCI-1-2',
+    'LUCI-638.ts', 'LUCI-638/fix', 'LUCI-638-fix', 'LUCI-638.test.ts', 'LUCI-638:12', 'LUCI-638\\notes', 'C:\\LUCI-638',
+    'open LUCI-638.md now', 'branch LUCI-638/fix-find.',
   ]) assert.deepEqual(references(text), [], text);
 });
 
