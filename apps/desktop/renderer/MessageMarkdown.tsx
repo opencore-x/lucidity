@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, type ReactNode } from 'react';
-import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
+import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MarkdownCodeBlock } from './CodeBlock';
 import { api, errorText } from './api';
@@ -8,6 +8,8 @@ import { useStreamingText } from './useStreamingText';
 import { resolveMessageLink } from '../src/messageLinks';
 import { codePromptDisplay } from '../src/codePromptDisplay';
 import { remarkTaskReferences } from '../src/taskReferences';
+import { PERSON_MENTION_CLASS, remarkPersonMentions, type MentionPerson } from '../src/personMentions';
+import { PersonMention } from './PersonMention';
 import './taskReferences.css';
 
 const plugins = [remarkGfm, remarkTaskReferences];
@@ -19,9 +21,11 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 }
 
 // Draft edits and unrelated workspace snapshots must not reparse chat history.
-// Primitive text props also survive the fresh objects received over IPC.
-export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, traceRequestId, workspacePath, onOpenFile, onError }: {
+// Primitive text props also survive the fresh objects received over IPC, which is why
+// the turn's people arrive as JSON.
+export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, people: peopleJson, traceRequestId, workspacePath, onOpenFile, onError }: {
   text: string;
+  people?: string;
   live?: boolean;
   humanPrompt?: boolean;
   traceRequestId?: string;
@@ -45,6 +49,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
     return () => cancelAnimationFrame(frame);
   }, [traceRequestId, hasText]);
   const prompt = useMemo(() => humanPrompt ? codePromptDisplay(visible) : undefined, [humanPrompt, visible]);
+  const people = useMemo(() => peopleJson ? JSON.parse(peopleJson) as MentionPerson[] : [], [peopleJson]);
+  const remarkPlugins = useMemo<Options['remarkPlugins']>(() => people.length ? [...plugins, [remarkPersonMentions, people]] : plugins, [people]);
   const components = useMemo<Components>(() => ({
     pre: MarkdownCodeBlock,
     table: MarkdownTable,
@@ -64,9 +70,14 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
       } catch (cause) { onError(errorText(cause)); }
     }}>{children}</a>,
     img: () => null,
-  }), [onError, onOpenFile, prompt, workspacePath]);
+    span: ({ node, className, children, ...props }) => {
+      const id = node?.properties?.dataPersonId;
+      const person = className === PERSON_MENTION_CLASS && node?.properties?.dataFirst === 'true' ? people.find(item => item.id === id) : undefined;
+      return person ? <PersonMention person={person}>{children}</PersonMention> : <span className={className} {...props}>{children}</span>;
+    },
+  }), [onError, onOpenFile, people, prompt, workspacePath]);
   // A new transport chunk can arrive before the reveal advances. Preserve the
   // parsed tree until visible text changes instead of parsing the old text twice.
-  return useMemo(() => <Markdown remarkPlugins={plugins} components={components}
-    urlTransform={url => /^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url)}>{prompt?.text ?? visible}</Markdown>, [prompt, visible, components]);
+  return useMemo(() => <Markdown remarkPlugins={remarkPlugins} components={components}
+    urlTransform={url => /^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url)}>{prompt?.text ?? visible}</Markdown>, [prompt, visible, components, remarkPlugins]);
 });
