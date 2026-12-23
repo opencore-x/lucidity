@@ -77,7 +77,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let cancelHandler: ((targetId: string) => void) | undefined;
-  let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
+  let holdQueueControl: ((finish: (accepted: boolean, message?: string, queueSteerUnavailable?: 'linked-reply' | 'turn-changed') => void) => void) | undefined;
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
@@ -290,7 +290,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
             ...(request.includeUploadedFiles && Array.isArray(original.uploadedFiles) ? { uploadedFiles: original.uploadedFiles.map(id => uploadedMetadata.get(id)) } : {}) } : undefined });
           return;
         }
-        const finish = (accepted: boolean, message?: string) => {
+        const finish = (accepted: boolean, message?: string, queueSteerUnavailable?: 'linked-reply' | 'turn-changed') => {
           if (accepted && (request.action === 'pause' || request.action === 'resume')) {
             for (const run of runs.values()) if (!run.terminated) {
               const running = run.frames.some(frame => frame.type === 'queue_state' && frame.state === 'running');
@@ -307,7 +307,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
               append(run.requestId, { type: 'queue_state', state: running ? 'running' : 'queued', batch: { on: mode === 'on', mode } });
             }
           } else if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
-          reply({ kind: 'control', accepted, message });
+          reply({ kind: 'control', accepted, message, queueSteerUnavailable });
         };
         if (holdQueueControl) { const hold = holdQueueControl; holdQueueControl = undefined; hold(finish); }
         else finish(true);
@@ -2468,6 +2468,46 @@ test('rejected queued steering preserves order and releases the action lock for 
     await d.workbench.call('steerQueued', { workspaceId, promptId: queued[0].id });
     assert.equal(d.current().queue.length, 0);
     assert.equal(d.current().messages.filter(m => m.text === queued[0].text).length, 1);
+  } finally { await f.close(); }
+});
+
+test('linked reply state disables queued steering and a stale click leaves the message queued once', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Another agent replied (ordinary human text)' });
+    const first = d.current().activeTurnId!;
+    await d.workbench.call('send', { workspaceId, text: 'Keep my follow-up' });
+    const queued = structuredClone(d.current().queue[0]);
+    assert.equal(d.current().canSteerQueued, true);
+    let refuse!: (accepted: boolean, message?: string, reason?: 'linked-reply' | 'turn-changed') => void;
+    f.holdQueueControl(finish => { refuse = finish; });
+    const stale = d.workbench.call('steerQueued', { workspaceId, promptId: queued.id, expectedActiveId: first });
+    await until(() => !!refuse);
+
+    const linked = uuidv7();
+    f.accept({ id: linked, prompt: 'Coordinator follow-up' }, 'queued');
+    f.append(first, { type: 'done', text: 'First turn complete' });
+    f.append(linked, { type: 'queue_state', state: 'running', steeringBlocked: 'linked-reply' });
+    await until(() => d.current().activeTurnId === linked && d.current().queueSteeringBlocked === 'linked-reply');
+    assert.equal(d.current().canSteerQueued, false);
+    refuse(false, 'The active turn changed.', 'turn-changed');
+    await stale;
+    await d.workbench.call('steerQueued', { workspaceId, promptId: queued.id, expectedActiveId: first });
+    assert.equal(f.requests.filter(request => request.kind === 'queue-control').length, 1);
+    assert.deepEqual(d.current().queue, [queued]);
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+
+    f.append(linked, { type: 'done', text: 'Linked reply complete' });
+    f.append(queued.id, { type: 'queue_state', state: 'running' });
+    await until(() => d.current().activeTurnId === queued.id && !d.current().queueSteeringBlocked);
+    assert.equal(d.current().canSteerQueued, true);
+    await d.workbench.call('steerQueued', { workspaceId, promptId: queued.id, expectedActiveId: first });
+    assert.equal(f.requests.filter(request => request.kind === 'queue-control').length, 1);
+    assert.equal(f.requests.filter(request => request.kind === 'code' && request.id === queued.id).length, 1);
+    assert.equal(d.current().messages.filter(message => message.text === queued.text).length, 1);
   } finally { await f.close(); }
 });
 
