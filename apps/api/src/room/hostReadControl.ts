@@ -1,0 +1,63 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import {
+  DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, DeviceInstallationProofSchema,
+  HOST_READ_CONTROL_MS, HostReadEvidenceSchema, HostReadOfferSchema, type HostReadEvidence,
+} from '@lucidity/shared';
+
+type Binding = Omit<HostReadEvidence, 'id' | 'issuedAt' | 'expiresAt' | 'release' | 'tokenDigest'>;
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+
+/** Ephemeral offers. The host must authenticate independently to claim one,
+ * and each poll rechecks the device, pairing and compatibility verdict.
+ */
+export function createHostReadControl(options: {
+  enabled(): boolean;
+  desktop(c: Context, release: string): Promise<Binding | undefined>;
+  host(c: Context): Promise<{ accountId: string; principal: string } | undefined>;
+  current(evidence: HostReadEvidence): Promise<boolean>;
+  now?: () => number;
+}) {
+  const app = new Hono();
+  const offers = new Map<string, HostReadEvidence>();
+  const now = options.now ?? Date.now;
+  app.use('*', async (c, next) => {
+    c.header('Cache-Control', 'no-store');
+    if (!options.enabled()) return c.body(null, 404);
+    await next();
+  });
+  app.post('/', bodyLimit({ maxSize: 1024 }), async c => {
+    const offer = HostReadOfferSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!offer.success) return c.body(null, 400);
+    const installation = DeviceInstallationProofSchema.safeParse(c.req.header(DEVICE_INSTALLATION_PROOF_HEADER));
+    const computer = DeviceInstallationProofSchema.safeParse(c.req.header(DEVICE_LOCAL_COMPUTER_PROOF_HEADER));
+    if (!installation.success || !computer.success) return c.body(null, 403);
+    const binding = await options.desktop(c, offer.data.release);
+    if (!binding || hash(installation.data) !== binding.desktopProof || hash(computer.data) !== binding.hostProof)
+      return c.body(null, 403);
+    const issuedAt = now();
+    const evidence = HostReadEvidenceSchema.parse({ ...binding, ...offer.data, id: randomUUID(),
+      issuedAt, expiresAt: issuedAt + HOST_READ_CONTROL_MS });
+    if (!await options.current(evidence)) return c.body(null, 403);
+    for (const [account, record] of offers) if (record.expiresAt <= now()) offers.delete(account);
+    if (offers.size >= 1024 && !offers.has(evidence.accountId)) return c.body(null, 503);
+    offers.set(evidence.accountId, evidence);
+    // Acceptance does not imply daemon persistence.
+    return c.body(null, 202);
+  });
+  app.get('/', async c => {
+    const host = await options.host(c);
+    if (!host) return c.body(null, 403);
+    const evidence = offers.get(host.accountId);
+    if (!evidence || evidence.host !== host.principal) return c.body(null, 204);
+    const current = evidence.expiresAt > now() && await options.current(evidence);
+    if (offers.get(host.accountId) !== evidence) return c.body(null, 409);
+    if (!current || evidence.expiresAt <= now()) {
+      offers.delete(host.accountId);
+      return c.body(null, 204);
+    }
+    return c.json(evidence);
+  });
+  return app;
+}

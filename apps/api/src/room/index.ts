@@ -103,6 +103,7 @@ const relayCapabilities = describeRelayCapabilities();
 let refreshPresence: ((userId: string) => Promise<void>) | undefined;
 export const refreshDevicePresence = async (userId: string) => { await refreshPresence?.(userId); };
 let liveComputerIdentity: ((userId: string) => string | undefined) | undefined;
+export let hostReadRuntime: ((userId: string, computerId: string) => ComputerRuntime | undefined) | undefined;
 let removeLiveComputer: ((userId: string) => void) | undefined;
 export const disconnectRoomComputer = (userId: string) => removeLiveComputer?.(userId);
 export const liveComputerSetupState = (userId: string) => ({
@@ -302,6 +303,7 @@ export function createRoomHandler(
   };
   if (authenticate === defaultAuthenticate) {
     refreshPresence = pushPresence;
+    hostReadRuntime = (userId, computerId) => canRoute(userId, computerId) ? runtimes.get(userId) : undefined;
     liveComputerIdentity = userId => registry.presence(userId).daemonConnected
       ? runtimeComputers.get(userId) ?? registry.device(userId, 'daemon') ?? 'legacy' : undefined;
     removeLiveComputer = userId => {
