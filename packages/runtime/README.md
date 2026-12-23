@@ -17,7 +17,7 @@ The runtime just turns data into prompts and runs them through an executor.
 
 **Executor seam** — the boundary between prompt assembly and the model engine:
 - `AgentExecutor`: buffered/streamed runs, active-turn correction, model discovery, and disposal.
-- `ClaudeAgentExecutor`: pinned Agent SDK 0.3.346 and its bundled runtime, with subscription
+- `ClaudeAgentExecutor`: pinned Agent SDK 0.3.357 and its bundled runtime, with subscription
   authentication, streaming input, cancellation, and tool permissions.
 - `CodexExecutor`: pinned Codex 0.177.4 App Server over local stdio, with ChatGPT login,
   generated protocol types, thread resume, steering, interruption, and scoped MCP tools.
@@ -130,12 +130,10 @@ events retain native item IDs and outcomes when the provider supplies them.
   turn with full items, and recovers its final answer. An active thread, partial
   items, missing turn, timeout, authentication problem or unreadable history stays
   unknown. Native command turns are excluded from this recovery path.
-- Claude Agent SDK 0.3.346 supports `completion-receipt`: Lucidity persists the
-  successful native result before publishing it. The pinned SDK's session-message
-  history does not expose a durable terminal run result, so native history alone
-  cannot recover the gap before this receipt. Its inspector explicitly reports
-  that limitation. A session ID or partial assistant message is never completion
-  evidence.
+- Claude Agent SDK recovery uses `completion-receipt`: Lucidity persists the
+  successful native result before publishing it. The inspector requires this
+  receipt to prove completion. A saved session ID and partial assistant messages
+  cannot establish the terminal outcome.
 
 The daemon wraps ordinary streaming Ask and Code turns in `RecoveryExecutor`.
 Structured planning results still require their normal consumer validation, and
