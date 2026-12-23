@@ -19,6 +19,8 @@ interface CatalogOptions {
   file?: string;
   /** How long a copy counts as fresh. Default ten minutes. */
   freshMs?: number;
+  /** Catalog aliases and capabilities are specific to the runtime that reported them. */
+  runtimeVersions?: Readonly<Record<string, string>>;
   now?: () => number;
   onError?: (key: string, error: unknown) => void;
 }
@@ -47,7 +49,12 @@ export class ModelCatalog {
     this.load();
   }
 
-  static key(provider: string, accountId: string) { return `${provider}:${accountId}`; }
+  private prefix(provider: string) {
+    const version = this.options.runtimeVersions?.[provider];
+    return version ? `${provider}@${version}:` : `${provider}:`;
+  }
+
+  key(provider: string, accountId: string) { return this.prefix(provider) + accountId; }
 
   /** The copy on hand without any provider call, for screens that must not wait. */
   snapshot(key: string): CatalogSnapshot | undefined {
@@ -111,8 +118,11 @@ export class ModelCatalog {
     try {
       const saved = JSON.parse(readFileSync(this.options.file, 'utf8')) as { version?: number; entries?: Record<string, CatalogEntry> };
       if (saved.version !== FORMAT || !saved.entries) return;
-      for (const [key, entry] of Object.entries(saved.entries))
+      for (const [key, entry] of Object.entries(saved.entries)) {
+        const provider = key.split(/[@:]/, 1)[0]!;
+        if (this.options.runtimeVersions?.[provider] && !key.startsWith(this.prefix(provider))) continue;
         if (Array.isArray(entry?.models) && entry.models.length && typeof entry.fetchedAt === 'number') this.entries.set(key, entry);
+      }
     } catch { /* A missing or damaged file only means the first read waits for the provider. */ }
   }
 

@@ -234,6 +234,7 @@ async function main(): Promise<void> {
   await claudeToken.load(accountStore.view().accounts.filter(a => a.provider === 'claude').map(a => a.id)).catch(error => console.warn('[daemon] could not read the stored Claude token:', error instanceof Error ? error.message : error));
   const accountService = new ProviderAccountService(accountStore, nativeAccountDriver(() => config.oauthToken), (provider, id) => providers[provider].reset(id), claudeToken);
   const modelCatalog = new ModelCatalog({ file: join(CONFIG_DIR, 'model-catalog.json'),
+    runtimeVersions: { claude: CLAUDE_AGENT_SDK_VERSION },
     onError: (key, error) => console.warn('[models]', key, error instanceof Error ? error.message : error) });
   const accountExecutor = (provider: 'claude' | 'codex'): AccountExecutor => new AccountExecutor(provider, accountStore,
     id => new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(
@@ -585,7 +586,7 @@ async function main(): Promise<void> {
       // "default" and "auto" mean the user's default, so a dispatch record names what they resolve to.
       const session = resume ? decodeSession(resume) : undefined;
       const selected = accountStore.selection(settings.provider, accountStore.repository(target.path), session && (session.accountId ?? 'current'));
-      const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, selected.account.id));
+      const cached = modelCatalog.snapshot(modelCatalog.key(settings.provider, selected.account.id));
       const first = effectiveModelLoadouts(config).code[0]!;
       if (!resume && !initial?.provider && settings.provenance.model === 'role-default' && first.selection === 'family') {
         const model = cached && latestInFamily(cached.models, first.model);
