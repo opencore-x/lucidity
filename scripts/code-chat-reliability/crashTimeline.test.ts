@@ -22,7 +22,28 @@ test('a bounded crash timeline pairs responses by peer and keeps verification re
     ['firstProjection', 'observer', 5],
   ]);
   assert.deepEqual(points[2], { stage: 'historyResponse', peer: 'observer', lane: 1,
-    query: 1, source: 'workbench', outcome: 'no-terminal', ms: 3 });
+    query: 1, source: 'workbench', phase: 'beforeReplacement', outcome: 'no-terminal', ms: 3 });
   assert.equal(omitted, 1);
   assert.equal(unansweredTracedQueries, 0);
+});
+
+test('outstanding reads retain their phase across replacement and per-peer readiness', () => {
+  const timeline = new CrashTimeline(() => 0);
+  timeline.request('observer', 'original', 1, 'workbench');
+  timeline.restarting();
+  timeline.request('observer', 'during-restart', 1, 'workbench');
+  timeline.ready('sender');
+  timeline.request('sender', 'after-ready', 2, 'verification');
+  assert.deepEqual(timeline.snapshot().unansweredByPhase, {
+    beforeReplacement: 1, beforePeerReady: 1, afterPeerReady: 1,
+  });
+
+  timeline.ready('observer');
+  timeline.response('observer', 'original', () => 'terminal');
+  assert.deepEqual(timeline.snapshot().unansweredByPhase, {
+    beforeReplacement: 0, beforePeerReady: 1, afterPeerReady: 1,
+  });
+  assert.equal(timeline.snapshot().unansweredTracedQueries, 2);
+  assert.equal(timeline.snapshot().points.at(-1)?.stage, 'historyResponse');
+  assert.match(JSON.stringify(timeline.snapshot()), /"phase":"beforeReplacement","outcome":"terminal"/);
 });
