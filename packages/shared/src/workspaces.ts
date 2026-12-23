@@ -122,7 +122,7 @@ export const DesktopNavigationSchema = z.object({
 });
 
 export const WorkspaceCommandSchema = z.object({
-  action: z.enum(['list', 'create', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run', 'set-orchestration-mode',
+  action: z.enum(['list', 'create', 'create-role', 'rename', 'refresh-title', 'history', 'archive', 'restore', 'import', 'clear-history', 'inspect-run', 'continue-run', 'set-orchestration-mode',
     'settings', 'save-settings', 'setup', 'delete', 'overview', 'plan-update', 'overview-source', 'message-source', 'model-settings', 'save-model-settings', 'message-image', 'pasted-text', 'delivery-status', 'conversation-search']),
   conversationSearch: ConversationSearchRequestSchema.optional(),
   planUpdate: PlanUpdateSchema.optional(),
@@ -148,6 +148,8 @@ export const WorkspaceCommandSchema = z.object({
   provider: z.enum(['claude', 'codex']).optional(),
   modelPreferences: WorkspaceModelPreferencesSchema.optional(),
   orchestrationMode: SelectableMode.optional(),
+  /** `create-role` only: attach the new worktree as a Worker of this Orchestrator. No worker ID means Main. */
+  orchestrationParent: z.object({ workerId: z.uuidv7().optional(), revision: z.string().min(1).max(200) }).optional(),
   /** `delete` only: go ahead even though the worktree holds work that is not in the base branch. */
   force: z.boolean().optional(),
   legacy: z.object({
@@ -155,6 +157,11 @@ export const WorkspaceCommandSchema = z.object({
     sessionCheckout: z.boolean().optional(),
   }).optional(),
 }).superRefine((command, ctx) => {
+  if (command.action === 'create-role' && (!command.repoId || !command.workerId ||
+      (command.orchestrationParent ? command.orchestrationMode !== undefined : command.orchestrationMode !== 'orchestrator')))
+    ctx.addIssue({ code: 'custom', path: ['orchestrationParent'], message: 'Create an Orchestrator, or a Worker for one Orchestrator.' });
+  if (command.orchestrationParent && command.action !== 'create-role')
+    ctx.addIssue({ code: 'custom', path: ['orchestrationParent'], message: 'Only a new worktree can be attached to an Orchestrator.' });
   if (command.action === 'conversation-search' &&
       (!command.conversationSearch || !command.revision || !command.repoId || Boolean(command.checkout) === Boolean(command.workerId)))
     ctx.addIssue({ code: 'custom', path: ['conversationSearch'], message: 'Search requires one conversation, its revision, and a query.' });

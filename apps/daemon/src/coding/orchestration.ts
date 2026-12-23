@@ -40,6 +40,31 @@ export class CodeOrchestration {
     this.store.set(roles, key(scope), { mode });
   }
 
+  /**
+   * Gives a worktree created from the sidebar its role before it exists, so it never shows as an
+   * unattached Agent. Repeating the same creation is accepted; a different or later role is not.
+   */
+  assign(scope: { repoId: string; workerId: string }, exists: boolean, parent?: { workerId?: string; revision: string }): boolean {
+    const id = key(scope);
+    const saved = this.store.get<Role>(roles, id);
+    const parentKey = parent && key({ repoId: scope.repoId, workerId: parent.workerId });
+    if (saved) {
+      const same = parent
+        ? saved.mode === 'worker' && saved.parent === parentKey && saved.parentWorkerId === parent.workerId && saved.parentRevision === parent.revision
+        : saved.mode === 'orchestrator';
+      if (!same) throw new Error('This worktree already has a different role. Refresh before trying again.');
+      return false;
+    }
+    if (exists) throw new Error('This worktree already exists. Refresh before trying again.');
+    if (parent && (parent.workerId === scope.workerId ||
+        !this.parentAvailable(scope.repoId, parentKey!, parent.revision, parent.workerId)))
+      throw new Error('That Orchestrator changed or is no longer available. Refresh before adding a Worker.');
+    this.store.set(roles, id, parent
+      ? { mode: 'worker', parent: parentKey!, parentRevision: parent.revision, parentWorkerId: parent.workerId }
+      : { mode: 'orchestrator' });
+    return true;
+  }
+
   forget(conversation: string) {
     this.store.delete(roles, conversation);
   }

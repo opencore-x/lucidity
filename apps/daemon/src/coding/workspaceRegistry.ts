@@ -1274,10 +1274,25 @@ export class WorkspaceRegistry {
       await this.refreshTitle(repoId, workerId);
       return this.snapshot(repoId);
     }
-    if (['create', 'import', 'restore', 'setup'].includes(action) && this.store.get('deleted-workers', workerId))
+    if (['create', 'create-role', 'import', 'restore', 'setup'].includes(action) && this.store.get('deleted-workers', workerId))
       throw new Error('This worktree was deleted. Create a new worktree to continue.');
-    if (['create', 'import', 'restore', 'archive', 'delete', 'setup'].includes(action) && (this.pending(workerId) || this.archiving.has(workerId)))
+    if (['create', 'create-role', 'import', 'restore', 'archive', 'delete', 'setup'].includes(action) && (this.pending(workerId) || this.archiving.has(workerId)))
       throw new Error('A worktree archive or deletion is already pending. Wait for its result.');
+    if (action === 'create-role') {
+      const id = workerId;
+      const previous = this.store.get<SavedWorker>('workers', id);
+      if (previous && (previous.repoId !== repoId || previous.state === 'archived'))
+        throw new Error('This worktree is unavailable. Refresh before trying again.');
+      // The role is saved before the worktree so the first published row is already in place.
+      const assigned = this.store.transaction(() => {
+        const changed = this.orchestration.assign({ repoId, workerId: id }, !!previous, command.orchestrationParent);
+        if (changed) this.bumpRevision();
+        return changed;
+      });
+      if (assigned) this.publish();
+      await this.create(repoId, id, command.title);
+      return this.snapshot(repoId);
+    }
     if (action === 'create') await this.create(repoId, workerId, command.title, command.brief);
     else if (action === 'import') {
       const previous = this.store.get<SavedWorker>('workers', workerId);

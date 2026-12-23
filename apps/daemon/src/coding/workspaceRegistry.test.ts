@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { CodeRequestSchema, WorkspaceSnapshotSchema, type WorkerWorkspace } from '@lucidity/shared';
+import { CodeRequestSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema, type WorkerWorkspace } from '@lucidity/shared';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1220,6 +1220,76 @@ test('Main defaults to Orchestrator even when a manual Agent worktree starts fir
     assert.equal(restored.orchestration.view(main).mode, 'orchestrator');
     assert.equal(restored.orchestration.view({ repoId: 'other' }).pending, true);
   } finally { f.close(); }
+});
+
+test('sidebar creation saves the role before the first message and never moves it', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const conversation = (workerId?: string) => JSON.stringify(['code', repoId, workerId ?? 'in-place']);
+    const create = (workerId: string, extra: Record<string, unknown>) =>
+      f.registry.command(WorkspaceCommandSchema.parse({ action: 'create-role', repoId, workerId, ...extra }));
+    const lead = uuidv7();
+    let snapshot = await create(lead, { orchestrationMode: 'orchestrator' });
+    assert.deepEqual(snapshot.orchestration?.find(role => role.workerId === lead), { repoId, workerId: lead, mode: 'orchestrator' });
+    assert.equal(snapshot.workers.find(worker => worker.workerId === lead)?.title, 'Orchestrator');
+    assert.equal(f.store.lastCommand(conversation(lead)), undefined, 'creation does not start a turn');
+    await create(lead, { orchestrationMode: 'orchestrator' });
+    assert.equal(f.registry.snapshot().workers.length, 1, 'repeating an uncertain creation is harmless');
+
+    const worker = uuidv7();
+    snapshot = await create(worker, { orchestrationParent: { workerId: lead, revision: '0' } });
+    assert.deepEqual(snapshot.orchestration?.find(role => role.workerId === worker), { repoId, workerId: worker, mode: 'worker', parentWorkerId: lead });
+    assert.equal(f.store.lastCommand(conversation(worker)), undefined);
+    await create(worker, { orchestrationParent: { workerId: lead, revision: '0' } });
+    await assert.rejects(create(worker, { orchestrationMode: 'orchestrator' }), /different role/);
+
+    f.registry.orchestration.select({ repoId }, 'orchestrator');
+    await assert.rejects(create(worker, { orchestrationParent: { revision: '0' } }), /different role/, 'a Worker never moves to another parent');
+    const mainWorker = uuidv7();
+    await create(mainWorker, { orchestrationParent: { revision: '0' } });
+    assert.deepEqual(f.registry.orchestration.view({ repoId, workerId: mainWorker }), { repoId, workerId: mainWorker, mode: 'worker', parentWorkerId: undefined });
+
+    const refused = async (parent: Record<string, unknown>, pattern: RegExp) => {
+      const id = uuidv7();
+      await assert.rejects(create(id, { orchestrationParent: parent }), pattern);
+      assert.equal(f.store.get('workers', id), undefined, 'a refused Worker leaves no worktree');
+    };
+    await refused({ revision: 'cleared' }, /changed/);
+    await refused({ workerId: worker, revision: '0' }, /changed/);
+    const agent = (await f.registry.create(repoId, uuidv7())).workerId;
+    await refused({ workerId: agent, revision: '0' }, /changed/);
+    await refused({ workerId: uuidv7(), revision: '0' }, /changed/);
+    const elsewhere = uuidv7();
+    f.store.set('workers', elsewhere, { workerId: elsewhere, repoId: 'other', state: 'ready' });
+    f.store.set('code-orchestration', JSON.stringify(['code', 'other', elsewhere]), { mode: 'orchestrator' });
+    await refused({ workerId: elsewhere, revision: '0' }, /changed/);
+    f.store.delete('workers', elsewhere);
+    await assert.rejects(create(agent, { orchestrationMode: 'orchestrator' }), /already exists/, 'an existing Agent is not adopted');
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: agent }).mode, 'direct');
+
+    const otherLead = uuidv7();
+    await create(otherLead, { orchestrationMode: 'orchestrator' });
+    const handoff = { id: uuidv7(), kind: 'code', repoId, workerId: worker, prompt: 'take this', senderKind: 'agent',
+      agentMessage: { dispatch: { source: { revision: '0', scope: { repoId, workerId: otherLead }, conversationId: conversation(otherLead) } } } };
+    assert.equal(f.registry.orchestration.admit(handoff as never), false);
+    const human = CodeRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId, workerId: worker, prompt: 'start here' });
+    f.store.accept(human, { request: human, state: 'queued' });
+    assert.equal(f.store.get('code-orchestration-started', repoId), undefined);
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restored.orchestration.view({ repoId, workerId: worker }).parentWorkerId, lead, 'the parent survives a restart and later handoffs');
+    assert.equal(restored.orchestration.view({ repoId, workerId: lead }).mode, 'orchestrator');
+  } finally { f.close(); }
+});
+
+test('create-role commands name exactly one role', () => {
+  const base = { action: 'create-role', repoId: 'repo', workerId: uuidv7() };
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, orchestrationMode: 'orchestrator' }).success, true);
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, orchestrationParent: { revision: '0' } }).success, true);
+  assert.equal(WorkspaceCommandSchema.safeParse(base).success, false);
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, orchestrationMode: 'direct' }).success, false);
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, orchestrationMode: 'orchestrator', orchestrationParent: { revision: '0' } }).success, false);
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, action: 'create', orchestrationParent: { revision: '0' } }).success, false);
 });
 
 test('previous first-conversation choices keep their roles', async () => {
