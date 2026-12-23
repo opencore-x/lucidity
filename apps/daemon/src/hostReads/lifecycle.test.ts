@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { getEventListeners } from 'node:events';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { join } from 'node:path';
@@ -235,6 +236,65 @@ test('shutdown aborts a pending poll and a late response cannot enroll the next 
   const restarted = await f.boot();
   assert.equal((await read(restarted.socket!, '/verify')).status, 403);
   assert.equal(f.calls(), 1);
+});
+
+test('shutdown retires a grant when an identity file changes before the watcher can run', macOnly, async t => {
+  const identities = [
+    ['config.json', (before: Buffer) => JSON.stringify({
+      ...JSON.parse(before.toString('utf8')), apiKey: 'luc_pc_' + 'f'.repeat(64),
+    })],
+    [COMPUTER_INSTALLATION_PROOF_FILE, () => 'f'.repeat(64)],
+    ['computer-id', () => randomUUID()],
+  ] as const;
+  for (const [file, replace] of identities) {
+    for (const event of ['replacement', 'loss'] as const) {
+      await t.test(`${file} ${event}`, async sub => {
+        const f = await fixture(sub);
+        f.online(true);
+        const boot = await f.boot();
+        boot.service!.setRelayAvailable(true);
+        await waitFor(async () => (await read(boot.socket!, '/verify')).status === 200 || undefined);
+        const path = join(f.root, file);
+        const original = readFileSync(path);
+        // Mutate and abort in the same turn so the file watcher cannot win.
+        if (event === 'replacement') writeFileSync(path, replace(original));
+        else unlinkSync(path);
+        await boot.close();
+        writeFileSync(path, original, { mode: 0o600 });
+        f.online(false);
+        const restarted = await f.boot();
+        assert.equal((await read(restarted.socket!, '/verify')).status, 403);
+        assert.equal(f.calls(), 1);
+      });
+    }
+  }
+});
+
+test('shutdown checks the saved identity again after a cancelled enrollment settles', macOnly, async t => {
+  const f = await fixture(t);
+  f.online(true);
+  const first = await f.boot();
+  first.service!.setRelayAvailable(true);
+  await waitFor(async () => (await read(first.socket!, '/verify')).status === 200 || undefined);
+  await first.close();
+
+  let pending: { signal: AbortSignal; finish(response: Response): void } | undefined;
+  f.respondWith(signal => new Promise(resolve => { pending = { signal: signal!, finish: resolve }; }));
+  const boot = await f.boot();
+  boot.service!.setRelayAvailable(true);
+  const attempt = await waitFor(async () => pending);
+  const closing = boot.close();
+  try {
+    assert.equal(attempt.signal.aborted, true);
+    await f.writeConfig('Signed out while stopping', 'luc_pc_' + 'f'.repeat(64));
+  } finally { attempt.finish(Response.json(evidence)); }
+  await closing;
+
+  await f.writeConfig('Original installation');
+  f.online(false);
+  const restarted = await f.boot();
+  assert.equal((await read(restarted.socket!, '/verify')).status, 403);
+  assert.equal(f.calls(), 2);
 });
 
 test('observed update retires the older grant even after rolling back the runtime', macOnly, async t => {
