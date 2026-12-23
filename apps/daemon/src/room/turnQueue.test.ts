@@ -351,11 +351,16 @@ test('a queued human instruction keeps its own turn after an automatic reply', a
     q.enqueue(reply);
     q.enqueue(human);
     await until(() => f.calls.length === 1);
-    await assert.rejects(q.control(human.id, 'steer', reply.id), /stay queued/);
+    assert.equal(f.logs.read(reply.id).frames.find(frame => frame.type === 'queue_state' && frame.state === 'running')?.steeringBlocked,
+      'linked-reply');
+    await assert.rejects(q.control(human.id, 'steer', reply.id), { reason: 'linked-reply', message: /stay queued/ });
+    await assert.rejects(q.control(human.id, 'steer', uuidv7()), { reason: 'turn-changed' });
     assert.equal(q.draft(human.id).text, human.prompt);
     gate.resolve();
     await until(() => f.logs.read(human.id).terminated);
     assert.deepEqual(f.calls.map(turn => [turn.id, turn.senderKind]), [[reply.id, 'agent'], [human.id, 'human']]);
+    assert.equal(f.logs.read(human.id).frames.find(frame => frame.type === 'queue_state' && frame.state === 'running')?.steeringBlocked,
+      undefined, 'normal turns do not inherit the linked reply restriction');
   } finally { f.close(); }
 });
 

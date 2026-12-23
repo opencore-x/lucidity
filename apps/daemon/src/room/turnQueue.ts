@@ -20,6 +20,14 @@ type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
 type Code = Extract<Request, { kind: 'code' }>;
 type CodeScope = Pick<Extract<Request, { kind: 'code' }>, 'repoId' | 'workerId' | 'mode'>;
 
+export class QueuedSteeringUnavailable extends Error {
+  constructor(readonly reason: 'linked-reply' | 'turn-changed', message: string) { super(message); }
+}
+
+function linkedReply(request: Request | undefined) {
+  return request?.kind === 'code' && !!request.agentContinuationOf;
+}
+
 // A scheduling lane can serialize more than one conversation.
 function sameConversation(a: Request, b: (CodeScope & { kind: 'code' }) | { kind: 'ask' }) {
   return a.kind === 'ask' ? b.kind === 'ask' : b.kind === 'code' &&
@@ -234,6 +242,7 @@ export class DurableTurnQueue {
     return {
       type: 'queue_state',
       state: entry.state === 'running' ? 'running' : 'queued',
+      ...(entry.state === 'running' && linkedReply(entry.request) ? { steeringBlocked: 'linked-reply' as const } : {}),
       ...(position === undefined ? {} : { queuePosition: position }),
       paused: this.paused(entry.request),
       ...(entry.request.kind === 'code' ? { batch: this.batchView(turnLane(entry.request)) } : {}),
@@ -457,6 +466,7 @@ export class DurableTurnQueue {
                 this.save({ ...current, state: 'running' });
                 if (daemonCodeTrace.enabled && isOrdinaryCodeTraceRequest(current.request)) daemonCodeTrace.first(id, 'queue_started');
                 this.publish(id, { type: 'queue_state', state: 'running',
+                  ...(linkedReply(current.request) ? { steeringBlocked: 'linked-reply' } : {}),
                   ...(current.request.kind === 'code' ? { batch: this.batchView(turnLane(current.request)) } : {}) });
                 await this.deps.execute({
                   ...current.request,
@@ -656,8 +666,10 @@ export class DurableTurnQueue {
       if (frame) this.deps.sendRaw(frame);
       return;
     }
-    if (entry.state !== 'queued' && entry.state !== 'held')
+    if (entry.state !== 'queued' && entry.state !== 'held') {
+      if (action === 'steer') throw new QueuedSteeringUnavailable('turn-changed', 'This message has already started or left the queue.');
       throw new Error('This message has already started or left the queue.');
+    }
     if (action === 'steer') {
       if (entry.request.kind === 'code' && entry.request.scheduledTaskId)
         throw new Error('Scheduled tasks must run as a separate turn.');
@@ -673,15 +685,15 @@ export class DurableTurnQueue {
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');
       const active = this.entries.get(activeId);
-      if (active?.request.kind === 'code' && active.request.agentContinuationOf)
-        throw new Error('An agent reply is running. Your message will stay queued for its own turn.');
+      if (linkedReply(active?.request))
+        throw new QueuedSteeringUnavailable('linked-reply', 'An agent reply is running. Your message will stay queued for its own turn.');
       if (
         active
           ? !sameConversation(active.request, entry.request) ||
             active.state !== 'running'
           : entry.request.kind !== 'code' || entry.request.workerId !== activeId
       )
-        throw new Error(
+        throw new QueuedSteeringUnavailable('turn-changed',
           'The active turn does not belong to this conversation.',
         );
       // A direct correction already targets a turn. Promoting an independent

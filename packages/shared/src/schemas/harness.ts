@@ -882,6 +882,7 @@ export const ControlResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('control'),
   accepted: z.boolean(),
   message: z.string().optional(),
+  queueSteerUnavailable: z.enum(['linked-reply', 'turn-changed']).optional(),
   /** Accepted live input changed this conversation without creating a new turn. */
   historyScope: z.object({ kind: z.literal('code'), repoId: z.string(), workerId: z.string().optional(), mode: z.string().optional() }).optional(),
   queuedDraft: z.object({ text: z.string(), images: z.array(HarnessImageSchema).optional(), files: z.array(HarnessFileSchema).max(FILE_MAX_COUNT).optional(),
@@ -1001,6 +1002,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('queue_state'),
     requestId: z.uuidv7(),
     state: z.enum(['queued', 'running']),
+    steeringBlocked: z.literal('linked-reply').optional(),
     /** Zero-based place among waiting Code messages. Older daemons omit it. */
     queuePosition: z.number().int().nonnegative().optional(),
     paused: z.boolean().optional(),
