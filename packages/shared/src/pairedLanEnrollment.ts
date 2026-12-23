@@ -32,6 +32,9 @@ export const LanPair = z.strictObject({
   clientRelease: release,
   daemonRelease: release,
 });
+export const LanSelfRevocation = LanPair.pick({ deviceRecord: true, generation: true }).extend({
+  code: z.literal('PAIRED_LAN_REVOKED'),
+});
 export const LanChallenge = z.strictObject({
   id,
   pair: LanPair,

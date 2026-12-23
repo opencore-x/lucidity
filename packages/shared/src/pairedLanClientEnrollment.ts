@@ -1,6 +1,6 @@
 import { samePairedLanScope } from './pairedLanReads.js';
 import {
-  LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
+  LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
   lanProofMessage, sameLanPair, sameLanRead,
 } from './pairedLanEnrollment.js';
 import { pairedLanControlClient, type LanControlIdentity } from './pairedLanControlClient.js';
@@ -28,8 +28,8 @@ export type PairedLanProtectedClient = {
   load(revision: string): Promise<InstalledLanEnrollment | undefined>;
   install(revision: string, handle: string, enrollment: LanEnrollment, signal: AbortSignal): Promise<boolean>;
   discard(revision: string, handle: string): Promise<void>;
-  /** Persist known revocation before acknowledging it, then withdraw native selection. */
-  revoke(revision: string, handle: string): Promise<void>;
+  /** Withdraw the key durably. Only confirmed revocation blocks fresh enrollment. */
+  retire(revision: string, handle: string, reason: 'denied' | 'revoked'): Promise<void>;
 };
 
 export async function loadLanClientPairing(apiUrl: string, identity: LanControlIdentity,
@@ -109,7 +109,11 @@ export function pairedLanClientEnrollment(options: {
         const status = await control(identity, '/self', 'POST', signal, saved.enrollment.pair);
         if (!valid()) return;
         if (status.status === 401 || status.status === 403) {
-          await store.revoke(revision, saved.handle);
+          const evidence = LanSelfRevocation.safeParse(await status.json().catch(() => undefined));
+          const { pair } = saved.enrollment;
+          const confirmed = evidence.success && evidence.data.deviceRecord === pair.deviceRecord &&
+            evidence.data.generation === pair.generation;
+          if (validRevision(selection)) await store.retire(revision, saved.handle, confirmed ? 'revoked' : 'denied');
           return;
         }
         if (status.status !== 204 || saved.enrollment.lease.expiresAt > now() + 60_000) return;

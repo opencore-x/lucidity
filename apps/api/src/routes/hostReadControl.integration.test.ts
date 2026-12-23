@@ -242,6 +242,12 @@ test('mounted host-read control checks registered devices, live compatibility an
   assert.deepEqual(await pending.json(), { ...challenge, ...lanProof });
 
   assert.equal((await request('DELETE', '/api/devices/' + desktopRow, accessKey)).status, 204);
+  const self = await request('POST', lan + '/self', desktopKey, challenge.pair, proofs);
+  assert.equal(self.status, 401);
+  assert.deepEqual(await self.json(), { code: 'PAIRED_LAN_REVOKED', deviceRecord: desktopRow, generation: hostBinding.generation });
+  const wrongProof = await request('POST', lan + '/self', desktopKey, challenge.pair, hostHeaders);
+  assert.equal(wrongProof.status, 401);
+  assert.equal((await wrongProof.json() as { code: string }).code, 'DEVICE_REVOKED');
   const status = await request('POST', lan + '/status', replacementKey, [challenge.pair], hostHeaders);
   assert.deepEqual(await status.json(), { revoked: [{ deviceRecord: desktopRow, generation: hostBinding.generation }] });
   await empty(await request('GET', lan + '/pending', replacementKey, undefined, hostHeaders), 204);

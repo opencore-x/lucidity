@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   LanChallenge, PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS, type LanEnrollment,
 } from '@lucidity/shared/paired-lan-enrollment';
+import { createError } from '../lib/errors.js';
 import { createPairedLanEnrollmentControl, lanPairGeneration } from './pairedLanEnrollmentControl.js';
 
 test('LAN enrollment requires both authenticated roles, the current pairing and compatible releases', async () => {
@@ -15,9 +16,14 @@ test('LAN enrollment requires both authenticated roles, the current pairing and 
     now: () => now,
     async authenticate(c, role) {
       const auth = c.req.header('authorization');
+      if (role === 'client' && (auth === 'removed' || auth === 'unverified-removal'))
+        throw createError('DEVICE_REVOKED', 'Removed device', 401);
       if (role === 'client' && auth === 'client') return { accountId: 'account', deviceRecord };
       if (role === 'client' && auth === 'another') return { accountId: 'account', deviceRecord: attacker };
       if (role === 'host' && auth === 'host') return { accountId: 'account', deviceRecord: host, generation };
+    },
+    async deviceRemoved(c, pair) {
+      return c.req.header('authorization') === 'removed' && pair.deviceRecord === deviceRecord;
     },
     async pairing(accountId, record) {
       if (registered && accountId === 'account' && record === deviceRecord)
@@ -67,9 +73,26 @@ test('LAN enrollment requires both authenticated roles, the current pairing and 
   now += PAIRED_LAN_ENROLLMENT_WINDOW_MS;
   assert.equal((await request('GET', path, 'client')).status, 403);
   assert.deepEqual(await (await request('POST', '/status', 'host', [result.pair])).json(), { revoked: [] });
+  assert.equal((await request('POST', '/self', 'client', result.pair)).status, 204);
+  for (const credential of ['missing', 'another']) {
+    const response = await request('POST', '/self', credential, result.pair);
+    assert.equal(response.status, 403);
+    assert.equal(await response.text(), '');
+  }
+  const revoked = { code: 'PAIRED_LAN_REVOKED', deviceRecord, generation: result.pair.generation };
+  const removed = await request('POST', '/self', 'removed', result.pair);
+  assert.equal(removed.status, 401);
+  assert.deepEqual(await removed.json(), revoked);
+  app.onError((_error, c) => c.body(null, 401));
+  const unverified = await request('POST', '/self', 'unverified-removal', result.pair);
+  assert.equal(unverified.status, 401);
+  assert.equal(await unverified.text(), '');
   registered = false;
   assert.deepEqual(await (await request('POST', '/status', 'host', [result.pair])).json(), { revoked: [{ deviceRecord, generation: result.pair.generation }] });
   registered = true;
   generation = lanPairGeneration(host, 'replacement');
+  const replaced = await request('POST', '/self', 'client', result.pair);
+  assert.equal(replaced.status, 403);
+  assert.deepEqual(await replaced.json(), revoked);
   assert.deepEqual(await (await request('POST', '/status', 'host', [result.pair])).json(), { revoked: [{ deviceRecord, generation: result.pair.generation }] });
 });

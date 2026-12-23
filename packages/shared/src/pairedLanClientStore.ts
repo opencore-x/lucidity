@@ -86,10 +86,13 @@ export function pairedLanClientStore(options: {
       }
       return true;
     }),
-    revoke: (revision, handle) => serialize(async () => {
+    retire: (revision, handle, reason) => serialize(async () => {
       const saved = await load();
       if (saved.active?.handle !== handle) return;
-      await persist({ version: 1, revoked: [...new Set([...saved.revoked, binding(saved.active.enrollment)])] });
+      const revoked = reason === 'revoked'
+        ? [...new Set([...saved.revoked, binding(saved.active.enrollment)])]
+        : saved.revoked;
+      await persist({ version: 1, revoked });
       await options.native.discard(revision, handle);
     }),
   };

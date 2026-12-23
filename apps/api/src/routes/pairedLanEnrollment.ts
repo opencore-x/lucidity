@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { accountDevices, and, eq, isNull } from '@lucidity/db';
+import { accountDevices, and, eq, isNotNull, isNull } from '@lucidity/db';
 import { DEVICE_INSTALLATION_PROOF_HEADER, DeviceInstallationProofSchema } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { boundComputer, readComputerRecord } from '../lib/computerHostAuth.js';
@@ -44,6 +44,18 @@ export default createPairedLanEnrollmentControl({
     const [row] = await db.select().from(accountDevices).where(and(eq(accountDevices.userId, account.id),
       eq(accountDevices.principal, identity.principal), eq(accountDevices.authKind, identity.authKind)));
     if (client(row)?.installationProofHash === proofHash) return { accountId: account.id, deviceRecord: row!.id };
+  },
+  async deviceRemoved(c, pair) {
+    const identity = devicePrincipal(c);
+    const proof = DeviceInstallationProofSchema.safeParse(c.req.header(DEVICE_INSTALLATION_PROOF_HEADER));
+    if (!identity || identity.authKind === 'api-key' || !proof.success) return false;
+    const [row] = await db.select({ id: accountDevices.id }).from(accountDevices).where(and(
+      eq(accountDevices.id, pair.deviceRecord), eq(accountDevices.userId, pair.peer.accountId),
+      eq(accountDevices.installationId, pair.peer.deviceId), eq(accountDevices.role, 'access'),
+      eq(accountDevices.principal, identity.principal), eq(accountDevices.authKind, identity.authKind),
+      eq(accountDevices.installationProofHash, createHash('sha256').update(proof.data).digest('hex')),
+      isNotNull(accountDevices.revokedAt)));
+    return !!row;
   },
   async pairing(accountId, deviceRecord) {
     const [installed, [row]] = await Promise.all([host(accountId), db.select().from(accountDevices)
