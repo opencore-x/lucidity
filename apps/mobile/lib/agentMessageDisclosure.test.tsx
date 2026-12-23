@@ -20,7 +20,11 @@ function load(platform: string) {
   runInNewContext(code, { exports, require(name: string) {
     if (name === 'react' || name === 'react/jsx-runtime') return require(name);
     if (name === '@expo/ui/swift-ui' || name === 'react-native') return { Text: 'Text', VStack: 'VStack', View: 'View', Button: 'Button', Pressable: 'Pressable' };
-    if (name === '@/lib/ui/modifiers') return new Proxy({}, { get: (_, name) => (value: unknown) => ({ name, value }) });
+    if (name === '@/lib/ui/modifiers') return new Proxy({}, {
+      get: (_, name) => name === 'shapes'
+        ? { rectangle: () => ({ name: 'rectangle' }) }
+        : (value: unknown) => ({ name, value }),
+    });
     if (name === '@/lib/fonts') return { FONTS: { regular: 'regular', medium: 'medium' } };
     if (name === '@/lib/agentMessagePresentation') return { AGENT_PREVIEW_LINES };
     throw new Error(`Unmocked ${name}`);
