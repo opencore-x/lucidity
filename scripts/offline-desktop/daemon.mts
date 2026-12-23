@@ -156,6 +156,9 @@ async function handle(request: Request): Promise<unknown> {
     return await reads.read(request.input, () => session(request.address, request.identity));
   } catch (error) { denied++; throw error; }
 }
+// Exit with the test process. A watchdog kill otherwise left this daemon serving its socket and
+// holding the runner's output open, so the timed-out run never finished.
+process.once('disconnect', () => process.exit());
 process.on('message', async (message: { id: number; request: Request }) => {
   try {
     const result = await handle(message.request);
