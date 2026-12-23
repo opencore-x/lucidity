@@ -1183,8 +1183,8 @@ export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready
 
 export interface RoomClientOptions {
   skipStoppedCode?: (request: import('@lucidity/shared').CodeRequest) => boolean;
-  /** Experimental controller observation. Production supplies no write-session verifier. */
-  verifiedCodeController?: Partial<Pick<ConstructorParameters<typeof VerifiedCodeAdmission>[0], 'session'>>;
+  /** Experimental controller observation. Without a trusted issuer, writes and receipts remain denied. */
+  verifiedCodeController?: Pick<ConstructorParameters<typeof VerifiedCodeAdmission>[0], 'authority'>;
   codeOrigin?: CodeOrigin;
   modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
@@ -1255,7 +1255,7 @@ export interface RoomClientOptions {
 }
 
 export interface RoomClientHandle {
-  verifiedCodeAdmission?: VerifiedCodeAdmission;
+  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'>;
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
@@ -1650,9 +1650,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   });
   turnLogs.reconcile((id) => durableQueue!.owns(id));
   durableQueue.wake();
-  const relayCodeController = observeController ? new RelayCodeController(identity, COMPUTER_PROTOCOL, {
+  const relayCodeController = observeController ? new RelayCodeController(identity, COMPUTER_PROTOCOL, opts.updateReadiness!.version, {
     admission: opts.admission!, workspaces: opts.workspaces!, logs: turnLogs, queue: durableQueue,
-    session: opts.verifiedCodeController?.session ?? (() => undefined),
+    authority: opts.verifiedCodeController?.authority,
   }) : undefined;
 
   if (opts.speech) {
@@ -1898,7 +1898,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   }
   if (!stopped) connect();
 
-  return { stop, push: sendRaw, pushRepos, verifiedCodeAdmission: relayCodeController?.gate, enqueueCode(request) {
+  const gate = relayCodeController?.gate;
+  const verifiedCodeAdmission = gate && {
+    get fence() { return gate.fence; },
+    route: gate.route.bind(gate),
+  };
+  return { stop, push: sendRaw, pushRepos, verifiedCodeAdmission, enqueueCode(request) {
     if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');
     const parsed = HarnessRequestSchema.parse(request);
     if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf || parsed.scheduledTaskId) || parsed.senderKind !== 'agent')

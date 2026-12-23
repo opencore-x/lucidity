@@ -45,6 +45,16 @@ pnpm --filter @lucidity/api exec tsx --test ../../scripts/code-chat-reliability/
 
 The first reply temporarily makes the sender's Workbench view read-only. The second restores it. The daemon generates both receipts and the relay retains its normal controller checks. The fixture still requires the same request body, one durable acceptance and counted provider invocation, an empty outbox, and both terminal projections.
 
+## Scoped Code writes (LUCI-643)
+
+```sh
+pnpm --filter @lucidity/api exec tsx --test --test-concurrency=1 ../../scripts/code-chat-reliability/verifiedCodeAdmission.test.ts ../../packages/shared/src/verifiedCodeDelivery.test.ts
+```
+
+These fixtures supply separate trusted pairing and Code write grants. They drive the relay's controller publisher, the daemon's scoped admission gate and durable queue, and the frozen delivery helper against disposable SQLite. They exercise control transfer, re-pairing, expiry, pre- and post-commit loss, restart, and uncertain turns. Timing samples cover eight simultaneous worktrees. The in-process interval starts at the admission gate. The synthetic private HTTP interval starts with the request to a loopback listener with an injected channel identity; it includes neither real pairing nor a production transport handshake.
+
+Installed routing stays off. The existing optional relay controller observation provides the current controller and approved runtime, while the daemon has no production issuer of scoped write grants. A future transport must supply a unique authenticated channel ID and current pairing binding. A separate authorized issuer must bind the explicit Code write scope and worktrees to that channel, pairing generation, expiry and current daemon controller fence. The lookup must revoke stale bindings on disconnect or re-pair. Until both sources and the write transport are installed and verified, the gate denies sends and receipts. A receipt lost during revocation can be recovered by the same peer with renewed control and a fresh grant. The frozen request remains unchanged, and an explicit validated missing receipt is required before retry. Physical devices, production credentials, approvals and Terminal are outside this fixture.
+
 ## Daemon performance
 
 Run the same profiles on the baseline and candidate using the same Node version and Mac. Enable fixture-only timing with `LUCIDITY_FIXTURE_PROFILE=1`.
