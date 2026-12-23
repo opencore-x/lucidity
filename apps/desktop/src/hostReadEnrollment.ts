@@ -216,7 +216,9 @@ export class DesktopHostReadEnrollment {
       if (!usable()) return retry();
       if (result.status === 'unavailable') return 'pending';
       // Before the scheduled check a 403 may only mean the daemon has not activated this offer yet.
-      if (result.status === 'denied') return final ? 'denied' : 'pending';
+      // Any other refusal or malformed reply ends the offer.
+      if (result.status === 'forbidden') return final ? 'denied' : 'pending';
+      if (result.status === 'denied') return 'denied';
       const verified = result.response;
       const currentExpiry = () => verified.expiresAt > now() && verified.expiresAt <= now() + HOST_READ_CONTROL_MS;
       if (!matches(verified.peer, peer) || !currentExpiry()) return 'denied';

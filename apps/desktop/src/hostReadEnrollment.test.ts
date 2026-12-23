@@ -41,10 +41,17 @@ async function daemonSocket(t: TestContext) {
   let active: { digest: string; expiresAt: number } | undefined;
   let verifyDenied = false;
   const verifications: number[] = [];
+  // Replies served to the next /verify requests before the grant check, to model a daemon's other answers.
+  const replies: { status: number; body?: string }[] = [];
   const digest = (token: string) => createHash('sha256').update(token).digest('hex');
   const server = createServer((req, res) => {
     const token = req.headers.authorization?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
     if (req.url === '/verify') verifications.push(Date.now());
+    const reply = req.url === '/verify' ? replies.shift() : undefined;
+    if (reply) {
+      res.writeHead(reply.status, { 'content-type': 'application/json' }).end(reply.body);
+      return;
+    }
     if (req.method !== 'POST' || req.url !== '/verify' || !token || !active || active.digest !== digest(token) || verifyDenied) {
       res.writeHead(403).end();
       return;
@@ -62,7 +69,7 @@ async function daemonSocket(t: TestContext) {
     await rename(temporary, join(directory, 'grant.json'));
   };
   return {
-    directory, verifications,
+    directory, verifications, replies, activeDigest: () => active?.digest,
     /** Whether a read with this bearer would pass the daemon's grant check now. */
     accepts: (token?: string) => !!token && !!active && active.digest === digest(token) && active.expiresAt > Date.now(),
     /** Install a grant the way the daemon does. `activate: false` leaves the old bearer retired and the new one not yet live. */
@@ -341,4 +348,46 @@ test('sign-out between the install and verification saves nothing', darwin, asyn
   t.mock.timers.tick(lease);
   await idle();
   assert.equal(state.offers.length, 1);
+});
+
+for (const [name, reply] of [
+  ['a 401', { status: 401 }],
+  ['a 500', { status: 500 }],
+  ['a malformed 200', { status: 200, body: JSON.stringify({ peer: { accountId: account.id }, expiresAt: 'soon' }) }],
+] as const) {
+  test(`${name} from the early check ends the offer even when the scheduled check would succeed`, darwin, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
+    const host = await daemonSocket(t);
+    const { enrolling, state } = enrollment(t, host, stored(lease));
+    state.pollAfter = 250;
+    host.replies.push(reply);
+    await enrolling.update(registration());
+    // The daemon installed and activated the offer, so a second /verify would have saved it.
+    assert.equal(host.activeDigest(), state.installed?.digest);
+    assert.deepEqual(host.verifications.map(at => at - 240_000), [500]);
+    assert.deepEqual(state.saved, stored(lease), 'the held grant keeps its original deadline');
+    t.mock.timers.tick(lease);
+    await enrolling.update(registration());
+    await idle();
+    assert.equal(state.offers.length, 1);
+    assert.equal(host.verifications.length, 1);
+  });
+}
+
+test('an unreachable daemon at the early check still leaves the verdict to the scheduled check', darwin, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
+  const host = await daemonSocket(t);
+  const { enrolling, state } = enrollment(t, host, stored(lease));
+  state.pollAfter = 250;
+  const locator = join(host.directory, 'socket');
+  state.onWait = async () => {
+    const elapsed = Date.now() - 240_000;
+    // The socket locator is missing while the early check runs at +500 ms and is back for the 20 s check.
+    if (elapsed === 250) await rename(locator, locator + '.away');
+    if (elapsed === 20_000) await rename(locator + '.away', locator);
+  };
+  await enrolling.update(registration());
+  assert.deepEqual(host.verifications.map(at => at - 240_000), [20_000]);
+  assert.equal(state.savedAt, 260_000);
+  assert.equal(state.saved!.credential.expiresAt, 240_000 + lease);
 });

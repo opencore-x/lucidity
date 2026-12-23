@@ -27,9 +27,9 @@ export type HostReadCredential = z.infer<typeof hostReadCredentialSchema>;
 type Target = { socketPath: string; credential: HostReadCredential };
 
 const verification = hostReadCredentialSchema.omit({ token: true });
-function exchange<T>(target: { socketPath: string; token: string; computerId: string },
+function exchange<T, F = never>(target: { socketPath: string; token: string; computerId: string },
   path: '/read' | '/verify', body: HostReadRequest | undefined, signal: AbortSignal,
-  parse: (payload: unknown) => T): Promise<Result<T>> {
+  parse: (payload: unknown) => T, forbidden?: F): Promise<Result<T> | F> {
   return new Promise(resolve => {
     const json = body === undefined ? '' : JSON.stringify(body);
     let received = false;
@@ -40,7 +40,7 @@ function exchange<T>(target: { socketPath: string; token: string; computerId: st
     }, res => {
       received = true;
       if (res.statusCode !== 200) {
-        resolve({ status: 'denied' });
+        resolve(res.statusCode === 403 && forbidden !== undefined ? forbidden : { status: 'denied' });
         res.destroy();
         return;
       }
@@ -70,10 +70,13 @@ function exchange<T>(target: { socketPath: string; token: string; computerId: st
   });
 }
 
+/** Enrollment only. A 403 is reported apart from other refusals because the daemon also answers
+ * 403 for a bearer it has not activated yet. Every other failure is a plain denial. */
 export async function verifyOfferedHostRead(socketPath: string, token: string, computerId: string, signal: AbortSignal) {
   if (!isAbsolute(socketPath) || Buffer.byteLength(socketPath) >= 104 || !hostReadCredentialSchema.shape.token.safeParse(token).success)
     return { status: 'denied' } as const;
-  return exchange({ socketPath, token, computerId }, '/verify', undefined, signal, payload => verification.parse(payload));
+  return exchange({ socketPath, token, computerId }, '/verify', undefined, signal, payload => verification.parse(payload),
+    { status: 'forbidden' } as const);
 }
 
 function socketTarget({ socketPath, credential }: Target) {
