@@ -1740,7 +1740,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         await act(async () => {
                           const state = action === 'retryDelivery' || action === 'discardDelivery'
                             ? await api.request(action, { workspaceId: ws.id, id: promptId })
-                            : await api.request(action, { workspaceId: ws.id, promptId });
+                            : action === 'steerQueued'
+                              ? await api.request(action, { workspaceId: ws.id, promptId, expectedActiveId: ws.activeTurnId })
+                              : await api.request(action, { workspaceId: ws.id, promptId });
                           setSnapshot(state);
                         });
                       }} />

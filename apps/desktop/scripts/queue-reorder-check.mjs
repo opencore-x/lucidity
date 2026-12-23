@@ -21,7 +21,8 @@ import('./renderer/QueuedMessages').then(({ QueuedMessages }) => {
   const items = ['Check the release notes against the latest changes and flag anything missing.',
     'Review the updated onboarding flow at narrow widths.', 'Run the desktop queue tests.'];
   window.moves = [];
-  window.renderQueue = (order = [1, 2, 3], mixed = false) => {
+  window.queueActions = [];
+  window.renderQueue = (order = [1, 2, 3], mixed = false, linkedReply = false) => {
     const queue = order.map((n, queuePosition) => ({ id: '01900000-0000-7000-8000-' + String(n).padStart(12, '0'),
       text: items[n-1] ?? 'Follow-up ' + n, queuePosition, imageCount: n === 2 ? 2 : undefined }));
     if (mixed) {
@@ -32,9 +33,10 @@ import('./renderer/QueuedMessages').then(({ QueuedMessages }) => {
       queue[1].imageCount = 0;
     }
     const workspace = { id: 'fixture', writable: true, hasActiveTurn: true, queue, canPauseQueue: true,
-      canReorderQueue: true, canBatch: true, canSteerQueued: true, canEditQueued: true };
+      canReorderQueue: true, canBatch: true, canSteerQueued: !linkedReply, canEditQueued: true,
+      queueSteeringBlocked: linkedReply ? 'linked-reply' : undefined };
     root.render(<QueuedMessages workspace={workspace} batchMode onBatchMode={async () => {}} onQueuePaused={async () => {}}
-      onAction={async action => { throw Error(action); }} onReorder={async move => { window.moves.push(move); }} />);
+      onAction={async (action, id) => { window.queueActions.push([action, id]); }} onReorder={async move => { window.moves.push(move); }} />);
   };
   window.renderQueue();
 });
@@ -173,6 +175,21 @@ try {
     await until(() => evaluate('moves.length === 1'));
     assert.deepEqual(await evaluate('moves[0]'), { targetId: '01900000-0000-7000-8000-000000000001',
       expectedOrder: [1, 2].map(n => '01900000-0000-7000-8000-00000000000' + n) });
+    await mouse('mouseMoved', 5, 5);
+    await evaluate('renderQueue([1,2], false, true); queueActions.length = 0; void 0');
+    await until(() => evaluate('document.querySelector(".queue-steering-notice")?.textContent.includes("linked reply")'));
+    assert.ok(await evaluate(`rows().every(row => row.querySelector('[aria-label="Send to current turn"]').disabled &&
+      !row.querySelector('[aria-label="Remove queued message"]').disabled)`));
+    await shot(width + '-linked-reply');
+    await evaluate(`rows()[0].querySelector('[aria-label="Send to current turn"]').click(); void 0`);
+    assert.equal(await evaluate('queueActions.length'), 0);
+    await evaluate(`rows()[0].querySelector('[aria-label="Remove queued message"]').click(); void 0`);
+    assert.deepEqual(await evaluate('queueActions'), [['dropQueued', '01900000-0000-7000-8000-000000000001']]);
+    await evaluate('renderQueue([1,2]); queueActions.length = 0; void 0');
+    await until(() => evaluate('!document.querySelector(".queue-steering-notice") && !rows()[0].querySelector(\'[aria-label="Send to current turn"]\').disabled'));
+    await shot(width + '-ordinary-turn');
+    await evaluate(`rows()[0].querySelector('[aria-label="Send to current turn"]').click(); void 0`);
+    assert.deepEqual(await evaluate('queueActions'), [['steerQueued', '01900000-0000-7000-8000-000000000001']]);
     console.log(width, 'passed', hits);
   }
 } finally {

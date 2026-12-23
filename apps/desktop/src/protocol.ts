@@ -161,11 +161,13 @@ export interface Workspace {
   canQueue?: boolean;
   canArchive?: boolean;
   hasActiveTurn?: boolean;
+  activeTurnId?: string;
   stopping?: boolean;
   preparing?: boolean;
   preparationError?: string;
   lifecycle?: WorktreeOperation;
   canSteerQueued?: boolean;
+  queueSteeringBlocked?: 'linked-reply';
   canEditQueued?: boolean;
   composerNotice?: string;
   toolsAvailable?: boolean;
@@ -404,7 +406,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     output: { snapshot: Snapshot; text: string; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] };
   };
   steerQueued: {
-    input: { workspaceId: string; promptId: string };
+    input: { workspaceId: string; promptId: string; expectedActiveId?: string };
     output: Snapshot;
   };
   terminalOpen: {

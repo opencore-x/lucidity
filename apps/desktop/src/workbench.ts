@@ -330,6 +330,7 @@ export class RemoteWorkbench {
         canQueue,
         canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !hasDelivery,
         hasActiveTurn: !!view.activeId,
+        activeTurnId: view.activeId,
         stopping: !!view.activeId && this.stops.has(view.activeId),
         canPauseQueue: !!(this.ready && control && entry.workspace.writable && !this.archiving.has(entry) &&
           connection.presence?.runtime?.features.includes('queue-pause')),
@@ -338,7 +339,8 @@ export class RemoteWorkbench {
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
           connection.presence?.runtime?.features.includes('queue-draft')),
         canSteerQueued: !!(allowed && this.ready && control && entry.workspace.writable && this.steeringAvailable &&
-          view.activeId && !view.queueBlocked && !view.reviewRequestId),
+          view.activeId && !view.queueSteeringBlocked && !view.queueBlocked && !view.reviewRequestId),
+        queueSteeringBlocked: view.queueSteeringBlocked,
         composerNotice: canQueue && !this.ready
           ? 'Your computer is away. Messages send when it is back.'
           : !this.online
@@ -621,7 +623,10 @@ export class RemoteWorkbench {
     })));
     if (overlays.length) view.messages = insertConversationOverlays(view.messages, overlays);
     view.messages.push(...pendingPrompts);
-    return view;
+    const active = view.activeId ? entry.runs.get(view.activeId) : undefined;
+    const linkedReply = active?.agentHandoff?.continuationOf || active?.frames.some(frame =>
+      frame.type === 'queue_state' && frame.state === 'running' && frame.steeringBlocked === 'linked-reply');
+    return { ...view, queueSteeringBlocked: linkedReply ? 'linked-reply' as const : undefined };
   }
   private get shellAvailable() { return this.connection.view.presence?.runtime?.features.includes('shell-commands') ?? false; }
   /** Read history a few times for a correction whose reply was lost; only a correction that never appears is reported. */
@@ -2587,6 +2592,8 @@ export class RemoteWorkbench {
       if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
       const view = this.project(entry);
       const queued = view.queue.find(row => row.id === args.promptId);
+      if (method === 'steerQueued' && (view.queueSteeringBlocked ||
+          (typeof args.expectedActiveId === 'string' && (!queued || view.activeId !== args.expectedActiveId)))) return this.snapshot;
       if (!queued) throw new Error('This message is no longer queued.');
       if (method !== 'dropQueued' && (queued.agentHandoff?.continuationOf || queued.agentHandoff?.kind === 'team-request'))
         throw new Error('This linked or approved message must run as a separate turn.');
@@ -2619,8 +2626,9 @@ export class RemoteWorkbench {
         }
         const response = await this.queueControl(entry, { id: uuidv7(), kind: 'queue-control', targetId: String(args.promptId),
           action: method === 'steerQueued' ? 'steer' : 'cancel', ...(method === 'steerQueued' ? { activeId: view.activeId } : {}) });
-        if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
-        if (method === 'steerQueued' && view.activeId) {
+        const steerUnavailable = method === 'steerQueued' && response.kind === 'control' && !response.accepted && !!response.queueSteerUnavailable;
+        if (!steerUnavailable && (response.kind !== 'control' || !response.accepted)) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
+        if (!steerUnavailable && method === 'steerQueued' && view.activeId) {
           const run = entry.runs.get(view.activeId);
           const prompt = entry.runs.get(String(args.promptId));
           if (run && prompt) entry.runs.set(view.activeId, mergeRun(run, { ...run, steering: [{ id: prompt.requestId, prompt: prompt.prompt,
@@ -2631,7 +2639,8 @@ export class RemoteWorkbench {
           this.scheduleHistory(entry);
           return { snapshot: this.snapshot, ...draft };
         }
-        await this.refreshHistory(entry);
+        // A stale steering attempt was refused before mutation. Refresh without replaying it.
+        try { await this.refreshHistory(entry); } catch (error) { if (!steerUnavailable) throw error; }
       } finally { this.queueControls.delete(entry); }
     } else {
       if (method === 'createFolder' && !this.connection.view.presence?.runtime?.features.includes('workspace-folders'))
