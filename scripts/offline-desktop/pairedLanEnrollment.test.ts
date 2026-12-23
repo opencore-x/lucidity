@@ -57,7 +57,7 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   const certs = await certificates(t);
   let now = Date.now(), available = true, registered = true, compatible = true;
   let generation = 'a'.repeat(64);
-  let badProof = false;
+  let badProof = false, waits = 0;
   let reselect = false, rotateDuringIssuance = false;
   const deviceRecord = randomUUID(), hostRecord = randomUUID();
   const runtime = { ...peer, daemonRelease: 'daemon-release', generation, endpoint: { port, hostname },
@@ -94,6 +94,8 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
     store, signal, apiUrl, fetch: fetcher, now: () => now,
     async issue(request, name, abort) {
       const result = await certs.issuer(request, name, abort);
+      // OpenSSL uses the wall clock and the fixture advances its own clock.
+      if (result) now = Math.max(now, result.validFrom);
       if (rotateDuringIssuance) runtime.revision = 'host-rotated-during-signing';
       return result;
     },
@@ -136,6 +138,7 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   const createClient = () => pairedLanClientEnrollment({
     enabled: true, apiUrl, signal, current: () => client, fetch: fetcher, now: () => now, protectedClient: clientStore(),
     async wait() {
+      assert.ok(++waits <= 32, 'The fixture enrollment stopped progressing');
       await service.refresh();
       if (reselect) client.scope.deviceId = 'other';
       if (rotateDuringIssuance) now += 91_000;
@@ -171,7 +174,7 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   await enrollment.refresh();
   const first = await enrollment.active();
   assert.ok(first);
-  assert.equal(first.enrollment.lease.expiresAt, now + PAIRED_LAN_LEASE_MS);
+  assert.equal(first.enrollment.lease.expiresAt, first.enrollment.lease.issuedAt + PAIRED_LAN_LEASE_MS);
   const issued = transport(first);
   const scoped = await issued.probe(peer, signal);
   assert.equal(scoped.state, 'ready');
@@ -243,4 +246,96 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   await enrollment.refresh();
   assert.equal(installs, before);
   assert.equal(await enrollment.active(), undefined);
+});
+
+test('status checks cover all live grants within the UTF-8 body cap and persist revocations before later batches', {
+  skip: process.platform !== 'darwin' && process.platform !== 'win32' && 'supported protected path checks required',
+}, async t => {
+  const directory = await mkdtemp(join(await realpath(tmpdir()), 'luci-lan-status-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'paired-lan-grants.json');
+  let now = Date.now();
+  const generation = 'a'.repeat(64);
+  const runtime = { accountId: randomUUID(), computerId: randomUUID(), protocol: 1, generation,
+    daemonRelease: '界'.repeat(120), endpoint: { hostname, port }, serverCertificate: 'Y2VydA==', revision: 'live' };
+  const active = Array.from({ length: 100 }, (_, index) => ({
+    fingerprint256: index.toString(16).padStart(2, '0').toUpperCase() + ':00'.repeat(31),
+    enrollment: {
+      pair: { peer: { accountId: runtime.accountId, computerId: runtime.computerId, deviceId: randomUUID(), protocol: 1 },
+        deviceRecord: randomUUID(), generation, daemonRelease: runtime.daemonRelease, clientRelease: 'é'.repeat(120) },
+      endpoint: runtime.endpoint, server: runtime.serverCertificate, client: 'Y2VydA==', anchor: 'Y2VydA==',
+      lease: { id: randomUUID(), issuedAt: now - 100, expiresAt: now + (index === 99 ? -1 : 1000),
+        read: { settings: true as const } },
+    },
+  }));
+  await writeFile(file, JSON.stringify({ version: 1, active, revoked: [] }), { mode: 0o600 });
+  const entries = active.map(entry => entry.enrollment.pair);
+  const ar = new Map(entries.map(pair => [pair.deviceRecord, pair]));
+  const removals = new Set([entries[0]!.deviceRecord, entries[98]!.deviceRecord]);
+  const hostRecord = randomUUID();
+  const app = createPairedLanEnrollmentControl({
+    enabled: () => true,
+    now: () => now,
+    async authenticate(_context, role) {
+      if (role === 'host') return { accountId: runtime.accountId, deviceRecord: hostRecord, generation };
+    },
+    async pairing(_account, record) {
+      const pair = ar.get(record);
+      if (pair && !removals.has(record)) return { host: hostRecord, generation, computerId: pair.peer.computerId,
+        deviceId: pair.peer.deviceId, clientRelease: pair.clientRelease };
+    },
+    compatibility: () => undefined,
+  });
+  const statusRequests: string[] = [];
+  const checked: string[] = [];
+  let partialFailure = true;
+  let pending = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname.replace('/api/paired-lan-enrollment', '');
+    if (path === '/pending') pending++;
+    const headers = new Headers(init?.headers);
+    if (path === '/status') {
+      const body = String(init?.body);
+      statusRequests.push(body);
+      headers.set('Content-Length', String(Buffer.byteLength(body)));
+      if (partialFailure && statusRequests.length === 2) {
+        const persisted = JSON.parse(await readFile(file, 'utf8')) as { revoked: string[] };
+        assert.deepEqual(persisted.revoked, [generation + ':' + entries[0]!.deviceRecord]);
+        return new Response(null, { status: 503 });
+      }
+    }
+    const response = await app.request(path, { ...init, headers });
+    if (path === '/status' && response.ok) {
+      checked.push(...(JSON.parse(String(init?.body)) as typeof entries).map(pair => pair.deviceRecord));
+    }
+    return response;
+  };
+  const store = await PairedLanLeaseStore.open(directory);
+  const service = pairedLanEnrollment({
+    enabled: true, current: () => runtime, identity: () => hostCredential, store, apiUrl, fetch: fetcher, now: () => now,
+    signal: new AbortController().signal, authorize: () => now + 1000, issue: async () => undefined,
+  });
+  assert.ok(Buffer.byteLength(JSON.stringify(entries)) > 28 * 1024);
+  await service.refresh();
+  assert.ok(statusRequests.length >= 3);
+  assert.ok(statusRequests.every(body => Buffer.byteLength(body) <= 28 * 1024));
+  assert.deepEqual(statusRequests.flatMap(body => (JSON.parse(body) as typeof entries).map(pair => pair.deviceRecord)),
+    entries.slice(0, 99).map(pair => pair.deviceRecord));
+  assert.equal(pending, 0);
+  const reopened = await PairedLanLeaseStore.open(directory);
+  assert.equal(reopened.allowed(entries[0]!), false);
+  assert.equal(reopened.allowed(entries[98]!), false);
+  assert.equal(reopened.allowed(entries[45]!), true);
+
+  partialFailure = false;
+  checked.length = 0;
+  await service.refresh();
+  assert.deepEqual(checked, entries.slice(0, 99).map(pair => pair.deviceRecord).filter(id => !removals.has(id)));
+  assert.equal(pending, 1);
+
+  const batches = statusRequests.length;
+  now += 1000;
+  await service.refresh();
+  assert.equal(statusRequests.length, batches);
+  assert.equal(pending, 2);
 });

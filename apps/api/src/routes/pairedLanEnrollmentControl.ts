@@ -4,7 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { isAppError } from '../lib/errors.js';
 import {
-  LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_ENROLLMENT_WINDOW_MS,
+  LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_CONTROL_REQUEST_BYTES, PAIRED_LAN_ENROLLMENT_WINDOW_MS,
   PAIRED_LAN_LEASE_MS, sameLanPair, sameLanRead, type LanRequest,
 } from '@lucidity/shared/paired-lan-enrollment';
 
@@ -36,7 +36,7 @@ export function createPairedLanEnrollmentControl(authority: Authority) {
   const app = new Hono();
   const offers = new Map<string, Entry>();
   const now = authority.now ?? Date.now;
-  const sizeLimit = bodyLimit({ maxSize: 28 * 1024 });
+  const sizeLimit = bodyLimit({ maxSize: PAIRED_LAN_CONTROL_REQUEST_BYTES });
   const current = (entry: Entry) => offers.get(entry.challenge.id) === entry && entry.challenge.deadline > now();
 
   const checked = async (entry: Entry) => {
