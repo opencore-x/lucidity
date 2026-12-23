@@ -23,6 +23,7 @@ private const val SERVICE_TYPE = "_lucidity-reads._tcp"
 private const val DENIED = "LAN_DENIED"
 private const val FAILED = "LAN_FAILED"
 private const val UNREACHABLE = "LAN_UNREACHABLE"
+private const val MIN_LAN_SDK = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
 class PairedLanReadsModule : Module() {
   private val handler = Handler(Looper.getMainLooper())
@@ -110,7 +111,7 @@ class PairedLanReadsModule : Module() {
   }
 
   private fun observeNetwork() {
-    if (destroyed || stopNetworkObservation != null) return
+    if (Build.VERSION.SDK_INT < MIN_LAN_SDK || destroyed || stopNetworkObservation != null) return
     val context = appContext.reactContext ?: return
     if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) return
     val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
@@ -147,7 +148,7 @@ class PairedLanReadsModule : Module() {
   private fun networkApproved(): Boolean {
     val context = appContext.reactContext ?: return false
     // No service picker, permission request or multicast lock is initiated here.
-    return Build.VERSION.SDK_INT >= 34 && (Build.VERSION.SDK_INT < 37 ||
+    return Build.VERSION.SDK_INT >= MIN_LAN_SDK && (Build.VERSION.SDK_INT < 37 ||
       context.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED)
   }
 

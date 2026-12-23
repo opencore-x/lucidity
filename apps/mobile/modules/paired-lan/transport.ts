@@ -18,6 +18,20 @@ export interface PairedLanSelectionNative extends PairedLanNative {
   addListener(event: 'onSelectionChanged', listener: () => void): { remove(): void };
 }
 
+export function eligiblePairedLanOwner(
+  enabled: boolean,
+  platform: string,
+  version: number | string,
+  loadNative: () => PairedLanSelectionNative | null,
+): MobileLanOwner | undefined {
+  if (!enabled) return;
+  // Android discovery uses the API 34 NSD service-info callbacks.
+  if (platform !== 'ios' && !(platform === 'android' && typeof version === 'number' &&
+    Number.isInteger(version) && version >= 34)) return;
+  const native = loadNative();
+  if (typeof native?.select === 'function') return pairedLanOwner(native);
+}
+
 export function pairedLanOwner(native: PairedLanSelectionNative): MobileLanOwner {
   return {
     async select(scope: CodeReadScope, signal) {
