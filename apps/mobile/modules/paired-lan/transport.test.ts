@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CodeReadRoutes } from '@lucidity/shared';
+import { probeMobileLanReadRoute } from '../../lib/pairedLanReadRoute';
 import { bindPairedLanNative, type PairedLanNative } from './transport';
 
 const endpoint = { hostname: 'fixture.local', port: 3771, address: '192.168.1.2' };
@@ -66,3 +68,41 @@ test('caller cancellation reaches native once and discards a late response', asy
   release({ status: 200, body: '{}' });
   await response;
 });
+
+for (const stage of ['discovery', 'read'] as const) {
+  test(`certificate expiry during ${stage} is terminal with no further dial or relay`, async () => {
+    const scope = { accountId: 'fixture-account', deviceId: 'fixture-device', computerId: 'fixture-host', protocol: 1 };
+    const routes = new CodeReadRoutes();
+    routes.bind(scope);
+    let enter!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    let expire!: () => void;
+    const expired = new Promise<void>(resolve => { expire = resolve; });
+    let resolutions = 0;
+    let posts = 0;
+    const denyAfterExpiry = async () => {
+      enter();
+      await expired;
+      throw Object.assign(new Error('Fixture certificate expired'), { code: 'LAN_DENIED' });
+    };
+    const transport = bindPairedLanNative({
+      async resolve() {
+        if (++resolutions > 1 && stage === 'discovery') return denyAfterExpiry();
+        return [endpoint.address, '192.168.1.3'];
+      },
+      async post() {
+        if (++posts > 1) return denyAfterExpiry();
+        return { status: 200, body: JSON.stringify({ scope, leaseId: 'fixture-lease', expiresAt: Date.now() + 60_000 }) };
+      },
+      cancel() {},
+    }, handle)!;
+    assert.equal((await probeMobileLanReadRoute(routes, { hostname: endpoint.hostname, port: endpoint.port,
+      identityHandle: handle }, transport)).state, 'ready');
+    const relay = { pair: () => scope, read: async () => assert.fail('relay received a denied read') };
+    const read = routes.read({ kind: 'getConfig', id: '01900000-0000-7000-8000-000000000010' }, relay);
+    await Promise.race([entered, read.then(() => assert.fail('read returned before expiry'))]);
+    expire();
+    assert.equal((await read).state, 'denied');
+    assert.equal(posts, stage === 'discovery' ? 1 : 2);
+  });
+}

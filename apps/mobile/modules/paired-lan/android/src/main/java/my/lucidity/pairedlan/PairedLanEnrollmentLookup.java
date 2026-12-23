@@ -104,7 +104,14 @@ final class PairedLanEnrollmentLookup {
         ? current : null;
   }
 
-  boolean isCurrent(Selection selection) { return selected == selection && selection.record.expiresAt > now.getAsLong(); }
+  boolean isCurrent(Selection selection) {
+    if (selection == null || selected != selection) return false;
+    Enrollment record = selection.record;
+    long instant = now.getAsLong();
+    return instant < record.expiresAt && record.clientCertificate != null
+      && instant >= record.clientCertificate.getNotBefore().getTime()
+      && instant < record.clientCertificate.getNotAfter().getTime();
+  }
 
   X509KeyManager load(Selection selection) {
     if (!isCurrent(selection)) return null;

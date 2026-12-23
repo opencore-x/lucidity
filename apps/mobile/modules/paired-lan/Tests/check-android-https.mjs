@@ -38,6 +38,7 @@ try {
   const options = name => ({ key: read(name + '.key'), cert: read(name + '.pem'), ca: read('ca.pem'), minVersion: 'TLSv1.3' });
   let reads = 0;
   let withdrawOnReply = false;
+  let expireCertificate = false;
   async function serve(requestCert) {
     const listener = createServer({ ...options('host'), requestCert, rejectUnauthorized: true }, async (req, res) => {
       reads++;
@@ -46,6 +47,7 @@ try {
       if (requestCert) assert.equal(req.socket.authorized, true);
       for await (const _chunk of req) { /* consume fixed-length probe */ }
       if (withdrawOnReply) writeFileSync(join(directory, 'withdrawn'), '');
+      if (expireCertificate) writeFileSync(join(directory, 'certificate-expired'), '');
       res.writeHead(200, { 'Content-Length': 2, Connection: 'close' });
       res.end('{}');
     });
@@ -78,13 +80,18 @@ try {
   assert.equal(await probe('host'), 'LAN_DENIED');
   assert.equal(await probe('rotated'), '200 {}');
   assert.equal(reads, 2);
+  expireCertificate = true;
+  assert.equal(await probe('rotated'), 'LAN_DENIED');
+  assert.equal(reads, 3, 'certificate expiry occurred during a read');
+  rmSync(join(directory, 'certificate-expired'));
+  expireCertificate = false;
   withdrawOnReply = true;
   assert.equal(await probe('rotated'), 'LAN_DENIED');
   await new Promise(resolve => server.close(resolve));
   server = undefined;
   rmSync(join(directory, 'withdrawn'));
   assert.equal(await probe('rotated'), 'LAN_UNREACHABLE');
-  console.log('Android HTTPS source fixture passed: protected lookup lifecycle, mutual TLS, zero HTTP on missing or wrong client identity, peer rotation, revocation, framing and TCP refusal.');
+  console.log('Android HTTPS source fixture passed: certificate validity during lookup and reply, mutual TLS, zero HTTP on missing or wrong client identity, rotation, revocation, framing and TCP refusal.');
 } finally {
   server?.closeAllConnections();
   server?.close();
