@@ -57,15 +57,18 @@ export class HostReadCredentialFile {
     try { await directory.sync(); } finally { await directory.close(); }
   }
 
-  save(enrollment: StoredHostRead) {
+  save(enrollment: StoredHostRead, current = () => true) {
     const validated = storedSchema.parse(enrollment);
     return this.change(async () => {
+      if (!current()) return;
       if (!await this.encryption.available()) throw Error('Host read credential storage is unavailable.');
       const data = await this.encryption.encrypt(JSON.stringify(validated));
       const temporary = `${this.file}.${randomUUID()}.tmp`;
       try {
         await writeFile(temporary, data, { flag: 'wx', mode: 0o600, flush: true });
+        if (!current()) return;
         await rename(temporary, this.file);
+        if (!current()) await unlink(this.file);
         await this.syncDirectory();
       } finally { await unlink(temporary).catch(error => { if (!missing(error)) throw error; }); }
     });

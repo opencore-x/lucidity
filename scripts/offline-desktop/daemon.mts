@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -8,7 +8,6 @@ import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistr
 import { ScopedComputerReads, type OfflineReadSession } from '../../apps/daemon/src/scopedReads.js';
 import { HostReadGrants } from '../../apps/daemon/src/hostReads/grants.js';
 import { HOSTED_API_URL } from '../../packages/shared/src/constants.js';
-import { DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER } from '../../packages/shared/src/accountDevices.js';
 import { startHostReadIpc } from '../../apps/daemon/src/hostReads/ipc.js';
 import { RelayHostReadEnrollment, hostReadLocalBinding } from '../../apps/daemon/src/hostReads/relayEnrollment.js';
 import { createHostReadControl } from '../../apps/api/src/room/hostReadControl.js';
@@ -62,6 +61,7 @@ const reads = new ScopedComputerReads({
 });
 let hostGrants: HostReadGrants | undefined;
 let hostEnrollment: RelayHostReadEnrollment | undefined;
+let offerHostRead: ((headers: Record<string, string>, body: string) => Promise<number>) | undefined;
 let hostIpc: Awaited<ReturnType<typeof startHostReadIpc>> | undefined;
 function authorize(target: string, identity: Identity) {
   if (target !== address) throw Error('Fixture address unavailable');
@@ -99,28 +99,23 @@ async function handle(request: Request): Promise<unknown> {
       current: async () => !revoked && !incompatible,
       now: () => now,
     });
+    offerHostRead = async (headers, body) => (await relay.request('/', { method: 'POST', headers, body })).status;
     hostGrants = await HostReadGrants.open({ root: request.grantRoot, now: () => now, currentBinding: () => undefined, local });
     hostEnrollment = new RelayHostReadEnrollment({ grants: hostGrants, installation: () => installation,
       scope: () => ({ settings: true, history: { repoId, revision } }),
       // The test injects the authenticated transport at the fetch boundary.
       fetch: (_url, init) => Promise.resolve(relay.request('/', init)),
     });
-    let credential;
-    if (request.enroll) {
-      const token = randomBytes(32).toString('hex');
-      const payload = JSON.stringify({ release: 'fixture-release', tokenDigest: hash(token) });
-      const submit = (proof?: string) => relay.request('/', { method: 'POST', body: payload,
-        headers: { authorization: 'fixture-desktop', [DEVICE_INSTALLATION_PROOF_HEADER]: desktopProof,
-          ...(proof ? { [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: proof } : {}) } });
-      const signal = new AbortController().signal;
-      assert.equal((await submit()).status, 403);
-      assert.equal(await hostEnrollment.refresh(signal), 'denied');
-      assert.equal((await submit(hostProof)).status, 202);
-      assert.equal(await hostEnrollment.refresh(signal), 'ready');
-      credential = { peer, token, expiresAt: leaseMs };
-    }
     hostIpc = await startHostReadIpc(hostGrants, reads);
-    return { socketPath: hostIpc.socketPath, credential };
+    return { socketPath: hostIpc.socketPath, runtime };
+  }
+  if (request.kind === 'host-read-offer') {
+    assert.ok(offerHostRead);
+    return offerHostRead(request.headers, request.body);
+  }
+  if (request.kind === 'host-read-poll') {
+    assert.ok(hostEnrollment);
+    return hostEnrollment.refresh(new AbortController().signal);
   }
   if (request.kind === 'host-read-revoke') {
     revoked = true;

@@ -39,6 +39,7 @@ export class SupervisedHostReads {
     credential(): string | undefined;
     release: string;
     route(request: CodeReadRequest, signal: AbortSignal): Promise<CodeReadResult>;
+    lifecycle?(): AbortSignal;
     now?: () => number;
   }) {}
 
@@ -84,6 +85,7 @@ export class SupervisedHostReads {
 
   async read(request: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> {
     const opts = this.options;
+    if (opts.lifecycle) signal = AbortSignal.any([signal, opts.lifecycle()]);
     const subject = () => {
       const view = opts.view();
       const credential = opts.credential();
@@ -91,7 +93,7 @@ export class SupervisedHostReads {
           view.compatibility === 'blocked' || view.compatibility === 'updating') return;
       return {
         principal: hostReadPrincipal(credential), accountId: view.account.id, deviceId: view.device.id,
-        computerId: view.presence?.computer?.id, protocol: view.presence?.runtime?.protocol,
+        computerId: view.presence?.computer?.id ?? view.localComputerId, protocol: view.presence?.runtime?.protocol,
       };
     };
     let group: ReadGroup | undefined;

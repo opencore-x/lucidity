@@ -36,8 +36,6 @@ import { PeopleService } from './peopleService.js';
 import { RepositoryRequestService } from './repositoryRequestService.js';
 import { NotesService, noteMethods } from './notesService.js';
 import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
-import { SupervisedHostReads } from './supervisedHostReads.js';
-import { HostReadCredentialFile } from './hostReadCredential.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 import { applicationMenu } from './menu.js';
@@ -616,9 +614,13 @@ app.whenReady().then(async () => {
         return result.result;
       },
     };
+    const sameHostReadsEnabled: boolean = false;
     connection = new DesktopConnection({
       directory: app.getPath('userData'),
       release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
+      // Installed daemon startup and relay polling are required before enabling this.
+      hostReadDirectory: sameHostReadsEnabled && process.platform === 'darwin'
+        ? path.join(homedir(), '.lucidity', 'offline-reads') : undefined,
       apiUrl: API_URL,
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || PAIRING_WEB_ORIGIN,
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),
@@ -658,19 +660,7 @@ app.whenReady().then(async () => {
     chatAttachments = new ChatAttachmentCache(path.join(app.getPath('userData'), 'Cache', 'chat-attachments'),
       () => workbench.attachmentIdentity ? JSON.stringify([API_URL, workbench.attachmentIdentity]) : undefined,
       (workspaceId, command) => workbench.call('readChatAttachment', { workspaceId, command }) as Promise<import('@lucidity/shared').AttachmentReadResult>);
-    // Enable only after the relay-owned enrollment and revocation path is wired.
-    const sameHostReadsEnabled: boolean = false;
-    const release = __LUCIDITY_CODE_RELEASE_ID__;
-    const hostReads = sameHostReadsEnabled && process.platform === 'darwin' && release ? new SupervisedHostReads({
-      directory: path.join(homedir(), '.lucidity', 'offline-reads'),
-      store: new HostReadCredentialFile(app.getPath('userData'), encryption),
-      routes: connection.codeReadRoutes,
-      view: () => connection.view,
-      credential: () => connection.auth.credential,
-      route: (read, signal) => connection.readCode(read, signal),
-      release,
-    }) : undefined;
-    computerSettings = new ComputerSettingsService(connection, hostReads);
+    computerSettings = new ComputerSettingsService(connection, connection.hostReads);
     tasks = new TaskService({
       apiUrl: API_URL,
       session: () => {

@@ -1,0 +1,168 @@
+import { randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, DeviceInstallationProofSchema,
+  HOST_READ_CONTROL_MS, HOST_READ_CONTROL_PATH, HostReadOfferSchema, isHostedApiUrl,
+} from '@lucidity/shared';
+import { discoverHostReadSocket } from '@lucidity/shared/host-read-discovery';
+import { hostReadPrincipal, type HostReadCredentialFile } from './hostReadCredential.js';
+import { verifyOfferedHostRead, type HostReadCredential } from './hostReadClient.js';
+import type { ConnectionView } from './protocol.js';
+
+export type HostRosterLink = { id: string; proof: string };
+export type HostReadRegistration = {
+  credential: string;
+  deviceId: string;
+  installationProof: string;
+  link: HostRosterLink;
+};
+
+function readyPeer(view: ConnectionView): HostReadCredential['peer'] | undefined {
+  const { presence, device, account } = view;
+  if (view.auth !== 'signed-in' || view.signInRequired || !view.connected || view.workReady !== true ||
+      !presence?.daemonConnected || presence.runtime?.managedUpdates !== 1 || !presence.runtime.appVersion ||
+      !presence.computer || presence.computer.id !== view.localComputerId || !device || !account) return;
+  return { accountId: account.id, deviceId: device.id, computerId: presence.computer.id, protocol: presence.runtime.protocol };
+}
+
+function matches(a: HostReadCredential['peer'], b: HostReadCredential['peer']) {
+  return a.accountId === b.accountId && a.deviceId === b.deviceId && a.computerId === b.computerId && a.protocol === b.protocol;
+}
+
+/** One offer per registered installation and a separate, private proof of persistence from the daemon. */
+export class DesktopHostReadEnrollment {
+  private lifecycle = new AbortController();
+  private identity?: string;
+  private pair?: { computer: string; pairedAt?: string; protocol?: number; version?: string };
+  private localComputer?: string;
+  private restricted = false;
+  private pending?: Promise<void>;
+  private attempted?: HostReadRegistration;
+  private denied = false;
+  private closed = false;
+
+  constructor(private readonly options: {
+    apiUrl: string;
+    release: string;
+    directory: string;
+    store: Pick<HostReadCredentialFile, 'load' | 'save' | 'clear'>;
+    current(): { view: ConnectionView; credential?: string };
+    localLink(): Promise<HostRosterLink | undefined>;
+    fetch?: typeof fetch;
+    wait?: (signal: AbortSignal) => Promise<unknown>;
+    now?: () => number;
+  }) {}
+
+  get signal() { return this.lifecycle.signal; }
+
+  update(registration?: HostReadRegistration) {
+    if (this.closed) return;
+    const { view, credential } = this.options.current();
+    const identity = view.auth === 'signed-in' && credential && view.account && view.device
+      ? JSON.stringify([hostReadPrincipal(credential), view.account.id, view.device.id]) : undefined;
+    const computer = view.presence?.computer;
+    const runtime = view.presence?.runtime;
+    const pair = computer && { computer: computer.id, pairedAt: computer.pairedAt,
+      protocol: runtime?.protocol, version: runtime?.appVersion };
+    const changedPair = this.pair && pair && (this.pair.computer !== pair.computer || this.pair.pairedAt !== pair.pairedAt ||
+      (this.pair.protocol !== undefined && pair.protocol !== undefined && this.pair.protocol !== pair.protocol) ||
+      (this.pair.version !== undefined && pair.version !== undefined && this.pair.version !== pair.version));
+    const restricted = !!view.signInRequired || view.compatibility === 'blocked' || view.compatibility === 'updating';
+    if ((this.identity && this.identity !== identity) || changedPair ||
+        (this.localComputer && view.localComputerId && this.localComputer !== view.localComputerId) ||
+        (restricted && !this.restricted)) this.invalidate();
+    this.identity = identity;
+    this.restricted = restricted;
+    if (pair) this.pair = { ...pair, protocol: pair.protocol ?? this.pair?.protocol, version: pair.version ?? this.pair?.version };
+    if (view.localComputerId) this.localComputer = view.localComputerId;
+
+    if (!identity || restricted || this.denied || !registration || this.attempted === registration || this.pending ||
+        credential !== registration.credential || !isHostedApiUrl(this.options.apiUrl)) return;
+    const peer = readyPeer(view);
+    if (!peer || peer.deviceId !== registration.deviceId || peer.computerId !== registration.link.id) return;
+    this.attempted = registration;
+    const lifecycle = this.signal;
+    const current = () => {
+      const active = this.options.current();
+      const selected = readyPeer(active.view);
+      return !lifecycle.aborted && active.credential === credential && !!selected && matches(peer, selected);
+    };
+    const task = this.offer(registration, peer, current, lifecycle).then(outcome => {
+      if (!lifecycle.aborted && outcome === 'denied') this.denied = true;
+    }).catch(() => { /* Storage or transport failure leaves enrollment unverified. */ }).finally(() => {
+      if (this.pending === task) this.pending = undefined;
+    });
+    this.pending = task;
+    return task;
+  }
+
+  invalidate() {
+    this.lifecycle.abort();
+    this.lifecycle = new AbortController();
+    this.identity = undefined;
+    this.pair = undefined;
+    this.localComputer = undefined;
+    this.attempted = undefined;
+    this.pending = undefined;
+    this.denied = false;
+    return this.options.store.clear().catch(() => { /* The store rejects reads after a failed write. */ });
+  }
+
+  close() {
+    this.closed = true;
+    this.lifecycle.abort();
+  }
+
+  private async offer(registration: HostReadRegistration, peer: HostReadCredential['peer'], current: () => boolean,
+    lifecycle: AbortSignal): Promise<'denied' | undefined> {
+    const opts = this.options;
+    const now = opts.now ?? Date.now;
+    const signal = AbortSignal.any([lifecycle, AbortSignal.timeout(15_000)]);
+    const usable = () => !signal.aborted && current();
+    const linkCurrent = async () => {
+      const link = await opts.localLink();
+      return usable() && link?.id === peer.computerId && link.proof === registration.link.proof;
+    };
+    const saved = await opts.store.load();
+    if (!usable() || (saved?.release === opts.release && saved.principal === hostReadPrincipal(registration.credential) &&
+        matches(saved.credential.peer, peer) && saved.credential.expiresAt > now() + 30_000)) return;
+    if (!DeviceInstallationProofSchema.safeParse(registration.installationProof).success ||
+        !DeviceInstallationProofSchema.safeParse(registration.link.proof).success || !await linkCurrent()) return;
+    const endpoint = await discoverHostReadSocket(opts.directory);
+    if (!endpoint || !usable()) return;
+
+    const token = randomBytes(32).toString('hex');
+    const offer = HostReadOfferSchema.parse({ release: opts.release, tokenDigest: hostReadPrincipal(token) });
+    const response = await (opts.fetch ?? fetch)(new URL(HOST_READ_CONTROL_PATH, opts.apiUrl), {
+      method: 'POST', redirect: 'error', signal, body: JSON.stringify(offer), headers: {
+        Authorization: `Bearer ${registration.credential}`, 'Content-Type': 'application/json',
+        [DEVICE_INSTALLATION_PROOF_HEADER]: registration.installationProof,
+        [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: registration.link.proof,
+      },
+    });
+    if (!usable()) return;
+    if (response.status !== 202) return response.status >= 500 || response.status === 429 ? undefined : 'denied';
+
+    // The relay acknowledges the offer before the daemon polls. Give the poll
+    // time to settle. The current IPC contract uses 403 for an unknown bearer,
+    // so only transport unavailability can be retried.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await (opts.wait ?? (signal => delay(2_000, undefined, { signal })))(signal);
+      if (!usable()) return;
+      const socket = await discoverHostReadSocket(opts.directory);
+      if (!usable()) return;
+      if (!socket) continue;
+      const result = await verifyOfferedHostRead(socket, token, peer.computerId, signal);
+      if (!usable()) return;
+      if (result.status === 'unavailable') continue;
+      if (result.status === 'denied') return 'denied';
+      const verified = result.response;
+      const currentExpiry = () => verified.expiresAt > now() && verified.expiresAt <= now() + HOST_READ_CONTROL_MS;
+      if (!matches(verified.peer, peer) || !currentExpiry()) return 'denied';
+      if (!await linkCurrent() || await discoverHostReadSocket(opts.directory) !== socket) return;
+      await opts.store.save({ release: opts.release, principal: hostReadPrincipal(registration.credential),
+        credential: { ...verified, token } }, () => usable() && currentExpiry());
+      return;
+    }
+  }
+}
