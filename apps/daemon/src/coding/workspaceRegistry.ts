@@ -728,16 +728,27 @@ export class WorkspaceRegistry {
         this.store.get('memory-hidden-conversations', worker.conversationId)) return;
     const exchanges = this.store.completedText(worker.conversationId).filter(run =>
       run.outcome === 'done' && !run.queueAction && run.prompt?.trim() && !/^\s*\/[a-z-]+(?:\s|$)/i.test(run.prompt) && run.text.trim());
+    const unnamed = ((!worker.titleSource || worker.titleSource === 'default') && worker.title === worker.shortName) ||
+      (worker.titleSource === 'generated' && !worker.titleRevision && isGreetingTitle(worker.title));
     const pending = worker.pendingTitleSuggestion;
     if (pending && this.store.status(pending.requestId).terminated) {
-      const completed = exchanges.some(run => run.id === pending.requestId);
+      const index = exchanges.findIndex(run => run.id === pending.requestId);
+      const accepted = index >= 0 && pending.revision === worker.titleRevision;
+      const assignment = accepted && !isGreetingTitle(pending.title) && this.titleAssignment(pending.requestId);
+      const previousTurn = assignment && !worker.titleAssignment
+        ? exchanges.slice(0, index).reverse().find(run => run.senderKind === 'agent') : undefined;
+      const previous = worker.titleAssignment ?? (previousTurn && this.titleAssignment(previousTurn.id));
       worker = { ...worker, pendingTitleSuggestion: undefined,
-        ...(completed && pending.revision === worker.titleRevision ? { titleSuggestion: pending } : {}) };
+        ...(accepted ? { titleSuggestion: pending } : {}), ...(assignment ? { titleAssignment: assignment } : {}) };
+      // The first assignment still uses the initial naming rule below.
+      if (index > 0 && assignment && assignment !== previous && (unnamed || worker.titleSource === 'generated')) {
+        this.save({ ...worker, title: pending.title, titleSource: 'generated', titleAssignment: assignment,
+          titleRequestId: undefined, titleDeferredThrough: undefined });
+        return;
+      }
       this.store.set('workers', workerId, worker);
     }
     const suggestion = worker.titleSuggestion;
-    const unnamed = ((!worker.titleSource || worker.titleSource === 'default') && worker.title === worker.shortName) ||
-      (worker.titleSource === 'generated' && !worker.titleRevision && isGreetingTitle(worker.title));
     if (exchanges.length >= 3 && unnamed && suggestion && suggestion.revision === worker.titleRevision &&
         !isOrchestratorTitle(worker.repoId, suggestion.title)) {
       this.save({ ...worker, title: suggestion.title, titleSource: 'generated', titleRequestId: undefined, titleDeferredThrough: undefined });
@@ -755,6 +766,7 @@ export class WorkspaceRegistry {
       throw new Error('No name suggestion is ready yet. Try after the next completed reply.');
     const titleRevision = randomUUID();
     this.save({ ...worker, title: suggestion.title, titleSource: 'generated', titleRevision,
+      titleAssignment: this.titleAssignment(suggestion.requestId) ?? worker.titleAssignment,
       titleSuggestion: { ...suggestion, revision: titleRevision }, titleRequestId: undefined, titleDeferredThrough: undefined });
   }
 

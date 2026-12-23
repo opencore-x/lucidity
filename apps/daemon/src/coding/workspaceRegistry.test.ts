@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { CodeRequestSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema, type WorkerWorkspace } from '@lucidity/shared';
+import { CodeRequestSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema, type CodeRequest, type WorkerWorkspace } from '@lucidity/shared';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -291,6 +291,70 @@ test('agent suggestions stay private, name once after context, and refresh witho
     await restarted.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
     assert.equal(f.store.completedText(worker.conversationId).length, 4, 'refresh adds no chat turn');
     assert.ok(f.store.read(later.id).frames.every(frame => !JSON.stringify(frame).includes('Add deployment checks')));
+  } finally { f.close(); }
+});
+
+test('reused Workers rename once per assignment after a successful reply', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const parent = await f.registry.create(repoId, uuidv7());
+    const worker = await f.registry.create(repoId, uuidv7());
+    f.registry.orchestration.select(parent, 'orchestrator');
+    f.registry.orchestration.assign(worker, false, { workerId: parent.workerId, revision: '0' });
+    const taskId = uuidv7();
+    let registry = f.registry;
+    const label = () => registry.list().find(row => row.workerId === worker.workerId)!;
+    const handoff = (options: { taskId?: string; from?: string; previous?: CodeRequest } = {}) => {
+      const id = uuidv7();
+      const chain = options.previous?.agentMessage?.dispatch?.chain;
+      const request = CodeRequestSchema.parse({ id, kind: 'code', repoId, workerId: worker.workerId,
+        senderKind: 'agent', prompt: 'Assignment brief', agentMessage: {
+          sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Assignment brief',
+          context: options.taskId ? { taskId: options.taskId } : undefined,
+          dispatch: { at: '2026-12-23', chain: { id: chain?.id ?? id, round: chain ? chain.round + 1 : 1 },
+            source: { title: 'Orchestrator', conversationId: options.from ?? parent.conversationId,
+              revision: '0', scope: { repoId, workerId: parent.workerId, mode: 'worktree' } },
+            target: { title: worker.title, conversationId: worker.conversationId, revision: '0' }, resolved: null },
+        } });
+      f.store.accept(request);
+      return request;
+    };
+    const finish = (request: CodeRequest, title: string, success = true) => {
+      registry.suggestTitle(request.id, title);
+      f.store.append(request.id, success ? { type: 'done', text: 'Completed.' } : { type: 'error', message: 'Interrupted' });
+      registry.refreshOverview(request);
+    };
+    const first = handoff({ taskId });
+    finish(first, 'Repair billing');
+    assert.equal(label().title, worker.shortName);
+    // An interrupted first attempt leaves the existing name until a reply succeeds.
+    const second = handoff();
+    finish(second, 'Add release checks', false);
+    assert.equal(label().title, worker.shortName);
+    const retry = handoff({ previous: second });
+    registry.suggestTitle(retry.id, 'Add release checks');
+    assert.equal(label().title, worker.shortName);
+    f.store.append(retry.id, { type: 'done', text: 'Release checks added.' });
+    registry = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(label().title, 'Add release checks');
+    assert.equal(label().branch, worker.branch);
+    assert.equal(label().conversationId, worker.conversationId);
+    assert.equal(label().shortName, worker.shortName);
+    assert.ok(!JSON.stringify(registry.snapshot()).includes('titleAssignment'));
+    finish(handoff({ previous: retry }), 'Review release checks');
+    assert.equal(label().title, 'Add release checks');
+    finish(handoff({ from: 'another orchestrator' }), 'Review other code');
+    assert.equal(label().title, 'Add release checks');
+
+    const nextTask = uuidv7();
+    finish(handoff({ taskId: nextTask }), 'Clean up imports');
+    assert.equal(label().title, 'Clean up imports');
+    finish(handoff({ taskId: nextTask }), 'Review import changes');
+    assert.equal(label().title, 'Clean up imports');
+    await registry.command({ action: 'rename', repoId, workerId: worker.workerId, title: 'My worker' });
+    finish(handoff(), 'Add more tests');
+    assert.equal(label().title, 'My worker');
   } finally { f.close(); }
 });
 
