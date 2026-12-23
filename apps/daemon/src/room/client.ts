@@ -1,4 +1,6 @@
-import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { COMPUTER_PROTOCOL, isHostedApiUrl, isOrdinaryCodeTraceRequest, RELAY_CODE_CONTROLLER_TYPE } from '@lucidity/shared';
+import { RelayCodeController } from './relayCodeController.js';
+import type { VerifiedCodeAdmission } from './verifiedCodeAdmission.js';
 import { daemonCodeTrace } from '../codeTurnTrace.js';
 import { AttachmentPeers } from '../attachments/peers.js';
 import { DEVICE_INSTALLATION_PROOF_HEADER, withSpokenReplyNudge } from '@lucidity/shared';
@@ -1179,6 +1181,8 @@ export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready
   | 'authentication' | 'compatibility' | 'registration_failed' | 'network' | 'stopped';
 
 export interface RoomClientOptions {
+  /** Experimental controller observation. Production supplies no write-session verifier. */
+  verifiedCodeController?: Partial<Pick<ConstructorParameters<typeof VerifiedCodeAdmission>[0], 'session'>>;
   codeOrigin?: CodeOrigin;
   modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
@@ -1249,6 +1253,7 @@ export interface RoomClientOptions {
 }
 
 export interface RoomClientHandle {
+  verifiedCodeAdmission?: VerifiedCodeAdmission;
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
@@ -1389,9 +1394,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   } = opts;
   const log = opts.logger ?? ((m: string) => console.error(`[room] ${m}`));
   const identity = opts.computerId ?? computerId();
+  const observeController = !!opts.verifiedCodeController && opts.updateReadiness?.managed === true &&
+    !!opts.workspaces && !!opts.admission && isHostedApiUrl(config.apiUrl) && /^luc_pc_[a-f0-9]{64}$/.test(config.apiKey);
   const url =
     roomUrl(config.apiUrl, config.machineName) +
-    `&device=${encodeURIComponent(identity)}` + (opts.updateReadiness ? '&registration=routed' : '');
+    `&device=${encodeURIComponent(identity)}` + (opts.updateReadiness ? '&registration=routed' : '') +
+    (observeController ? '&codeController=1' : '');
   const askContext = (query?: string) => loadAskContext(config, vault, query, opts.recall, opts.memoryContext);
   const briefingContext = () => loadBriefingContext(config, vault, opts.memoryContext);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
@@ -1639,6 +1647,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   });
   turnLogs.reconcile((id) => durableQueue!.owns(id));
   durableQueue.wake();
+  const relayCodeController = observeController ? new RelayCodeController(identity, COMPUTER_PROTOCOL, {
+    admission: opts.admission!, workspaces: opts.workspaces!, logs: turnLogs, queue: durableQueue,
+    session: opts.verifiedCodeController?.session ?? (() => undefined),
+  }) : undefined;
 
   if (opts.speech) {
     // Never resume another account's queued commands after replacing credentials.
@@ -1766,7 +1778,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         : data.toString();
       if (opts.updateReadiness && socket === ws && raw.length < 32_768) {
         try {
-          const ready = DaemonUpdateReadySchema.safeParse(JSON.parse(raw));
+          const frame = JSON.parse(raw);
+          if (frame?.type === RELAY_CODE_CONTROLLER_TYPE) {
+            if (registered) relayCodeController?.accept(frame);
+            return;
+          }
+          const ready = DaemonUpdateReadySchema.safeParse(frame);
           if (ready.success) {
             if (registered || registrationTimedOut || ready.data.nonce !== readinessNonce ||
                 ready.data.version !== opts.updateReadiness.version) return;
@@ -1781,6 +1798,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
             }
             if (ready.data.computerId !== identity) return;
             registered = true;
+            relayCodeController?.connected(readinessNonce);
             clearTimeout(registrationTimer);
             attempt = 0;
             opts.updateReadiness.status?.('ready');
@@ -1805,6 +1823,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       }
       if (stopped || socket !== ws) return;
       socket = null;
+      relayCodeController?.disconnect();
       opts.updateReadiness?.changed(false);
       readiness?.status?.(code === 4401 || code === 4403 ? 'authentication' :
         code === 4400 ? 'compatibility' : code === 1011 || registrationTimedOut ? 'registration_failed' : 'network');
@@ -1826,6 +1845,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       // Arm it here too; scheduleReconnect is a no-op when an attempt is already pending,
       // so the ordinary error-then-close path still dials exactly once.
       socket = null;
+      relayCodeController?.disconnect();
       opts.updateReadiness?.changed(false);
       ws.terminate();
       scheduleReconnect();
@@ -1850,6 +1870,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function stop(): void {
     if (stopped) return;
     stopped = true;
+    relayCodeController?.disconnect();
     opts.updateReadiness?.status?.('stopped');
     opts.updateReadiness?.changed(false);
     captures?.stop();
@@ -1874,7 +1895,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   }
   if (!stopped) connect();
 
-  return { stop, push: sendRaw, pushRepos, enqueueCode(request) {
+  return { stop, push: sendRaw, pushRepos, verifiedCodeAdmission: relayCodeController?.gate, enqueueCode(request) {
     if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');
     const parsed = HarnessRequestSchema.parse(request);
     if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf || parsed.scheduledTaskId) || parsed.senderKind !== 'agent')

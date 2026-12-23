@@ -706,6 +706,7 @@ async function main(): Promise<void> {
   }).catch(() => { hostReadError(); return undefined; });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
+    ...(process.env.LUCIDITY_RELAY_CODE_CONTROLLER === '1' ? { verifiedCodeController: {} } : {}),
     computerId: pairedComputerId,
     installationProof,
     modelLoadouts: true,
