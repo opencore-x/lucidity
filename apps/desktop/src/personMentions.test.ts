@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { givenName, mentionPeople, messageMentionPeople, remarkPersonMentions, splitPersonMentions, type MentionPerson, type PersonMentionReport } from './personMentions.js';
+import { givenName, mentionPeople, messageMentionPeople, remarkPersonMentions, splitPersonMentions, type MentionPerson } from './personMentions.js';
 import { remarkTaskReferences } from './taskReferences.js';
 
 const arjun: MentionPerson = { id: '01a2a3c7-0000-7000-8000-000000000001', name: 'Arjun Mehta', handle: 'arjun', avatarUrl: 'https://avatars.githubusercontent.com/u/1' };
@@ -59,13 +59,8 @@ test('a different explicit surname is someone else', () => {
   assert.deepEqual(names('Arjun\nPatel and Arjun patches it.', [arjun]), ['Arjun|', 'Arjun|']);
 });
 
-const render = (text: string, people: MentionPerson[] = [arjun, lower], report?: PersonMentionReport) =>
-  renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkTaskReferences, [remarkPersonMentions, { people, report }]] }, text));
-const reported = (text: string, people: MentionPerson[] = [arjun, lower]) => {
-  const report: PersonMentionReport = { first: [] };
-  render(text, people, report);
-  return report.first.map(item => `${item.id === arjun.id ? 'arjun' : 'priya'}${item.opening ? ':opening' : ''}`);
-};
+const render = (text: string, people: MentionPerson[] = [arjun, lower]) =>
+  renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, remarkTaskReferences, [remarkPersonMentions, { people }]] }, text));
 
 test('Markdown marks only the first mention of each person', () => {
   assert.equal(render('Arjun asked. I agree with Arjun, and priya too. Priya agreed.'),
@@ -81,6 +76,8 @@ test('Markdown marks only the first mention of each person', () => {
 test('links, code and unrelated prose keep their literal text', () => {
   assert.equal(render('[Arjun](https://example.com) wrote `Arjun` in\n\n```\nArjun\n```'),
     '<p><a href="https://example.com">Arjun</a> wrote <code>Arjun</code> in</p>\n<pre><code>Arjun\n</code></pre>');
+  assert.equal(render('    Arjun asked me to check this.\n\nDone.'), '<pre><code>Arjun asked me to check this.\n</code></pre>\n<p>Done.</p>');
+  assert.equal(render('Arjun Patel asked.'), '<p>Arjun Patel asked.</p>');
   assert.equal(render('Nobody named here.'), '<p>Nobody named here.</p>');
   assert.equal(render('Arjun asked.', []), '<p>Arjun asked.</p>');
   // A link before the prose does not use up the first mention.
@@ -91,22 +88,12 @@ test('only trusted participants of the message are candidates', () => {
   const approver = { ...single, id: '01a2a3c7-0000-7000-8000-000000000004', name: 'Kavya Iyer' };
   assert.deepEqual(messageMentionPeople({ agentHandoff: { owner: arjun, approvedBy: approver } }, single).map(person => person.name), ['Arjun Mehta', 'Kavya Iyer']);
   assert.deepEqual(messageMentionPeople({ agentHandoff: {} }, single), []);
+  // A team request shows its owner above the message, so only the approver is named inline.
+  assert.deepEqual(messageMentionPeople({ agentHandoff: { kind: 'team-request', owner: arjun, approvedBy: approver } }).map(person => person.name), ['Kavya Iyer']);
+  assert.deepEqual(messageMentionPeople({ agentHandoff: { kind: 'team-request', owner: arjun, approvedBy: arjun } }), []);
+  assert.deepEqual(messageMentionPeople({ agentHandoff: { kind: 'team-request', owner: arjun, approvedBy: { ...approver, name: 'Arjun Kapoor' } } }), []);
   assert.deepEqual(messageMentionPeople({ agentReport: { label: 'Orchestrator · Reply received', body: '' } }, arjun).map(person => person.name), ['Arjun Mehta']);
   assert.deepEqual(messageMentionPeople({ agentReport: { label: '', body: '' } }, undefined), []);
   assert.deepEqual(messageMentionPeople({}, arjun), []);
 });
 
-test('the report lists only rendered first mentions and whether they open the message', () => {
-  assert.deepEqual(reported('  Arjun asked. Arjun again, and priya.'), ['arjun:opening', 'priya']);
-  assert.deepEqual(reported('Thanks for the review. Arjun wants the badge quiet.'), ['arjun']);
-  assert.deepEqual(reported('**Arjun** asked.'), ['arjun']);
-  // A heading's marker comes first, so the header keeps the name.
-  assert.deepEqual(reported('# Arjun\n\nasked'), ['arjun']);
-  // Names in code are never rendered as mentions, so they cannot stand in for the header.
-  assert.deepEqual(reported('    Arjun asked me to check this.\n\nDone.'), []);
-  assert.deepEqual(reported('```\nArjun\n```\n\n`Arjun` and [Arjun](https://example.test).'), []);
-  assert.deepEqual(reported('    Arjun in code.\n\nThen Arjun in prose.'), ['arjun']);
-  assert.deepEqual(reported('\\*Arjun asked.'), ['arjun']);
-  assert.deepEqual(reported('Arjun Patel asked.'), []);
-  assert.deepEqual(reported('Arjun asked.', []), []);
-});

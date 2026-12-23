@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MarkdownCodeBlock } from './CodeBlock';
@@ -8,8 +8,7 @@ import { useStreamingText } from './useStreamingText';
 import { resolveMessageLink } from '../src/messageLinks';
 import { codePromptDisplay } from '../src/codePromptDisplay';
 import { remarkTaskReferences } from '../src/taskReferences';
-import { PERSON_MENTION_CLASS, remarkPersonMentions, type MentionPerson, type PersonMentionReport } from '../src/personMentions';
-import { publishRenderedMentions } from './renderedMentions';
+import { PERSON_MENTION_CLASS, remarkPersonMentions, type MentionPerson } from '../src/personMentions';
 import { PersonMention } from './PersonMention';
 import './taskReferences.css';
 
@@ -24,11 +23,9 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 // Draft edits and unrelated workspace snapshots must not reparse chat history.
 // Primitive text props also survive the fresh objects received over IPC, which is why
 // the turn's people arrive as JSON.
-export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, people: peopleJson, mentionKey, traceRequestId, workspacePath, onOpenFile, onError }: {
+export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, people: peopleJson, traceRequestId, workspacePath, onOpenFile, onError }: {
   text: string;
   people?: string;
-  /** Publishes which people this body rendered, for the message header. */
-  mentionKey?: string;
   live?: boolean;
   humanPrompt?: boolean;
   traceRequestId?: string;
@@ -53,8 +50,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
   }, [traceRequestId, hasText]);
   const prompt = useMemo(() => humanPrompt ? codePromptDisplay(visible) : undefined, [humanPrompt, visible]);
   const people = useMemo(() => peopleJson ? JSON.parse(peopleJson) as MentionPerson[] : [], [peopleJson]);
-  const report = useRef<PersonMentionReport>({ first: [] }).current;
-  const remarkPlugins = useMemo<Options['remarkPlugins']>(() => people.length ? [...plugins, [remarkPersonMentions, { people, report }]] : plugins, [people, report]);
+  const remarkPlugins = useMemo<Options['remarkPlugins']>(() => people.length ? [...plugins, [remarkPersonMentions, { people }]] : plugins, [people]);
   const components = useMemo<Components>(() => ({
     pre: MarkdownCodeBlock,
     table: MarkdownTable,
@@ -82,11 +78,6 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
   }), [onError, onOpenFile, people, prompt, workspacePath]);
   // A new transport chunk can arrive before the reveal advances. Preserve the
   // parsed tree until visible text changes instead of parsing the old text twice.
-  const markdown = useMemo(() => <Markdown remarkPlugins={remarkPlugins} components={components}
+  return useMemo(() => <Markdown remarkPlugins={remarkPlugins} components={components}
     urlTransform={url => /^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url)}>{prompt?.text ?? visible}</Markdown>, [prompt, visible, components, remarkPlugins]);
-  // The plugin fills the report while Markdown renders; publish it before paint so the header
-  // never shows a photo the body is also showing.
-  useLayoutEffect(() => { if (mentionKey) publishRenderedMentions(mentionKey, [...report.first]); }, [mentionKey, markdown, report]);
-  useLayoutEffect(() => mentionKey ? () => publishRenderedMentions(mentionKey) : undefined, [mentionKey]);
-  return markdown;
 });

@@ -423,13 +423,14 @@ try {
         frames: [{ seq: 1, type: 'done', at: clock + 60, text: 'Orchestrator 1 · Reply received\n\nI agree with Dev that the quiet badge reads better. Dev also asked for the plain heading.' }] },
       handoff('17', people.arjun, longText, 70),
       handoff('18', people.arjun, 'Thanks for the review. Arjun wants the badge quiet, and Arjun will check it tomorrow.', 80),
-      handoff('19', people.arjun, '    Arjun asked me to check this indented line.\n\n```\nArjun\n```\n\nDone with `Arjun` and [Arjun](https://example.test/arjun).', 90),
+      handoff('19', people.arjun, '    Arjun asked me to check this indented line.\n\n```\nArjun\n```\n\nDone with `Arjun` and [Arjun](https://example.test/arjun).', 120),
       handoff('20', people.arjun, 'Arjun Patel asked about the viewer, and I agree with Arjun’s note.', 100),
+      handoff('21', people.arjun, 'Arjun asked for the narrow layout and Dev approved sharing it with the team.', 110, { kind: 'team-request', approvedBy: people.dev }),
     ];
     await workbench.refresh();
     const message = n => `document.querySelector('[data-message-id="${id(n)}:user"]')`;
     const report = `document.querySelector('[data-message-id="${id('16')}:handoff-completion"]')`;
-    await until(() => evaluate(`!!${message('20')} && !!${report}`));
+    await until(() => evaluate(`!!${message('19')} && !!${message('21')} && !!${report}`));
     await until(() => evaluate(`!!${report}.querySelector('.person-mention img')?.complete || ${inlineBefore}`));
     const shot = async name => writeFile(path.join(output, name), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
     const center = async selector => evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
@@ -459,7 +460,7 @@ try {
     await call('Emulation.setDeviceMetricsOverride', { width: 920, height: 900, deviceScaleFactor: 2, mobile: false });
     await evaluate(`${message('11')}.scrollIntoView({ block: 'center' })`);
 
-    // An opening mention replaces the header's photo and name; the agent, worktree and time stay.
+    // An ordinary handoff has no person row; the agent, worktree and time stay.
     const first = await evaluate(`(() => { const m = ${message('11')}; const buttons = [...m.querySelectorAll('.person-mention')];
       const paragraphs = m.querySelectorAll('p'); const rest = m.querySelector('.person-mention-rest');
       return { header: !!m.querySelector('.agent-handoff-label .person-button'), origin: m.querySelector('.agent-handoff-origin').textContent.includes('Agent · Fixture worker'),
@@ -516,16 +517,16 @@ try {
     // No photo: the first name alone, still opening the saved identity without a lookup.
     const requests = profileRequests.length;
     assert.deepEqual(await evaluate(`(() => { const m = ${message('12')}; const b = [...m.querySelectorAll('.person-mention')];
-      return { header: m.querySelector('.agent-handoff-label .person-button')?.textContent, count: b.length, name: b[0]?.textContent, photo: !!b[0]?.querySelector('img'),
+      return { header: m.querySelector('.agent-handoff-label .person-button')?.textContent ?? null, count: b.length, name: b[0]?.textContent, photo: !!b[0]?.querySelector('img'),
         width: b[0] && Math.round(b[0].getBoundingClientRect().width) <= Math.round((() => { const r = document.createRange(); r.selectNodeContents(b[0]); return r.getBoundingClientRect().width; })()) }; })()`),
-      { header: 'Priya Rao', count: 1, name: 'Priya', photo: false, width: true });
+      { header: null, count: 1, name: 'Priya', photo: false, width: true });
     await click(`${message('12')}.querySelector('.person-mention')`);
     await until(() => evaluate(`${dialog}?.textContent.includes('No public handle yet.')`));
     assert.equal(profileRequests.length, requests);
     await key('Escape', 'Escape', 27);
     await until(() => evaluate(`!${dialog}`));
 
-    // A photo that fails leaves the name alone, and the header still defers to the opening mention.
+    // A photo that fails leaves the name alone, with no person row above the message.
     await until(() => evaluate(`!${message('13')}.querySelector('.person-mention img')`));
     assert.deepEqual(await evaluate(`({ header: !!${message('13')}.querySelector('.agent-handoff-label .person-button'), name: ${message('13')}.querySelector('.person-mention')?.textContent })`),
       { header: false, name: 'Kavya' });
@@ -547,37 +548,38 @@ try {
     await until(() => evaluate(`!${dialog}`));
     assert.equal(await evaluate(`document.activeElement === ${report}.querySelector('.person-mention')`), true);
 
-    // Each person's photo appears at most once per message, header included, and the sender
-    // stays identified whatever the body renders.
+    // Ordinary agent handoffs carry agent metadata only; a person named in the prose gets the one
+    // photo there. A team request keeps its owner above the message and names only the approver inline.
     const identity = n => evaluate(`(() => { const m = ${message(n)}; const header = m.querySelector('.agent-handoff-label .person-button');
-      return { header: header?.textContent ?? null, headerPhoto: !!header?.querySelector('.person-avatar'),
+      return { header: header?.textContent ?? null, headerPhoto: !!header?.querySelector('.person-avatar img'), origin: m.querySelector('.agent-handoff-origin').textContent.replace(/ · \\d+ days ago$/, ''),
         mentions: [...m.querySelectorAll('.person-mention')].map(b => b.textContent), photos: m.querySelectorAll('img[src*="fixture-avatar/arjun"]').length }; })()`);
-    // Opening mention: the body carries the photo and name.
-    assert.deepEqual(await identity('11'), { header: null, headerPhoto: false, mentions: ['Arjun'], photos: 1 });
-    // A later mention: the header keeps the name and profile, the body has the only photo.
-    assert.deepEqual(await identity('18'), { header: 'Arjun Mehta', headerPhoto: false, mentions: ['Arjun'], photos: 1 });
-    // Only code, a code block and a link name the owner: no rendered mention, so the usual header.
-    assert.deepEqual(await identity('19'), { header: 'Arjun Mehta', headerPhoto: true, mentions: [], photos: 1 });
+    const agent = 'Agent · Fixture worker';
+    // Opening mention.
+    assert.deepEqual(await identity('11'), { header: null, headerPhoto: false, origin: agent, mentions: ['Arjun'], photos: 1 });
+    // A later mention.
+    assert.deepEqual(await identity('18'), { header: null, headerPhoto: false, origin: agent, mentions: ['Arjun'], photos: 1 });
+    // The owner named only in an indented block, a fenced block, inline code and a link: no mention, no person row.
+    assert.deepEqual(await identity('19'), { header: null, headerPhoto: false, origin: agent, mentions: [], photos: 0 });
     // "Arjun Patel" is someone else and stays literal; the later "Arjun’s" is the owner.
-    assert.deepEqual(await identity('20'), { header: 'Arjun Mehta', headerPhoto: false, mentions: ['Arjun'], photos: 1 });
+    assert.deepEqual(await identity('20'), { header: null, headerPhoto: false, origin: agent, mentions: ['Arjun'], photos: 1 });
     assert.equal(await evaluate(`${message('20')}.querySelector('p').textContent`), 'Arjun Patel asked about the viewer, and I agree with Arjun’s note.');
-    assert.equal(await evaluate(`${message('20')}.querySelector('.person-mention').previousSibling.textContent.endsWith('agree with ')`), true);
+    // Team request: the owner keeps the person row with their photo, the approver is named inline.
+    assert.deepEqual(await identity('21'), { header: 'Arjun Mehta', headerPhoto: true, origin: 'Approved by Dev Malhotra', mentions: ['Dev'], photos: 1 });
+    assert.deepEqual(await identity('14'), { header: 'SLSam Lee', headerPhoto: false, origin: 'Approved by Sam Ortiz', mentions: [], photos: 0 });
 
-    // A collapsed long handoff renders no Markdown, so it keeps the usual header; expanding it
-    // moves the photo and name into the opening words.
+    // A collapsed long handoff renders its plain preview; expanding shows the mention.
     assert.deepEqual(await evaluate(`(() => { const m = ${message('17')}; const preview = m.querySelector('.message-preview:not(.message-measure)');
       return { collapsed: !!preview, mentions: m.querySelectorAll('.person-mention').length, startsWith: preview?.textContent.startsWith('Arjun asked me') }; })()`),
       { collapsed: true, mentions: 0, startsWith: true });
-    assert.deepEqual(await identity('17'), { header: 'Arjun Mehta', headerPhoto: true, mentions: [], photos: 1 });
+    assert.deepEqual(await identity('17'), { header: null, headerPhoto: false, origin: agent, mentions: [], photos: 0 });
     await evaluate(`${message('17')}.querySelector('.message-expand').click()`);
     await until(() => evaluate(`${message('17')}.querySelectorAll('p .person-mention').length === 1`));
-    assert.deepEqual(await identity('17'), { header: null, headerPhoto: false, mentions: ['Arjun'], photos: 1 });
+    assert.deepEqual(await identity('17'), { header: null, headerPhoto: false, origin: agent, mentions: ['Arjun'], photos: 1 });
     await evaluate(`${message('17')}.querySelector('.message-expand').click()`);
     await until(() => evaluate(`!${message('17')}.querySelector('.person-mention')`));
-    assert.deepEqual(await identity('17'), { header: 'Arjun Mehta', headerPhoto: true, mentions: [], photos: 1 });
     await evaluate(`${message('18')}.scrollIntoView({ block: 'start' }); document.querySelector('.messages').scrollTop -= 20`);
     await shot('desktop-inline-people-header.png');
-    console.log('PASS: each person\'s photo appears once per message including the header, open their profile by mouse and keyboard, and ambiguous names, other surnames, prompts, links and code stay plain.');
+    console.log('PASS: ordinary agent cards show agent metadata only, each person\'s photo appears once per message and opens their profile by mouse and keyboard, team requests keep their owner, and ambiguous names, other surnames, prompts, links and code stay plain.');
     break fixture;
   }
   if (process.argv.includes('--prompt-whitespace-only')) {

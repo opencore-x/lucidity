@@ -21,7 +21,8 @@ window.lucidityCode = { platform:'darwin', subscribe(listener) { window.identity
 }};
 const { AgentMessageLabel } = await import('./renderer/AgentMessageLabel');
 createRoot(document.getElementById('root')).render(<main style={{maxWidth:780,margin:'50px auto',padding:24}}>
-  <div className="message user agent-handoff" style={{padding:18}}><AgentMessageLabel handoff={{sender:'Worktree49',message:'',owner}} /><p>I checked the settings flow. The change is ready for your review.</p></div>
+  <div className="message user agent-handoff" style={{padding:18}}><AgentMessageLabel handoff={{sender:'Worktree49',message:'',owner,kind:'team-request',approvedBy:{...owner,id:'019c3705-bee7-7d39-aed8-18bfd0344ae2',name:'Ben Ortiz',handle:'ben'}}} /><p>I checked the settings flow. The change is ready for your review.</p></div>
+  <div className="message user agent-handoff ordinary" style={{padding:18}}><AgentMessageLabel handoff={{sender:'Worktree50',message:'',owner}} /><p>An agent wrote this one.</p></div>
   <p style={{margin:'24px 0'}}>I’ll inspect the changes and run the relevant checks.</p>
   <div className="message user agent-handoff" style={{padding:18}}><AgentMessageLabel handoff={{sender:'Main',message:''}} /><p>Older handoff without a recorded account.</p></div>
 </main>);
@@ -56,9 +57,12 @@ try {
   };
   await call('Emulation.setDeviceMetricsOverride', {width: 1180, height: 820, deviceScaleFactor: 1, mobile: false});
   await call('Page.navigate', {url: `http://127.0.0.1:${server.address().port}`});
-  await until(() => evaluate(`document.querySelectorAll('.agent-handoff-label').length === 2`));
+  await until(() => evaluate(`document.querySelectorAll('.agent-handoff-label').length === 3`));
   await until(() => evaluate(`document.querySelector('.person-avatar').textContent === 'AM'`));
-  assert.match(await evaluate(`document.querySelector('.agent-handoff-label').textContent`), /Alice Morgan.*Agent.*Worktree49/);
+  assert.match(await evaluate(`document.querySelector('.agent-handoff-label').textContent`), /Alice Morgan.*Approved by Ben Ortiz/);
+  // An ordinary agent handoff carries agent metadata only, even with a recorded owner.
+  assert.deepEqual(await evaluate(`(() => { const l = document.querySelector('.ordinary .agent-handoff-label'); return [!!l.querySelector('.person-button, .person-avatar'), l.textContent]; })()`),
+    [false, 'Agent · Worktree50']);
   await writeFile(path.join(output, 'handoff-desktop.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await evaluate(`window.failProfile=true`);
   await click('.person-button');
@@ -76,5 +80,5 @@ try {
   await until(() => evaluate(`!!document.querySelector('.modal')`));
   await evaluate(`window.identityEvent({type:'connection',connection:{auth:'signed-out'}})`);
   await until(() => evaluate(`!document.querySelector('.modal')`));
-  console.log('Handoff identity, avatar fallback, profile failure/retry, focus restoration, sign-out and narrow layout passed.');
+  console.log('Team-request identity, ordinary agent metadata, avatar fallback, profile failure/retry, focus restoration, sign-out and narrow layout passed.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }
