@@ -15,6 +15,8 @@ corepack pnpm --filter @lucidity/desktop exec tsc -p ../../scripts/offline-deskt
 bash scripts/offline-desktop/run.sh
 ```
 
+`run.sh` runs the test files one at a time. Several of them cold-start a fixture daemon, and run side by side on a throttled MacBook they slowed each other past the 40 s limit. The limit is unchanged and still applies to each file.
+
 ## Observations
 
 - **Baseline observations.** Real Desktop main loaded the synthetic cached account but attempted one room socket, one profile fetch and one device registration fetch. With all three blocked, it had no live Computer Settings or history and no saved preview. The baseline display probe reports whether the dirty name survives a real null-presence transition, whether the repository border shows during reconnect and failed refresh, and whether the offline snapshot includes the lock. At the baseline revision all four were absent. These are observations, so the probe also passes if those behaviors improve.
