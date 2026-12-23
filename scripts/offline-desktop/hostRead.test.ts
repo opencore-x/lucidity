@@ -52,7 +52,8 @@ test('same-host IPC reads current Settings and history after restart with a pers
   // and come back denied. Expiry is checked explicitly below instead.
   const budgets: { due: number; controller: AbortController }[] = [];
   let budgetClock = 0;
-  t.mock.method(AbortSignal, 'timeout', (milliseconds: number) => {
+  // The only mock of AbortSignal.timeout, restored by node:test when the test ends, even on failure.
+  const budgetCalls = t.mock.method(AbortSignal, 'timeout', (milliseconds: number) => {
     const controller = new AbortController();
     budgets.push({ due: budgetClock + milliseconds, controller });
     return controller.signal;
@@ -87,8 +88,7 @@ test('same-host IPC reads current Settings and history after restart with a pers
         const registration = { credential: signIn, deviceId: devices.host, link, installationProof: 'bc'.repeat(32) };
         const digests = new Set<string>();
         let saves = 0;
-        const timeout = AbortSignal.timeout.bind(AbortSignal);
-        const deadlines = t.mock.method(AbortSignal, 'timeout', (milliseconds: number) => timeout(milliseconds));
+        const enrollmentBudgets = budgetCalls.mock.callCount();
         const makeEnrollment = (wait: (milliseconds: number, signal: AbortSignal) => Promise<void>) => new DesktopHostReadEnrollment({
           store: { load: () => store.load(), clear: () => store.clear(), save: (...args) => { saves++; return store.save(...args); } },
           release, directory: join(grantRoot, 'offline-reads'), apiUrl: HOSTED_API_URL,
@@ -164,10 +164,9 @@ test('same-host IPC reads current Settings and history after restart with a pers
         assert.equal(saved.credential.expiresAt, leaseMs);
         assert.ok(digests.has(hostReadPrincipal(saved.credential.token)));
         assert.equal(digests.size, 3);
-        assert.deepEqual(deadlines.mock.calls.map(call => call.arguments[0]), [
+        assert.deepEqual(budgetCalls.mock.calls.slice(enrollmentBudgets).map(call => call.arguments[0]), [
           15_000, 30_000, 15_000, 30_000, 15_000, 30_000, 15_000,
         ]);
-        deadlines.mock.restore();
         desktop.close();
       }
 
