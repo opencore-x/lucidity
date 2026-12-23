@@ -39,6 +39,10 @@
       "types": "./dist/hostReadDiscovery.d.ts",
       "default": "./dist/hostReadDiscovery.js"
     },
+    "./code-output": {
+      "types": "./dist/codeOutput.d.ts",
+      "default": "./dist/codeOutput.js"
+    },
     "./paired-lan-reads": {
       "types": "./dist/pairedLanReads.d.ts",
       "default": "./dist/pairedLanReads.js"
