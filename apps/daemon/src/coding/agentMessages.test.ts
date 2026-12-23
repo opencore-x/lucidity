@@ -990,7 +990,11 @@ test('an exchange continues through 22 productive rounds, resets stalls and even
       stalls.push(policy.stalledRounds);
       const context = JSON.parse(f.service.continuationContext(request)!);
       assert.equal(context.exchange.originalRequestId, first);
+      assert.equal(context.exchange.round, policy.round);
       assert.equal(context.from.agentId, f.ids[1]);
+      assert.equal(request.prompt, `Another agent replied: "Main checkout", request ${request.agentContinuationOf}.`);
+      assert.throws(() => f.service.continuationContext({ ...request,
+        prompt: request.prompt.replace(/\.$/, ` (round ${policy.round}, first request ${first}).`) }), /no longer matches/);
       if (policy.round === 1) {
         await assert.rejects(send({ targetId: f.ids[2] }), /only be followed up/);
         await assert.rejects(send({ continuation: { nextAction: 'Publish.' } }), /only be followed up/);
@@ -1019,7 +1023,6 @@ test('an exchange continues through 22 productive rounds, resets stalls and even
   assert.match(JSON.stringify(status.exchange), /Three consecutive rounds made no measurable progress/);
   assert.deepEqual(rounds, Array.from({ length: 28 }, (_, index) => index + 1));
   assert.deepEqual(stalls.slice(21), [0, 1, 2, 0, 1, 2]);
-  assert.match(delivered(f)[1]!.prompt, new RegExp(`round 2, first request ${first}`));
 
   const again = personTurn(f, 'Ask once more');
   const fresh = uuidv7();
