@@ -20,6 +20,7 @@ export interface ConnectionView {
   signInRequired?: boolean;
   presence: ComputerPresence | null;
   localComputerId?: string;
+  directReadEvidence?: import('@lucidity/shared').DirectReadEvidence[];
   message?: string;
   device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
 }

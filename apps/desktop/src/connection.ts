@@ -101,13 +101,18 @@ export class DesktopConnection {
       presence?.computer?.id, presence?.runtime?.protocol, this.updates?.state ?? null);
     const refused = this.message === 'Sign in to reconnect.' || this.message === 'Connection refused. Reconnect to try again.';
     const registering = presence?.daemonConnected && !presence.runtime;
+    const computerId = presence?.computer === null ? undefined : presence?.computer?.id ?? this.localComputerId;
+    const directReadEvidence = auth.status === 'signed-in' && auth.account && computerId && !refused &&
+      !this.updates?.signInRequired ? this.codeReadRoutes.directEvidence({
+        accountId: auth.account.id, computerId, deviceId: this.auth.deviceId, protocol: presence?.runtime?.protocol,
+      }) : undefined;
     return { workReady: !registering && compatibility.ready, compatibility: compatibility.phase,
       signInRequired: refused || (compatibility.phase === 'checking' && this.updates?.signInRequired),
       auth: auth.status, account: auth.account, approvalCode: auth.code,
       connected: this.client?.connected ?? false, presence: this.client?.presence ?? null,
       message: auth.error ?? compatibility.message ?? this.message,
       newDevices: this.deviceList?.devices.filter(device => this.deviceList?.newDevices.includes(device.id)),
-      localComputerId: this.localComputerId, device: { id: this.auth.deviceId, ...this.profile } };
+      localComputerId: this.localComputerId, directReadEvidence, device: { id: this.auth.deviceId, ...this.profile } };
   }
   async start(): Promise<void> {
     if (this.closed) return;
