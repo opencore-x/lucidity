@@ -24,9 +24,11 @@ import { trackCredential, credentialEpoch } from './credentialSockets.js';
 import { CaptureBridge } from './captureBridge.js';
 import { refuseSocket, relayLimits, type RelayLimits } from './limits.js';
 import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConnections, updateWorkState } from './updates.js';
-import { computerSetupChanging, computerSetupEpoch } from './computerSetupGate.js';
+import { computerSetupChanging, computerSetupEpoch, observeComputerSetup } from './computerSetupGate.js';
 import { isAppError } from '../lib/errors.js';
 import type { HostPrincipal } from '../lib/computerHostAuth.js';
+import { RelayCodeControllerPublisher, verifiedRoomDevice } from './codeController.js';
+import { COMPUTER_PROTOCOL, RELAY_CODE_CONTROLLER_TYPE } from '@lucidity/shared';
 
 function registrationRefusal(error: unknown): [number, string] {
   if (isAppError(error) && (error.statusCode === 401 || error.statusCode === 403))
@@ -62,7 +64,11 @@ function legacyRuntime(runtime: ComputerRuntime): ComputerRuntime {
  * shared `getCurrentUser` (daemon `luc_` key or phone Clerk JWT); tests inject a
  * stub so the real WS wiring can be exercised without a DB/Clerk.
  */
-export type RoomAuthenticator = (c: Context) => Promise<{ id: string; principal?: string } | null>;
+export type RoomAuthenticator = (c: Context) => Promise<{
+  id: string; principal?: string; verifiedCodeDevice?: string; verifiedCodeHost?: string;
+} | null>;
+
+const propagateCodeController = () => process.env.LUCIDITY_RELAY_CODE_CONTROLLER === '1';
 
 const defaultAuthenticate: RoomAuthenticator = async (c) => {
   // Lazy-imported so this module (and tests that stub auth) stay importable
@@ -73,14 +79,32 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
     const { devicePrincipal } = await import('../lib/devicePrincipal.js');
     const auth = devicePrincipal(c);
     if (c.req.query('role') === 'phone' && auth?.authKind === 'api-key') return null;
+    let verifiedCodeDevice: string | undefined, verifiedCodeHost: string | undefined;
     if (auth && c.req.query('role') !== 'daemon') {
       const { registerDevice, deviceRegistrationProofs } = await import('../lib/accountDevices.js');
       const profile = ControlDeviceProfileSchema.safeParse({ name: c.req.query('deviceName'), kind: c.req.query('deviceKind') });
       const installationId = c.req.query('device');
-      if (installationId && installationId.length <= 128 && profile.success)
-        await registerDevice(user.id, auth, { installationId, ...profile.data, appVersion: c.req.query('release')?.slice(0,120) }, 'access', deviceRegistrationProofs(c));
+      if (installationId && installationId.length <= 128 && profile.success) {
+        const proofs = deviceRegistrationProofs(c);
+        const row = await registerDevice(user.id, auth, { installationId, ...profile.data, appVersion: c.req.query('release')?.slice(0,120) }, 'access', proofs);
+        if (propagateCodeController()) verifiedCodeDevice = verifiedRoomDevice(row, auth.principal, 'access', installationId, proofs.installation);
+      }
+    } else if (auth?.authKind === 'credential' && c.req.query('codeController') === '1' && propagateCodeController()) {
+      try {
+        const { boundComputer, readComputerRecord } = await import('../lib/computerHostAuth.js');
+        const paired = await boundComputer(await readComputerRecord(user.id));
+        if (paired?.setupManaged && paired.keyHash === auth.principal && paired.id === c.req.query('device')) {
+          const { deviceRegistrationProofs } = await import('../lib/accountDevices.js');
+          const { db } = await import('../lib/db.js');
+          const { accountDevices, and, eq } = await import('@lucidity/db');
+          const [row] = await db.select().from(accountDevices)
+            .where(and(eq(accountDevices.userId, user.id), eq(accountDevices.principal, auth.principal)));
+          if (row && verifiedRoomDevice(row, auth.principal, 'computer', paired.id, deviceRegistrationProofs(c).installation))
+            verifiedCodeHost = paired.id;
+        }
+      } catch { /* An unavailable identity cannot authorize a controller observation. */ }
     }
-    return { id: user.id, principal: auth?.principal };
+    return { id: user.id, principal: auth?.principal, verifiedCodeDevice, verifiedCodeHost };
   } catch {
     return null;
   }
@@ -228,6 +252,7 @@ export function createRoomHandler(
   computerAlerts: Pick<ComputerAlerts, 'receive'> = computerWarnings,
   limits: RelayLimits = relayLimits,
   codeTrace = relayCodeTrace,
+  codeControl = { enabled: propagateCodeController(), ready: updateWorkState },
 ) {
   // Runtime health is live only. Durable computer identity belongs to the authenticated account.
   const runtimes = new Map<string, ComputerRuntime>();
@@ -235,6 +260,10 @@ export function createRoomHandler(
   const canRoute = (userId: string, computerId: unknown) =>
     typeof computerId === 'string' && computerId === runtimeComputers.get(userId) &&
     !!registry.peer(userId, 'daemon') && !computerSetupChanging(userId);
+  const codeControllers = codeControl.enabled ? new RelayCodeControllerPublisher(registry,
+    (id, computer, access, protocol) => canRoute(id, computer) && runtimes.get(id)?.protocol === protocol &&
+      runtimes.get(id)?.managedUpdates === 1 &&
+      codeControl.ready(id, computer, access.installationId, access.releaseId, protocol) === 'ready') : undefined;
   const expanded = new WeakSet<object>();
   const presenceReads = new Map<string, symbol>();
   const pushPresence = async (userId: string) => {
@@ -307,6 +336,8 @@ export function createRoomHandler(
     liveComputerIdentity = userId => registry.presence(userId).daemonConnected
       ? runtimeComputers.get(userId) ?? registry.device(userId, 'daemon') ?? 'legacy' : undefined;
     removeLiveComputer = userId => {
+      const current = registry.peer(userId, 'daemon');
+      if (current) codeControllers?.detach(userId, current);
       const daemon = registry.detachComputer(userId);
       if (daemon) codingActivityRelay.disconnect(userId, daemon);
       runtimes.delete(userId);
@@ -340,6 +371,7 @@ export function createRoomHandler(
 
     // Captured so a late close from a superseded connection can't evict the live one.
     let joined: WSContext<NodeWebSocket> | null = null;
+    let stopObservingSetup: (() => void) | undefined;
     let identity = {
       id: deviceId?.slice(0, 128) || 'legacy',
       name: machine?.trim().slice(0, 120) || 'Your computer',
@@ -400,6 +432,7 @@ export function createRoomHandler(
           lastObserved = 0;
           const refusal = registrationRefusal(error);
           if ((runtime || refusal[0] === 4401) && joined && registry.peer(userId, 'daemon') === joined) {
+            codeControllers?.detach(userId, joined);
             runtimes.delete(userId);
             runtimeComputers.delete(userId);
             refuseSocket(joined, ...refusal);
@@ -458,6 +491,17 @@ export function createRoomHandler(
         joined = ws;
         trackForHeartbeat(ws.raw);
         if (role === 'daemon') {
+          if (codeControllers && routed && user?.verifiedCodeHost && user.verifiedCodeHost === deviceId &&
+              c.req.query('codeController') === '1') {
+            ws.raw?.on('pong', () => {
+              if (registry.peer(userId, 'daemon') === ws) codeControllers.publish(userId, true);
+            });
+            stopObservingSetup = observeComputerSetup(userId, () => {
+              if (registry.peer(userId, 'daemon') !== ws) return;
+              if (setupEpoch !== computerSetupEpoch(userId)) codeControllers.detach(userId, ws);
+              else codeControllers.publish(userId);
+            });
+          }
           runtimes.delete(userId);
           runtimeComputers.delete(userId);
           // Current daemons send hello immediately. Register once with their
@@ -469,6 +513,9 @@ export function createRoomHandler(
         // that carries the full answer — then live forwarding resumes. The phone
         // drops anything it already processed by `seq`, so replay can't double text.
         if (role === 'phone') {
+          if (codeControllers && deviceId && user?.verifiedCodeDevice)
+            codeControllers.registerAccess(ws, { deviceId: user.verifiedCodeDevice, installationId: deviceId, releaseId });
+          codeControllers?.publish(userId);
           if (c.req.query('features') === 'expanded') expanded.add(ws);
           ws.send(
             JSON.stringify({
@@ -511,7 +558,10 @@ export function createRoomHandler(
             const envelope = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
             if (envelope?.type === 'client_activity') {
               const activity = DeviceActivitySchema.safeParse(envelope);
-              if (activity.success && registry.activity(userId, ws, activity.data.state)) void pushPresence(userId);
+              if (activity.success && registry.activity(userId, ws, activity.data.state)) {
+                codeControllers?.publish(userId);
+                void pushPresence(userId);
+              }
               return;
             }
             if (envelope?.type === 'client_command') {
@@ -540,7 +590,10 @@ export function createRoomHandler(
                 envelope.revision !== registry.controlPresence(userId, ws).controlRevision) {
                 reject('Terminal input changed devices. Focus the terminal before typing again.'); return;
               }
-              if (envelope.claimAttention !== false && registry.activity(userId, ws, 'input')) void pushPresence(userId);
+              if (envelope.claimAttention !== false && registry.activity(userId, ws, 'input')) {
+                codeControllers?.publish(userId);
+                void pushPresence(userId);
+              }
               automaticCommand = true;
               data = JSON.stringify(request.data);
             }
@@ -555,6 +608,7 @@ export function createRoomHandler(
         if (controlText.length < controlLimit) {
           try {
             const frame = JSON.parse(controlText);
+            if (frame?.type === RELAY_CODE_CONTROLLER_TYPE) return;
             if (frame?.type === 'client_hello') {
               const parsed = ControlDeviceProfileSchema.safeParse(frame);
               if (role === 'phone' && parsed.success) {
@@ -599,11 +653,16 @@ export function createRoomHandler(
                 // identity gate and phone-to-daemon bridge as client commands.
                 void writes.then(() => {
                   if (registry.peer(userId, 'daemon') !== ws || !canRoute(userId, computerId)) return;
-                  const version = runtimes.get(userId)?.appVersion;
+                  const runtime = runtimes.get(userId);
+                  const version = runtime?.appVersion;
                   if (version && version !== probe.data.version) return;
                   registry.forward(userId, 'phone', JSON.stringify({
                     ...probe.data, type: 'daemon_update_ready', ...(routed ? { computerId } : {}),
                   }));
+                  if (routed && user?.verifiedCodeHost === computerId && c.req.query('codeController') === '1' &&
+                      setupEpoch === computerSetupEpoch(userId) &&
+                      runtime?.managedUpdates === 1 && runtime.protocol === COMPUTER_PROTOCOL && version === probe.data.version)
+                    codeControllers?.attach(userId, ws, { computerId, nonce: probe.data.nonce, protocol: runtime.protocol });
                 }).catch(() => refuseSocket(ws, 1011, 'Computer routing failed'));
               }
               return;
@@ -697,6 +756,7 @@ export function createRoomHandler(
       },
 
       onClose() {
+        stopObservingSetup?.();
         if (userId && role && joined) {
           if (role === 'daemon' && registry.peer(userId, role) === joined) {
             runtimes.delete(userId);
@@ -704,11 +764,13 @@ export function createRoomHandler(
             codingActivityRelay.disconnect(userId, joined);
           }
           registry.leave(userId, role, joined);
+          if (role === 'phone') codeControllers?.publish(userId);
           void pushPresence(userId); // daemon dropped → tell the phone it's offline
         }
       },
 
       onError() {
+        stopObservingSetup?.();
         if (userId && role && joined) {
           if (role === 'daemon' && registry.peer(userId, role) === joined) {
             runtimes.delete(userId);
@@ -716,6 +778,7 @@ export function createRoomHandler(
             codingActivityRelay.disconnect(userId, joined);
           }
           registry.leave(userId, role, joined);
+          if (role === 'phone') codeControllers?.publish(userId);
           void pushPresence(userId);
         }
       },

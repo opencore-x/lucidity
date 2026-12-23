@@ -5,12 +5,14 @@ import { createNodeWebSocket } from '@hono/node-ws';
 import { Hono } from 'hono';
 import { WebSocket } from 'ws';
 import { createError } from '../lib/errors.js';
-import { createRoomHandler } from './index.js';
+import { createRoomHandler, type RoomAuthenticator } from './index.js';
+import { reserveComputerSetup } from './computerSetupGate.js';
+import { verifiedRoomDevice } from './codeController.js';
 import { disconnectCredential } from './credentialSockets.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Computer } from '@lucidity/shared';
 import { RoomClient, type RoomFrame } from '@lucidity/shared/room-client';
-import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, ComputerPresenceSchema, describeRelayCapabilities, relayHandlesTokens } from '@lucidity/shared';
+import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, ComputerPresenceSchema, describeRelayCapabilities, relayHandlesTokens, RelayCodeControllerSchema } from '@lucidity/shared';
 import { uuidv7 } from 'uuidv7';
 const savedComputers = new Map<string, Computer>();
 const computers = {
@@ -44,6 +46,7 @@ const relayTrace = createCodeTurnTrace('relay', true, {
 });
 let server: ServerType;
 let port: number;
+const group = randomUUID();
 
 before(async () => {
   const app = new Hono();
@@ -64,6 +67,19 @@ before(async () => {
       async receive(account, computer, frame) { progressAlerts.push({ account, computer, frame }); },
     }, undefined, undefined, relayTrace),
   );
+  const codeAuth: RoomAuthenticator = async c => {
+    const id = c.req.query('userId');
+    if (!id) return null;
+    const credential = c.req.header('Authorization');
+    if (credential === 'fixture-daemon') return { id, principal: 'paired-host', verifiedCodeHost: 'paired' };
+    if (credential === 'fixture-access') return { id, principal: 'verified-access', verifiedCodeDevice: group };
+    return { id, principal: 'unverified-access' };
+  };
+  const ready = () => 'ready' as const;
+  app.get('/api/code-controller', createRoomHandler(upgradeWebSocket, codeAuth, computers,
+    undefined, undefined, undefined, undefined, { enabled: true, ready }));
+  app.get('/api/code-controller-disabled', createRoomHandler(upgradeWebSocket, codeAuth, computers,
+    undefined, undefined, undefined, undefined, { enabled: false, ready }));
 
   port = await new Promise<number>((resolve) => {
     server = serve(
@@ -102,6 +118,80 @@ function connect(
   );
   return { ws, inbox, open, closed };
 }
+
+test('controller identities require the registered installation proof and use the server-issued device group', () => {
+  const proof = 'a'.repeat(64);
+  const row = { principal: 'verified', role: 'access', authKind: 'credential', installationId: 'phone',
+    installationGroupId: group, installationProofHash: createHash('sha256').update(proof).digest('hex'), revokedAt: null };
+  assert.equal(verifiedRoomDevice(row, 'verified', 'access', 'phone', proof), group);
+  assert.equal(verifiedRoomDevice(row, 'other', 'access', 'phone', proof), undefined);
+  assert.equal(verifiedRoomDevice(row, 'verified', 'access', 'phone', 'b'.repeat(64)), undefined);
+  assert.equal(verifiedRoomDevice(row, 'verified', 'access', 'other-id', proof), undefined);
+  assert.equal(verifiedRoomDevice({ ...row, revokedAt: new Date() }, 'verified', 'access', 'phone', proof), undefined);
+  assert.equal(verifiedRoomDevice({ ...row, authKind: 'api-key' }, 'verified', 'access', 'phone', proof), undefined);
+});
+
+test('opted-in room publishes verified controller transitions only to the registered daemon', async t => {
+  for (const [name, enabled, hostVerified] of [
+    ['disabled', false, true], ['unverified host', true, false], ['enabled', true, true],
+  ] as const) {
+    await t.test(name, async sub => {
+      const userId = randomUUID(), nonce = randomUUID();
+      const open = (params: Record<string, string>, credential: string) => {
+        const path = enabled ? 'code-controller' : 'code-controller-disabled';
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/api/${path}?${new URLSearchParams({ userId, ...params })}`,
+          { headers: { Authorization: credential } });
+        const frames: Array<{ type?: string; t?: string }> = [];
+        ws.on('message', raw => frames.push(JSON.parse(raw.toString())));
+        sub.after(() => ws.terminate());
+        const send = (data: unknown) => ws.send(JSON.stringify(data));
+        return { ws, send, frames, open: new Promise<void>((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); }) };
+      };
+      const daemon = open({ role: 'daemon', device: 'paired', registration: 'routed', codeController: '1' },
+        hostVerified ? 'fixture-daemon' : 'fixture-unverified-host');
+      const first = open({ role: 'phone', device: 'verified-phone', control: 'automatic' }, 'fixture-access');
+      const second = open({ role: 'phone', device: 'unverified-phone', control: 'automatic' }, 'fixture-unverified');
+      await Promise.all([daemon.open, first.open, second.open]);
+      const hello = registration('paired');
+      daemon.send({ ...hello, runtime: { ...hello.runtime, managedUpdates: 1, appVersion: '0.18.0' } });
+      daemon.send({ type: 'daemon_update_probe', protocol: 1, version: '0.18.0', nonce });
+      const state = () => daemon.frames.filter(value => value.type === 'relay_code_controller')
+        .map(value => RelayCodeControllerSchema.parse(value));
+      await waitFor(() => daemon.frames.some(frame => frame.type === 'daemon_update_ready'));
+      if (!enabled || !hostVerified) {
+        assert.deepEqual(state(), []);
+        return;
+      }
+      await waitFor(() => state().length === 1);
+      assert.equal(state()[0]?.controller, null);
+      first.send({ type: 'client_activity', state: 'input' });
+      await waitFor(() => state().length === 2);
+      assert.equal(state()[1]?.controller?.deviceId, group);
+      assert.equal(state()[1]?.nonce, nonce);
+      second.send({ type: 'client_activity', state: 'input' });
+      await waitFor(() => state().length === 3);
+      assert.equal(state()[2]?.controller, null);
+      second.send({ ...state()[1], sequence: 100 });
+      second.send({ t: 'ka' });
+      await waitFor(() => second.frames.some(value => value.t === 'kb'));
+      first.send({ type: 'client_activity', state: 'input' });
+      await waitFor(() => state().length >= 4);
+      assert.deepEqual(state().map(value => value.sequence), [1, 2, 3, 4]);
+      assert.notEqual(state()[3]?.controller?.generation, state()[1]?.controller?.generation);
+      assert.ok([...first.frames, ...second.frames].every(value => value.type !== 'relay_code_controller'));
+      const completePairing = reserveComputerSetup(userId)!;
+      await waitFor(() => state().length === 5);
+      assert.equal(state()[4]?.controller, null);
+      completePairing(true);
+      await waitFor(() => state().length === 6);
+      assert.equal(state()[5]?.controller, null);
+      daemon.ws.pong();
+      daemon.send({ type: 'daemon_update_probe', protocol: 1, version: '0.18.0', nonce });
+      await waitFor(() => daemon.frames.filter(frame => frame.type === 'daemon_update_ready').length === 2);
+      assert.equal(state().length, 6, 'a committed re-pair retires the old registered link');
+    });
+  }
+});
 
 test('presence tells apps what this relay accepts, on join and on later pushes', async t => {
   const phone = connect('phone', 'relay-capabilities');
