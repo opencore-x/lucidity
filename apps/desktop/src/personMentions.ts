@@ -30,11 +30,14 @@ const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function personPattern(person: MentionPerson) {
   const [given, ...rest] = person.name.trim().split(/\s+/u);
-  const surname = rest.length ? `((?:\\s+${rest.map(escape).join('\\s+')})?)` : '()';
+  // Any leading part of the saved surname, so "Arjun Kumar" still matches Arjun Kumar Mehta.
+  const surname = `(${rest.reduceRight((inner, word) => `(?:\\s+${escape(word)}${inner})?`, '')})`;
   // A standalone word: not part of a handle, path, email, filename or hyphenated word.
   // Sentence punctuation and possessives (Arjun's, Arjun’s) still count.
   return new RegExp(`(?<![\\p{L}\\p{N}\\p{M}_@./\\\\-])(${escape(given!)})${surname}(?![\\p{L}\\p{N}\\p{M}_-]|[.@/\\\\][\\p{L}\\p{N}])`, 'giu');
 }
+
+const OTHER_SURNAME = /^[ \t\u00a0]+\p{Lu}\p{Ll}/u;
 
 /**
  * Find first names (optionally followed by the rest of the saved name) of the given people.
@@ -48,6 +51,10 @@ export function splitPersonMentions(text: string, people: readonly MentionPerson
     for (const match of text.matchAll(personPattern(person))) {
       const word = match[1]!;
       if (word !== saved && /^\p{Ll}/u.test(word)) continue;
+      // "Arjun Patel" names someone other than Arjun Mehta. A saved one-word name cannot tell.
+      const matchedRest = (match[2] ?? '').trim().split(/\s+/u).filter(Boolean).length;
+      const savedRest = person.name.trim().split(/\s+/u).length - 1;
+      if (matchedRest < savedRest && OTHER_SURNAME.test(text.slice(match.index! + match[0].length))) continue;
       found.push({ index: match.index!, length: match[0].length, person, given: word, rest: match[2] ?? '' });
     }
   }
