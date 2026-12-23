@@ -36,6 +36,7 @@ import { PeopleService } from './peopleService.js';
 import { RepositoryRequestService } from './repositoryRequestService.js';
 import { NotesService, noteMethods } from './notesService.js';
 import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
+import { sameHostReadDirectory } from './sameHostReads.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 import { applicationMenu } from './menu.js';
@@ -614,13 +615,11 @@ app.whenReady().then(async () => {
         return result.result;
       },
     };
-    const sameHostReadsEnabled: boolean = false;
     connection = new DesktopConnection({
       directory: app.getPath('userData'),
       release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
-      // Installed daemon startup and relay polling are required before enabling this.
-      hostReadDirectory: sameHostReadsEnabled && process.platform === 'darwin'
-        ? path.join(homedir(), '.lucidity', 'offline-reads') : undefined,
+      // Off by default. Installed Keychain, startup and update checks are still required before enabling it.
+      hostReadDirectory: sameHostReadDirectory(process.env, process.platform, homedir()),
       apiUrl: API_URL,
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || PAIRING_WEB_ORIGIN,
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),
