@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { DesktopConnection } from '../../apps/desktop/src/connection.js';
 import type { HostReadRequest } from '../../apps/desktop/src/hostReadClient.js';
 import { DesktopHostReadEnrollment } from '../../apps/desktop/src/hostReadEnrollment.js';
 import { HostReadCredentialFile } from '../../apps/desktop/src/hostReadCredential.js';
@@ -168,3 +170,82 @@ test('a Desktop with no saved workspace discovers its granted conversation and r
   t.diagnostic(JSON.stringify({ coldMs: coldMs.map(ms => Math.round(ms)), warmSelections: warm.length,
     p50Ms: Number(percentile(warm, 0.5).toFixed(2)), p95Ms: Number(percentile(warm, 0.95).toFixed(2)) }));
 });
+
+test('the gated DesktopConnection selects its granted conversation with no saved workspace, and sign-out ends the selection',
+  { skip: process.platform !== 'darwin' }, async t => {
+    const grantRoot = await mkdtemp('/private/tmp/lucidity-host-read.');
+    t.after(() => rm(grantRoot, { recursive: true, force: true }));
+    const directory = join(grantRoot, 'offline-reads');
+    const home = process.env.LUCIDITY_OFFLINE_FIXTURE_ROOT!;
+    const root = await mkdtemp(join(home, 'discovery-'));
+    await writeFile(join(root, 'seed.json'), JSON.stringify({ generation: 1, revision: '1', grants: {} }), { mode: 0o600 });
+    const host = daemon(root);
+    let stopAllowing: (() => void) | undefined;
+    t.after(async () => { try { await host.close(); } finally { stopAllowing?.(); } });
+    const response = await host.call<{ socketPath: string; runtime: ComputerRuntime }>({ kind: 'host-read-start', grantRoot });
+    stopAllowing = allowLocalSocket(response.socketPath);
+
+    // A profile that signed in and paired earlier, enrolled with its saved sign-in. Nothing about a workspace is saved.
+    const key = 'luc_pc_' + 'b'.repeat(64);
+    const profile = await mkdtemp(join(home, 'desktop-'));
+    await writeFile(join(profile, 'desktop-device-id'), devices.host, { mode: 0o600 });
+    await writeFile(join(profile, 'device-profile.json'), JSON.stringify({ name: 'Synthetic desktop', kind: 'desktop' }));
+    await writeFile(join(profile, 'desktop-account.enc'), await encryption.encrypt(JSON.stringify({
+      apiUrl: HOSTED_API_URL, id: randomUUID(), code: 'A'.repeat(24), expiresAt: new Date(0).toISOString(),
+      secret: 'a'.repeat(64), key, account,
+    })), { mode: 0o600 });
+    const view: ConnectionView = { auth: 'signed-in', account, connected: true, workReady: true, localComputerId: computerId,
+      device: { id: devices.host, name: 'Synthetic desktop', kind: 'desktop' },
+      presence: { type: 'presence', daemonConnected: true, readOnly: true,
+        computer: { id: computerId, name: 'Fixture', pairedAt: new Date(0).toISOString(), lastSeenAt: new Date(0).toISOString() },
+        runtime: { ...response.runtime, appVersion: '0.18.0', managedUpdates: 1 } } };
+    const link = { id: computerId, proof: 'cd'.repeat(32) };
+    let polls = 0;
+    const enrollment = new DesktopHostReadEnrollment({
+      store: new HostReadCredentialFile(profile, encryption), release, directory, apiUrl: HOSTED_API_URL,
+      current: () => ({ view, credential: key }), localLink: async () => link, now: () => 0,
+      wait: async () => { if (!polls++) assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready'); },
+      fetch: async (_url, options) => {
+        const headers = { ...options?.headers as Record<string, string>, Authorization: 'fixture-desktop' };
+        return new Response(null, { status: await host.call<number>({ kind: 'host-read-offer', headers, body: String(options?.body) }) });
+      },
+    });
+    try { await enrollment.update({ credential: key, deviceId: devices.host, link, installationProof: 'bc'.repeat(32) }); }
+    finally { enrollment.close(); }
+
+    // The fixture daemon's grant clock starts at 0. Desktop checks expiry against Date.now().
+    t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
+    const desktop = new DesktopConnection({
+      directory: profile, apiUrl: HOSTED_API_URL, webUrl: 'https://lucidity.build', name: 'Synthetic desktop', release,
+      hostReadDirectory: directory, encryption, openBrowser: async () => assert.fail('Opening a browser would need the hosted service'),
+      emit: () => {},
+    });
+    t.after(() => desktop.close());
+    let relayReads = 0;
+    const routes = desktop.codeReadRoutes, read = routes.read.bind(routes);
+    t.mock.method(routes, 'read', (input: Parameters<typeof read>[0], relay: Parameters<typeof read>[1], abort?: AbortSignal) =>
+      read(input, { pair: () => relay.pair(), read: request => { relayReads++; return relay.read(request); } }, abort));
+    await desktop.start();
+    const started = performance.now();
+    const result = await desktop.selectOfflineConversation();
+    const selectedMs = performance.now() - started;
+    assert.equal(result.status, 'ready');
+    assert.ok(result.status === 'ready');
+    assert.deepEqual(result.selection, { repoId, label: 'Main', revision: '1' });
+    assert.equal(result.history.checkout?.revision, '1');
+    assert.ok(result.history.runs?.some(run => run.frames.some(frame => frame.text === 'Saved reply 1')));
+
+    // Sign-out while the history read is held ends the whole selection, even though the read itself was admitted.
+    const reads = (await host.call<{ historyReads: number }>({ kind: 'state' })).historyReads;
+    await host.call({ kind: 'change', change: 'hold-history' });
+    const pending = desktop.selectOfflineConversation();
+    try {
+      await waitForHistory(host, reads);
+      // Its hosted revocation is refused by the network guard; the local grant is cleared first.
+      await assert.rejects(desktop.signOut());
+    } finally { await host.call({ kind: 'change', change: 'release' }); }
+    assert.deepEqual(await pending, { status: 'denied' });
+    assert.notEqual((await desktop.selectOfflineConversation()).status, 'ready');
+    assert.equal(relayReads, 0);
+    t.diagnostic(JSON.stringify({ desktopSelectionMs: Number(selectedMs.toFixed(2)) }));
+  });

@@ -129,3 +129,10 @@ checkout policy applies and nothing opens a workspace. The relay is never asked
 for discovery. The same read works over paired LAN reads
 (`apps/daemon/src/pairedLanReadServer.test.ts`). The Desktop workbench and
 the phone don't call it yet.
+
+A second test selects through a real `DesktopConnection` with `hostReadDirectory`
+set and no saved workspace, then signs out while the history read is held; that
+selection is refused. `DesktopConnection` keeps the enrollment lifecycle,
+sign-in, account and device it started with for the whole selection, so a
+change between discovery pages or before history ends it rather than
+continuing under another grant (`apps/desktop/src/offlineDiscovery.test.ts`).

@@ -256,8 +256,25 @@ export class DesktopConnection {
   /** Same-computer startup with no saved repository, Worker or revision. Exists only behind the host read gate. */
   selectOfflineConversation(preferred?: { repoId: string; workerId?: string },
     signal: AbortSignal = AbortSignal.timeout(10_000)): Promise<OfflineStartup> {
-    if (!this.hostReads || this.closed) return Promise.resolve({ status: 'unavailable' });
-    return selectOfflineConversation(this.hostReads, { preferred, signal });
+    const reads = this.hostReads, enrollment = this.hostEnrollment;
+    if (!reads || !enrollment || this.closed) return Promise.resolve({ status: 'unavailable' });
+    // Each read checks its own enrollment and sign-in. Selection spans several reads, so it keeps
+    // the ones it started with: a sign-out, a replaced sign-in or a new enrollment ends all of it.
+    const subject = () => JSON.stringify([this.auth.credential, this.view.account?.id, this.view.device?.id]);
+    const started = subject();
+    const ended = new AbortController();
+    const current = () => {
+      if (this.closed || subject() !== started) ended.abort();
+      return !ended.signal.aborted;
+    };
+    const scoped = AbortSignal.any([signal, enrollment.signal, ended.signal]);
+    return selectOfflineConversation({
+      read: async (request, abort) => {
+        if (!current()) return { status: 'denied' };
+        const result = await reads.read(request, abort);
+        return current() ? result : { status: 'denied' };
+      },
+    }, { preferred, signal: scoped });
   }
 
   readCode(request: CodeReadRequest, signal?: AbortSignal) {

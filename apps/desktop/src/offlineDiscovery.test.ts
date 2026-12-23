@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import { DesktopAuth } from './auth.js';
 import { DesktopConnection } from './connection.js';
 import type { HostReadRequest, HostReadResult } from './hostReadClient.js';
 import { OFFLINE_DISCOVERY_PAGES, discoverOfflineWorkspaces, selectOfflineConversation } from './offlineDiscovery.js';
@@ -101,4 +102,69 @@ test('DesktopConnection offers offline selection only behind the host read gate'
   t.after(() => connection.close());
   assert.equal(connection.hostReads, undefined);
   assert.deepEqual(await connection.selectOfflineConversation(), { status: 'unavailable' });
+});
+
+/** A real DesktopConnection with same-computer reads wired, whose reader is replaced by a synthetic one. */
+async function gatedConnection(t: TestContext, read: (request: HostReadRequest) => Promise<HostReadResult>) {
+  const directory = await mkdtemp(path.join(tmpdir(), 'lucidity-offline-discovery-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const connection = new DesktopConnection({
+    directory, apiUrl: 'https://offline.invalid', webUrl: 'https://offline.invalid', name: 'Fixture Desktop', release: 'fixture',
+    hostReadDirectory: path.join(directory, 'offline-reads'),
+    encryption: { available: async () => true, encrypt: async value => Buffer.from(value), decrypt: async bytes => bytes.toString() },
+    openBrowser: async () => assert.fail('Unexpected browser open'), emit: () => {},
+  });
+  t.after(() => connection.close());
+  assert.ok(connection.hostReads);
+  const requests: HostReadRequest[] = [];
+  t.mock.method(connection.hostReads, 'read', async (request: HostReadRequest) => { requests.push(request); return read(request); });
+  return { connection, requests };
+}
+
+const page = (request: HostReadRequest, workspaces: (typeof main)[], next?: string): HostReadResult => ({ status: 'ready', computerId,
+  response: { kind: 'workspaceDiscovery', requestId: request.id, workspaces, ...(next ? { next } : {}) } });
+// The same repository and revision whichever grant answers, so only the lifecycle can tell them apart.
+const sameHistory = (request: HostReadRequest): HostReadResult => ({ status: 'ready', computerId,
+  response: { kind: 'workspaces', requestId: request.id, snapshot: { workers: [] } } });
+
+test('DesktopConnection selection keeps one enrollment and sign-in across discovery pages and history', async t => {
+  let credential: string | undefined = 'synthetic-sign-in-a';
+  t.mock.getter(DesktopAuth.prototype, 'credential', () => credential);
+  const { signal } = new AbortController();
+
+  const normal = await gatedConnection(t, async request => request.kind === 'discoverWorkspaces' ? page(request, [main]) : sameHistory(request));
+  const selected = await normal.connection.selectOfflineConversation(undefined, signal);
+  assert.ok(selected.status === 'ready');
+  assert.deepEqual(selected.selection, main);
+  assert.deepEqual(normal.requests.map(request => request.kind), ['discoverWorkspaces', 'workspaces']);
+
+  // Sign-out between discovery and history ends the enrollment. History is never read under a later grant.
+  const signedOut = await gatedConnection(t, async request => {
+    if (request.kind !== 'discoverWorkspaces') return sameHistory(request);
+    void signedOut.connection.signOut().catch(() => {});
+    return page(request, [main]);
+  });
+  assert.deepEqual(await signedOut.connection.selectOfflineConversation(undefined, signal), { status: 'denied' });
+  assert.deepEqual(signedOut.requests.map(request => request.kind), ['discoverWorkspaces']);
+
+  // A replaced sign-in for the same computer between pages, before the enrollment has noticed it.
+  const replaced = await gatedConnection(t, async request => {
+    if (request.kind !== 'discoverWorkspaces') return sameHistory(request);
+    if (request.page) return page(request, [main]);
+    credential = 'synthetic-sign-in-b';
+    return page(request, [main], JSON.stringify(['page', 'p1']));
+  });
+  credential = 'synthetic-sign-in-a';
+  assert.deepEqual(await replaced.connection.selectOfflineConversation(undefined, signal), { status: 'denied' });
+  assert.equal(replaced.requests.length, 1);
+
+  // Replaced while the history read was in flight: its reply is not returned.
+  credential = 'synthetic-sign-in-a';
+  const late = await gatedConnection(t, async request => {
+    if (request.kind === 'discoverWorkspaces') return page(request, [main]);
+    credential = 'synthetic-sign-in-b';
+    return sameHistory(request);
+  });
+  assert.deepEqual(await late.connection.selectOfflineConversation(undefined, signal), { status: 'denied' });
+  assert.equal(late.requests.length, 2);
 });

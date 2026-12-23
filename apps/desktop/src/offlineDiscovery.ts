@@ -50,6 +50,7 @@ export async function selectOfflineConversation(reader: Reader, options: {
   const { computerId, workspaces } = discovered;
   const selection = workspaces.find(workspace => preferred && workspace.repoId === preferred.repoId &&
     workspace.workerId === preferred.workerId) ?? workspaces[0];
+  if (signal.aborted) return denied;
   if (!selection) return { status: 'empty', computerId };
   const { repoId, workerId, revision } = selection;
   const result = await reader.read({ id: uuidv7(), kind: 'workspaces', command: {
