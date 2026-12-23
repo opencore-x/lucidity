@@ -7,7 +7,7 @@ import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code
 import { codeReplyMessageId, quoteCodeSelection, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import { CodeSelectableText, CodeSelectionContext, shouldSelectCodeText } from './CodeSelectableText';
 import { CodeAgentBubble, CodeAgentCard } from './CodeAgentCard';
-import { agentCardContent, distinctAgentReports } from '@/lib/agentMessagePresentation';
+import { agentCardContent, visibleCodeAgentMessages } from '@/lib/agentMessagePresentation';
 import type { ConversationSource } from '@lucidity/shared';
 import type { CodeMessageReply } from '@/hooks/useCodeMessageReply';
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
@@ -1359,7 +1359,7 @@ export function ChatSurface({
 
   const transcript = React.useMemo(() => perf.time('transcript.build', () => {
     const rows = transcriptMessages(messages);
-    return iPhoneCode ? distinctAgentReports(rows) : rows;
+    return iPhoneCode ? visibleCodeAgentMessages(rows) : rows;
   }), [messages, iPhoneCode]);
   // The stutter meter (#504): what this chat holds, how often it redraws, and JS frame time
   // while it is on screen.

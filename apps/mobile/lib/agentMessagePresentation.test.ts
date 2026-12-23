@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { agentCardContent, agentMessageMeta, agentMessageTime, distinctAgentReports, relativeMessageTime } from './agentMessagePresentation';
+import { agentCardContent, agentMessageMeta, agentMessageTime, relativeMessageTime, visibleCodeAgentMessages } from './agentMessagePresentation';
 
 const requestId = '01900000-0000-7000-8000-000000000007';
 test('handoff times use durable UUID creation time and match desktop wording', () => {
@@ -26,23 +26,24 @@ test('only a projected report can attribute a saved outcome header to a worker',
   assert.equal(agentCardContent({ text }), undefined);
 });
 
-test('only the exact daemon envelope with matching provenance becomes a compact continuation', () => {
+test('only a generated continuation prompt with matching provenance is hidden', () => {
   const sender = 'Release "review"';
   const handoff = { sender: 'Lucidity', message: '', continuationOf: requestId };
-  for (const [prefix, status] of [
-    ['Another agent replied', 'Reply received'],
-    ['A request to another agent was cancelled', 'Cancelled'],
-    ['Another agent could not finish', 'Could not finish'],
-  ]) {
+  for (const prefix of ['Another agent replied', 'A request to another agent was cancelled', 'Another agent could not finish']) {
     const text = `${prefix}: ${JSON.stringify(sender)}, request ${requestId} (round 2 of 3, first request ${requestId}).`;
     const agentHandoff = { ...handoff, message: text };
-    assert.deepEqual(agentCardContent({ text, agentHandoff }), { label: `Linked continuation · ${sender} · ${status}`, body: '' });
-    assert.deepEqual(agentCardContent({ text, agentHandoff: { ...agentHandoff, continuationOf: `${requestId}0` } }), { body: text });
-    assert.deepEqual(agentCardContent({ text, agentHandoff: handoff }), { body: text });
-    assert.equal(agentCardContent({ text }), undefined);
+    const prompt: AskMessage = { id: 'prompt', role: 'user', text, agentHandoff };
+    const visible: AskMessage[] = [
+      { ...prompt, id: 'mismatched-id', agentHandoff: { ...agentHandoff, continuationOf: `${requestId}0` } },
+      { ...prompt, id: 'mismatched-text', agentHandoff: handoff },
+      { ...prompt, id: 'user-text', agentHandoff: undefined },
+      { ...prompt, id: 'reply', role: 'lucid' },
+    ];
+    assert.deepEqual(visibleCodeAgentMessages([prompt, ...visible]), visible);
   }
-  for (const text of [`another agent replied: "Release", request ${requestId}.`, 'Inspect **the release**.']) {
-    assert.deepEqual(agentCardContent({ text, agentHandoff: { ...handoff, message: text } }), { body: text });
+  for (const text of [`Another agent replied: "invalid\\q", request ${requestId}.`, 'Inspect **the release**.']) {
+    const prompt: AskMessage = { id: 'prompt', role: 'user', text, agentHandoff: { ...handoff, message: text } };
+    assert.deepEqual(visibleCodeAgentMessages([prompt]), [prompt]);
   }
 });
 
@@ -53,6 +54,6 @@ test('repeat receipts fold by linked handoff and payload while independent match
   const updated = { ...first, id: 'updated', text: 'Same report, plus a queue blocker.' };
   const replay = { ...first, id: 'replayed' };
   const saved = [first, second, continuation, replay, updated];
-  assert.deepEqual(distinctAgentReports(saved), [first, second, continuation, updated]);
+  assert.deepEqual(visibleCodeAgentMessages(saved), [first, second, continuation, updated]);
   assert.equal(saved[3], replay);
 });
