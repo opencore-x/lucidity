@@ -1,5 +1,6 @@
 import { perf } from '@/lib/perfMeter';
 import { PerfBlock } from './PerfBlock';
+import { CodeConnectionDetails } from './CodeConnectionDetails';
 import * as React from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -145,6 +146,7 @@ export function RoomDiagnostics({
   visible,
   onClose,
   getSnapshot,
+  getCodeConnection,
   getDiagLog,
   getLedger,
   sendIncident,
@@ -164,7 +166,7 @@ export function RoomDiagnostics({
   const [now, setNow] = React.useState(() => Date.now());
   const [perfReading, setPerfReading] = React.useState(() => perf.read());
   const [copied, setCopied] = React.useState(false);
-  const [tab, setTab] = React.useState<DiagTab>('turns');
+  const [tab, setTab] = React.useState<DiagTab>(getCodeConnection ? 'connection' : 'turns');
   // Heartbeat is ~half the log and buries the events that matter, so fold it by default.
   const [hideHeartbeats, setHideHeartbeats] = React.useState(true);
   // 'idle' | 'sending' | a result banner after a "Send to Mac" tap (#314 step 4).
@@ -323,7 +325,8 @@ export function RoomDiagnostics({
                 {tab === 'connection' ? (
                   <>
                     <View style={styles.rows}>
-                      <Row
+                      {getCodeConnection ? <CodeConnectionDetails
+                        input={getCodeConnection() ?? { identity: 'unknown', relay: 'unknown' }} scheme={scheme} now={now} /> : <Row
                         label="daemon"
                         value={
                           snap.daemonConnected
@@ -332,7 +335,7 @@ export function RoomDiagnostics({
                         }
                         color={snap.daemonConnected ? GREEN : RED}
                         fg={fg}
-                      />
+                      />}
                       <Row label="env" value={apiUrl.replace(/^https?:\/\//, '')} fg={fg} />
                       <Row
                         label="room socket"

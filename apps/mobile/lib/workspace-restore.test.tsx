@@ -10,6 +10,7 @@ import type { RoomSnapshot } from './roomClient';
 import { useWorkspaceRestore } from '../hooks/useWorkspaceRestore';
 import * as connState from '../components/native/connState';
 import * as workspaceMenu from './worktree-menu';
+import { codeConnectionDetails } from '@lucidity/shared';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -21,6 +22,7 @@ const modules: Record<string, unknown> = {
   react: React,
   'react/jsx-runtime': jsx,
   'react-native': { View: 'View', Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator' },
+  '@lucidity/shared': { codeConnectionDetails },
   '@/lib/perfMeter': {},
   '@/lib/roomClient': {},
 };
@@ -56,7 +58,7 @@ function codeScreen(connection: () => RoomSnapshot, load: () => Promise<void>, f
     '@/hooks/useLucidAsk': { EMPTY_MESSAGES: [], useLucid: () => ({
       ...connection(), getSnapshot: connection, activeRepo: 'example', openRepos: ['example'],
       repos: [], sessions: {}, prs: {}, checkoutContexts: {}, needsAttention: [],
-      modeFor: () => 'in-place', setViewing: noop, refreshPrs: noop,
+      modeFor: () => 'in-place', setViewing: noop, refreshPrs: noop, providerOf: noop,
     }) },
     '@/lib/historyPages': { historyKey: noop, useOlderHistory: noop },
     '@/lib/worktree-sync': { worktreeActivity: noop },

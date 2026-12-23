@@ -14,6 +14,7 @@ import {
   CodeReadRoutes,
   type CodeReadRequest,
   type CodeReadResult,
+  type CodeConnectionInput,
   interactiveRoomRequest,
   passiveRoomRequest,
   type DeviceActivity,
@@ -350,6 +351,7 @@ export type ChatEvent =
     };
 
 export interface RoomClientOptions {
+  indicatorScope?: { accountId: string; deviceId: string };
   onComputer?: (presence: ComputerPresence) => void;
   onObservedEvent?: (event: HarnessStreamEvent, seq?: number, scope?: TurnScope) => void;
   /** ws(s)://host/api/room?role=phone */
@@ -663,6 +665,27 @@ export class LucidRoomClient {
     return { connection: this.supervisor.epoch, computer: this.computerEpoch, ready: this.status === 'open' && this.daemonConnected };
   }
   readonly codeReadRoutes = new CodeReadRoutes();
+  codeConnectionInput(scope: { accountId: string; deviceId: string; computerId?: string }): CodeConnectionInput {
+    const owner = this.opts.indicatorScope;
+    if (this.closedByUser || owner?.accountId !== scope.accountId || owner?.deviceId !== scope.deviceId)
+      return { identity: 'unknown', relay: 'unknown' };
+    const relay = this.status === 'open' && !this.isSocketLikelyDead() ? 'connected'
+      : this.status === 'connecting' ? 'reconnecting' : this.status === 'idle' ? 'unknown' : 'disconnected';
+    if (this.refused) return { identity: 'revoked', relay };
+    const presence = this.computerPresence;
+    const matching = presence?.computer === null ? !scope.computerId
+      : !presence?.computer?.id || presence.computer.id === scope.computerId;
+    if (!matching) return { identity: 'unknown', relay };
+    const fresh = relay === 'connected' && this.verifiedPresenceEpoch === this.supervisor.epoch;
+    return {
+      identity: 'current', relay,
+      presence,
+      presenceFresh: fresh,
+      direct: scope.computerId ? this.codeReadRoutes.directEvidence({ ...scope, computerId: scope.computerId }) : undefined,
+      sending: fresh && presence?.runtime && !presence.runtime.permissions.includes('coding') ? 'restricted' : undefined,
+    };
+  }
+
   readCode(request: CodeReadRequest, signal?: AbortSignal) {
     if (this.closedByUser) return Promise.resolve({ state: 'denied', reason: 'The connection is closed.' } as const);
     return this.codeReadRoutes.read(request, {

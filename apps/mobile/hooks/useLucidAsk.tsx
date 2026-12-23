@@ -377,9 +377,10 @@ function useLucidAskState() {
   }, [accountId]);
 
   React.useEffect(() => {
-    if (!url || !accountId) return;
+    if (!url || !accountId || !deviceId) return;
     const client = new LucidRoomClient({
       url,
+      indicatorScope: { accountId, deviceId },
       getToken: () => getTokenRef.current(),
       getInstallationProof: getDeviceInstallationProof,
       recorderStore: fileFlightRecorderStore(accountId), // durable ledger (#314); the client stays expo-agnostic
@@ -431,7 +432,7 @@ function useLucidAskState() {
       if (clientRef.current === client) clientRef.current = null;
       client.close();
     };
-  }, [url, accountId]);
+  }, [url, accountId, deviceId]);
 
   // Re-dial when the app returns to the foreground (the #1 real drop: backgrounded long
   // enough that the socket went stale). We can't trust `status` here — a background freeze
@@ -471,6 +472,10 @@ function useLucidAskState() {
   // Diagnostics accessors for the dev transparency panel — stable identities that read
   // the live client on demand (the panel polls; we never re-render the screen per event).
   const getSnapshot = React.useCallback(() => clientRef.current?.snapshot() ?? null, []);
+  const getCodeConnection = React.useCallback((computerId?: string) => {
+    if (!accountId || !deviceId || useComputerStore.getState().account !== accountId) return;
+    return clientRef.current?.codeConnectionInput({ accountId, deviceId, computerId });
+  }, [accountId, deviceId]);
   const getDiagLog = React.useCallback(() => clientRef.current?.getDiagLog() ?? [], []);
   // The durable per-message ledger (#314) — every prompt turn's lifecycle keyed by requestId.
   const getLedger = React.useCallback(() => clientRef.current?.getLedger() ?? [], []);
@@ -1728,6 +1733,7 @@ function useLucidAskState() {
       providerOf,
       cloneRepo,
       getSnapshot,
+      getCodeConnection,
       getDiagLog,
       getLedger,
       sendIncident,
@@ -1778,6 +1784,7 @@ function useLucidAskState() {
       providerOf,
       cloneRepo,
       getSnapshot,
+      getCodeConnection,
       getDiagLog,
       getLedger,
       sendIncident,

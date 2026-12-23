@@ -10,6 +10,7 @@ import {
   type TurnRecord,
 } from '@/lib/roomClient';
 import type { TurnState } from '@/lib/flightRecorder';
+import { codeConnectionDetails, type CodeConnectionInput } from '@lucidity/shared';
 
 /**
  * Everything the room diagnostics panel *reads*, in a module with no platform twin.
@@ -244,10 +245,12 @@ export function buildDump(
 export function DiagDot({
   onPress,
   getSnapshot,
+  getCodeConnection,
   restoringWorkspaces,
 }: {
   onPress: () => void;
   getSnapshot: () => RoomSnapshot | null;
+  getCodeConnection?: () => CodeConnectionInput | undefined;
   restoringWorkspaces: boolean;
 }) {
   const [, refresh] = React.useReducer((tick: number) => tick + 1, 0);
@@ -256,14 +259,19 @@ export function DiagDot({
     return () => clearInterval(id);
   }, []);
   // A restore transition can render between polls. Read the room then too.
-  const color = dotColor(getSnapshot());
+  const input = getCodeConnection?.();
+  const details = input && codeConnectionDetails(input);
+  const relayColor = dotColor(getSnapshot());
+  const color = relayColor === GREEN && input &&
+    (input.identity !== 'current' || input.presenceFresh === false || input.relay !== 'connected') ? AMBER : relayColor;
   const restoring = restoringWorkspaces && color === GREEN;
   return (
     <Pressable
       onPress={onPress}
       hitSlop={14}
       accessibilityRole="button"
-      accessibilityLabel={restoring ? 'Connection diagnostics, restoring workspaces' : 'Connection diagnostics'}
+      accessibilityLabel={restoring ? 'Connection diagnostics, restoring workspaces'
+        : details ? `Connection diagnostics. ${details[0]?.value}. ${details[1]?.value}.` : 'Connection diagnostics'}
       aria-busy={restoring}
       style={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}
     >
@@ -290,6 +298,7 @@ export interface RoomDiagnosticsProps {
   visible: boolean;
   onClose: () => void;
   getSnapshot: () => RoomSnapshot | null;
+  getCodeConnection?: () => CodeConnectionInput | undefined;
   getDiagLog: () => readonly RoomDiagEvent[];
   getLedger: () => readonly TurnRecord[];
   sendIncident: IncidentSend;

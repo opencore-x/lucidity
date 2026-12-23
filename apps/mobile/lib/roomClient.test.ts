@@ -18,7 +18,7 @@ import {
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
-import { CodeRequestSchema } from '@lucidity/shared';
+import { codeConnectionDetails, CodeRequestSchema } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { recoverOrSendCode } from './savedCodeDelivery';
 import type { OutboxItem } from './outbox';
@@ -26,6 +26,33 @@ import { outOfOrderDeltas, turnId } from '../../../packages/shared/test/codeRepl
 import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
+
+test('Code indicators need current presence after each reconnect and hide evidence after an identity change', async t => {
+  const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
+  const { client, socket } = await makeClient({ indicatorScope: scope });
+  t.after(() => client.close());
+  socket().open();
+  const connection = (target = scope) => codeConnectionDetails(client.codeConnectionInput(target));
+  assert.equal(connection()[0]?.value, 'Connected through relay');
+  for (let attempt = 0; attempt < 20; attempt++) {
+    client.reconnect();
+    await tick();
+    socket().onopen?.(); // The new relay socket opened, but it has yet to report presence.
+    assert.equal(connection()[0]?.value, 'Reachability unknown');
+    presence(socket(), true);
+    assert.equal(connection()[0]?.value, 'Connected through relay');
+  }
+  client.codeReadRoutes.bind(scope);
+  await client.codeReadRoutes.probe('lan', async () => ({ state: 'ready', value: {
+    scope, expiresAt: Date.now() + 60_000, read: async () => assert.fail('observing must not issue reads'),
+  } }));
+  assert.equal(connection()[0]?.value, 'Verified on local network');
+  assert.equal(connection({ ...scope, accountId: 'another-account' })[0]?.value, 'Reachability unknown');
+  assert.equal(connection({ ...scope, computerId: 'another-computer' })[0]?.value, 'Reachability unknown');
+  socket().drop(4401);
+  assert.equal(connection()[0]?.value, 'Access needs verification');
+  assert.equal(connection()[3]?.value, 'Access needs verification');
+});
 
 test('tagged Code turns carry the original source and workspace revision, and require reply support', async t => {
   const { client, socket } = await makeClient();
@@ -494,6 +521,7 @@ async function makeClient(
     onReposPush?: (repos: unknown[]) => void;
     onYield?: (outcome: DeviceYield | null) => void;
     onObservedEvent?: ConstructorParameters<typeof LucidRoomClient>[0]['onObservedEvent'];
+    indicatorScope?: ConstructorParameters<typeof LucidRoomClient>[0]['indicatorScope'];
   } = {}
 ) {
   const sockets: FakeSocket[] = [];
@@ -510,6 +538,7 @@ async function makeClient(
     onReposPush: opts.onReposPush,
     onYield: opts.onYield,
     onObservedEvent: opts.onObservedEvent,
+    indicatorScope: opts.indicatorScope,
     socketFactory: (url) => {
       urls.push(url);
       const s = new FakeSocket();

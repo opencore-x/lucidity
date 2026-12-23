@@ -1,5 +1,6 @@
 import { perf } from '@/lib/perfMeter';
 import { PerfBlock } from './PerfBlock';
+import { CodeConnectionDetails } from './CodeConnectionDetails';
 import * as React from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
 import { Host, Picker, Text as UIText } from '@expo/ui/swift-ui';
@@ -83,6 +84,7 @@ export function RoomDiagnostics({
   visible,
   onClose,
   getSnapshot,
+  getCodeConnection,
   getDiagLog,
   getLedger,
   sendIncident,
@@ -102,7 +104,7 @@ export function RoomDiagnostics({
   const [now, setNow] = React.useState(() => Date.now());
   const [perfReading, setPerfReading] = React.useState(() => perf.read());
   const [copied, setCopied] = React.useState(false);
-  const [tab, setTab] = React.useState<DiagTab>('turns');
+  const [tab, setTab] = React.useState<DiagTab>(getCodeConnection ? 'connection' : 'turns');
   // Heartbeat is ~half the log and buries the events that matter, so fold it by default.
   const [hideHeartbeats, setHideHeartbeats] = React.useState(true);
   // 'idle' | 'sending' | a result banner after a "Send to Mac" tap (#314 step 4).
@@ -267,7 +269,8 @@ export function RoomDiagnostics({
                 {tab === 'connection' ? (
                   <>
                     <View style={{ marginBottom: 8 }}>
-                      <Row
+                      {getCodeConnection ? <CodeConnectionDetails
+                        input={getCodeConnection() ?? { identity: 'unknown', relay: 'unknown' }} scheme={scheme} now={now} /> : <Row
                         label="daemon"
                         value={
                           snap.daemonConnected
@@ -275,7 +278,7 @@ export function RoomDiagnostics({
                             : 'offline — not in this room'
                         }
                         color={snap.daemonConnected ? GREEN : RED}
-                      />
+                      />}
                       <Row label="env" value={apiUrl.replace(/^https?:\/\//, '')} />
                       <Row
                         label="room socket"
