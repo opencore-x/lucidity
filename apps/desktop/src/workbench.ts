@@ -300,6 +300,7 @@ export class RemoteWorkbench {
         orchestratorWorkspaceId: role?.mode === 'worker' ? this.workspaceId(role.repoId, role.parentWorkerId) : undefined,
         assignedByWorkspaceId: this.activeAssignment(entry, view.activeId),
         canChangeOrchestration: this.canChangeOrchestration(entry, view, hasDelivery),
+        canCreateRoles: this.connection.view.presence?.runtime?.features.includes('worktree-roles') ?? false,
         completedTurnId: hasDelivery || this.sending.has(entry) ? undefined : view.completedTurnId,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
@@ -1064,6 +1065,46 @@ export class RemoteWorkbench {
     }
     if (epoch !== this.epoch || client !== this.connection.client) throw new Error('The connection changed. Reopen the conversation.');
     return response;
+  }
+  /** Creates a worktree that already has its role. Nothing is sent to an agent. */
+  private async createRole(entry: Conversation, role: 'orchestrator' | 'worker') {
+    if (!this.connection.view.presence?.runtime?.features.includes('worktree-roles'))
+      throw new Error('Update Lucidity on your computer to create Orchestrators and Workers from the sidebar.');
+    const { repoId } = entry.workspace;
+    if (!repoId) throw new Error('Select a repository.');
+    let orchestrationParent: WorkspaceCommand['orchestrationParent'];
+    if (role === 'worker') {
+      const parent = entry.orchestration;
+      if (parent?.mode !== 'orchestrator' || parent.pending || entry.workspace.preparing || entry.workspace.preparationError || this.archiving.has(entry))
+        throw new Error('Add a Worker to a ready Orchestrator.');
+      const { workerId } = entry.workspace;
+      orchestrationParent = workerId ? { workerId, revision: '0' } : { revision: entry.revision ?? '0' };
+    }
+    const parentId = entry.workspace.id;
+    const workerId = uuidv7();
+    const command: WorkspaceCommand = { action: 'create-role', repoId, workerId,
+      ...(orchestrationParent ? { orchestrationParent } : { orchestrationMode: 'orchestrator' }) };
+    this.creatingWorker = { workerId, from: this.activeId };
+    try {
+      let saved: SavedWorkspace;
+      try { saved = await this.command(command); }
+      catch (error) {
+        let found: SavedWorkspace | undefined;
+        await this.settle(error, async () => {
+          found = await this.command({ action: 'list', repoId });
+          return found.workers.some(item => item.workerId === workerId);
+        }, role === 'worker' ? 'The Worker wasn’t created. Try again.' : 'The Orchestrator wasn’t created. Try again.');
+        saved = found!;
+      }
+      this.applyList(saved);
+      const worker = saved.workers.find(item => item.workerId === workerId);
+      const created = worker && this.entries.get(this.workspaceId(worker.repoId, worker.workerId));
+      const confirmed = created?.orchestration && (role === 'worker'
+        ? created.orchestration.mode === 'worker' && this.workspaceId(repoId, created.orchestration.parentWorkerId) === parentId
+        : created.orchestration.mode === 'orchestrator' && !created.orchestration.pending);
+      if (!created || !confirmed) throw new Error('The computer did not confirm this worktree’s role. Refresh repositories before trying again.');
+      if (this.activeId === created.workspace.id) await this.history(created);
+    } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
   }
   /** Read a change back after its reply was lost; see settleLostReply. */
   private settle(error: unknown, landed: () => Promise<boolean>, failure: string): Promise<void> {
@@ -2249,6 +2290,11 @@ export class RemoteWorkbench {
         if (!attempt.doctor) { this.archiveAttempts.delete(entry); this.archiving.delete(entry); }
         this.publish();
       }
+    }
+    else if (method === 'newTask' && (args.role === 'orchestrator' || args.role === 'worker')) {
+      this.requireControl();
+      if (this.creatingWorker) throw new Error('A worktree is already being created.');
+      await this.createRole(entry, args.role);
     }
     else if (method === 'newTask') {
       this.requireControl();

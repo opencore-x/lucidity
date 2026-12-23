@@ -112,6 +112,8 @@ export interface Workspace {
   /** Parent for a temporary Worker assignment in an Agent worktree. */
   assignedByWorkspaceId?: string;
   canChangeOrchestration?: boolean;
+  /** The computer can create this repository's Orchestrators and Workers with their role. */
+  canCreateRoles?: boolean;
   mcpScope?: string;
   mcp?: import('./mcpInventory.js').McpInventoryState;
   conversationRevision?: string;
@@ -353,7 +355,8 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   conversationSearch: { input: { workspaceId: string; revision: string; token: string; search: import('@lucidity/shared').ConversationSearchRequest };
     output: import('@lucidity/shared').ConversationSearchResult };
   cancelConversationSearch: { input: { token: string }; output: void };
-  newTask: { input: { workspaceId: string; asOrchestrator?: boolean }; output: Snapshot };
+  /** `role` creates from the sidebar: a standalone Orchestrator, or a Worker of the selected Orchestrator. */
+  newTask: { input: { workspaceId: string; asOrchestrator?: boolean; role?: 'orchestrator' | 'worker' }; output: Snapshot };
   archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
   renameWorkspace: { input: { workspaceId: string; title: string }; output: Snapshot };
   setOrchestrationMode: { input: { workspaceId: string; mode: 'direct' | 'orchestrator' }; output: Snapshot };
