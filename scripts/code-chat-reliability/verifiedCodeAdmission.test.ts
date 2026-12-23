@@ -96,7 +96,7 @@ test('relay ownership transfers and disconnects fence writes while a lost receip
   }
   const nonce = fixtureId();
   receiver.connected(nonce);
-  relay.attach(alice.accountId, daemon, { computerId: alice.computerId, protocol: alice.protocol, nonce });
+  relay.attach(alice.accountId, daemon, { computerId: alice.computerId, protocol: alice.protocol, nonce, version: '0.18.0' });
   assert.ok(rooms.activity(alice.accountId, left, 'input'));
   relay.publish(alice.accountId);
   const firstState = frames.at(-1), firstFence = gate.fence;

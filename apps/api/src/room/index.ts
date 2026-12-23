@@ -23,11 +23,11 @@ import { computerStore, type ComputerStore } from './computers.js';
 import { trackCredential, credentialEpoch } from './credentialSockets.js';
 import { CaptureBridge } from './captureBridge.js';
 import { refuseSocket, relayLimits, type RelayLimits } from './limits.js';
-import { closeUpdateAccountConnections, closeUpdateConnections, sweepUpdateConnections, updateWorkState } from './updates.js';
+import { closeUpdateAccountConnections, closeUpdateConnections, hostReadUpdateReady, sweepUpdateConnections, updateWorkState } from './updates.js';
 import { computerSetupChanging, computerSetupEpoch, observeComputerSetup } from './computerSetupGate.js';
 import { isAppError } from '../lib/errors.js';
 import type { HostPrincipal } from '../lib/computerHostAuth.js';
-import { RelayCodeControllerPublisher, verifiedRoomDevice } from './codeController.js';
+import { matchesCodeControllerRuntime, RelayCodeControllerPublisher, verifiedRoomDevice } from './codeController.js';
 import { COMPUTER_PROTOCOL, RELAY_CODE_CONTROLLER_TYPE } from '@lucidity/shared';
 
 function registrationRefusal(error: unknown): [number, string] {
@@ -252,7 +252,7 @@ export function createRoomHandler(
   computerAlerts: Pick<ComputerAlerts, 'receive'> = computerWarnings,
   limits: RelayLimits = relayLimits,
   codeTrace = relayCodeTrace,
-  codeControl = { enabled: propagateCodeController(), ready: updateWorkState },
+  codeControl = { enabled: propagateCodeController(), ready: hostReadUpdateReady },
 ) {
   // Runtime health is live only. Durable computer identity belongs to the authenticated account.
   const runtimes = new Map<string, ComputerRuntime>();
@@ -261,9 +261,8 @@ export function createRoomHandler(
     typeof computerId === 'string' && computerId === runtimeComputers.get(userId) &&
     !!registry.peer(userId, 'daemon') && !computerSetupChanging(userId);
   const codeControllers = codeControl.enabled ? new RelayCodeControllerPublisher(registry,
-    (id, computer, access, protocol) => canRoute(id, computer) && runtimes.get(id)?.protocol === protocol &&
-      runtimes.get(id)?.managedUpdates === 1 &&
-      codeControl.ready(id, computer, access.installationId, access.releaseId, protocol) === 'ready') : undefined;
+    (id, binding, access) => canRoute(id, binding.computerId) && matchesCodeControllerRuntime(runtimes.get(id), binding) &&
+      !!access.releaseId && codeControl.ready(id, binding.computerId, access.installationId, access.releaseId, binding.version, binding.protocol)) : undefined;
   const expanded = new WeakSet<object>();
   const presenceReads = new Map<string, symbol>();
   const pushPresence = async (userId: string) => {
@@ -372,6 +371,7 @@ export function createRoomHandler(
     // Captured so a late close from a superseded connection can't evict the live one.
     let joined: WSContext<NodeWebSocket> | null = null;
     let stopObservingSetup: (() => void) | undefined;
+    let latestHelloRuntime: ComputerRuntime | undefined;
     let identity = {
       id: deviceId?.slice(0, 128) || 'legacy',
       name: machine?.trim().slice(0, 120) || 'Your computer',
@@ -634,14 +634,18 @@ export function createRoomHandler(
               if (role !== 'daemon') return;
               const hello = ComputerHelloSchema.safeParse(frame);
               if (!hello.success) {
+                codeControllers?.detach(userId, ws);
                 refuseSocket(ws, 4400, 'Incompatible computer registration');
                 return;
               }
               if (deviceId && hello.data.id !== deviceId) {
+                codeControllers?.detach(userId, ws);
                 refuseSocket(ws, 4401, 'Computer identity changed');
                 return;
               }
               identity = { id: hello.data.id, name: hello.data.name };
+              latestHelloRuntime = hello.data.runtime;
+              codeControllers?.runtimeChanged(userId, ws, latestHelloRuntime);
               observe(true, hello.data.runtime);
               return;
             }
@@ -659,10 +663,11 @@ export function createRoomHandler(
                   registry.forward(userId, 'phone', JSON.stringify({
                     ...probe.data, type: 'daemon_update_ready', ...(routed ? { computerId } : {}),
                   }));
+                  const binding = { computerId, nonce: probe.data.nonce, protocol: COMPUTER_PROTOCOL, version: probe.data.version };
                   if (routed && user?.verifiedCodeHost === computerId && c.req.query('codeController') === '1' &&
                       setupEpoch === computerSetupEpoch(userId) &&
-                      runtime?.managedUpdates === 1 && runtime.protocol === COMPUTER_PROTOCOL && version === probe.data.version)
-                    codeControllers?.attach(userId, ws, { computerId, nonce: probe.data.nonce, protocol: runtime.protocol });
+                      matchesCodeControllerRuntime(runtime, binding) && matchesCodeControllerRuntime(latestHelloRuntime, binding))
+                    codeControllers?.attach(userId, ws, binding);
                 }).catch(() => refuseSocket(ws, 1011, 'Computer routing failed'));
               }
               return;
