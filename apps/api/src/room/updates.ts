@@ -190,3 +190,10 @@ export function updateWorkState(userId: string, computerId: string | undefined, 
   if (['waiting_for_work', 'restarting', 'verifying'].includes(room.status.status.phase)) return 'update_computer';
   return 'ready';
 }
+
+/** Enrollment needs a compatibility verdict for the version the live daemon reports. */
+export function hostReadUpdateReady(userId: string, computerId: string, deviceId: string, releaseId: string,
+  version: string, protocol: number): boolean {
+  return rooms.get(userId)?.status?.status.installedVersion === version &&
+    updateWorkState(userId, computerId, deviceId, releaseId, protocol) === 'ready';
+}
