@@ -20,6 +20,46 @@ test('a linked completion adds a single transcript reply without changing queue 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
 
+test('a matching linked report hides only its generated transcript notice and exact report replays', () => {
+  const reportId = '01900000-0000-7000-8000-000000000008';
+  const replayId = '01900000-0000-7000-8000-000000000009';
+  const worker = 'Review "Build"';
+  for (const [notice, outcome] of [
+    ['Another agent replied', 'Reply received'],
+    ['A request to another agent was cancelled', 'Cancelled'],
+    ['Another agent could not finish', 'Could not finish'],
+  ]) {
+    const prompt = `${notice}: ${JSON.stringify(worker)}, request ${second} (round 2 of 3, first request ${first}).`;
+    const handoff = { sender: 'Lucidity', message: prompt, continuationOf: second };
+    const continuation = { ...run([{ type: 'done', text: 'Coordinator follow-up.' }], true), prompt, agentHandoff: handoff };
+    const report = { ...run([{ type: 'done', text: `${worker} · ${outcome}\n\nWorker details.` }], true), prompt: '',
+      requestId: reportId, linkedCompletion: { handoffId: second } };
+    const view = conversationView('workspace', [continuation, report, { ...report, requestId: replayId }]);
+    assert.deepEqual([...view.hiddenMessageIds].sort(), [`${first}:user`, `${replayId}:handoff-completion`].sort());
+    assert.ok(view.messages.some(message => message.text === prompt), 'the original transcript is still available');
+    assert.deepEqual(view.messages.filter(message => !view.hiddenMessageIds.has(message.id)).map(message => message.text),
+      ['Coordinator follow-up.', `${worker} · ${outcome}\n\nWorker details.`]);
+
+    const unmatched: [ConversationRun, ConversationRun[]][] = [
+      [continuation, []],
+      [continuation, [{ ...report, linkedCompletion: { handoffId: first } }]],
+      [continuation, [report, { ...report, requestId: replayId, frames: [{ type: 'done', text: 'Conflicting report.' }] }]],
+      [continuation, [{ ...report, frames: [{ type: 'done', text: 'Another title · Reply received\n\nUnrelated.' }] }]],
+      [{ ...continuation, agentHandoff: undefined }, [report]],
+      [{ ...continuation, agentHandoff: { ...handoff, sender: 'Worker' } }, [report]],
+      [{ ...continuation, prompt: 'Meaningful next action' }, [report]],
+      [{ ...continuation, prompt: 'Inspect the result', agentHandoff: { ...handoff, message: 'Inspect the result' } }, [report]],
+      [{ ...continuation, fileNames: ['notes.md'] }, [report]],
+    ];
+    for (const [candidate, reports] of unmatched) {
+      assert.equal(conversationView('workspace', [candidate, ...reports]).hiddenMessageIds.has(`${first}:user`), false);
+    }
+    const queued = conversationView('workspace', [{ ...continuation, terminated: false, frames: [{ type: 'queue_state', state: 'queued' }] }, report]);
+    assert.equal(queued.queue[0]?.text, prompt);
+    assert.ok(!queued.hiddenMessageIds.has(`${first}:user`));
+  }
+});
+
 test('only a successful settled turn is ready to review', () => {
   const done = run([{ seq: 1, type: 'done', text: 'Done' }], true);
   assert.equal(conversationView('workspace', [done]).completedTurnId, first);

@@ -282,6 +282,8 @@ export class RemoteWorkbench {
     const control = this.online && connection.presence?.readOnly === false;
     const workspaces = [...this.entries.values()].map((entry) => {
       const view = this.project(entry);
+      const { hiddenMessageIds, ...presentation } = view;
+      const messages = hiddenMessageIds.size ? view.messages.filter(message => !hiddenMessageIds.has(message.id) || message.delivery) : view.messages;
       approvals.push(...view.approvals);
       const account = this.exclusive(entry);
       const canQueue = this.canQueue(entry, view);
@@ -292,7 +294,7 @@ export class RemoteWorkbench {
       const failedFollowUp = view.queue.some(prompt => prompt.delivery?.retryable);
       const hasDelivery = this.hasDelivery(entry);
       const role = entry.orchestration;
-      return { ...entry.workspace, ...view, provider, exclusiveAccount: this.recheckingOrdinary(entry, account) ? undefined : account,
+      return { ...entry.workspace, ...presentation, messages, provider, exclusiveAccount: this.recheckingOrdinary(entry, account) ? undefined : account,
         exclusiveAccountDisplay: this.accountRoutes.displayWhileChecking(this.routeTarget(entry), this.ready),
         ...this.composerModel(entry, provider),
         ...(account?.id && entry.workspace.provider !== provider ? { model: '', effort: 'auto' } : {}),
@@ -303,7 +305,7 @@ export class RemoteWorkbench {
         completedTurnId: hasDelivery || this.sending.has(entry) ? undefined : view.completedTurnId,
         mcpScope: this.mcpKey(entry), mcp: this.mcp.get(this.mcpKey(entry)),
         conversationRevision: entry.revision,
-        ...this.olderHistory.state(entry.workspace.id, entry.historyOrder ?? [], view.messages),
+        ...this.olderHistory.state(entry.workspace.id, entry.historyOrder ?? [], messages),
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) || this.deliveries.has(prompt.id) })),
         queueChecking: this.queueRecovery.has(entry),
         checkingRepositoryPermissions: this.ready && checkingAccountRoute(account),
