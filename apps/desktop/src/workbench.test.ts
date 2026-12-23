@@ -3014,6 +3014,28 @@ test('shell commands require control, stream in chat, reopen and stop without an
   } finally { await f.close(); }
 });
 
+test('a Worker checks its fixed revision before dispatching a shell command', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', true);
+  preloadWorkers(f, 1);
+  try {
+    const { client, workbench } = f.desktop();
+    const workerId = f.workers[0].workerId;
+    const worker = () => workbench.snapshot.workspaces.find(workspace => workspace.workerId === workerId);
+    await until(() => !!worker());
+    const workspaceId = worker()!.id;
+    await workbench.call('activate', { workspaceId });
+    client.takeControl(); await until(() => !!worker()?.canSend);
+    await workbench.call('shellStart', { workspaceId, command: 'git status' });
+    assert.equal(worker()?.messages.find(message => message.shell)?.shell?.command, 'git status');
+    const scoped = f.requests.filter(request => request.kind === 'workspace-io')
+      .map(request => request.command as { workerId?: string; operation: { action: string; expectedRevision?: string } })
+      .filter(request => ['shellReceipt', 'shellStart'].includes(request.operation.action));
+    assert.deepEqual(scoped.map(request => [request.workerId, request.operation.action, request.operation.expectedRevision]),
+      [[workerId, 'shellReceipt', '0'], [workerId, 'shellStart', '0']]);
+    assert.equal(f.shellCommands.length, 1);
+  } finally { await f.close(); }
+});
+
 test('a lost shell acknowledgement is reconciled from saved output without executing twice', async () => {
   const f = await fixture(true, false, 'canonical-phone-session', true);
   try {
