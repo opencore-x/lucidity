@@ -19,6 +19,7 @@ type Route = Scope & {
 type View = Omit<ProviderAccountsView, 'workspaceRoutes'> & { exclusiveSupported?: true; workspaceRoutes?: Route[] };
 type Rule = ProviderAccountRule & { exclusive?: true };
 export type RouteTarget = Scope & { id: string; revision?: string; session?: string };
+export type AccountRouteReadMode = 'reset' | 'reconnect' | 'poll' | 'changed' | 'retry';
 type Reading = { target: RouteTarget; account?: ExclusiveAccount; stale?: boolean; wasOrdinary?: boolean };
 type List = (command: { action: 'list'; workspaces?: Scope[] }) => Promise<View>;
 
@@ -111,10 +112,11 @@ export class AccountRoutes {
     }
   }
 
-  async refresh(targets: RouteTarget[], list: List, mode: 'reset' | 'reconnect' | 'poll' | 'changed') {
+  async refresh(targets: RouteTarget[], list: List, mode: AccountRouteReadMode) {
     const previous = this.routes;
-    let partial = mode === 'changed' && !!previous && !this.paused;
-    let todo = partial ? targets.filter(target => checkingAccountRoute(this.get(target))) : targets;
+    let partial = (mode === 'changed' || mode === 'retry') && !!previous && !this.paused;
+    const pendingState = mode === 'retry' ? 'repository-unknown' : 'checking';
+    let todo = partial ? targets.filter(target => this.get(target)?.state === pendingState) : targets;
     const keepOrdinary = mode !== 'reset' && this.paused !== 'checking' && this.paused !== 'unavailable';
     if (partial && !todo.length) return;
     const generation = ++this.generation;

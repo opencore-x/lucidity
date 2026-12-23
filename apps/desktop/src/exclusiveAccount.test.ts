@@ -97,10 +97,16 @@ test('an unknown worker route allows local drafts only on a previously verified 
   assert.equal(routes.isVerifiedOrdinary(worker), false);
   assert.equal(routes.canSaveOrdinary({ ...worker, session: 'new' }), false);
   assert.equal(routes.canSaveOrdinary(main), false);
+  routes.invalidate(main.id);
+  await routes.refresh([main, worker], async command => {
+    assert.deepEqual(command.workspaces, [{ repoId: main.repoId }]);
+    return view(exclusive);
+  }, 'changed');
+  assert.equal(routes.get(worker)?.state, 'repository-unknown');
   await routes.refresh([main, worker], async command => {
     assert.deepEqual(command.workspaces, [{ repoId: worker.repoId, workerId: worker.workerId }]);
     return view(ordinary);
-  }, 'changed');
+  }, 'retry');
   assert.equal(routes.isVerifiedOrdinary(worker), true);
   assert.equal(routes.get(main)?.state, 'ready');
   await routes.refresh([main, worker], async () => view(exclusive, unknown), 'reset');

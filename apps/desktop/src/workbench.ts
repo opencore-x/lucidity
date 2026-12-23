@@ -1,4 +1,4 @@
-import { AccountRoutes, checkingAccountRoute, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
+import { AccountRoutes, checkingAccountRoute, type AccountRouteReadMode, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
 import { codeReceiptDecision, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { computerIssue } from './workbenchNotices.js';
@@ -92,6 +92,8 @@ export class RemoteWorkbench {
   private accountRoutes = new AccountRoutes();
   private routeFailures = 0;
   private routeTimer?: ReturnType<typeof setTimeout>;
+  private routeRetryTimer?: ReturnType<typeof setTimeout>;
+  private routeRetryDue = false;
   private routeRead?: Promise<void>;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
@@ -219,6 +221,7 @@ export class RemoteWorkbench {
     this.searchRead?.controller.abort();
     this.olderHistory.clear();
     clearTimeout(this.routeTimer);
+    this.clearRouteRetry();
     this.accountRoutes.disconnect();
     this.clearRecovery();
     this.historyPreloadQueue = [];
@@ -1206,13 +1209,30 @@ export class RemoteWorkbench {
       void this.refreshAccounts('changed');
     }, 32);
   }
-  private async refreshAccounts(mode: 'reset' | 'reconnect' | 'poll' | 'changed' = 'reset') {
+  private clearRouteRetry() {
+    clearTimeout(this.routeRetryTimer);
+    this.routeRetryTimer = undefined;
+    this.routeRetryDue = false;
+  }
+  private scheduleRouteRetry() {
+    if (this.routeRetryTimer) return;
+    const wait = this.routeRetryDue ? 0 : Math.min(30_000, 2000 * 2 ** Math.min(this.routeFailures++, 4));
+    this.routeRetryTimer = setTimeout(() => {
+      this.routeRetryTimer = undefined;
+      // The active read will rearm this deadline when it settles.
+      this.routeRetryDue = !!this.routeRead;
+      if (!this.routeRetryDue) void this.refreshAccounts(this.accountRoutes.needsRetry ? 'poll' : 'retry');
+    }, wait);
+    this.routeRetryTimer.unref?.();
+  }
+  private async refreshAccounts(mode: AccountRouteReadMode = 'reset') {
     if (this.closed || !this.ready || !this.knownFeatures?.includes('provider-accounts')) return;
     // Only a reset or reconnect can supersede a read. Recheck the latest targets
     // when it finishes so repeated workspace pushes cannot starve the composer.
-    if ((mode === 'changed' || mode === 'poll') && this.routeRead) return;
+    if (mode !== 'reset' && mode !== 'reconnect' && this.routeRead) return;
     clearTimeout(this.routeTimer);
     this.routeTimer = undefined;
+    if (mode !== 'changed') this.clearRouteRetry();
     const routes = this.accountRoutes;
     const targets = [...this.entries.values()].map(entry => this.routeTarget(entry));
     const reading = routes.refresh(targets, async command => {
@@ -1228,17 +1248,12 @@ export class RemoteWorkbench {
     if (this.closed || !this.ready || routes !== this.accountRoutes) return;
     const pendingRepository = [...this.entries.values()].some(entry => entry.loaded && this.exclusive(entry)?.state === 'repository-unknown');
     if (routes.needsRetry || pendingRepository) {
-      const nextMode = routes.needsRetry ? 'poll' : 'changed';
-      const wait = Math.min(30_000, 2000 * 2 ** Math.min(this.routeFailures++, 4));
-      this.routeTimer = setTimeout(() => {
-        this.routeTimer = undefined;
-        void this.refreshAccounts(nextMode);
-      }, wait);
-      this.routeTimer.unref?.();
+      this.scheduleRouteRetry();
     } else {
+      this.clearRouteRetry();
       this.routeFailures = 0;
-      if (routes.locked && [...this.entries.values()].some(entry => this.exclusive(entry)?.state === 'checking')) this.scheduleRoutes();
     }
+    if (routes.locked && [...this.entries.values()].some(entry => this.exclusive(entry)?.state === 'checking')) this.scheduleRoutes();
     for (const item of this.deliveries.values()) {
       if (!isShellDelivery(item) && !this.deliveryTimers.has(item.request.id) &&
           !this.deliveryBusy.has(item.request.id)) this.scheduleDelivery(item, 0);
