@@ -1,7 +1,7 @@
 import { ChevronDown } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
 
-export function ComposerModel({ workspace, onClick }: { workspace: Workspace; onClick: () => void }) {
+export function ComposerModel({ workspace, disabled, onClick }: { workspace: Workspace; disabled?: boolean; onClick: () => void }) {
   const { provider, model, effort, selectedModel: selected } = workspace;
   const automatic = !model || model === 'default';
   const name = selected?.resolvedId || (selected?.id !== 'default' ? selected?.label : undefined)
@@ -11,7 +11,7 @@ export function ComposerModel({ workspace, onClick }: { workspace: Workspace; on
   const providerName = provider === 'codex' ? 'Codex' : 'Claude';
   const display = workspace.exclusiveAccount?.id && !name.startsWith(providerName) ? `${providerName} · ${name}` : name;
   const blocked = !!workspace.exclusiveAccount && workspace.exclusiveAccount.state !== 'ready';
-  return <button className="mode-button" disabled={blocked} title={`${providerName} · ${selected?.resolvedId || selected?.id || name} · ${level}${automatic ? ' · Provider default' : ''}`} aria-label="Model and effort" onClick={onClick}>
+  return <button className="mode-button" disabled={blocked || disabled} title={`${providerName} · ${selected?.resolvedId || selected?.id || name} · ${level}${automatic ? ' · Provider default' : ''}`} aria-label="Model and effort" onClick={onClick}>
     <span>{display}</span>
     <span className="model-effort">{level.replaceAll('_', ' ')}</span>
     <ChevronDown size={11} />

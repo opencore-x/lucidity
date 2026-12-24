@@ -451,6 +451,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     return workspaces.filter(item => !closed.has(repositoryId(item)))
       .map(item => ui.opened.includes(item.id) ? { ...item, opened: true } : item);
   }, [accountId, cached, computerId, savedSnapshot, snapshot, ui.closedRepositories, ui.opened]);
+  // A saved view names workspaces the computer has not listed yet. Nothing may ask about them until it has.
   const selectedWorkspace = cached ? ui.activeWorkspace ?? savedSnapshot?.activeId : snapshot?.activeId;
   const ws = sidebarWorkspaces.find(w => w.id === selectedWorkspace) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
@@ -472,7 +473,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const { view, setView, activityReady, watchActivity, automaticActivity } = useExplorerView(activityKey, ui.right && active);
   const shellDraft = !!wsId && (ui.drafts[wsId] || '').trimStart().startsWith('!');
   const worktreeActivity = ws && (archiving.has(ws.id) ? 'Archiving worktree…' : ws.lifecycle?.state === 'running' ? ws.lifecycle.message : ws.preparing ? 'Preparing worktree…' : undefined);
+  const unlisted = 'Waiting for your computer to list this workspace.';
   const unavailableTools = away ? (reconnecting ? 'Connect to your computer to use files, Git and terminals.' : '')
+    : cached ? unlisted
     : ws?.preparing ? 'Files will be available when worktree setup finishes.'
     : 'Update Lucidity on your paired computer to use files, Git and terminals.';
   const { files, directories, addFolder, setFiles, truncated, changes, fileStatus, fileError, gitStatus, gitError, refreshing, refresh } = useWorkspaceFiles(wsId, !!ws?.toolsAvailable, ui.right || quick);
@@ -945,6 +948,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
       return;
     }
     preparing.current.add(id);
+    const listed = !cached;
     setPreparingImages(current => ({ ...current, [id]: true }));
     const prepared: ComposerAttachment[] = [];
     try {
@@ -953,7 +957,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
         if (isComposerImage(file)) prepared.push(await prepareComposerImage(file));
         else {
           const pending = pendingComposerFile(file);
-          try { prepared.push(await finishComposerFile(id, pending)); }
+          // Send uploads anything still pending.
+          try { prepared.push(listed ? await finishComposerFile(id, pending) : pending); }
           catch (cause) {
             prepared.push(pending);
             setError(errorText(cause), id);
@@ -961,7 +966,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
         }
       }
       const photos = prepared.filter((item): item is ComposerImage => !isComposerDocument(item));
-      if (photos.length) void api.request('prepareImages', { workspaceId: id, images: photos }).catch(() => {
+      if (listed && photos.length) void api.request('prepareImages', { workspaceId: id, images: photos }).catch(() => {
         // Keep original bytes in the composer; Send can use the ordinary delivery path.
       });
     } catch (cause) { setError(errorText(cause), id); }
@@ -1150,6 +1155,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
             <RepositorySidebar
               workspaces={sidebarWorkspaces}
               offline={away}
+              unlisted={cached}
               restoring={snapshot?.restoringWorkspaces}
               selected={wsId} collapsed={ui.collapsedRepos}
               reviewedWorktreeRuns={ui.reviewedWorktreeRuns}
@@ -1837,7 +1843,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           }
                           const added = nextImages.filter((item): item is ComposerImage => !isComposerDocument(item) &&
                             !(images[ws.id] ?? []).some(previous => previous.id === item.id));
-                          if (added.length) void api.request('prepareImages', { workspaceId: ws.id, images: added }).catch(() => {});
+                          if (!cached && added.length) void api.request('prepareImages', { workspaceId: ws.id, images: added }).catch(() => {});
                           setUI(current => ({ ...current, drafts: { ...current.drafts, [ws.id]: text },
                             messageTags: { ...current.messageTags, [ws.id]: tag },
                           }));
@@ -1848,8 +1854,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       />
                       <div className={`composer-actions${ws.orchestrationMode ? ' has-orchestration' : ''}`}>
                         {ws.exclusiveAccount && <AccountPin account={ws.exclusiveAccount} />}
-                        <ComposerModel workspace={ws} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />
-                        {active && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
+                        <ComposerModel workspace={ws} disabled={cached} onClick={() => setModal({ workspaceId: ws.id, refresh: false })} />
+                        {active && !cached && <ComposerMcp key={`${ws.id}:${ws.provider}`} workspaceId={ws.id} provider={ws.provider} scope={ws.mcpScope} inventory={ws.mcp} />}
                         {fast.option && <ComposerFast provider={fast.option.provider} enabled={!!fast.input.fastMode} toggle={fast.toggle} />}
                         {active && snapshot?.usage && <ComposerUsage key={`${ws.id}:${snapshot.usage.scope}`} usage={snapshot.usage} settings={() => setModal('accounts')} />}
                         <div className="spacer" />
@@ -1907,7 +1913,11 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                   onChange={(terminalHeight) => updateUI({ terminalHeight })}
                 />
               )}
-              {ui.terminal && (
+              {ui.terminal && (cached ? (
+                <section className="terminal-panel">
+                  <div className="terminal-connection" role="status">The terminal opens when your computer lists this workspace.</div>
+                </section>
+              ) : (
                 <Terminal
                   key={ws.id}
                   workspaceId={ws.id}
@@ -1917,7 +1927,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                   onClose={() => updateUI({ terminal: false })}
                   onError={setError}
                 />
-              )}
+              ))}
             </div>
           )}
         </main>
@@ -1977,7 +1987,8 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                 )}
                 {ws.toolsAvailable && view === 'changes' && gitError && <p className="sidebar-empty" role="status">{gitError}{changes ? ' Showing the last received changes.' : ''} <button className="text-button" disabled={refreshing} onClick={refresh}>Retry</button></p>}
                 <div hidden={view !== 'activity'} className={`activity-viewport${view === 'activity' && automaticActivity ? ' activity-reveal' : ''}`}>
-                  <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} notices={notices} />
+                  {cached ? <p className="sidebar-empty" role="status">{unlisted}</p>
+                    : <ActivityPanel key={activityKey} workspace={ws} enabled={active && watchActivity} onReady={activityReady} notices={notices} />}
                 </div>
                 {view === 'activity' ? null
                 : !ws.toolsAvailable ? <p className="sidebar-empty" role="status">{unavailableTools}</p>
