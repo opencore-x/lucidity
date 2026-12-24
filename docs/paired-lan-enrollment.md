@@ -46,7 +46,19 @@ Android already browses this type and requires an exact instance name and port (
 
 A denied status check removes the affected enrollment and retires its key as soon as the status arrives. Any later revocation evidence applies to the original device record and pairing generation. A confirmed removal or pairing withdrawal also records a permanent revocation for that device record and pairing generation. After a generic sign-in failure, a fresh enrollment needs online authorization and proof from a new key.
 
-The iOS and Android native owners must connect key custody to their enrollment selectors and LAN permission lifecycle. Desktop still needs a platform TLS identity provider for the non-exportable key. The existing Desktop Node adapter takes a JS key and is unsuitable for this provider. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
+### iPhone and iPad
+
+The module holds the key in the Secure Enclave and exposes `prepareIdentity`, `signIdentity`, `installIdentity`, `matchesIdentity`, `discardIdentity`, `applyEnrollment` and `withdrawEnrollment`. Before it installs, matches or applies an enrollment it checks that the client certificate carries the held key, that the client and server leaves chain to the anchor, that the server leaf serves the endpoint hostname, that the peer equals the selected scope and that the lease is current and at most five minutes long. `withdrawEnrollment` is synchronous and revisions only move forward. Discarding the key in use withdraws it and removes its certificate.
+
+`pairedLanEnrollmentOwner` renews every 15 seconds inside the last minute of a lease, while the room is open, the computer is connected and the app is active. It asks for Settings plus the conversation last opened in Code, and enrolls again when that changes. A closed room, a backgrounded app, a failed request or a timeout changes nothing, and the lease runs out on its own. Sign-out, a different account, computer, protocol or release, an unpaired or unmanaged computer and a confirmed refusal withdraw it. With `installedLanReadsEnabled` off the owner is never created.
+
+The app declares `NSLocalNetworkUsageDescription`, and iOS asks at the first lookup, which only happens with the switch on. Apple's [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) lists resolving a `.local` name, including through dns_sd, as needing local network access. It asks for `NSBonjourServices` when an app registers or browses service types, and for the multicast entitlement when an app sends or receives multicast itself or browses arbitrary types. The app only calls `DNSServiceGetAddrInfo` for one hostname, so my reading is that neither is needed. That still has to be confirmed on a device.
+
+The saved enrollment is not restored when the app is relaunched offline, because the selection needs the pairing from the control plane first.
+
+### Still to do
+
+The Android bridge needs the same operations over `PairedLanAndroidIdentity`. Desktop still needs a platform TLS identity provider for the non-exportable key, since the existing Desktop Node adapter takes a JS key. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
 
 No write lease is issued by this control plane. A write requires a separate verified authority bound to the current controller generation through `CodeWriteAuthority`. Without that authority the daemon denies the write.
 
