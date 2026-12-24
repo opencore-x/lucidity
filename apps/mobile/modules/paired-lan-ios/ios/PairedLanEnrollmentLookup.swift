@@ -113,6 +113,13 @@ final class PairedLanAppleEnrollmentLookup {
     return true
   }
 
+  /// Withdraws the enrollment that uses this key, whatever its revision.
+  func retire(handle: String) -> Bool {
+    guard activeSelection?.record.handle == handle else { return false }
+    activeSelection = nil
+    return true
+  }
+
   func selection(handle: String, hostname: String) -> Selection? {
     guard let selected = activeSelection, isCurrent(selected), selected.record.handle == handle,
           selected.record.hostname == hostname,

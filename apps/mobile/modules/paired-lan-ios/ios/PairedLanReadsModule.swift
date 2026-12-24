@@ -2,6 +2,11 @@ import Foundation
 import ExpoModulesCore
 import Network
 
+private final class PairedLanEnrollmentException: Exception, @unchecked Sendable {
+  override var code: String { "LAN_FAILED" }
+  override var reason: String { "The paired LAN key handle is invalid." }
+}
+
 public final class PairedLanReadsModule: Module {
   private let queue = DispatchQueue(label: "lucidity.paired-lan-ios")
   private let enrollment = PairedLanAppleEnrollmentLookup()
@@ -12,6 +17,12 @@ public final class PairedLanReadsModule: Module {
   private var token = UUID().uuidString
   private var monitor: NWPathMonitor?
   private var pathObserved = false
+  private lazy var enroller = PairedLanAppleEnroller(keys: PairedLanAppleIdentity(), lookup: enrollment)
+
+  private func handle(_ value: String) throws -> UUID {
+    guard let handle = UUID(uuidString: value) else { throw PairedLanEnrollmentException() }
+    return handle
+  }
 
   private struct Discovery {
     let selected: PairedLanAppleEnrollmentLookup.Selection
@@ -47,21 +58,47 @@ public final class PairedLanReadsModule: Module {
     AsyncFunction("cancel") { (id: String) in
       self.queue.async { self.jobs[id]?() }
     }
+    AsyncFunction("prepareIdentity") { () -> [String: String] in
+      let key = try self.enroller.prepare()
+      return ["handle": key.handle.uuidString, "publicKey": key.publicKey.base64EncodedString()]
+    }.runOnQueue(queue)
+    AsyncFunction("signIdentity") { (handle: String, message: String) -> String in
+      try self.enroller.sign(self.handle(handle), message: Data(message.utf8)).base64EncodedString()
+    }.runOnQueue(queue)
+    AsyncFunction("installIdentity") { (handle: String, json: String, account: String, device: String,
+                                        computer: String, version: Int) -> Bool in
+      self.enroller.install(try self.handle(handle), enrollment: json, scope: PairedLanAppleScope(
+        accountId: account, deviceId: device, computerId: computer, protocolVersion: version))
+    }.runOnQueue(queue)
+    AsyncFunction("matchesIdentity") { (handle: String, json: String, account: String, device: String,
+                                        computer: String, version: Int) -> Bool in
+      self.enroller.matches(try self.handle(handle), enrollment: json, scope: PairedLanAppleScope(
+        accountId: account, deviceId: device, computerId: computer, protocolVersion: version))
+    }.runOnQueue(queue)
+    AsyncFunction("discardIdentity") { (handle: String) in
+      if try self.enroller.discard(self.handle(handle)) { self.invalidateSelection() }
+    }.runOnQueue(queue)
+    AsyncFunction("applyEnrollment") { (revision: Double, handle: String, json: String, account: String,
+                                        device: String, computer: String, version: Int) -> Bool in
+      guard !self.stopped, let revision = UInt64(exactly: revision), self.enroller.apply(revision: revision,
+          handle: try self.handle(handle), enrollment: json, scope: PairedLanAppleScope(
+            accountId: account, deviceId: device, computerId: computer, protocolVersion: version)) else { return false }
+      self.invalidateSelection()
+      return true
+    }.runOnQueue(queue)
+    // Synchronous, so nothing can use the enrollment once JS has this call's result.
+    Function("withdrawEnrollment") { (revision: Double) -> Bool in
+      self.queue.sync {
+        guard let revision = UInt64(exactly: revision), self.enroller.withdraw(revision: revision) else { return false }
+        self.invalidateSelection()
+        return true
+      }
+    }
     OnDestroy {
       self.queue.async {
         self.stopped = true
         self.stopObservingNetwork()
       }
-    }
-  }
-
-  // The trusted pairing owner supplies the record and permission decision in native code.
-  func updateEnrollment(revision: UInt64, active: PairedLanAppleScope?, localNetworkApproved: Bool,
-                        record: PairedLanAppleRecord?) {
-    queue.async {
-      guard !self.stopped, self.enrollment.replace(revision: revision, active: active,
-          localNetworkApproved: localNetworkApproved, record: record) else { return }
-      self.invalidateSelection()
     }
   }
 
