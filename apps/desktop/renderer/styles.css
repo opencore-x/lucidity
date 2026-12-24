@@ -966,11 +966,6 @@ kbd {
   border-radius: 12px;
   color: var(--text);
 }
-.message.agent-handoff {
-  background: #93d3ae0c;
-  box-shadow: inset 0 1px 0 #ffffff08;
-  backdrop-filter: blur(8px) saturate(120%);
-}
 .message.user > :last-child { margin-bottom: 0; }
 .message.user > .expandable-message > :last-child { margin-bottom: 0; }
 .message.user.message-entering { animation: message-enter 350ms cubic-bezier(.2,.8,.2,1); }
@@ -1930,7 +1925,7 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
   .composer-input, .queue { background: #252525; backdrop-filter: none; border-color: #777; }
   .queue-actions::before, .workspace-row > .sidebar-row-actions::before { left: 0; background: #252525; backdrop-filter: none; mask-image: none; }
   .workspace-row > .sidebar-row-actions::before { background: #383838; }
-  .message.user { background: #252525; backdrop-filter: none; border-color: #777; box-shadow: none; }
+  .message.user, .message.agent-handoff { background: #252525; border-color: #777; }
   .composer-footnote span:not(:empty) { background: var(--canvas); }
 }
 .explorer-heading {
