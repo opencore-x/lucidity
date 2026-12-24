@@ -1,6 +1,7 @@
 import { AccountRoutes, checkingAccountRoute, type AccountRouteReadMode, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
-import { codeReceiptDecision, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { codeReceiptDecision, deliverFrozenCode, freezeCodeSend, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { isVerifiedWorktreeText, restoreFrozenCodeSend, verifiedCodeRoutes, type VerifiedCodeWriteProvider } from '@lucidity/shared/client-code-writes';
 import { computerIssue } from './workbenchNotices.js';
 import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOrder.js';
 import { settleLostReply } from './lostReply.js';
@@ -32,6 +33,7 @@ import type { SupervisedHostReads } from './supervisedHostReads.js';
 
 const desktopCodeTrace = createCodeTurnTrace('desktop', process.env.LUCIDITY_CODE_TURN_TRACE === '1');
 const MAX_DELIVERY_CHECKS = 5;
+const codeDigest = (body: string) => createHash('sha256').update(body).digest('hex');
 const LEGACY_ACCOUNT_DELIVERY_ERROR = 'Check the required Codex account before sending. Your message is saved here.';
 const ROUTE_WAITING = 'Checking repository permissions…';
 
@@ -51,6 +53,7 @@ export interface WorkbenchConnection {
   readonly view: ConnectionView;
   readonly client?: RoomClient;
   readonly hostReads?: Pick<SupervisedHostReads, 'read'>;
+  readonly verifiedCodeWrites?: VerifiedCodeWriteProvider;
   ensureCapability?(request: DoctorRequest): void;
   doctorProgress?(id: string): DoctorProgress | undefined;
   readLocal?(computerId: string, command: WorkspaceIOCommand): Promise<{ result: unknown } | undefined>;
@@ -796,7 +799,7 @@ export class RemoteWorkbench {
     const item = this.deliveries.get(id); if (!item) return;
     // Recovery IDs are shared across devices. A frame proves that some message
     // arrived, but only the saved request digest proves that this draft arrived.
-    if (!isShellDelivery(item) && item.request.recoveryOf && !verified) { this.scheduleDelivery(item); return; }
+    if (!isShellDelivery(item) && (item.frozen || item.request.recoveryOf) && !verified) { this.scheduleDelivery(item); return; }
     if (this.codeTrace.enabled && !isShellDelivery(item) && isOrdinaryCodeTraceRequest(item.request))
       this.codeTrace.first(id, 'acceptance_observed');
     this.deliveries.delete(id); clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
@@ -855,6 +858,7 @@ export class RemoteWorkbench {
       return true;
     };
     if (!supported(item)) return;
+    if (item.frozen) return this.deliverVerifiedCode(item, entry);
     this.deliveryBusy.add(id);
     let latest = item;
     let uploading = false, retryDelay: number | undefined;
@@ -960,6 +964,62 @@ export class RemoteWorkbench {
         this.scheduleDelivery(latest, this.ready && connection !== this.attachmentReconnect ? 0 : retryDelay);
       }
       this.publish();
+    }
+  }
+  private verifiedWriteScope(provider: VerifiedCodeWriteProvider) {
+    const { auth, signInRequired, account, presence } = this.connection.view;
+    const scope = provider.scope();
+    if (scope && auth === 'signed-in' && !signInRequired && scope.accountId === account?.id &&
+        scope.computerId === presence?.computer?.id && scope.protocol === presence.runtime?.protocol &&
+        this.identity === JSON.stringify([scope.accountId, scope.computerId])) return scope;
+  }
+  private async deliverVerifiedCode(item: Delivery, entry: Conversation) {
+    const id = item.request.id, epoch = this.epoch, connection = this.attachmentReconnect;
+    const provider = this.connection.verifiedCodeWrites;
+    const frozen = restoreFrozenCodeSend(item.frozen, item.request, codeDigest);
+    if (!provider || !frozen) {
+      this.failDelivery(item, 'Verified delivery is unavailable for this saved message. Review the conversation before retrying.');
+      return;
+    }
+    const kept = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === item &&
+      this.entries.get(item.workspaceId) === entry;
+    const current = () => {
+      if (!kept() || !this.ready || connection !== this.attachmentReconnect ||
+          this.connection.verifiedCodeWrites !== provider || this.connection.view.presence?.readOnly !== false ||
+          !entry.workspace.writable || this.archiving.has(entry) || this.exclusive(entry)) return;
+      const scope = this.verifiedWriteScope(provider);
+      const { repoId, workerId } = entry.workspace;
+      if (scope && repoId && workerId && item.revision === frozen.revision)
+        return { scope, repoId, workerId, revision: entry.revision ?? '0' };
+    };
+    if (!entry.loaded || this.connection.view.presence?.readOnly !== false) { this.scheduleDelivery(item); return; }
+    this.deliveryBusy.add(id);
+    try {
+      // The verified record was saved before the initial delivery was scheduled.
+      const result = await deliverFrozenCode(frozen, {
+        current, recovering: !this.firstSends.delete(id), save: async () => {},
+        routes: verifiedCodeRoutes(provider),
+      });
+      if (!kept()) return;
+      if (result.state === 'denied' || result.state === 'review') {
+        this.failDelivery(item, result.reason);
+        return;
+      }
+      if (!this.ready || connection !== this.attachmentReconnect) return;
+      if (result.state === 'receipt') {
+        this.confirmDelivery(id, true);
+        const run = entry.runs.get(id);
+        if (!run?.terminated) {
+          this.connection.client?.watchTurn(id, run ? this.contiguousSeq(run) : 0);
+          this.watches.add(id);
+        }
+        this.scheduleHistory(entry);
+      }
+    } catch {
+      if (kept()) this.failDelivery(item, 'The computer could not safely confirm this saved message.');
+    } finally {
+      this.deliveryBusy.delete(id);
+      if (kept()) this.scheduleDelivery(item);
     }
   }
   private sendCodeRequest(request: HarnessRequestInput) {
@@ -1719,6 +1779,8 @@ export class RemoteWorkbench {
     const wanted = new Set<string>();
     if (this.activeId) for (const run of this.entry(this.activeId).runs.values()) {
       if (run.terminated) continue;
+      const pending = this.deliveries.get(run.requestId);
+      if (pending && !isShellDelivery(pending) && pending.frozen) continue;
       wanted.add(run.requestId);
       if (!this.watches.has(run.requestId) && wanted.size <= 64) {
         this.watches.add(run.requestId);
@@ -1771,9 +1833,11 @@ export class RemoteWorkbench {
     }
     const id = typeof frame.requestId === 'string' ? frame.requestId : undefined;
     if (!id) return;
-    if (this.deliveries.has(id)) {
+    const delivery = this.deliveries.get(id);
+    if (delivery) {
       if (frame.type === 'accepted' || Number(frame.seq) > 0) this.confirmDelivery(id);
       else if (frame.type === 'error') {
+        if (!isShellDelivery(delivery) && delivery.frozen) return;
         // A pull can race initial delivery. Missing output is not a rejection of the saved message.
         if (frame.message === 'This turn is no longer available to resume.' ||
             unconfirmedCodeError(typeof frame.code === 'string' ? frame.code : undefined) === 'waiting' ||
@@ -1979,14 +2043,22 @@ export class RemoteWorkbench {
     const trace = submitReceived !== undefined && isOrdinaryCodeTraceRequest(request);
     if (trace) this.codeTrace.first(id, 'submit_received', submitReceived);
     const submittedWhileIdle = !queue && (!!recovery || (!previous && view.queue.length === 0 && !view.queuePaused));
+    const wire = supports('durable-delivery') ? CodeRequestSchema.parse(request) : undefined;
+    const providerForWrites = this.connection.verifiedCodeWrites;
+    let frozen: ReturnType<typeof freezeCodeSend> | undefined;
+    if (wire && providerForWrites && !lock && isVerifiedWorktreeText(wire)) {
+      const scope = this.verifiedWriteScope(providerForWrites);
+      if (!scope) throw new Error('The verified connection changed. Your draft is kept.');
+      frozen = freezeCodeSend(scope, wire, codeDigest);
+    }
     entry.runs.set(id, { requestId: id, prompt: text, replyTo, images, imageCount: images?.length, imageOnly, frames: [], terminated: false, submittedWhileIdle, localDraft: true,
       ...(hasFiles ? { files, uploadedDocuments, fileNames: [...(files?.map(file => file.name) ?? []), ...(uploadedDocuments?.map(file => file.name) ?? [])] } : {}),
       ...(handoff && provider ? { handoff: { from, to: provider } } : {}) });
     this.runOwners.set(id, entry);
-    if (supports('durable-delivery')) {
+    if (wire) {
       const delivery: Delivery = { identity: this.identity!, workspaceId: entry.workspace.id, revision: entry.revision ?? '0',
-        request: CodeRequestSchema.parse(request), submittedWhileIdle, uploadedDocuments, ...(uploadedImages ? { previewImages: images } : {}),
-        ...(queue || (durableImages && !uploadedImages) ? { unsent: true, needsImageUpload: durableImages } : {}) };
+        request: wire, frozen, submittedWhileIdle, uploadedDocuments, ...(uploadedImages ? { previewImages: images } : {}),
+        ...(!frozen && (queue || (durableImages && !uploadedImages)) ? { unsent: true, needsImageUpload: durableImages } : {}) };
       this.savingDeliveries.add(id); this.deliveries.set(id, delivery); if (!recovery) this.firstSends.add(id); this.publish();
       try {
         if (trace) this.codeTrace.first(id, 'outbox_save_start');

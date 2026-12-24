@@ -9,10 +9,10 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, type FrozenCodeSend, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
-import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
+import { FileDeliveryStore, MemoryDeliveryStore, isShellDelivery, type DeliveryStore } from './deliveryStore.js';
 import { ImageUploads } from './imageUploads.js';
 import { AttachmentConnectionError } from './attachmentUpload.js';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
@@ -316,11 +316,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   });
   let ensureCapability: WorkbenchConnection['ensureCapability'];
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
-  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore, trace?: ReturnType<typeof createCodeTurnTrace>) {
+  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore,
+    trace?: ReturnType<typeof createCodeTurnTrace>, verifiedCodeWrites?: WorkbenchConnection['verifiedCodeWrites']) {
     const events: HostEvent[] = [];
     let workReady = true;
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
-    const connection = { client, readLocal, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
+    const connection = { client, readLocal, verifiedCodeWrites, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
     const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30, trace });
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
@@ -1549,6 +1550,69 @@ test('an automatic desktop creates on the first click while another device has a
     assert.equal(d.client.connected, true);
     assert.equal(f.requests.some(r => r.kind === 'code'), false);
   } finally { await f.close(); }
+});
+
+test('verified workbench delivery reloads the frozen receipt after a lost acknowledgement', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  const directory = await mkdtemp(join(tmpdir(), 'verified-desktop-outbox-'));
+  try {
+    const scope = { accountId: 'owner', computerId: 'host-one', protocol: 1, deviceId: 'desktop-pair' };
+    const identity = JSON.stringify([scope.accountId, scope.computerId]);
+    const disk = () => new FileDeliveryStore(directory, {
+      available: async () => true, encrypt: async value => Buffer.from(value), decrypt: async value => value.toString(),
+    });
+    let committed: FrozenCodeSend | undefined;
+    let sends = 0, receipts = 0, restarted = false;
+    let lostAck!: () => void;
+    const hold = new Promise<void>(resolve => { lostAck = resolve; });
+    const provider: WorkbenchConnection['verifiedCodeWrites'] = {
+      scope: () => scope,
+      grant(kind) {
+        if (kind !== (restarted ? 'lan' : 'same-host')) return { state: 'unavailable' };
+        return { state: 'ready', scope, generation: kind, expiresAt: Date.now() + 30_000, route: {
+          kind,
+          async send(input) {
+            sends++;
+            const [saved] = await disk().list(identity);
+            assert.ok(saved && !isShellDelivery(saved));
+            assert.deepEqual(saved.frozen, input);
+            assert.equal(JSON.stringify(saved.request), input.body);
+            committed = input;
+            await hold;
+            return { state: 'unavailable' };
+          },
+          async receipt(input) {
+            receipts++;
+            assert.deepEqual(input, committed);
+            return { state: 'receipt', value: { state: 'accepted', requestId: input.id, revision: input.revision,
+              requestDigest: input.digest } };
+          },
+        } };
+      },
+    };
+    const first = f.desktop('owner', undefined, undefined, disk(), undefined, provider);
+    await until(() => !!first.current() && !first.current().historyLoading);
+    first.client.takeControl();
+    await until(() => first.current().canSend === true);
+    const created = await first.workbench.call('newTask', { workspaceId: first.current().id }) as Snapshot;
+    await first.workbench.call('send', { workspaceId: created.activeId, text: 'A durable message' });
+    await until(() => committed !== undefined);
+    const id = committed!.id;
+    assert.equal(f.requests.some(r => r.kind === 'code' && r.id === id), false);
+    first.workbench.close();
+    first.client.close();
+    restarted = true;
+    lostAck();
+    const reopened = disk();
+    const second = f.desktop('owner', undefined, undefined, reopened, undefined, provider);
+    await until(() => !!second.current() && !second.current().historyLoading);
+    second.client.takeControl();
+    await until(() => f.requests.some(r => r.kind === 'pull' && r.targetId === id));
+    assert.deepEqual(await reopened.list(identity), [], 'the exact verified receipt settles the outbox');
+    assert.equal(receipts, 1);
+    assert.equal(sends, 1);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 0);
+  } finally { await f.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test('new worktrees use the paired computer sequence and preserve Main without running a prompt', async () => {
