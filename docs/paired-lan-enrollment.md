@@ -14,6 +14,24 @@ The host's `authorize(pair, read)` callback must match an explicit local policy 
 
 On explicit revocation call `revoke` with the verified pair. The host checks for backend revocations in byte-bounded batches of live grants and persists confirmations against the exact device and generation as each batch returns. An incomplete status check blocks new issuance for that refresh. Existing grants retain their bounded offline deadlines. A host owner must update the current selection and close the listener at sign-out, pairing replacement, compatibility withdrawal or server identity change. A revocation learned during an outage applies immediately. A revocation the host cannot yet learn takes effect at the existing lease deadline. Keep host and client clocks synchronized before issuing credentials.
 
+## Discovery contract
+
+Client work is built against this. The daemon publishes one DNS-SD service on the local network with macOS `/usr/bin/dns-sd -P`, after its listener is up.
+
+| Field | Value |
+| --- | --- |
+| Service type | `_lucidity-reads._tcp` |
+| Domain | `local` |
+| Instance name | `lucidity-<16 lowercase hex>` |
+| SRV target host | `<instance name>.local` |
+| SRV port | the listener port, 49152 to 65535 |
+| A record | the listener's private IPv4 address. No AAAA record |
+| TXT | no keys. Clients must not depend on any |
+
+The enrolled `endpoint` carries the same three values: `serviceName` is the instance name, `hostname` is the SRV target and `port` is the SRV port. The name is random and says nothing about the account, the computer or a repository. It is kept across restarts and changes when the Mac is paired again or the identity is replaced, and the port changes with it, so a client takes all three from its current enrollment.
+
+Android already browses this type and requires an exact instance name and port (`PairedLanReadsModule.kt`). iOS resolves only the A record of `hostname` over multicast (`PairedLanDiscovery.swift`) and never browses the type, so it needs `NSLocalNetworkUsageDescription` when it is switched on. A Mac client can use `lookupPairedLanHost`. TLS verifies `hostname` against the pinned server leaf; discovery only supplies candidate addresses.
+
 ## Client integration
 
 `loadLanClientPairing` reads the control plane's compatible pairing for the already selected scope. The Desktop and mobile provisioning bridges write just public enrollment material and opaque key handles to protected OS-backed storage. `pairedLanClientStore` serializes installation and retirement and validates selection again after native operations. It needs a native key provider that generates a non-exportable key, signs the challenge, validates and installs the client certificate chain against that key, and confirms that the selected key still has the issued leaf. The mobile native owners can call `PairedLanAndroidIdentity` and `PairedLanAppleIdentity` for these key operations. They hand the resulting identity handle, pinned server leaf, CA, bound endpoint and lease expiry to the existing enrollment selector only after successful protected installation. Withdrawal and account or permission changes must invalidate the selection before notifying a reader. The known revocation marker and latest selection survive a protected store reload.
