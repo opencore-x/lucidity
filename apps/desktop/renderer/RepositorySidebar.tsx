@@ -28,8 +28,8 @@ function sidebarStatus(workspace: Workspace) {
 
 export type NewRole = 'orchestrator' | 'worker';
 
-export function RepositorySidebar({ workspaces, restoring, offline, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, creatingWorkerFor, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
-  workspaces: Workspace[]; restoring?: boolean; selected?: string; collapsed: Record<string, boolean>;
+export function RepositorySidebar({ workspaces, restoring, offline, unlisted, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, creatingWorkerFor, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
+  workspaces: Workspace[]; restoring?: boolean; unlisted?: boolean; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
   reviewedWorktreeRuns?: Record<string, string>;
   onReorder: (repo: string | undefined, ids: string[]) => void;
@@ -111,7 +111,7 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         <span className="sr-only">Restoring repositories and worktrees</span>
       </>}</span>
     </span>
-      {onAnnounce && <IconButton label="Announce to agents" onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
+      {onAnnounce && <IconButton label="Announce to agents" disabled={unlisted} onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
       <IconButton label="Open repository" disabled={offline} onClick={onBrowse}><FolderOpen size={16} /></IconButton>
     </div>
     <nav className="workspace-list" aria-label="Repositories and worktrees">
@@ -259,7 +259,7 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
     </nav>
     <span className="sr-only" role="status">{reorder.announcement}</span>
     {menu && menuWorkspace && <WorkspaceContextMenu key={menuWorkspace.id} x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
-      isolated={!!menuWorkspace.isolated} onSettings={() => onSettings(menuWorkspace)}
+      isolated={!!menuWorkspace.isolated} canOpenSettings={!unlisted} onSettings={() => onSettings(menuWorkspace)}
       onNewWorker={menuWorkspace.orchestrationMode === 'orchestrator' && !menuWorkspace.orchestrationPending ? () => onNew(menuWorkspace, 'worker') : undefined}
       canAddWorker={canAddWorker(menuWorkspace)}
       canRename={(menuWorkspace.orchestrationMode !== 'orchestrator' || !!menuWorkspace.orchestrationPending) &&
@@ -272,11 +272,11 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
   </>;
 }
 
-function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onRefresh, onNewWorker, canAddWorker, isolated, canRename, refreshing }: {
+function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onRefresh, onNewWorker, canAddWorker, canOpenSettings, isolated, canRename, refreshing }: {
   x: number; y: number; opener: HTMLElement; onClose: () => void; onRename: () => void; onRefresh: () => void;
   /** Present on Orchestrator rows; touch layouts reach New Worker only here. */
   onNewWorker?: () => void; canAddWorker: boolean;
-  onSettings: () => void; isolated: boolean; canRename: boolean; refreshing: boolean;
+  onSettings: () => void; canOpenSettings: boolean; isolated: boolean; canRename: boolean; refreshing: boolean;
 }) {
   const menu = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
@@ -323,7 +323,7 @@ function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onR
       {refreshing ? <LoaderCircle size={14} className="worktree-spinner" /> : <RefreshCw size={14} />}
       {refreshing ? 'Refreshing name…' : 'Rename automatically'}
     </button></>}
-    <button role="menuitem" tabIndex={-1} onClick={() => choose(onSettings)}><Settings2 size={14} aria-hidden="true" />Settings</button>
+    <button role="menuitem" tabIndex={-1} aria-disabled={!canOpenSettings || undefined} onClick={() => { if (canOpenSettings) choose(onSettings); }}><Settings2 size={14} aria-hidden="true" />Settings</button>
   </div>, document.body);
 }
 
