@@ -8,7 +8,7 @@ import {
 import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
 import { startPairedLanReads, type VerifiedPairedLanGrant } from '../pairedLanReadLifecycle.js';
 import { OFFLINE_READ_LEASE_MS } from '../scopedReads.js';
-import { lanClientKey, opensslPairedLanIssuer } from './certificates.js';
+import { lanClientKey, pairedLanIssuer } from './certificates.js';
 import { PairedLanLeaseStore } from './leaseStore.js';
 
 export const LanHostSelection = LanPeer.pick({ accountId: true, computerId: true }).extend({
@@ -31,7 +31,7 @@ type Options = {
   current(): HostRuntime | undefined;
   /** Host policy must explicitly approve the requested read scope and give its absolute deadline. */
   authorize(pair: LanPair, read: LanEnrollment['lease']['read']): number | undefined;
-  issue: ReturnType<typeof opensslPairedLanIssuer>;
+  issue: ReturnType<typeof pairedLanIssuer>;
   fetch?: typeof fetch;
   now?: () => number;
 };
@@ -195,14 +195,14 @@ export function pairedLanEnrollment(options: Options) {
 /** The managed host owns this opt-in service, its protected CA and its read policy. */
 export async function startPairedLanEnrollment(options: Omit<Options, 'store' | 'issue'> & {
   directory: string;
-  issuer: Parameters<typeof opensslPairedLanIssuer>[0];
+  issuer: Parameters<typeof pairedLanIssuer>[0];
 }) {
   if (!options.enabled || options.signal.aborted) return;
   const store = await PairedLanLeaseStore.open(options.directory);
   if (options.signal.aborted) return;
   const controller = new AbortController();
   const signal = AbortSignal.any([options.signal, controller.signal]);
-  const service = pairedLanEnrollment({ ...options, signal, store, issue: opensslPairedLanIssuer(options.issuer) });
+  const service = pairedLanEnrollment({ ...options, signal, store, issue: pairedLanIssuer(options.issuer) });
   let pending: Promise<void> | undefined;
   const tick = () => {
     if (!signal.aborted && !pending) {

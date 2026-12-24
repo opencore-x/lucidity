@@ -12,7 +12,7 @@ import { pairedLanClientStore } from '../../packages/shared/dist/pairedLanClient
 import { nodePairedLanReadClient } from '../../packages/shared/dist/pairedLanNode.js';
 import { CodeReadRoutes } from '../../packages/shared/src/codeReadRoutes.js';
 import { startDesktopPairedLanReads } from '../../apps/desktop/src/pairedLanReadRoute.js';
-import { opensslPairedLanIssuer } from '../../apps/daemon/src/pairedLan/certificates.js';
+import { pairedLanIssuer } from '../../apps/daemon/src/pairedLan/certificates.js';
 import { pairedLanEnrollment } from '../../apps/daemon/src/pairedLan/enrollment.js';
 import { PairedLanLeaseStore } from '../../apps/daemon/src/pairedLan/leaseStore.js';
 
@@ -42,7 +42,7 @@ async function certificates(t: TestContext) {
   await Promise.all([caCertificate, serverCertificate, join(directory, 'ca.key')].map(path => chmod(path, 0o600)));
   const server = await readFile(serverCertificate);
   return { directory, ca: await readFile(caCertificate), server, serverKey: await readFile(join(directory, 'host.key')),
-    issuer: opensslPairedLanIssuer({ openssl, directory, caCertificate, caKey: join(directory, 'ca.key'), serverCertificate }) };
+    issuer: pairedLanIssuer({ directory, caCertificate, caKey: join(directory, 'ca.key'), serverCertificate }) };
 }
 
 function certificate(encoded: string) { return new X509Certificate(Buffer.from(encoded, 'base64')); }
