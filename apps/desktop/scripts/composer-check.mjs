@@ -689,9 +689,7 @@ try {
       await call('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 2, mobile: false });
       const seen = await styles();
       for (const user of seen.users) assert.deepEqual(user, bubble('rgb(30, 30, 30)', 'rgb(51, 51, 51)'), `${name} prompt bubble`);
-      assert.equal(seen.handoff.background, 'rgba(147, 211, 174, 0.047)', 'the handoff keeps its fill');
-      assert.equal(seen.handoff.border, 'rgb(199, 163, 62)', 'the handoff keeps its gold rim');
-      assert.notEqual(seen.handoff.blur, 'none');
+      assert.deepEqual(seen.handoff, bubble('rgb(30, 30, 30)', 'rgb(199, 163, 62)'), 'the handoff shares the fill and keeps its gold rim');
       assert.equal(seen.assistant, 'rgba(0, 0, 0, 0)', 'replies stay unboxed');
       assert.equal(seen.image, 'Screenshot 2026-12-23 at 7.25.37 PM.png', 'the image-only prompt shows only its image');
       assert.equal(seen.file, 'Release notes.pdf');
@@ -701,10 +699,10 @@ try {
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'more' }] });
     const contrast = await styles();
     for (const user of contrast.users) assert.deepEqual(user, bubble('rgb(37, 37, 37)', 'rgb(119, 119, 119)'), 'increased contrast prompt bubble');
-    assert.equal(contrast.handoff.border, 'rgb(199, 163, 62)');
+    assert.deepEqual(contrast.handoff, bubble('rgb(37, 37, 37)', 'rgb(199, 163, 62)'));
     await capture('contrast');
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'no-preference' }] });
-    console.log('PASS: prompt bubbles, including wrapped, image-only and file-only prompts, use the neutral fill and rim, increased contrast keeps its stronger surface, and handoffs and replies are unchanged.');
+    console.log('PASS: prompt bubbles, including wrapped, image-only and file-only prompts, use the neutral fill and rim, handoffs share the fill with a gold rim, increased contrast keeps its stronger surface, and replies stay unboxed.');
     break fixture;
   }
   if (findOnly) {
