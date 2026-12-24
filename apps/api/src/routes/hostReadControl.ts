@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { accountDevices, and, computerCredentials, eq, isNull } from '@lucidity/db';
 import type { Context } from 'hono';
-import { DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, type HostReadEvidence } from '@lucidity/shared';
+import {
+  DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, HostWriteEvidenceSchema, HostWriteOfferSchema,
+  type HostReadEvidence, type HostWriteEvidence,
+} from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
 import { boundComputer, readComputerRecord } from '../lib/computerHostAuth.js';
 import { db } from '../lib/db.js';
@@ -46,9 +49,10 @@ function ready(accountId: string, computerId: string, deviceId: string, release:
   if (hostReadUpdatePending(accountId, computerId, deviceId, release, runtime.protocol)) return null;
 }
 
-async function current(e: HostReadEvidence) {
+async function current(e: HostReadEvidence, group?: string) {
   const [host, desktop] = await Promise.all([pairedHost(e.accountId), installedDevice(e.accountId, e.desktop, true)]);
   if (!host || !desktop || desktop.installationId !== e.deviceId || desktop.installationProofHash !== e.desktopProof ||
+      (group !== undefined && desktop.installationGroupId !== group) ||
       host.paired.id !== e.computerId || host.paired.pairedAt.toISOString() !== e.pairedAt ||
       host.principal !== e.host || host.proof !== e.hostProof) return false;
   const runtime = ready(e.accountId, e.computerId, e.deviceId, e.release);
@@ -56,31 +60,53 @@ async function current(e: HostReadEvidence) {
   return runtime?.appVersion === e.version && runtime?.protocol === e.protocol;
 }
 
+/** `group` is the identity the relay names for this Desktop when it holds Code control. */
+async function desktopBinding(c: Context, release: string) {
+  const identity = await principal(c);
+  if (!identity) return;
+  const { accountId, principal: desktop } = identity;
+  const [device, host] = await Promise.all([installedDevice(accountId, desktop, true), pairedHost(accountId)]);
+  if (!device?.installationProofHash || !host) return;
+  const deviceId = device.installationId;
+  const computerId = host.paired.id;
+  const runtime = ready(accountId, computerId, deviceId, release);
+  if (runtime === null) {
+    // A wrong installation proof is refused whether or not the computer is ready.
+    const proves = (header: string, expected: string) =>
+      createHash('sha256').update(c.req.header(header) ?? '').digest('hex') === expected;
+    return proves(DEVICE_INSTALLATION_PROOF_HEADER, device.installationProofHash) &&
+      proves(DEVICE_LOCAL_COMPUTER_PROOF_HEADER, host.proof) ? null : undefined;
+  }
+  if (!runtime?.appVersion) return;
+  return { group: device.installationGroupId!, binding: {
+    accountId, deviceId, desktop, desktopProof: device.installationProofHash, computerId, host: host.principal,
+    hostProof: host.proof, pairedAt: host.paired.pairedAt.toISOString(), version: runtime.appVersion, protocol: runtime.protocol,
+  } };
+}
+
+async function hostIdentity(c: Context) {
+  const identity = await principal(c);
+  if (identity && (await pairedHost(identity.accountId))?.principal === identity.principal) return identity;
+}
+
 export default createHostReadControl({
   enabled: () => process.env.LUCIDITY_HOST_READ_CONTROL === '1',
   async desktop(c, release) {
-    const identity = await principal(c);
-    if (!identity) return;
-    const { accountId, principal: desktop } = identity;
-    const [device, host] = await Promise.all([installedDevice(accountId, desktop, true), pairedHost(accountId)]);
-    if (!device?.installationProofHash || !host) return;
-    const deviceId = device.installationId;
-    const computerId = host.paired.id;
-    const runtime = ready(accountId, computerId, deviceId, release);
-    if (runtime === null) {
-      // A wrong installation proof is refused whether or not the computer is ready.
-      const proves = (header: string, expected: string) =>
-        createHash('sha256').update(c.req.header(header) ?? '').digest('hex') === expected;
-      return proves(DEVICE_INSTALLATION_PROOF_HEADER, device.installationProofHash) &&
-        proves(DEVICE_LOCAL_COMPUTER_PROOF_HEADER, host.proof) ? null : undefined;
-    }
-    if (!runtime?.appVersion) return;
-    return { accountId, deviceId, desktop, desktopProof: device.installationProofHash, computerId, host: host.principal,
-      hostProof: host.proof, pairedAt: host.paired.pairedAt.toISOString(), version: runtime.appVersion, protocol: runtime.protocol };
+    const found = await desktopBinding(c, release);
+    return found && found.binding;
   },
-  async host(c) {
-    const identity = await principal(c);
-    if (identity && (await pairedHost(identity.accountId))?.principal === identity.principal) return identity;
+  host: hostIdentity,
+  current: evidence => current(evidence),
+});
+
+/** A separate grant with its own switch, offers and shapes. A read grant never reaches this route. */
+export const hostWriteControl = createHostReadControl<HostWriteEvidence>({
+  enabled: () => process.env.LUCIDITY_HOST_WRITE_CONTROL === '1',
+  contract: { offer: HostWriteOfferSchema, evidence: HostWriteEvidenceSchema, maxSize: 24_576 },
+  async desktop(c, release) {
+    const found = await desktopBinding(c, release);
+    return found && { ...found.binding, controllerDeviceId: found.group };
   },
-  current,
+  host: hostIdentity,
+  current: evidence => current(evidence, evidence.controllerDeviceId),
 });

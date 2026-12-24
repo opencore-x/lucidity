@@ -7,21 +7,26 @@ import {
 } from '@lucidity/shared';
 
 type Binding = Omit<HostReadEvidence, 'id' | 'issuedAt' | 'expiresAt' | 'release' | 'tokenDigest'>;
+type Schema<T> = { safeParse(value: unknown): { success: true; data: T } | { success: false } };
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** Ephemeral offers. The host must authenticate independently to claim one,
  * and each poll rechecks the device, pairing and compatibility verdict.
  */
-export function createHostReadControl(options: {
+export function createHostReadControl<E extends HostReadEvidence = HostReadEvidence>(options: {
   enabled(): boolean;
   /** Null when the host cannot be judged yet, which is not a refusal. */
-  desktop(c: Context, release: string): Promise<Binding | null | undefined>;
+  desktop(c: Context, release: string): Promise<(Binding & Partial<E>) | null | undefined>;
   host(c: Context): Promise<{ accountId: string; principal: string } | undefined>;
-  current(evidence: HostReadEvidence): Promise<boolean | null>;
+  current(evidence: E): Promise<boolean | null>;
   now?: () => number;
+  /** A grant with another scope brings its own strict shapes. */
+  contract?: { offer: Schema<{ release: string; tokenDigest: string }>; evidence: Schema<E>; maxSize: number };
 }) {
   const app = new Hono();
-  const offers = new Map<string, HostReadEvidence>();
+  const contract = options.contract ?? { offer: HostReadOfferSchema,
+    evidence: HostReadEvidenceSchema as unknown as Schema<E>, maxSize: 1024 };
+  const offers = new Map<string, E>();
   const now = options.now ?? Date.now;
   // Offers live in memory, so for one offer lifetime after a restart an empty map proves nothing.
   const startedAt = now();
@@ -32,8 +37,8 @@ export function createHostReadControl(options: {
     if (!options.enabled()) return c.body(null, 404);
     await next();
   });
-  app.post('/', bodyLimit({ maxSize: 1024 }), async c => {
-    const offer = HostReadOfferSchema.safeParse(await c.req.json().catch(() => undefined));
+  app.post('/', bodyLimit({ maxSize: contract.maxSize }), async c => {
+    const offer = contract.offer.safeParse(await c.req.json().catch(() => undefined));
     if (!offer.success) return c.body(null, 400);
     const installation = DeviceInstallationProofSchema.safeParse(c.req.header(DEVICE_INSTALLATION_PROOF_HEADER));
     const computer = DeviceInstallationProofSchema.safeParse(c.req.header(DEVICE_LOCAL_COMPUTER_PROOF_HEADER));
@@ -43,8 +48,10 @@ export function createHostReadControl(options: {
     if (!binding || hash(installation.data) !== binding.desktopProof || hash(computer.data) !== binding.hostProof)
       return c.body(null, 403);
     const issuedAt = now();
-    const evidence = HostReadEvidenceSchema.parse({ ...binding, ...offer.data, id: randomUUID(),
+    const parsed = contract.evidence.safeParse({ ...binding, ...offer.data, id: randomUUID(),
       issuedAt, expiresAt: issuedAt + HOST_READ_CONTROL_MS });
+    if (!parsed.success) return c.body(null, 403);
+    const evidence = parsed.data;
     const verdict = await options.current(evidence);
     if (verdict === null) return c.body(null, 503);
     if (!verdict) return c.body(null, 403);
