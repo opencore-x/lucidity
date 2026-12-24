@@ -227,7 +227,9 @@ test('an accepted grant outlives its offer and ends at the offline limit, also a
 });
 
 test('a withdrawn offer and a later refusal end a grant at once; a replaced offer does not', macOnly, async t => {
-  for (const [status, lapsed, kept] of [[204, false, false], [403, true, false], [404, true, false], [409, false, true]] as const) {
+  // 503 is how a newer relay says "not ready yet"; this mapping is the one already released.
+  for (const [status, lapsed, kept] of [[204, false, false], [403, true, false], [404, true, false], [409, false, true],
+    [503, false, true], [503, true, true]] as const) {
     await t.test(`${status}${lapsed ? ' after the offer lapsed' : ''}`, async sub => {
       const f = await fixture(sub);
       const store = await f.open();
