@@ -23,11 +23,12 @@ async function host(t: TestContext) {
   await save();
   await writeFile(join(root, 'computer-id'), 'computer', { mode: 0o600 });
   await writeFile(join(root, COMPUTER_INSTALLATION_PROOF_FILE), installationProof, { mode: 0o600 });
-  const state = { generation: 'a'.repeat(64), paired: true, offline: false, revoked: false,
+  const state = { generation: 'a'.repeat(64), paired: true, unavailable: 0, offline: false, revoked: false,
     address: '127.0.0.1' as string | undefined, pending: undefined as unknown, result: undefined as LanEnrollment | undefined,
     published: [] as LanService[], live: 0, errors: [] as unknown[] };
   const fetcher = (async (input: string | URL, init?: RequestInit) => {
     if (state.offline) throw Error('offline');
+    if (state.unavailable) return new Response(null, { status: state.unavailable });
     const path = new URL(input).pathname;
     if (path.endsWith('/host')) return state.paired
       ? Response.json({ accountId: 'account', computerId: 'computer', generation: state.generation })
@@ -106,6 +107,19 @@ test('listens only after readiness, keeps listening offline, rebinds and survive
   await again.refresh();
   assert.equal(service().serviceName, state.published[0]!.serviceName);
   assert.equal(service().port, state.published[0]!.port);
+  assert.deepEqual(state.errors, []);
+});
+
+test('a server failure keeps the confirmed pairing', { skip }, async t => {
+  const { state, start } = await host(t);
+  const owner = await start();
+  owner.setRelayAvailable(true);
+  await owner.refresh();
+  for (const status of [500, 502, 503, 429]) {
+    state.unavailable = status;
+    await owner.refresh();
+    assert.equal(state.live, 1, String(status));
+  }
   assert.deepEqual(state.errors, []);
 });
 

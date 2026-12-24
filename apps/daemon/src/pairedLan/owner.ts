@@ -128,7 +128,7 @@ export async function startPairedLanOwner(options: {
           AbortSignal.any([signal, AbortSignal.timeout(10_000)]), options.fetch);
         checkedAt = performance.now();
         selection = next?.computerId === installed!.computerId ? next : undefined;
-      } catch { /* Offline: the last confirmed pairing stands, and leases still expire. */ }
+      } catch { /* Offline or a failing server: the last confirmed pairing stands, and leases still expire. */ }
     }
     const address = (options.address ?? lanInterfaceAddress)();
     if (!selection || !address || !compatible || closed) return stop();
