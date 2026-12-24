@@ -17,6 +17,9 @@ function gate() {
   return { wait, open };
 }
 
+const lease = (expiresAt = Date.now() + 60_000) =>
+  ({ scope, read: { settings: true as const, history: { repoId: 'fixture', revision: '7' } }, expiresAt });
+
 function fixture() {
   const state = {
     handle: 'identity-one', address: '192.168.4.2', unavailable: false, denied: false,
@@ -55,7 +58,7 @@ function fixture() {
     },
     cancel(id) { canceled.push(id); },
   };
-  const reads = new MobileLanReads(new CodeReadRoutes(), pairedLanOwner(native));
+  const reads = new MobileLanReads(new CodeReadRoutes(), pairedLanOwner(native, () => lease(state.expiresAt)));
   reads.bind(scope);
   const relay = { pair: () => scope, async read() { relays++; return { state: 'ready', value: reply } as const; } };
   return { state, reads, relay, posts, canceled, entered, changed: () => listener?.(), relays: () => relays };
@@ -126,7 +129,7 @@ for (const change of ['withdraw', 'network', 'background', 're-pair', 'account',
   });
 }
 
-test('an expired verified lease never dials or falls back', async t => {
+test('an expired verified lease is never dialed again, and only the relay may serve the read', async t => {
   const f = fixture();
   t.after(() => f.reads.close());
   const realNow = Date.now;
@@ -134,9 +137,11 @@ test('an expired verified lease never dials or falls back', async t => {
   t.mock.method(Date, 'now', () => expired ? f.state.expiresAt : realNow());
   assert.equal((await f.reads.read(history, f.relay)).state, 'ready');
   expired = true;
-  assert.equal((await f.reads.read(history, f.relay)).state, 'denied');
-  assert.equal(f.posts.length, 2);
+  assert.equal((await f.reads.read(history, { ...f.relay, pair: () => undefined as never })).state, 'denied');
   assert.equal(f.relays(), 0);
+  assert.equal((await f.reads.read(history, f.relay)).state, 'ready');
+  assert.equal(f.relays(), 1);
+  assert.equal(f.posts.length, 2);
 });
 
 test('cancelling the last waiter during discovery stops the probe before dialing', async t => {
@@ -149,7 +154,7 @@ test('cancelling the last waiter during discovery stops the probe before dialing
     async resolve() { entered.open(); await held.wait; return ['192.168.4.2']; },
     async post() { return assert.fail('a cancelled probe dialed'); },
     cancel() { cancellations++; },
-  });
+  }, lease);
   const reads = new MobileLanReads(new CodeReadRoutes(), owner);
   t.after(() => reads.close());
   reads.bind(scope);

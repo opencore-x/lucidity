@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CodeReadRoutes } from '@lucidity/shared';
 import { MobileLanReads } from '../../lib/mobileLanReads';
+import { appliedLanGrant } from '../../lib/pairedLanGrant';
 import { probeMobileLanReadRoute } from '../../lib/pairedLanReadRoute';
 import { bindPairedLanNative, eligiblePairedLanOwner, type PairedLanNative, type PairedLanSelectionNative } from './transport';
 
@@ -39,6 +40,8 @@ test('eligible Android and iOS observe once and keep native permission denial te
     assert.equal(loads, 1);
     assert.equal(observations, 0);
     const reads = new MobileLanReads(new CodeReadRoutes(), owner);
+    // A lease the phone holds, so the refusal comes from the native module.
+    appliedLanGrant.set({ scope, read: { settings: true }, expiresAt: Date.now() + 60_000 });
     try {
       reads.bind(scope);
       assert.equal(observations, 1);
@@ -48,6 +51,7 @@ test('eligible Android and iOS observe once and keep native permission denial te
       assert.equal(selections, 1);
     } finally {
       reads.close();
+      appliedLanGrant.set();
     }
     assert.equal(removals, 1);
   }

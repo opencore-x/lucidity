@@ -4,6 +4,7 @@ import { pairedLanClientEnrollment } from '@lucidity/shared/paired-lan-client-en
 import { pairedLanClientStore } from '@lucidity/shared/paired-lan-client-store';
 import type { LanChallenge, LanEnrollment, LanOffer } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanEnrollmentOwner, pairedLanInput, type PairedLanKeys } from './pairedLanEnrollmentOwner';
+import { appliedLanGrant } from './pairedLanGrant';
 
 const computer = '01900000-0000-7000-8000-000000000001';
 const ready = {
@@ -130,6 +131,24 @@ test('enrolls again for another conversation', async () => {
   await lan.owner.update({ ...ready, conversation: next });
   assert.equal(lan.applied, 'key-2');
   assert.deepEqual(lan.reads[1], { settings: true, history: next });
+});
+
+test('tells the reader what the applied lease covers, and forgets it on withdrawal', async () => {
+  const lan = setup();
+  await lan.owner.update({ ...ready, conversation });
+  assert.deepEqual(appliedLanGrant.get(),
+    { scope: ready.scope, read: { settings: true, history: conversation }, expiresAt: 1_300_000 });
+  // The same conversation at a newer revision. The lease held still names the old one.
+  lan.drop('network');
+  await lan.owner.update({ ...ready, conversation: { ...conversation, revision: '1' } });
+  assert.deepEqual(appliedLanGrant.get()?.read, { settings: true });
+  lan.drop(undefined);
+  // A lease replaces another only when it was issued later.
+  lan.advance(1_000);
+  await lan.owner.tick();
+  assert.equal(appliedLanGrant.get()?.read.history?.revision, '1');
+  void lan.owner.update({ state: 'gone' });
+  assert.equal(appliedLanGrant.get(), undefined);
 });
 
 test('many short drops neither withdraw the enrollment nor stop renewals', async () => {

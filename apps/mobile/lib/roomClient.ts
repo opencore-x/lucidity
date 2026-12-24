@@ -1610,7 +1610,7 @@ export class LucidRoomClient {
       void this.readCode({ kind: 'getConfig', id: uuidv7() }).then(result => {
         if (result.state === 'ready' && result.value.kind === 'config') cb?.(result.value.config, result.value);
         else onError?.(result.state === 'denied' ? result.reason : 'Could not read computer settings.');
-      }, () => onError?.('Could not read computer settings.'));
+      }, error => onError?.(error instanceof Error && error.message ? error.message : 'Could not read computer settings.'));
       return;
     }
     this.enqueue(
