@@ -64,7 +64,6 @@ import { WorkAdmission } from './updates/admission.js';
 import { DevelopmentAdmission, developmentStartupNonce } from './updates/developmentAdmission.js';
 import { ManagedDaemonLifecycle, watchManagedPairing } from './updates/managedLifecycle.js';
 import { startDaemonHostReads } from './hostReads/lifecycle.js';
-import { startPairedLanOwner } from './pairedLan/owner.js';
 import { OfflineReadDenied } from './scopedReads.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -708,8 +707,10 @@ async function main(): Promise<void> {
     onError: hostReadError,
   }).catch(() => { hostReadError(); return undefined; });
   const pairedLanError = () => console.warn('[paired-lan] The local network host could not be maintained.');
-  const pairedLan = await startPairedLanOwner({
-    enabled: process.env.LUCIDITY_DAEMON_PAIRED_LAN === '1',
+  // Loaded on demand: its certificate library slows startup and patches the global Reflect.
+  const pairedLan = process.env.LUCIDITY_DAEMON_PAIRED_LAN !== '1' ? undefined
+    : await import('./pairedLan/owner.js').then(({ startPairedLanOwner }) => startPairedLanOwner({
+    enabled: true,
     root: CONFIG_DIR,
     installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
       version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
@@ -717,7 +718,7 @@ async function main(): Promise<void> {
     allowInPlace: () => config.allowInPlace,
     signal: managed?.shutdownSignal ?? roomController.signal,
     onError: pairedLanError,
-  }).catch(() => { pairedLanError(); return undefined; });
+  })).catch(() => { pairedLanError(); return undefined; });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
     // Opt in to controller observation only. No installed transport issues scoped write grants yet.
