@@ -150,6 +150,11 @@ ones are refused. It reads through the daemon's existing history source, so
 nothing opens a workspace. The relay is never asked for discovery. A paired LAN
 grant still names one conversation revision and lasts five minutes.
 
+With nothing listed and no computer connection, the Desktop workbench opens
+what discovery returns, read-only, with a notice saying so
+(`apps/desktop/src/offlineWorkbench.test.ts`). It shows the newest ten turns of
+each conversation. The phone doesn't call discovery yet.
+
 A second test selects through a real `DesktopConnection` with `hostReadDirectory`
 set and no saved workspace, then signs out while the history read is held; that
 selection is refused. `DesktopConnection` keeps the enrollment lifecycle,
