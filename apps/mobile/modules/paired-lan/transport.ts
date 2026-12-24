@@ -37,6 +37,7 @@ export function pairedLanOwner(native: PairedLanSelectionNative,
   granted: MobileLanOwner['granted'] = appliedLanGrant.get): MobileLanOwner {
   return {
     granted,
+    replacement: appliedLanGrant.replacement,
     async select(scope: CodeReadScope, signal) {
       const enrollment = await runNative(native, signal, () =>
         native.select(scope.accountId, scope.deviceId, scope.computerId, scope.protocol));

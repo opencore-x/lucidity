@@ -18,7 +18,7 @@ function gate() {
 }
 
 const lease = (expiresAt = Date.now() + 60_000) =>
-  ({ scope, read: { settings: true as const, history: { repoId: 'fixture', revision: '7' } }, expiresAt });
+  ({ id: 'fixture-lease', scope, read: { settings: true as const, history: { repoId: 'fixture', revision: '7' } }, expiresAt });
 
 function fixture() {
   const state = {
