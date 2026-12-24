@@ -28,14 +28,14 @@ async function fixture(t: TestContext) {
 test('host grants persist scope and expiry across reopen, with only a digest on disk', macOnly, async t => {
   const f = await fixture(t);
   const store = await f.open();
-  const scope = { history: { repoId: 'fixture/repo', revision: 'r1' } };
+  const scope = { conversations: true as const };
   const { token, expiresAt } = await store.issue(initial, scope);
   assert.equal(expiresAt, 1_000 + SAME_HOST_OFFLINE_READ_MS);
   assert.equal(SAME_HOST_OFFLINE_READ_MS, 24 * 60 * 60_000);
   assert.equal(OFFLINE_READ_LEASE_MS, 5 * 60_000, 'the paired LAN limit is unchanged');
   assert.ok(!(await readFile(join(store.directory, 'grant.json'), 'utf8')).includes(token));
   const reopened = await f.open();
-  assert.deepEqual(reopened.session(token)?.lease.history, scope.history);
+  assert.equal(reopened.session(token)?.lease.conversations, true);
   assert.equal(reopened.session(token)?.lease.settings, undefined);
   assert.equal(reopened.session('9'.repeat(64)), undefined);
   f.time(expiresAt);

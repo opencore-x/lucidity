@@ -1422,6 +1422,31 @@ export class WorkspaceRegistry {
     }
     return { workers: this.list(repoId) };
   }
+  /** The conversation as a same-computer read must name it, or nothing when this Mac would not
+   * show it: an unknown repository, an archived or removed worktree, or Main without in-place work. */
+  offlineConversation({ repoId, workerId }: { repoId: string; workerId?: string }, includeMain: boolean,
+    allowlist = this.repos()): { repoId: string; workerId?: string; revision: string } | undefined {
+    if (!resolveRepo(repoId, allowlist)) return;
+    if (!workerId) return includeMain ? { repoId,
+      revision: this.store.checkoutBoundary(conversationKey({ kind: 'code', repoId, mode: 'in-place' }))?.revision ?? '0' } : undefined;
+    const worker = this.store.get<SavedWorker>('workers', workerId);
+    if (worker?.repoId === repoId && worker.conversationId && worker.state !== 'archived' && !this.archiving.has(workerId))
+      return { repoId, workerId, revision: '0' };
+  }
+
+  offlineConversations(includeMain: boolean) {
+    const allowlist = this.repos();
+    const main = allowlist.flatMap(({ id }) => {
+      const found = this.offlineConversation({ repoId: id }, includeMain, allowlist);
+      return found ? [{ ...found, label: 'Main' }] : [];
+    });
+    const workers = this.namedWorkers().flatMap(worker => {
+      const found = this.offlineConversation(worker, includeMain, allowlist);
+      return found ? [{ ...found, label: worker.title }] : [];
+    });
+    return [...main, ...workers];
+  }
+
   readScopedHistory({ repoId, workerId }: { repoId: string; workerId?: string }): Promise<WorkspaceSnapshot> {
     // Build the command here so offline history cannot open a conversation or publish navigation.
     return this.command({ action: 'history', repoId, ...(workerId ? { workerId } : { checkout: true }) });

@@ -9,8 +9,7 @@ import {
 } from '@lucidity/shared';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
 import {
-  OfflineHistoryScopeSchema, OfflineReadDenied,
-  type OfflineReadPeer, type OfflineReadSession,
+  OfflineReadDenied, type OfflineReadPeer, type OfflineReadSession, type SameHostReadScope,
 } from '../scopedReads.js';
 
 const identity = z.string().min(1).max(256);
@@ -18,8 +17,8 @@ const peerSchema = z.strictObject({
   accountId: identity, deviceId: identity, computerId: identity, protocol: z.number().int().positive(),
 });
 const scopeSchema = z.strictObject({
-  settings: z.literal(true).optional(), history: OfflineHistoryScopeSchema.optional(),
-}).refine(value => value.settings || value.history);
+  settings: z.literal(true).optional(), conversations: z.literal(true).optional(),
+}).refine(value => value.settings || value.conversations) satisfies z.ZodType<SameHostReadScope>;
 const enrollmentSchema = z.strictObject({ peer: peerSchema, binding: identity, validUntil: z.number().int().positive() });
 const hexToken = /^[a-f0-9]{64}$/;
 const recordSchema = enrollmentSchema.extend({

@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { configView, type DaemonConfig } from '../../apps/daemon/src/config.js';
 import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
 import { ScopedComputerReads, type OfflineReadSession } from '../../apps/daemon/src/scopedReads.js';
+import { SAME_HOST_OFFLINE_READ_MS } from '../../packages/shared/src/hostReadControl.js';
 import { HostReadGrants } from '../../apps/daemon/src/hostReads/grants.js';
 import { HOSTED_API_URL } from '../../packages/shared/src/constants.js';
 import { startHostReadIpc } from '../../apps/daemon/src/hostReads/ipc.js';
@@ -62,6 +63,17 @@ const reads = new ScopedComputerReads({
   async config() { settingsReads++; const result = configView(config); if (!historyOnly) await held; return result; },
   async history(scope) { historyReads++; const result = await registry.readScopedHistory(scope); await held; return result; },
 });
+// The same-Mac reader covers whatever the registry currently shows. The one above stands for paired LAN.
+const sameHostReads = new ScopedComputerReads({
+  authority: () => ({ computerId, accountId: account.id, protocol: runtime.protocol }), now: () => now,
+  maxLeaseMs: SAME_HOST_OFFLINE_READ_MS,
+  async config() { settingsReads++; const result = configView(config); if (!historyOnly) await held; return result; },
+  async history(scope) { historyReads++; const result = await registry.readScopedHistory(scope); await held; return result; },
+  conversations: {
+    list: () => registry.offlineConversations(config.allowInPlace),
+    find: target => registry.offlineConversation(target, config.allowInPlace),
+  },
+});
 let hostGrants: HostReadGrants | undefined;
 let hostEnrollment: RelayHostReadEnrollment | undefined;
 let offerHostRead: ((headers: Record<string, string>, body: string) => Promise<number>) | undefined;
@@ -105,11 +117,11 @@ async function handle(request: Request): Promise<unknown> {
     offerHostRead = async (headers, body) => (await relay.request('/', { method: 'POST', headers, body })).status;
     hostGrants = await HostReadGrants.open({ root: request.grantRoot, now: () => now, currentBinding: () => undefined, local });
     hostEnrollment = new RelayHostReadEnrollment({ grants: hostGrants, installation: () => installation,
-      scope: () => ({ settings: true, history: { repoId, revision } }),
+      scope: () => ({ settings: true, conversations: true }),
       // The test injects the authenticated transport at the fetch boundary.
       fetch: (_url, init) => Promise.resolve(relay.request('/', init)),
     });
-    hostIpc = await startHostReadIpc(hostGrants, reads);
+    hostIpc = await startHostReadIpc(hostGrants, sameHostReads);
     return { socketPath: hostIpc.socketPath, runtime };
   }
   if (request.kind === 'host-read-offer') {

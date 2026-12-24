@@ -695,12 +695,15 @@ async function main(): Promise<void> {
     root: CONFIG_DIR,
     installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
       version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
-    history: process.env.LUCIDITY_DAEMON_HOST_READ_HISTORY,
     sources: {
       config: speechConfigView,
       history: scope => {
         if (!scope.workerId && !config.allowInPlace) throw new OfflineReadDenied();
         return workspaces.readScopedHistory(scope);
+      },
+      conversations: {
+        list: () => workspaces.offlineConversations(config.allowInPlace),
+        find: target => workspaces.offlineConversation(target, config.allowInPlace),
       },
     },
     signal: managed?.shutdownSignal ?? roomController.signal,

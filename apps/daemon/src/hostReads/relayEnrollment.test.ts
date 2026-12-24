@@ -182,7 +182,7 @@ test('an identical valid refresh keeps the grant readable and preserves its orig
   assert.equal((await stat(path)).ino, original.ino);
   const reopened = await f.open();
   assert.equal(reopened.session(token)?.lease.expiresAt, expiry(f));
-  assert.equal(await reopened.acceptRelay(f.evidence, { settings: true, history: undefined }, reopened.revision, () => true), true);
+  assert.equal(await reopened.acceptRelay(f.evidence, { settings: true, conversations: undefined }, reopened.revision, () => true), true);
   assert.equal((await stat(path)).ino, original.ino);
   f.setTime(f.evidence.expiresAt);
   assert.equal(await f.refresh(reopened).refresh(signal), 'denied');
@@ -193,11 +193,10 @@ test('the same evidence with a changed scope replaces the stored permissions', m
   const f = await fixture(t);
   const store = await f.open();
   assert.equal(await f.refresh(store).refresh(signal), 'ready');
-  const history = { repoId: 'fixture/repo', revision: 'r1' };
-  assert.equal(await store.acceptRelay(f.evidence, { history }, store.revision, () => true), true);
+  assert.equal(await store.acceptRelay(f.evidence, { conversations: true }, store.revision, () => true), true);
   const reopened = await f.open();
   assert.equal(reopened.session(token)?.lease.settings, undefined);
-  assert.deepEqual(reopened.session(token)?.lease.history, history);
+  assert.equal(reopened.session(token)?.lease.conversations, true);
 });
 
 test('network loss preserves the bounded grant and explicit control denial removes it', macOnly, async t => {
