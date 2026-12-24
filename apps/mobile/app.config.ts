@@ -173,6 +173,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     infoPlist: {
       // The home-screen name. `name` stays Lucidity because it also names the Xcode project.
       CFBundleDisplayName: devVariant ? 'Lucidity Dev' : 'Lucidity',
+      // iOS shows this at the first local network request, which paired LAN reads make only when switched on.
+      NSLocalNetworkUsageDescription: 'Lucidity reads your conversations directly from your Mac when the internet is down.',
       // iPhone stays portrait (the top-level `orientation: 'portrait'`), but iPad gets all four so
       // it's a real large-screen app instead of a portrait-locked phone blow-up. iOS reads the
       // `~ipad` variant on iPad and falls back to the base key everywhere else. (M9 #298)
