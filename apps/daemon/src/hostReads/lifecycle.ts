@@ -20,6 +20,18 @@ function privateText(path: string, limit: number) {
   } finally { closeSync(fd); }
 }
 
+/** Whether the saved pairing on disk is still the one this daemon started with. */
+export function installationMatches(root: string, installed: HostReadInstallation, proofFile: string) {
+  return () => {
+    try {
+      const saved = JSON.parse(privateText(join(root, 'config.json'), 1024 * 1024));
+      return saved?.apiUrl === installed.apiUrl && saved.apiKey === installed.apiKey &&
+        privateText(join(root, 'computer-id'), 128).trim() === installed.computerId &&
+        privateText(join(root, proofFile), 128).trim() === installed.installationProof;
+    } catch { return false; }
+  };
+}
+
 export async function startDaemonHostReads(options: {
   enabled: boolean;
   root: string;
@@ -42,14 +54,7 @@ export async function startDaemonHostReads(options: {
   const files = [config, computer, proof];
   await assertPrivateControlPath(root, true, true);
   await Promise.all(files.map(file => assertPrivateControlPath(file, false)));
-  const matchesInstallation = () => {
-    try {
-      const saved = JSON.parse(privateText(config, 1024 * 1024));
-      return saved?.apiUrl === installed.apiUrl && saved.apiKey === installed.apiKey &&
-        privateText(computer, 128).trim() === installed.computerId &&
-        privateText(proof, 128).trim() === installed.installationProof;
-    } catch { return false; }
-  };
+  const matchesInstallation = installationMatches(root, installed, COMPUTER_INSTALLATION_PROOF_FILE);
   if (!matchesInstallation() || signal.aborted) return;
 
   let blocked = false, pairingLost = false, closed = false, online = false;

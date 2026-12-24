@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { HOST_READ_CONTROL_PATH, HostReadEvidenceSchema, isHostedApiUrl } from '@lucidity/shared';
+import { HOST_READ_CONTROL_PATH, HostReadEvidenceSchema, isHostedApiUrl, type HostReadEvidence } from '@lucidity/shared';
 import type { HostReadGrants, HostReadLocalBinding, HostReadScope } from './grants.js';
 
 export type HostReadInstallation = {
@@ -17,14 +17,19 @@ export function hostReadLocalBinding({ apiUrl, apiKey, computerId, version, prot
  * No bridged room frame, socket request or local client can supply evidence.
  * Installed startup does not create this poller while the feature is gated.
  */
-export class RelayHostReadEnrollment {
+export class RelayHostReadEnrollment<Evidence = HostReadEvidence> {
   private pending?: Promise<'ready' | 'denied' | 'unavailable'>;
 
   constructor(private readonly options: {
     installation(): HostReadInstallation | undefined;
-    grants: HostReadGrants;
+    grants: Pick<HostReadGrants, 'revision' | 'offerLapsed'> & {
+      revoke(expected?: number): Promise<unknown>;
+      acceptRelay(input: Evidence, allowed: HostReadScope, expected: number, current: () => boolean): Promise<boolean>;
+    };
     scope(): HostReadScope | undefined;
     fetch?: typeof fetch;
+    /** Another grant kind polls its own route and parses its own strict shape. */
+    control?: { path: string; evidence: { safeParse(value: unknown): { success: true; data: Evidence } | { success: false } } };
   }) {}
 
   refresh(signal: AbortSignal) {
@@ -37,6 +42,8 @@ export class RelayHostReadEnrollment {
 
   private async poll(signal: AbortSignal): Promise<'ready' | 'denied' | 'unavailable'> {
     const { installation, grants, scope } = this.options;
+    const control = this.options.control ?? { path: HOST_READ_CONTROL_PATH,
+      evidence: HostReadEvidenceSchema as unknown as NonNullable<typeof this.options.control>['evidence'] };
     const expected = grants.revision;
     const installed = structuredClone(installation());
     const allowed = structuredClone(scope());
@@ -49,7 +56,7 @@ export class RelayHostReadEnrollment {
     const budget = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
     let response: Response;
     try {
-      response = await (this.options.fetch ?? fetch)(new URL(HOST_READ_CONTROL_PATH, installed.apiUrl), {
+      response = await (this.options.fetch ?? fetch)(new URL(control.path, installed.apiUrl), {
         headers: { Authorization: `Bearer ${installed.apiKey}` }, redirect: 'error', signal: budget,
       });
     } catch { return signal.aborted || current() ? 'unavailable' : deny(); }
@@ -63,7 +70,7 @@ export class RelayHostReadEnrollment {
     // example when Desktop is closed. While it is still live, the relay has withdrawn it.
     if (response.status === 204) return grants.offerLapsed() ? 'unavailable' : deny();
     if (response.status !== 200) return deny();
-    const parsed = HostReadEvidenceSchema.safeParse(await response.json().catch(() => undefined));
+    const parsed = control.evidence.safeParse(await response.json().catch(() => undefined));
     if (signal.aborted) return 'unavailable';
     if (!current()) return deny();
     if (budget.aborted) return 'unavailable';

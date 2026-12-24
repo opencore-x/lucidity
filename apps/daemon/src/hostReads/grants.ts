@@ -48,7 +48,7 @@ const fileLimit = 16_384;
 const digest = (token: string) => createHash('sha256').update(token).digest();
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
-async function privateDirectory(directory: string) {
+export async function privateDirectory(directory: string) {
   await assertPrivateControlPath(dirname(directory), true, true);
   await mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'EEXIST') throw error;
