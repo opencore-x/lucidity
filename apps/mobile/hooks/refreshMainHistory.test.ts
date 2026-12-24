@@ -26,10 +26,11 @@ assert.ok(callback);
 const compiled = ts.transpileModule(`(${callback})`, { compilerOptions: { target: ts.ScriptTarget.ES2023 } }).outputText;
 
 function fixture() {
-  let computer = 'mac', writable = false, saved: any;
+  let computer = 'mac', writable = false, lanOnly = false, saved: any;
   const commands: any[] = [];
   let snapshot: any = { workers: [], runs: [], checkout: { repoId: 'repo', revision: '0' } };
-  const client = { availability: (_feature: string, _provider?: string, readOnly?: boolean) => ({ canSend: readOnly || writable }),
+  const client = { availability: (_feature: string, _provider?: string, readOnly?: boolean) => ({ canSend: !lanOnly && (readOnly || writable) }),
+    readsOnLanOnly: () => lanOnly,
     workspaces: async (command: any) => {
       commands.push(command);
       if (command.action === 'import') snapshot = { ...snapshot, legacyMessages: command.legacy.messages,
@@ -50,7 +51,7 @@ function fixture() {
     loadSessions: async () => saved,
   }) as (repoId: string) => Promise<void>;
   return { refresh, refs, client, commands,
-    older: () => refs.mainPages.loadOlder(JSON.stringify(['owner', 'mac', 'repo'])), setWritable: () => { writable = true; }, changeComputer: () => { computer = 'other'; },
+    older: () => refs.mainPages.loadOlder(JSON.stringify(['owner', 'mac', 'repo'])), setWritable: () => { writable = true; }, setLanOnly: () => { lanOnly = true; }, changeComputer: () => { computer = 'other'; },
     setSnapshot: (value: any) => { snapshot = value; } };
 }
 
@@ -64,6 +65,16 @@ test('Main observer refresh retains the original resume for a later controller i
   assert.equal(f.commands.find(command => command.action === 'import')?.legacy.resume, 'original-session');
   assert.equal(f.refs.sessionIdsRef.current.repo, 'original-session');
   assert.equal(f.refs.checkoutContextsRef.current.repo.legacyImport, undefined);
+});
+
+test('Main on LAN alone reads the history as it is, without opening or importing', async () => {
+  const online = fixture();
+  await online.refresh('repo');
+  assert.equal(online.commands[0].open, true);
+  const f = fixture(); f.setWritable(); f.setLanOnly();
+  await f.refresh('repo');
+  assert.deepEqual(JSON.parse(JSON.stringify(f.commands)), [{ action: 'history', checkout: true, repoId: 'repo' }]);
+  assert.equal(f.refs.checkoutContextsRef.current.repo.legacyImport.resume, 'original-session');
 });
 
 test('Main checks the computer again after history returns, before any import', async () => {
