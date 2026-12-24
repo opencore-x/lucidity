@@ -20,7 +20,7 @@ const builder: any = new Proxy(() => builder, { get: () => () => builder });
 
 // Mount the production bar with its children stubbed. The spring jumps straight to `spring(to)`,
 // so a test can hold the fan part-way open.
-function mount({ circleIndex = 3, reducedMotion = false, spring = (to: number) => to } = {}) {
+function mount({ circleIndex = 3, reducedMotion = false, scheme = 'dark', spring = (to: number) => to } = {}) {
   let pill: any;
   const shared = (value: number) => ({ get: () => value, set: (next: number) => { value = next; } });
   const modules: Record<string, unknown> = {
@@ -47,6 +47,8 @@ function mount({ circleIndex = 3, reducedMotion = false, spring = (to: number) =
     },
     'react-native-worklets': { scheduleOnRN() {} },
     'lucide-react-native': { ChevronUp: 'ChevronUp' },
+    'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
+    '@/hooks/useColorScheme': { useColorScheme: () => ({ colorScheme: scheme }) },
     '@/hooks/useTabSlots': {
       useTabSlots: () => ({
         destinations: [{ key: 'dash', label: 'Dash', icon: 'Dash' }, { key: 'code', label: 'Code', icon: 'Code' }],
@@ -94,55 +96,80 @@ function mount({ circleIndex = 3, reducedMotion = false, spring = (to: number) =
   const flat = (style: unknown): Record<string, unknown> =>
     Array.isArray(style) ? Object.assign({}, ...style.map(flat)) : (style as Record<string, unknown>) ?? {};
   const scrim = (): Record<string, unknown> | undefined => {
-    const view = backdrop()?.findByType('Animated.View' as any) as ReactTestInstance | undefined;
-    return view && { ...flat(view.props.style), pointerEvents: view.props.pointerEvents };
+    const view = backdrop()?.findAll((node) => node.type === ('Animated.View' as any))[0];
+    if (!view) return undefined;
+    const { colors, locations, start, end, style } = view.findByType('LinearGradient' as any).props;
+    // The module runs in its own realm, so copy its values out before comparing them.
+    return JSON.parse(JSON.stringify({ ...flat(view.props.style), pointerEvents: view.props.pointerEvents, colors, locations, start, end, fill: flat(style) }));
   };
   const layers = () => (root.root.findByType('Animated.View' as any).children as ReactTestInstance[])
-    .map((node) => (node.props.accessibilityLabel === 'Dismiss menu' ? 'scrim' : String(node.type)));
-  return { root, open: () => act(() => pill.onTabPress(circleIndex)), backdrop, scrim, layers, MENU_SCRIM_OPACITY: exports.MENU_SCRIM_OPACITY };
+    .map((node) => (node.props.accessibilityLabel === 'Dismiss menu' ? 'backdrop' : String(node.type)));
+  const fanOpen = () => root.root.findAll((node) => node.type === ('MenuPanel' as any)).length > 0;
+  return { root, open: () => act(() => pill.onTabPress(circleIndex)), backdrop, scrim, layers, fanOpen };
 }
 
-test('the open fan dims the screen behind it and draws the fan and bar above the scrim', () => {
+const fill = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 };
+
+test('in dark appearance the open fan dims the screen from the bottom up, clear across the top 20%', () => {
   const bar = mount();
-  assert.equal(bar.backdrop(), undefined, 'no scrim while the fan is closed');
+  assert.equal(bar.backdrop(), undefined, 'nothing while the fan is closed');
   bar.open();
-  assert.equal(bar.MENU_SCRIM_OPACITY, 0.45);
   assert.deepEqual(bar.scrim(), {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000', opacity: 0.45, pointerEvents: 'none',
+    ...fill, opacity: 1, pointerEvents: 'none',
+    colors: ['rgba(0,0,0,0.74)', 'rgba(0,0,0,0.66)', 'rgba(0,0,0,0.4)', 'rgba(0,0,0,0)'],
+    locations: [0, 0.35, 0.6, 0.8],
+    // Locations run from the bottom edge up, so 0.8 to the top stays clear.
+    start: { x: 0.5, y: 1 }, end: { x: 0.5, y: 0 },
+    fill,
   });
-  // The scrim covers the whole backdrop, which spans the window, and sits under the fan and the bar.
-  assert.deepEqual(bar.layers(), ['scrim', 'MenuPanel', 'View']);
-  assert.equal(bar.root.root.findByType('MenuPanel' as any).parent?.type, 'Animated.View');
+  // The scrim fills the window-tall backdrop and sits under the fan and the bar.
+  assert.deepEqual(bar.layers(), ['backdrop', 'MenuPanel', 'View']);
 });
 
-test('tapping the scrim closes the fan and removes it', () => {
-  const bar = mount();
+test('in light appearance the backdrop stays clear and still dismisses the fan', () => {
+  const bar = mount({ scheme: 'light' });
   bar.open();
+  assert.ok(bar.backdrop(), 'the dismiss backdrop is there');
+  assert.equal(bar.scrim(), undefined, 'with nothing drawn on it');
+  assert.equal(bar.backdrop().findAll((node) => node.type === ('LinearGradient' as any)).length, 0);
+  assert.deepEqual(bar.layers(), ['backdrop', 'MenuPanel', 'View']);
   act(() => bar.backdrop().props.onPress());
   assert.equal(bar.backdrop(), undefined);
-  assert.equal(bar.root.root.findAll((node) => node.type === ('MenuPanel' as any)).length, 0);
-  // The trigger opens it again.
+  assert.equal(bar.fanOpen(), false);
   bar.open();
-  assert.equal(bar.scrim()?.opacity, 0.45);
   bar.open();
   assert.equal(bar.backdrop(), undefined, 'the More trigger still closes it');
 });
 
-test('the scrim follows the fan in, and appears at once when motion is reduced', () => {
-  assert.equal(mount({ spring: () => 0.5 }).scrim(), undefined);
-  const halfway = mount({ spring: () => 0.5 });
-  halfway.open();
-  assert.equal(halfway.scrim()?.opacity, 0.225);
-  const overshoot = mount({ spring: () => 1.2 });
-  overshoot.open();
-  assert.equal(overshoot.scrim()?.opacity, 0.45, 'a spring overshoot does not darken it further');
-  const reduced = mount({ reducedMotion: true, spring: () => 0.1 });
-  reduced.open();
-  assert.equal(reduced.scrim()?.opacity, 0.45);
+test('in dark appearance tapping outside or More closes the fan and its scrim', () => {
+  const bar = mount();
+  bar.open();
+  act(() => bar.backdrop().props.onPress());
+  assert.equal(bar.backdrop(), undefined);
+  assert.equal(bar.fanOpen(), false);
+  bar.open();
+  assert.equal(bar.scrim()?.opacity, 1);
+  bar.open();
+  assert.equal(bar.backdrop(), undefined, 'the More trigger still closes it');
+  assert.equal(bar.fanOpen(), false);
 });
 
-test('a layout with no fan trigger has no scrim', () => {
-  const bar = mount({ circleIndex: -1 });
-  assert.equal(bar.backdrop(), undefined);
-  assert.equal(bar.root.root.findAll((node) => node.type === ('MenuPanel' as any)).length, 0);
+test('the scrim follows the fan in, and appears at once when motion is reduced', () => {
+  const halfway = mount({ spring: () => 0.5 });
+  halfway.open();
+  assert.equal(halfway.scrim()?.opacity, 0.5);
+  const overshoot = mount({ spring: () => 1.2 });
+  overshoot.open();
+  assert.equal(overshoot.scrim()?.opacity, 1, 'a spring overshoot does not darken it further');
+  const reduced = mount({ reducedMotion: true, spring: () => 0.1 });
+  reduced.open();
+  assert.equal(reduced.scrim()?.opacity, 1);
+});
+
+test('a layout with no fan trigger has no backdrop in either appearance', () => {
+  for (const scheme of ['dark', 'light']) {
+    const bar = mount({ circleIndex: -1, scheme });
+    assert.equal(bar.backdrop(), undefined);
+    assert.equal(bar.fanOpen(), false);
+  }
 });
