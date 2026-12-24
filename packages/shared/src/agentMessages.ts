@@ -78,11 +78,15 @@ export const AgentMessageSchema = z.object({
   initialSettings: AgentInitialSettingsSchema.optional(),
   /** Optional follow-up requested at dispatch, never inferred from the worker reply. */
   continuation: z.object({ nextAction: z.string().trim().min(1).max(1500) }).strict().optional(),
+  /** The sender says this is a new job and asks to take an idle worker over. Never inferred from wording. */
+  assign: z.boolean().optional(),
   /** Daemon-owned admission snapshot, never accepted from send callers. */
   dispatch: z.object({
     at: z.string(),
     /** The finished reply starts a turn for the sender. Absent on messages sent before that existed. */
     delivery: z.literal('turn').optional(),
+    /** An `assign` request from a send that may move a worker: not a steer or a reply's follow-up. */
+    takeover: z.literal(true).optional(),
     /** The exchange this message belongs to: its first request ID and this message's position. */
     chain: z.object({ id: z.uuidv7(), round: z.number().int().min(1), progressPolicy: z.literal(true).optional() }).optional(),
     owner: ParticipantIdentitySchema.optional(),
