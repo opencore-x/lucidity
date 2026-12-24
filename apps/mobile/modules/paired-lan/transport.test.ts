@@ -41,7 +41,7 @@ test('eligible Android and iOS observe once, and a native permission denial leav
     assert.equal(observations, 0);
     const reads = new MobileLanReads(new CodeReadRoutes(), owner);
     // A lease the phone holds, so the refusal comes from the native module.
-    appliedLanGrant.set({ scope, read: { settings: true }, expiresAt: Date.now() + 60_000 });
+    appliedLanGrant.set({ id: 'fixture-lease', scope, read: { settings: true }, expiresAt: Date.now() + 60_000 });
     try {
       reads.bind(scope);
       assert.equal(observations, 1);
@@ -54,7 +54,7 @@ test('eligible Android and iOS observe once, and a native permission denial leav
       assert.equal(selections, 2);
     } finally {
       reads.close();
-      appliedLanGrant.set();
+      appliedLanGrant.withdraw();
     }
     assert.equal(removals, 1);
   }

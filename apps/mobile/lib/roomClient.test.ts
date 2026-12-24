@@ -25,6 +25,7 @@ import type { OutboxItem } from './outbox';
 import { outOfOrderDeltas, turnId } from '../../../packages/shared/test/codeReplayCases';
 import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
 import { pairedLanOwner } from '../modules/paired-lan/transport';
+import { appliedLanGrant, type LanGrant } from './pairedLanGrant';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
@@ -55,7 +56,7 @@ test('Code indicators need current presence after each reconnect and hide eviden
   assert.equal(connection()[3]?.value, 'Access needs verification');
 });
 
-async function connectLanFixture(t: TestContext) {
+async function connectLanFixture(t: TestContext, granted?: () => LanGrant | undefined) {
   const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
   const trace: string[] = [];
   const config = {
@@ -69,14 +70,16 @@ async function connectLanFixture(t: TestContext) {
   const snapshot = { workers: [], checkout: { repoId: 'repo', conversationId: 'main', revision: '4' } };
   const leased = { repoId: 'repo', revision: '4' };
   const lan = {
-    grant: { scope, read: { settings: true as const, history: leased }, expiresAt: Date.now() + 60_000 } as
-      { scope: typeof scope; read: { settings: true; history?: typeof leased }; expiresAt: number } | undefined,
+    grant: { id: 'fixture-lease', scope, read: { settings: true as const, history: leased }, expiresAt: Date.now() + 60_000 } as
+      LanGrant | undefined,
     refused: false, changed: () => {},
     /** Native codes for a step that fails, and how often the phone looked the Mac up. */
     select: undefined as string | undefined, lookup: undefined as string | undefined,
     send: undefined as string | undefined, lookups: 0, held: undefined as Promise<void> | undefined,
     /** What the Mac answers a read with, in place of a reply. */
     status: undefined as number | undefined,
+    /** Holds back the Mac's next reads, and names the Main conversation each one answers with. */
+    answering: [] as { status?: number; conversation?: string; release?: Promise<void> }[],
   };
   const owner = pairedLanOwner({
     async select(...args) {
@@ -103,15 +106,19 @@ async function connectLanFixture(t: TestContext) {
       const { id: requestId, kind, command } = message.request;
       if (lan.refused) return { status: 403, body: '' };
       if (lan.status) return { status: lan.status, body: '' };
+      const answer = lan.answering.shift();
+      await answer?.release;
+      if (answer?.status) return { status: answer.status, body: '' };
       if (kind === 'getConfig')
         return { status: 200, body: JSON.stringify({ kind: 'config', requestId, config: { ...config, oauthToken: 'fixture-only' } }) };
       // The Mac refuses anything outside the lease, as the daemon does.
       if (command.repoId !== leased.repoId || command.workerId || (command.revision ?? '4') !== leased.revision)
         return { status: 403, body: '' };
-      return { status: 200, body: JSON.stringify({ kind: 'workspaces', requestId, snapshot }) };
+      return { status: 200, body: JSON.stringify({ kind: 'workspaces', requestId, snapshot: answer?.conversation
+        ? { ...snapshot, checkout: { ...snapshot.checkout, conversationId: answer.conversation } } : snapshot }) };
     },
     cancel() {},
-  }, () => lan.grant);
+  }, granted ?? (() => lan.grant));
   const { client, socket } = await makeClient({ indicatorScope: scope, pairedLan: { accountId: scope.accountId, deviceId: scope.deviceId, owner } });
   t.after(() => client.close());
   socket().open();
@@ -396,6 +403,118 @@ test('a read of a leased conversation that moved on uses the relay, and is refus
   });
 });
 
+/** A Main read the Mac has not answered yet, under an applied lease the test can renew. */
+async function inFlight(t: TestContext, ...answers: { status?: number; conversation?: string }[]) {
+  const f = await connectLanFixture(t, appliedLanGrant.get);
+  const lease = (id: string, repoId = 'repo') => ({ id, scope: f.scope,
+    read: { settings: true as const, history: { repoId, revision: '4' } }, expiresAt: Date.now() + 60_000 });
+  const gates = answers.map(answer => {
+    let release!: () => void;
+    f.lan.answering.push({ ...answer, release: new Promise<void>(resolve => { release = resolve; }) });
+    return release;
+  });
+  t.after(() => appliedLanGrant.withdraw());
+  appliedLanGrant.set(lease('first'));
+  const sent = f.socket.sent.length;
+  const read = f.client.workspaces({ action: 'history', repoId: 'repo', checkout: true });
+  read.catch(() => {});
+  await tick();
+  // The order the enrollment owner and the native module report a renewal in.
+  const renew = (id: string, repoId?: string) => {
+    appliedLanGrant.renewing();
+    appliedLanGrant.replaced();
+    f.lan.changed();
+    appliedLanGrant.set(lease(id, repoId));
+    f.lan.changed();
+  };
+  const reads = () => f.trace.filter(kind => kind === 'workspaces').length;
+  return { ...f, read, sent, lease, renew, gates, reads };
+}
+const main = (conversationId: string) => ({ workers: [], checkout: { repoId: 'repo', conversationId, revision: '4' } });
+
+test('a covered read in flight restarts once when the lease renews', async t => {
+  await t.test('the old reply is discarded', async t => {
+    const f = await inFlight(t, { conversation: 'old' }, { conversation: 'new' });
+    f.renew('second');
+    await tick();
+    f.gates[0]!();
+    f.gates[1]!();
+    assert.deepEqual(await f.read, main('new'));
+    assert.equal(f.reads(), 2);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a second renewal is final', async t => {
+    const f = await inFlight(t, {}, {});
+    f.renew('second');
+    await tick();
+    f.renew('third');
+    await assert.rejects(f.read, /selection changed/);
+    assert.equal(f.reads(), 2);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a withdrawal is final, even with a lease applied again', async t => {
+    const f = await inFlight(t, {});
+    appliedLanGrant.withdraw();
+    appliedLanGrant.set(f.lease('second'));
+    f.lan.changed();
+    await assert.rejects(f.read, /selection changed/);
+    assert.equal(f.reads(), 1);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a renewal that ends without a lease is final', async t => {
+    const f = await inFlight(t, {});
+    appliedLanGrant.renewing();
+    f.lan.changed();
+    await tick();
+    appliedLanGrant.settled();
+    await assert.rejects(f.read, /selection changed/);
+    assert.equal(f.reads(), 1);
+  });
+  await t.test('a lease that no longer covers it leaves it to the relay', async t => {
+    const f = await inFlight(t, {});
+    f.renew('second', 'other');
+    await tick();
+    answer(f.socket, f.sent, main('relayed'));
+    assert.deepEqual(await f.read, main('relayed'));
+    assert.equal(f.reads(), 1);
+  });
+});
+
+test('a 403 because the Mac already replaced the lease waits for the phone to apply it', async t => {
+  await t.test('the read restarts on the new lease', async t => {
+    const f = await inFlight(t, { status: 403 }, { conversation: 'new' });
+    appliedLanGrant.renewing();
+    f.gates[0]!();
+    f.gates[1]!();
+    await tick();
+    f.renew('second');
+    assert.deepEqual(await f.read, main('new'));
+    assert.equal(f.reads(), 2);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a second 403 never reaches the relay', async t => {
+    const f = await inFlight(t, { status: 403 }, { status: 403 });
+    appliedLanGrant.renewing();
+    f.gates[0]!();
+    f.gates[1]!();
+    await tick();
+    f.renew('second');
+    await assert.rejects(f.read, /Could not verify the paired LAN read/);
+    assert.equal(f.reads(), 2);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a lease that no longer covers it keeps the denial', async t => {
+    const f = await inFlight(t, { status: 403 });
+    appliedLanGrant.renewing();
+    f.gates[0]!();
+    await tick();
+    f.renew('second', 'other');
+    await assert.rejects(f.read, /Could not verify the paired LAN read/);
+    assert.equal(f.reads(), 1);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+});
+
 test('enabled fixture routes Settings and revisioned history, while opening a checkout stays on relay', async t => {
   const { client, socket, scope, config, snapshot, history, trace } = await connectLanFixture(t);
   const startingFrames = socket.sent.length;
@@ -525,7 +644,7 @@ test('mobile LAN history fallback verifies the requested scope on the relay repl
       throw Object.assign(new Error('TCP connection refused'), { code: 'LAN_UNREACHABLE' });
     },
     cancel() {},
-  }, () => ({ scope: { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 },
+  }, () => ({ id: 'fixture-lease', scope: { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 },
     read: { settings: true, history }, expiresAt: Date.now() + 60_000 }));
   const { client, socket } = await makeClient({ pairedLan: { accountId: 'account', deviceId: 'this-one', owner } });
   t.after(() => client.close());

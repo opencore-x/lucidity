@@ -4,7 +4,7 @@ import { pairedLanClientEnrollment } from '@lucidity/shared/paired-lan-client-en
 import { pairedLanClientStore } from '@lucidity/shared/paired-lan-client-store';
 import type { LanChallenge, LanEnrollment, LanOffer } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanEnrollmentOwner, pairedLanInput, type PairedLanKeys } from './pairedLanEnrollmentOwner';
-import { appliedLanGrant } from './pairedLanGrant';
+import { appliedLanGrant, type LanGrant } from './pairedLanGrant';
 
 const computer = '01900000-0000-7000-8000-000000000001';
 const ready = {
@@ -25,6 +25,7 @@ function setup(enabled = true) {
   const held = new Set<string>();
   const reads: LanOffer['read'][] = [];
   let applied: string | undefined;
+  let withdrawing = () => {};
   const move = (next: number) => next > revision && !!(revision = next);
   const native: PairedLanKeys = {
     async prepareIdentity() {
@@ -47,6 +48,7 @@ function setup(enabled = true) {
     withdrawEnrollment(next) {
       if (!move(next)) return false;
       applied = undefined;
+      withdrawing();
       return true;
     },
   };
@@ -93,6 +95,7 @@ function setup(enabled = true) {
   return {
     owner, calls, held, reads,
     get applied() { return applied; },
+    onWithdraw: (listen: () => void) => { withdrawing = listen; },
     get loaded() { return loaded; },
     get saved() { return saved; },
     advance: (ms: number) => { time += ms; },
@@ -136,8 +139,8 @@ test('enrolls again for another conversation', async () => {
 test('tells the reader what the applied lease covers, and forgets it on withdrawal', async () => {
   const lan = setup();
   await lan.owner.update({ ...ready, conversation });
-  assert.deepEqual(appliedLanGrant.get(),
-    { scope: ready.scope, read: { settings: true, history: conversation }, expiresAt: 1_300_000 });
+  assert.deepEqual(appliedLanGrant.get(), { id: '01900000-0000-4000-8000-000000000001', scope: ready.scope,
+    read: { settings: true, history: conversation }, expiresAt: 1_300_000 });
   // The same conversation at a newer revision. The lease held still names the old one.
   lan.drop('network');
   await lan.owner.update({ ...ready, conversation: { ...conversation, revision: '1' } });
@@ -193,6 +196,30 @@ test('withdraws on a new daemon release and enrolls for it only if the API agree
   const update = lan.owner.update({ ...ready, daemonRelease: '1.1.0' });
   assert.equal(lan.applied, undefined);
   await update;
+});
+
+test('a read ended by a renewal is given the new lease, and one ended by a withdrawal is given none', async () => {
+  const lan = setup();
+  await lan.owner.update({ ...ready, conversation });
+  const replacement = (held: LanGrant) => appliedLanGrant.replacement(held, new AbortController().signal);
+  const first = appliedLanGrant.get()!;
+  // A read asks as soon as the native module reports the old key gone, before the new one applies.
+  const asked: Promise<LanGrant | undefined>[] = [];
+  lan.onWithdraw(() => { asked.push(replacement(first)); });
+  lan.advance(250_000);
+  await lan.owner.tick();
+  assert.equal(lan.applied, 'key-2');
+  const second = appliedLanGrant.get()!;
+  assert.notEqual(second.id, first.id);
+  assert.deepEqual(await Promise.all(asked), [second]);
+
+  lan.onWithdraw(() => {});
+  lan.refuse();
+  lan.advance(15_000);
+  await lan.owner.tick();
+  assert.equal(appliedLanGrant.get(), undefined);
+  assert.equal(await replacement(second), undefined);
+  assert.equal(await replacement(first), undefined);
 });
 
 test('withdraws on revocation', async () => {

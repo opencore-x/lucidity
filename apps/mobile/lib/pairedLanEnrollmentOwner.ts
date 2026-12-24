@@ -68,6 +68,8 @@ export function pairedLanEnrollmentOwner(options: {
   let selection: LanClientSelection | undefined;
   let pair: LanPair | undefined;
   let applied: string | undefined;
+  /** A key installed by the current attempt. Retiring the applied one then is a renewal. */
+  let installed: string | undefined;
   let waiting = true;
   let sequence = 0;
   let nativeRevision = 0;
@@ -81,9 +83,10 @@ export function pairedLanEnrollmentOwner(options: {
     work.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 
-  function withdraw() {
+  function withdraw(renewed = false) {
     applied = undefined;
-    appliedLanGrant.set();
+    if (renewed) appliedLanGrant.replaced();
+    else appliedLanGrant.withdraw();
     keys?.withdrawEnrollment(nextRevision());
   }
 
@@ -100,11 +103,17 @@ export function pairedLanEnrollmentOwner(options: {
       enabled: options.enabled, apiUrl: options.apiUrl, signal: lifetime.signal, fetch: options.fetch, now,
       current: () => selection,
       native: {
-        prepare: () => native.prepareIdentity(),
+        prepare: () => {
+          appliedLanGrant.renewing();
+          return native.prepareIdentity();
+        },
         sign: (_revision, handle, message) => native.signIdentity(handle, message),
-        installIdentity: (_revision, handle, enrollment) => {
+        installIdentity: async (_revision, handle, enrollment) => {
           const { accountId, deviceId, computerId, protocol } = enrollment.pair.peer;
-          return native.installIdentity(handle, JSON.stringify(enrollment), accountId, deviceId, computerId, protocol);
+          const ok = await native.installIdentity(handle, JSON.stringify(enrollment), accountId, deviceId, computerId,
+            protocol);
+          if (ok) installed = handle;
+          return ok;
         },
         matchesIdentity: (handle, enrollment) => {
           const { accountId, deviceId, computerId, protocol } = enrollment.pair.peer;
@@ -112,7 +121,7 @@ export function pairedLanEnrollmentOwner(options: {
         },
         discard: async (_revision, handle) => {
           // A refused or replaced key stops being used before it is deleted.
-          if (handle === applied) withdraw();
+          if (handle === applied) withdraw(!!installed && installed !== handle);
           await native.discardIdentity(handle);
         },
       },
@@ -134,6 +143,7 @@ export function pairedLanEnrollmentOwner(options: {
     selection = { revision: mine.revision, scope, generation: pair.generation, daemonRelease: pair.daemonRelease,
       release, read: mine.read, identity };
     provisioning ??= provision(keys);
+    installed = undefined;
     // A failed renewal leaves the current lease in place until it expires.
     await provisioning.refresh()?.catch(() => {});
     const active = await provisioning.active();
@@ -150,8 +160,8 @@ export function pairedLanEnrollmentOwner(options: {
     // A change of target withdraws with a later revision, so only the bookkeeping is left.
     if (!ok || bound?.key !== mine.key) return;
     applied = active.handle;
-    const { read, expiresAt } = active.enrollment.lease;
-    appliedLanGrant.set({ scope, read, expiresAt });
+    const { id, read, expiresAt } = active.enrollment.lease;
+    appliedLanGrant.set({ id, scope, read, expiresAt });
     appliedLanGrant.viewing(bound.read.history);
   }
 
@@ -166,6 +176,7 @@ export function pairedLanEnrollmentOwner(options: {
         again = false;
         await run().catch(() => {});
       } while (again);
+      appliedLanGrant.settled();
     })().finally(() => { running = undefined; });
     return running;
   }

@@ -2,6 +2,7 @@ import { CodeReadRoutes, WorkspaceSnapshotSchema, type CodeReadRequest, type Cod
 import {
   matchesPairedLanHistoryScope, PairedLanReadError, samePairedLanScope, throwIfLanReadAborted,
 } from '@lucidity/shared/paired-lan-reads';
+import { uuidv7 } from 'uuidv7';
 import type { LanGrant } from './pairedLanGrant';
 import { probeMobileLanReadRoute, retireMobileLanReadRoute, type MobileLanEnrollment, type MobileLanTransport } from './pairedLanReadRoute';
 
@@ -10,6 +11,8 @@ export type MobileLanSelection = { enrollment: MobileLanEnrollment; transport: M
 export type MobileLanOwner = {
   /** What the applied lease covers. Nothing else is asked of the computer. */
   granted(): LanGrant | undefined;
+  /** The lease that renewed `held`, once a renewal in progress ends. Nothing after a withdrawal. */
+  replacement(held: LanGrant, signal: AbortSignal): Promise<LanGrant | undefined>;
   select(scope: CodeReadScope, signal: AbortSignal): Promise<MobileLanSelection>;
   subscribe(invalidate: () => void): () => void;
 };
@@ -19,6 +22,8 @@ type Relay = {
   read(request: CodeReadRequest, signal: AbortSignal): Promise<CodeReadResult>;
 };
 type PreparedSelection = MobileLanSelection & { leaseExpiresAt?: number };
+/** `asked` says the read took the LAN path, so a renewal can have ended it. */
+type Attempt = { result: CodeReadResult; asked?: true };
 
 const retired = { state: 'denied', reason: 'The paired LAN selection changed.' } as const;
 const denied = { state: 'denied', reason: 'The paired LAN selection could not be verified.' } as const;
@@ -212,18 +217,44 @@ export class MobileLanReads {
     }
   }
 
+  /** A renewal ends a read that is in flight. Ask once more under the new lease and drop the old answer. */
   async read(request: CodeReadRequest, relay: Relay, signal?: AbortSignal): Promise<CodeReadResult> {
+    const scope = this.scope;
+    const held = this.owner.granted();
+    const target = this.target.signal;
+    const first = await this.attempt(request, relay, signal);
+    if (first.result.state !== 'denied' || !first.asked || !held || !scope || target.aborted) return first.result;
+    const waiting = boundRead(target, signal);
+    let renewed: LanGrant | typeof retired | undefined;
+    try {
+      renewed = await Promise.race([this.owner.replacement(held, waiting.signal), waiting.interrupted]);
+    } finally {
+      waiting.release();
+    }
+    if (signal) throwIfLanReadAborted(signal);
+    if (target.aborted) return retired;
+    if (!renewed || 'state' in renewed) return first.result;
+    // Anything but the binding ending here is the computer's own refusal, which never reaches the relay.
+    const ended = first.result === retired;
+    if (!ended && lanCoverage(request, scope, renewed) !== 'covered') return first.result;
+    // A new ID keeps a late reply to the old request from answering this one.
+    const { result } = await this.attempt({ ...request, id: uuidv7() },
+      ended ? relay : { pair: () => undefined, read: relay.read }, signal);
+    return result.state === 'ready' ? { state: 'ready', value: { ...result.value, requestId: request.id } } : result;
+  }
+
+  private async attempt(request: CodeReadRequest, relay: Relay, signal?: AbortSignal): Promise<Attempt> {
     if (signal) throwIfLanReadAborted(signal);
     const scope = this.scope;
-    if (!scope || !this.foreground) return retired;
+    if (!scope || !this.foreground) return { result: retired };
     const coverage = lanCoverage(request, scope, this.owner.granted());
     // The computer is asked only for what the lease covers. The relay authorizes everything else itself.
     if (coverage !== 'covered') {
-      if (relayServes(relay, scope)) return this.readOverRelay(request, scope, relay, signal);
-      return coverage === 'outside' ? uncovered : denied;
+      if (relayServes(relay, scope)) return { result: await this.readOverRelay(request, scope, relay, signal) };
+      return { result: coverage === 'outside' ? uncovered : denied };
     }
     if (this.lookupFailedAt !== undefined && Date.now() - this.lookupFailedAt < LOOKUP_RETRY_MS &&
-        relayServes(relay, scope)) return this.readOverRelay(request, scope, relay, signal);
+        relayServes(relay, scope)) return { result: await this.readOverRelay(request, scope, relay, signal) };
     const lifetime = this.lifetime.signal;
     const reading = boundRead(lifetime, signal);
     let preparing = true;
@@ -232,15 +263,15 @@ export class MobileLanReads {
       this.selection ??= this.prepare(scope, lifetime);
       const selected = await Promise.race([this.selection, reading.interrupted]);
       if (signal) throwIfLanReadAborted(signal);
-      if (lifetime.aborted) return retired;
+      if (lifetime.aborted) return { result: retired, asked: true };
       preparing = false;
       this.preparing--;
       if (selected.state === 'refused') {
         // A lease withdrawn while the module was asked ends the read.
-        if (lanCoverage(request, scope, this.owner.granted()) !== 'covered') return retired;
-        return relayServes(relay, scope) ? this.readOverRelay(request, scope, relay, signal) : denied;
+        if (lanCoverage(request, scope, this.owner.granted()) !== 'covered') return { result: retired, asked: true };
+        return { result: relayServes(relay, scope) ? await this.readOverRelay(request, scope, relay, signal) : denied };
       }
-      if (selected.state !== 'ready') return selected;
+      if (selected.state !== 'ready') return { result: selected, asked: true };
       const currentSelection = async () => {
         if (reading.signal.aborted || (selected.value.leaseExpiresAt ?? Infinity) <= Date.now()) return false;
         const current = await this.owner.select(scope, reading.signal).catch(() => undefined);
@@ -258,9 +289,9 @@ export class MobileLanReads {
         },
       }, reading.signal), reading.interrupted]);
       if (signal) throwIfLanReadAborted(signal);
-      return lifetime.aborted ? retired : result;
+      return { result: lifetime.aborted ? retired : result, asked: true };
     } catch (error) {
-      if (lifetime.aborted) return retired;
+      if (lifetime.aborted) return { result: retired, asked: true };
       throw error;
     } finally {
       if (preparing && !lifetime.aborted) this.preparing--;
