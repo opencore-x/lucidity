@@ -169,6 +169,7 @@ test('orchestration mode scopes automatic delegation and leaves explicit lifecyc
     assert.match(tool('manage_worktree')!.description!, /Only when the user explicitly asks/);
     assert.equal(!!tool('checkpoint_worker'), orchestrationMode === 'orchestrator');
     assert.equal(!!tool('rename_worker'), orchestrationMode === 'orchestrator');
+    assert.equal(!!tool('stop_agent_turn'), orchestrationMode === 'orchestrator');
     assert.equal(!!tool('send_agent_message'), orchestrationMode !== 'direct');
     if (orchestrationMode === 'direct') assert.doesNotMatch(tool('create_worktree')!.description!, /send_agent_message/);
     for (const name of ['create_worktree', 'send_agent_message']) {
@@ -306,12 +307,18 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   const rename = { worker_id: requestId, repo_id: 'repo', title_version: 'c'.repeat(64), title: 'Test queue recovery' };
   const beforeRename = bodies.length;
   assert.equal((await coordinator.client.callTool({ name: 'rename_worker', arguments: rename })).isError, true);
+  const stop = { worker_id: requestId, repo_id: 'repo', request_id: explicit.request_id, reason: 'Pause for review' };
+  assert.equal((await coordinator.client.callTool({ name: 'stop_agent_turn', arguments: stop })).isError, true);
   coordinator.publishTurn({ workerNaming: explicit.request_id });
   assert.equal((await coordinator.client.callTool({ name: 'rename_worker', arguments: { ...rename, title: 'Two\nlines' } })).isError, true);
+  assert.equal((await coordinator.client.callTool({ name: 'stop_agent_turn', arguments: { ...stop, reason: 'x'.repeat(501) } })).isError, true);
   assert.equal(bodies.length, beforeRename, 'missing turn authorization and invalid input never reach the daemon');
   assert.equal((await coordinator.client.callTool({ name: 'rename_worker', arguments: rename })).isError, undefined);
   assert.deepEqual(bodies.at(-1), { action: 'rename-worker', sourceId, workerId: requestId, repoId: rename.repo_id,
     titleVersion: rename.title_version, title: rename.title, turnToken: explicit.request_id });
+  assert.equal((await coordinator.client.callTool({ name: 'stop_agent_turn', arguments: stop })).isError, undefined);
+  assert.deepEqual(bodies.at(-1), { action: 'stop-agent-turn', sourceId, workerId: requestId, repoId: stop.repo_id,
+    requestId: stop.request_id, reason: stop.reason, turnToken: explicit.request_id });
   const changed = await client.callTool({ name: 'read_agent_message', arguments: { request_id: requestId, offset: 42 } });
   assert.equal(changed.isError, true); assert.doesNotMatch((changed.content as any)[0].text, /Review result/);
   const count = bodies.length;

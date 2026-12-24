@@ -139,20 +139,23 @@ try {
   await evaluate(`document.querySelector('.messages').scrollTop = 0; document.activeElement.blur()`);
 
   const activity = await evaluate(`[...document.querySelectorAll('.activity-panel .task-reference')].map(e => e.textContent)`);
-  assert.ok(activity.length >= 9 && activity.every(text => /^[A-Z][A-Z0-9]+-\d+$/.test(text)), 'Activity marks identifiers in title, summary, topics and decisions');
+  assert.ok(activity.length >= 9 && activity.every(text => /^[A-Z][A-Z0-9]+-\d+$/.test(text)), 'Activity marks identifiers in summary, topics and decisions');
   assert.equal(await evaluate(`[...document.querySelectorAll('.activity-panel .task-reference')].some(e => e.textContent === 'UTF-8')`), false);
   for (const scope of ['.message.user', '.activity-topics details[open] p'])
     assert.equal(await evaluate(`[...document.querySelectorAll(${JSON.stringify(scope + ' .task-reference')})].some(e => /^([.-]\\w|\\/)/.test(e.nextSibling?.textContent ?? ''))`), false, `${scope}: filenames, paths and branches stay plain`);
   assert.equal(await evaluate(`document.querySelector('.activity-topics details[open] p').textContent.includes('LUCI-629.ts, LUCI-629/fix and LUCI-629-fix')`), true);
-  for (const selector of ['.activity-panel h2', '.activity-summary p', '.activity-topics summary', '.activity-topics details[open] p', '.activity-topics li'])
+  assert.equal(await evaluate(`!!document.querySelector('.activity-panel h2 .task-reference')`), false, 'the Activity heading stays plain');
+  for (const selector of ['.activity-summary p', '.activity-topics summary', '.activity-topics details[open] p', '.activity-topics li'])
     assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(selector + ' .task-reference')})`), true, selector);
 
   const style = await evaluate(`(() => { const s = getComputedStyle(document.querySelector('.message.assistant p .task-reference'));
-    return {whiteSpace: s.whiteSpace, color: s.color, display: s.display, background: s.backgroundColor}; })()`);
-  assert.deepEqual(style, {whiteSpace: 'nowrap', color: 'rgb(237, 237, 237)', display: 'inline', background: 'rgba(147, 211, 174, 0.08)'});
+    const key = getComputedStyle(document.querySelector('.message.assistant p .task-reference-key'));
+    return {whiteSpace: s.whiteSpace, color: s.color, display: s.display, background: s.backgroundColor, border: s.boxShadow, key: key.color}; })()`);
+  assert.deepEqual(style, {whiteSpace: 'nowrap', color: 'rgb(237, 237, 237)', display: 'inline', background: 'rgba(255, 255, 255, 0.06)', border: 'none', key: 'color(srgb 0.929412 0.929412 0.929412 / 0.6)'});
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.task-reference')].every(e => e.firstElementChild?.matches('.task-reference-key') && e.firstElementChild.textContent.endsWith('-') && /^\\d+$/.test(e.lastChild.textContent))`), true, 'every reference draws its key separately from its number');
   const metrics = await evaluate(`(() => { const p = [...document.querySelectorAll('[data-message-id="a1"] p')].at(-1);
-    const span = [...p.querySelectorAll('.task-reference')].at(-1); const range = document.createRange(); range.selectNodeContents(span);
-    return {rects: range.getClientRects().length, line: parseFloat(getComputedStyle(p).lineHeight), plain: p.getBoundingClientRect().height}; })()`);
+    const span = [...p.querySelectorAll('.task-reference')].at(-1);
+    return {rects: span.getClientRects().length}; })()`);
   assert.equal(metrics.rects, 1, 'identifier does not split across lines');
 
   // The chip must not change line height or the two-line Activity clamp.
@@ -187,7 +190,8 @@ try {
   await call('Emulation.setEmulatedMedia', {features: [{name: 'prefers-contrast', value: 'more'}]});
   await evaluate(`document.documentElement.style.zoom = ''`);
   await call('Emulation.setDeviceMetricsOverride', {width: 1280, height: 820, deviceScaleFactor: 2, mobile: false});
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.task-reference')).boxShadow`), 'rgb(195, 229, 203) 0px 0px 0px 1px inset', 'increased contrast strengthens the rim');
+  assert.deepEqual(await evaluate(`[getComputedStyle(document.querySelector('.task-reference')).boxShadow, getComputedStyle(document.querySelector('.task-reference-key')).color]`),
+    ['rgba(255, 255, 255, 0.35) 0px 0px 0px 1px inset', 'rgb(237, 237, 237)'], 'increased contrast adds a rim and brings the key to full strength');
   await shot('task-references-contrast.png');
   console.log('PASS: transcript Markdown, issue and task opening, links, code, tables, non-task text, Activity title/summary/topics/decisions, nowrap, clamp, selection, accessible names, keyboard disclosure, 130% zoom and increased contrast.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

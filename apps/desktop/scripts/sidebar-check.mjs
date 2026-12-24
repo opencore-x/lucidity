@@ -565,7 +565,9 @@ try {
   await click('.computer-badge .popover-trigger');
   assert.equal(await evaluate(`Boolean(document.querySelector('.computer-explanation'))`), false);
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
-  assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Offline/);
+  assert.equal(await evaluate(`document.querySelector('.control-devices li:last-child span').textContent`), 'Off relay');
+  const computerReachability = `[...document.querySelectorAll('.code-connection-details dt')]
+    .find(label => label.textContent === 'Computer')?.nextElementSibling?.textContent`;
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '0');
   assert.equal(await evaluate(`document.querySelector('.device-menu-heading span').textContent`), 'Devices');
   await click('[aria-label="Device settings"]');
@@ -593,7 +595,7 @@ try {
   await until(() => evaluate(`document.querySelector('.coding-computer-card .device-title').textContent.includes('Active')`));
   assert.doesNotMatch(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
   connection.view.presence.daemonConnected = false; publishConnection();
-  await until(() => evaluate(`document.querySelector('.coding-computer-card .device-connection').textContent === 'Offline'`));
+  await until(() => evaluate(`(${computerReachability}) === 'Unavailable through relay'`));
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'service disconnect does not duplicate the host app');
   connection.view.presence.daemonConnected = true;
   connection.view.presence.devices.push({ id: 'another-mac', name: 'Mac mini', kind: 'desktop', connected: true, localComputerId: 'another-computer' });
@@ -609,9 +611,10 @@ try {
   connection.view.localComputerId = 'fixture-computer'; publishConnection();
   await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 2`));
   assert.match(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
-  assert.match(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), /Mac miniThis deviceConnected/);
+  assert.equal(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), 'Mac miniThis device');
+  assert.equal(await evaluate(computerReachability), 'Connected through relay');
   assert.equal(await evaluate(`(() => {const el=document.querySelector('.computer-description');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'host description fits one line');
-  assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');const edit=el.querySelector('.device-edit');return el.getBoundingClientRect().height <= Math.max(parseFloat(getComputedStyle(el).lineHeight), edit?.getBoundingClientRect().height ?? 0) + 1})()`), true, 'device name, connection and local identity share a row');
+  assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');const edit=el.querySelector('.device-edit');return el.getBoundingClientRect().height <= Math.max(parseFloat(getComputedStyle(el).lineHeight), edit?.getBoundingClientRect().height ?? 0) + 1})()`), true, 'device name, local identity and rename action share a row');
   assert.match(await evaluate(`document.querySelector('.control-devices').textContent`), /iPad.*iPhone/s);
   await hover('.coding-computer-card');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '1');

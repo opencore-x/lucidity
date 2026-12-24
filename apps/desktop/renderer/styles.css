@@ -961,12 +961,15 @@ kbd {
   max-width: 100%;
   padding: 12px 18px;
   margin: 22px 0 0;
-  background: #93d3ae0c;
-  border: 1px solid #ffffff1f;
-  box-shadow: inset 0 1px 0 #ffffff08;
-  backdrop-filter: blur(8px) saturate(120%);
+  background: #1e1e1e;
+  border: 1px solid #333;
   border-radius: 12px;
   color: var(--text);
+}
+.message.agent-handoff {
+  background: #93d3ae0c;
+  box-shadow: inset 0 1px 0 #ffffff08;
+  backdrop-filter: blur(8px) saturate(120%);
 }
 .message.user > :last-child { margin-bottom: 0; }
 .message.user > .expandable-message > :last-child { margin-bottom: 0; }
@@ -2505,6 +2508,9 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 .message-image-open:hover { background: #ffffff0d; }
 .message-image-open:disabled { opacity: .7; cursor: default; }
 .message-image-retry { color: var(--muted); font-size: 11px; }
+/* Chips are taller than a transcript line, so wrapped rows would touch. 2px above and below
+   leaves 4px between rows and keeps them inline with the prose. */
+.message .message-image { margin-block: 2px; }
 /* Keep attachment availability inside the file chip, away from message text. */
 .chat-attachment { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 6px; background: #ffffff06; overflow: hidden; }
 .chat-attachment > .image-hover-target { display: flex; flex: 1; min-width: 0; }
@@ -2557,6 +2563,7 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 .chat-image-modal > header .icon-button:hover { background: var(--surface-raised); }
 .chat-image-filename {
   display: flex;
+  align-items: center;
   max-width: min(420px, calc(100% - 40px));
   color: var(--muted);
   font-size: 12px;
@@ -2564,6 +2571,8 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 }
 .chat-image-filename > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .chat-image-filename > :nth-child(2) { flex-shrink: 0; }
+.chat-image-loading { display: none; flex: none; margin-inline-start: 6px; }
+.chat-image-modal:has(.chat-image-stage[data-loading]) .chat-image-loading { display: block; }
 .chat-image-modal > .modal-body {
   display: flex; flex-direction: column; padding: 0;
   max-height: calc(100dvh - 2 * var(--image-gutter) - var(--image-controls)); overflow: auto;

@@ -23,6 +23,8 @@ import { MessageMarkdown } from './MessageMarkdown';
 import { rendererCodeTrace, tracedReplyRequestId } from './codeTurnTrace';
 import { PastedMessage } from './PastedMessage';
 import { ExpandableMessage } from './ExpandableMessage';
+import { useAccountProfile } from './AccountProfile';
+import { messageMentionPeople } from '../src/personMentions';
 import { INLINE_TEXT_LIMIT, LONG_MESSAGE, pastedTextFile, isPastedTextName } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
 import { InlineNotice } from './InlineNotice';
@@ -295,6 +297,7 @@ function FileTree({
 }
 
 export function App({ accountId, computerId, connection, active = true, modeSwitcher, personalContent, onActivateCode, onOpenTask }: { accountId: string; computerId?: string; connection?: ConnectionView; active?: boolean; modeSwitcher?: (openSettings: () => void) => ReactNode; personalContent?: ReactNode; onActivateCode?: () => void; onOpenTask?: (taskId: string) => void }) {
+  const accountMe = useAccountProfile()?.me;
   useEffect(() => {
     let lastInput = -Infinity;
     const report = (state: 'input' | 'foreground' | 'background') => {
@@ -1591,7 +1594,10 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         <p role="status">{worktreeActivity || ws.preparationError || (ws.historyLoading ? 'Loading your conversation…' : 'Ask a question or describe a change.')}</p>
                       </div>
                     )}
-                    {ws.messages.flatMap((message) => message.shell ? (
+                    {ws.messages.flatMap((message) => {
+                      const people = messageMentionPeople(message, accountMe);
+                      const peopleJson = people.length ? JSON.stringify(people) : undefined;
+                      return message.shell ? (
                       <ShellCommandCard key={`${ws.id}:${message.id}`} command={message.shell} writable={!!ws.canStopShell}
                         onStop={async () => { const state = await act(() => api.request('shellStop', { workspaceId: ws.id, id: message.shell!.id })); if (state) setSnapshot(state); }} />
                     ) : [
@@ -1604,7 +1610,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                       >
                         {message.replyTo && <MessageReference workspaceId={ws.id} source={message.replyTo} />}
                         {message.agentReport && <AgentReportLabel label={message.agentReport.label} at={message.at} />}
-                        {message.agentHandoff && <AgentMessageLabel at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
+                        {message.agentHandoff && <AgentMessageLabel agentOnly at={message.at} handoff={message.agentHandoff} steered={message.steered} workspaces={snapshot?.workspaces}
                           onOpenWorkspace={item => void openAgentWorkspace(item)} />}
                         {!!message.attachments?.length && message.attachmentRequestId && <ChatAttachments
                           key={JSON.stringify([accountId, computerId, ws.id, message.attachmentRequestId])}
@@ -1617,9 +1623,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         {message.fileNames?.some(isPastedTextName) && ['Please read the attached files.', LONG_MESSAGE].includes(message.text) ? null :
                         message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
-                            <MessageMarkdown text={message.text || ''} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
+                            <MessageMarkdown text={message.text || ''} people={peopleJson} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
                               workspacePath={ws.path} repoHtmlUrl={ws.repoHtmlUrl} onOpenFile={openMessageFile} onOpenTask={onOpenTask ? openTaskReference : undefined} onError={setError} />
-                          </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} live={message.live && message.role === 'assistant' && active && content === 'conversation'}
+                          </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} people={peopleJson} live={message.live && message.role === 'assistant' && active && content === 'conversation'}
                             traceRequestId={message.role === 'assistant' && !message.agentReport && active && content === 'conversation'
                               ? tracedReplyRequestId(message.id) : undefined} workspacePath={ws.path} repoHtmlUrl={ws.repoHtmlUrl} onOpenFile={openMessageFile}
                               onOpenTask={onOpenTask ? openTaskReference : undefined} onError={setError} />
@@ -1656,7 +1662,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         onRemove={() => void act(async () => {
                           setSnapshot(await api.request('discardDelivery', { workspaceId: ws.id, id: message.delivery!.id }));
                         })} />,
-                    ])}
+                    ]; })}
                     {!!ws.messages.length && worktreeActivity && <p className="activity" role="status">{worktreeActivity}</p>}
                     {!!ws.messages.length && ws.preparationError && <InlineNotice className="turn-error" text={ws.preparationError} />}
                     {!inlineLiveActivity && liveStatus}

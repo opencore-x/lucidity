@@ -181,7 +181,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
         };
         const execute = async () => {
           checkAccount();
-          if (input.action === 'rename-worker')
+          if (input.action === 'rename-worker' || input.action === 'stop-agent-turn')
             return deps.agents!.command(input, deps.signal ? AbortSignal.any([controller.signal, deps.signal]) : controller.signal);
           if (input.action === 'checkpoint') {
             if (!deps.checkpoint || !deps.workspaces || !deps.agents?.sourceFor)
@@ -195,7 +195,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
           return deps.agents!.command(input, controller.signal);
         };
         const mutation = input.action === 'send' || input.action === 'checkpoint' || input.action === 'rename-worker';
-        const result = deps.admission && mutation ? await deps.admission.run(execute) : await execute();
+        const result = deps.admission && input.action === 'stop-agent-turn' ? await deps.admission.control(execute)
+          : deps.admission && mutation ? await deps.admission.run(execute) : await execute();
         if (owner !== account()) throw new Error('The account changed. Reconnect before reading the reply.');
         res.writeHead(200); res.end(JSON.stringify(result));
       } catch (error) {

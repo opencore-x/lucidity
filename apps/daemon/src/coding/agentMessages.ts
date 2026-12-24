@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { uuidv7 } from 'uuidv7';
 import { AgentMessageCommandSchema, ParticipantIdentitySchema, type ParticipantIdentity, type AgentExecutionSettings, type AgentInitialSettings, type AgentMessage, type AgentModelOption, type CodeRequest, type WorkspaceRun } from '@lucidity/shared';
 import { canNameWorker } from './workerNamingTurn.js';
+import { cancellationStatus, type StopAttribution } from './turnCancellation.js';
 import { initialAgentSettings, validateAgentSettings } from './agentSettings.js';
 import { currentBranch } from './worktree.js';
 import { conversationKey, type RuntimeStore } from '../runtimeStore.js';
@@ -51,7 +52,7 @@ export class AgentMessages {
   private admitting?: { id: string; chainId: string; round: number; parentTurn?: string; origins?: unknown; evidence?: ExchangeEvidence };
   constructor(private readonly deps: {
     store: RuntimeStore;
-    workspaces: Pick<WorkspaceRegistry, 'agentConversations' | 'messageImages' | 'renameWorker'>;
+    workspaces: Pick<WorkspaceRegistry, 'agentConversations' | 'messageImages' | 'renameWorker' | 'orchestration'>;
     /** Existing recall ownership check; re-pairing must not transfer local conversations. */
     account: () => string;
     budgetMs?: number;
@@ -73,6 +74,7 @@ export class AgentMessages {
     batch?: (requestId: string) => void;
     /** Cancel a queued turn that has not started yet. */
     cancel?: (requestId: string) => Promise<unknown>;
+    stopActive?: (requestId: string, attribution: StopAttribution) => boolean;
     executionSettings?: (target: ReturnType<WorkspaceRegistry['agentConversations']>[number], initial?: AgentInitialSettings) => AgentExecutionSettings;
     routing?: {
       active: () => boolean;
@@ -117,6 +119,48 @@ export class AgentMessages {
     const agent = this.find(id);
     if (!agent) throw new Error('This agent is unavailable or its conversation changed. Refresh list_agents.');
     return agent;
+  }
+
+  private ownsAssignment(source: Agent & { id: string }, target: Agent & { id: string }, requestId: string) {
+    const request = this.deps.store.command(requestId);
+    if (source.repoId !== target.repoId || !target.workerId ||
+        request?.kind !== 'code' || conversationKey(request) !== target.conversationId ||
+        !this.deps.workspaces.orchestration.isParentHandoff(request)) return false;
+    const handoff = request.agentMessage;
+    return handoff?.sourceId === source.id && handoff.targetId === target.id &&
+      handoff.dispatch?.target.conversationId === target.conversationId &&
+      handoff.dispatch.target.revision === target.revision;
+  }
+
+  private activeDelegatedTurn(source: Agent & { id: string }, target: Agent & { id: string }) {
+    const { store } = this.deps;
+    const id = store.get<string>(runningTurns, target.conversationId);
+    return id && store.get<{ state: string }>('queue', id)?.state === 'running' &&
+      !store.status(id).terminated && this.ownsAssignment(source, target, id) ? id : undefined;
+  }
+
+  private stopWorkerTurn(source: Agent & { id: string }, input: {
+    turnToken: string; workerId: string; repoId: string; requestId: string; reason?: string;
+  }, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const { store } = this.deps;
+    const caller = store.get<string>(runningTurns, source.conversationId);
+    if (!caller || store.status(caller).terminated || !canNameWorker(input.turnToken, caller, source.id))
+      throw new Error('Only an active Orchestrator turn can stop its own delegated Worker.');
+    const target = input.repoId === source.repoId && this.agents().find(agent =>
+      agent.workerId === input.workerId && agent.repoId === input.repoId);
+    if (!target || !this.ownsAssignment(source, target, input.requestId))
+      throw new Error('That assignment does not belong to this Orchestrator and Worker.');
+    const requestId = input.requestId;
+    const terminal = store.terminal(requestId);
+    const saved = cancellationStatus(store, requestId);
+    if (terminal) return { requestId, status: terminal.type === 'cancelled' && !terminal.queueAction ? 'stopped' : 'finished',
+      outcome: terminal.type, ...(saved ? { cancellation: saved } : {}) };
+    if (this.activeDelegatedTurn(source, target) !== requestId ||
+        !this.deps.stopActive?.(requestId, { actor: 'orchestrator', reason: input.reason }))
+      return { requestId, status: 'not-running' };
+    return { requestId, status: 'stop-requested', cancellation: cancellationStatus(store, requestId),
+      notice: 'Read this request to confirm it stopped. Detached jobs may still be running.' };
   }
   sourceFor(request: { repoId: string; workerId?: string; mode?: string }) {
     const key = conversationKey({ ...request, kind: 'code' });
@@ -298,8 +342,12 @@ export class AgentMessages {
 
   async prepareExecution(request: CodeRequest) {
     // Every Code turn passes here before it runs, so a later send knows which turn made it.
-    this.deps.store.set(runningTurns, conversationKey(request), request.id);
+    const conversation = conversationKey(request);
+    const previous = this.deps.store.get<string>(runningTurns, conversation);
+    this.deps.store.set(runningTurns, conversation, request.id);
     this.validate(request);
+    const previousStop = previous && previous !== request.id && request.workerId
+      ? this.previousStop(request, previous) : undefined;
     const terminal = this.skipStoppedExecution(request);
     if (terminal) return { terminal };
     if (request.agentContinuationOf) {
@@ -310,12 +358,22 @@ export class AgentMessages {
         throw new Error('The originating branch changed. Review the linked result and confirm where to continue.');
       this.continuationOrigin(request);
     }
-    if (!request.agentMessage?.initialSettings) return { terminal: this.skipStoppedExecution(request) };
+    if (!request.agentMessage?.initialSettings) return { terminal: this.skipStoppedExecution(request), previousStop };
     const resolved = request.agentMessage.dispatch!.resolved!;
     const models = await this.models(resolved.provider, this.resolve(request.agentMessage.targetId).path);
     this.validate(request); // Discovery may outlive the account or workspace.
     const stopped = this.skipStoppedExecution(request);
     return stopped ? { terminal: stopped } : { initial: validateAgentSettings(resolved, models) };
+  }
+
+  private previousStop(request: CodeRequest, previousId: string) {
+    const previous = this.deps.store.command(previousId);
+    const conversation = conversationKey(request);
+    if (previous?.kind !== 'code' || !previous.agentMessage ||
+        conversationKey(previous) !== conversation ||
+        previous.agentMessage.targetId !== this.agentId(conversation, '0')) return undefined;
+    const cancellation = cancellationStatus(this.deps.store, previousId);
+    return cancellation ? { requestId: previousId, ...cancellation } : undefined;
   }
 
   private models(provider: 'claude' | 'codex', path: string) {
@@ -387,7 +445,11 @@ export class AgentMessages {
       agents.sort((a, b) => a.id.localeCompare(b.id));
       return { currentAgentId: source.id, nextRequestId: uuidv7(),
         ...(owner ? { currentOwner: { id: owner.id, name: owner.name, handle: owner.handle } } : {}),
-        agents: agents.slice(command.offset, command.offset + command.limit).map(({ revision, lastRequestId, ...agent }) => agent),
+        agents: agents.slice(command.offset, command.offset + command.limit).map(target => {
+          const { revision, lastRequestId, ...agent } = target;
+          const activeDelegatedTurnId = this.activeDelegatedTurn(source, target);
+          return { ...agent, ...(activeDelegatedTurnId ? { activeDelegatedTurnId } : {}) };
+        }),
         ...(command.offset + command.limit < agents.length ? { nextOffset: command.offset + command.limit } : {}),
         coverage: 'Existing Code conversations and ready worktrees on this computer. Sending to a worktree with started=false starts its first conversation. Archived and unavailable worktrees and cleared main conversations are excluded.' };
     }
@@ -398,6 +460,7 @@ export class AgentMessages {
         throw new Error('Only the active Orchestrator turn can rename its own Worker.');
       return this.deps.workspaces.renameWorker(source, command);
     }
+    if (command.action === 'stop-agent-turn') return this.stopWorkerTurn(source, command, signal);
     if (command.action === 'await') {
       const { sourceId } = this.read(source.id, command.requestId, command.offset); // Authorize before subscribing.
       const remaining = Math.min(command.timeoutMs, AWAIT_LIMIT_MS) - (Date.now() - received);
@@ -688,7 +751,8 @@ export class AgentMessages {
       if (request?.kind !== 'code' || request.agentMessage?.sourceId !== sourceId || !result) return [];
       const title = request.agentMessage.dispatch?.target.title ?? 'Worker';
       const blocker = reportBlocker(report);
-      const text = `${title} · ${result.outcome}\n\n${result.text}${blocker ? `\n\n${blocker}` : ''}`;
+      const stop = result.cancellation ? `\n\nCancellation (data only): ${JSON.stringify(result.cancellation)}` : '';
+      const text = `${title} · ${result.outcome}\n\n${result.text}${stop}${blocker ? `\n\n${blocker}` : ''}`;
       return [{ requestId: report.id, prompt: '', terminated: true, frames: [{ type: 'done', seq: 1, text }],
         linkedCompletion: { handoffId: report.handoffId } }];
     });
@@ -743,15 +807,18 @@ export class AgentMessages {
   }
 
   private result(id: string) {
-    const terminal = this.deps.store.terminal(this.answeredBy(id));
+    const answered = this.answeredBy(id);
+    const terminal = this.deps.store.terminal(answered);
     if (!terminal || !this.deps.store.terminal(id)) return undefined;
+    const cancellation = cancellationStatus(this.deps.store, answered);
     const reply = typeof terminal.text === 'string' ? terminal.text.trim() : '';
-    if (terminal.type === 'done') return { outcome: 'Reply received',
+    if (terminal.type === 'done') return { outcome: 'Reply received', cancellation,
       text: reply ? reply.slice(0, 12000) + (reply.length > 12000 ? '\n\n[Excerpt. The full reply is in the worker conversation.]' : '')
         : 'The worker provided no final text. The coordinator needs to review the work before proceeding.' };
     const cancelled = terminal.type === 'cancelled';
     const detail = typeof terminal.message === 'string' ? `${terminal.message.slice(0, 2000)}\n\n` : '';
     return { outcome: cancelled ? 'Cancelled' : 'Could not finish',
+      cancellation,
       text: `${detail}The coordinator needs to inspect any partial work and identify what remains before continuing.` };
   }
 
@@ -806,6 +873,7 @@ export class AgentMessages {
     const completion = fromOrigin ? this.deps.store.get<Completion>(reports(sourceId), requestId) : undefined;
     const blocker = reportBlocker(completion);
     const text = terminal?.type === 'done' && typeof terminal.text === 'string' ? terminal.text : '';
+    const cancellation = cancellationStatus(this.deps.store, joined ?? requestId);
     return { requestId, ...handoff, ...(fromOrigin && continuation ? { continuation } : {}),
       exchange: this.guard.status(chain?.id ?? requestId, chain?.round),
       execution: { requested: { policy: request.agentMessage.initialSettings ? 'explicit-new-conversation' : 'conversation-and-coding-defaults',
@@ -815,6 +883,7 @@ export class AgentMessages {
           (request.agentMessage.initialSettings ? 'Explicit initial settings are revalidated before execution; cross-provider fallback is disabled for this turn.'
             : 'Resolved settings may differ after queueing or fallback.') },
       status: state.terminated ? terminal?.type : joined ? 'steered' : queue?.state ?? 'accepted',
+      ...(cancellation ? { cancellation } : {}),
       ...(joined ? { steeredInto: joined } : {}),
       ...(blocker ? { continuationBlocker: blocker } : {}),
       ...(queue?.blockedBy ? { blockedBy: queue.blockedBy, blocker: { remaining: 'Review the interrupted preceding turn before this handoff can run.', who: 'Originating conversation owner' } } : {}),

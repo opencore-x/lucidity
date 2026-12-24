@@ -33,11 +33,11 @@ const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { 
 
 test('Markdown keeps its structure and only text gains the treatment', () => {
   assert.equal(render('Own **LUCI-638** and LUCI-629.'),
-    '<p>Own <strong><span class="task-reference" data-task-identifier="LUCI-638">LUCI-638</span></strong> and <span class="task-reference" data-task-identifier="LUCI-629">LUCI-629</span>.</p>');
+    '<p>Own <strong><span class="task-reference" data-task-identifier="LUCI-638"><span class="task-reference-key">LUCI-</span>638</span></strong> and <span class="task-reference" data-task-identifier="LUCI-629"><span class="task-reference-key">LUCI-</span>629</span>.</p>');
   assert.equal(render('- LUCI-1 first\n- second'),
-    '<ul>\n<li><span class="task-reference" data-task-identifier="LUCI-1">LUCI-1</span> first</li>\n<li>second</li>\n</ul>');
+    '<ul>\n<li><span class="task-reference" data-task-identifier="LUCI-1"><span class="task-reference-key">LUCI-</span>1</span> first</li>\n<li>second</li>\n</ul>');
   assert.equal(render('| Task |\n| --- |\n| LUCI-9 |'),
-    '<table><thead><tr><th>Task</th></tr></thead><tbody><tr><td><span class="task-reference" data-task-identifier="LUCI-9">LUCI-9</span></td></tr></tbody></table>');
+    '<table><thead><tr><th>Task</th></tr></thead><tbody><tr><td><span class="task-reference" data-task-identifier="LUCI-9"><span class="task-reference-key">LUCI-</span>9</span></td></tr></tbody></table>');
 });
 
 test('links, code and autolinks keep their own rendering', () => {
@@ -54,7 +54,7 @@ const renderIn = (text: string, repo = repository) =>
 
 test('issue references link to the trusted workspace repository', () => {
   assert.equal(renderIn('see issue #232 and LUCI-638'),
-    '<p>see issue <a href="https://github.com/acme/widgets/issues/232">#232</a> and <span class="task-reference" data-task-identifier="LUCI-638">LUCI-638</span></p>');
+    '<p>see issue <a href="https://github.com/acme/widgets/issues/232">#232</a> and <span class="task-reference" data-task-identifier="LUCI-638"><span class="task-reference-key">LUCI-</span>638</span></p>');
   assert.equal(renderIn('Fixed in other-org/tools#7.'),
     '<p>Fixed in <a href="https://github.com/other-org/tools/issues/7">other-org/tools#7</a>.</p>');
   assert.equal(renderIn('**#3** in a list'), '<p><strong><a href="https://github.com/acme/widgets/issues/3">#3</a></strong> in a list</p>');

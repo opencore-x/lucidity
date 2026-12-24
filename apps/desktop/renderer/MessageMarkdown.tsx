@@ -9,6 +9,8 @@ import { resolveMessageLink } from '../src/messageLinks';
 import { codePromptDisplay } from '../src/codePromptDisplay';
 import { githubRepository } from '@lucidity/shared';
 import { remarkCodeReferences, TASK_REFERENCE_CLASS, taskReferenceProps } from '../src/taskReferences';
+import { PERSON_MENTION_CLASS, remarkPersonMentions, type MentionPerson } from '../src/personMentions';
+import { PersonMention } from './PersonMention';
 import './taskReferences.css';
 
 
@@ -19,9 +21,11 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 }
 
 // Draft edits and unrelated workspace snapshots must not reparse chat history.
-// Primitive text props also survive the fresh objects received over IPC.
-export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, traceRequestId, workspacePath, repoHtmlUrl, onOpenFile, onOpenTask, onError }: {
+// Primitive text props also survive the fresh objects received over IPC, which is why
+// the turn's people arrive as JSON.
+export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, people: peopleJson, traceRequestId, workspacePath, repoHtmlUrl, onOpenFile, onOpenTask, onError }: {
   text: string;
+  people?: string;
   live?: boolean;
   humanPrompt?: boolean;
   traceRequestId?: string;
@@ -49,8 +53,13 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
     return () => cancelAnimationFrame(frame);
   }, [traceRequestId, hasText]);
   const prompt = useMemo(() => humanPrompt ? codePromptDisplay(visible) : undefined, [humanPrompt, visible]);
+  const people = useMemo(() => peopleJson ? JSON.parse(peopleJson) as MentionPerson[] : [], [peopleJson]);
   const repository = useMemo(() => githubRepository(repoHtmlUrl), [repoHtmlUrl]);
-  const remarkPlugins = useMemo<Options['remarkPlugins']>(() => [remarkGfm, [remarkCodeReferences, { repository }]], [repository]);
+  const remarkPlugins = useMemo(() => {
+    const list: NonNullable<Options['remarkPlugins']> = [remarkGfm, [remarkCodeReferences, { repository }]];
+    if (people.length) list.push([remarkPersonMentions, { people }]);
+    return list;
+  }, [people, repository]);
   const components = useMemo<Components>(() => ({
     pre: MarkdownCodeBlock,
     table: MarkdownTable,
@@ -71,12 +80,15 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
     }}>{children}</a>,
     img: () => null,
     span: ({ node, className, children, ...props }) => {
+      const id = node?.properties?.dataPersonId;
+      const person = className === PERSON_MENTION_CLASS && node?.properties?.dataFirst === 'true' ? people.find(item => item.id === id) : undefined;
+      if (person) return <PersonMention person={person}>{children}</PersonMention>;
       const identifier = node?.properties?.dataTaskIdentifier;
       if (className !== TASK_REFERENCE_CLASS || !onOpenTask || typeof identifier !== 'string')
         return <span className={className} {...props}>{children}</span>;
       return <span className={className} {...props} {...taskReferenceProps(identifier, onOpenTask)}>{children}</span>;
     },
-  }), [onError, onOpenFile, onOpenTask, prompt, workspacePath]);
+  }), [onError, onOpenFile, onOpenTask, people, prompt, workspacePath]);
   // A new transport chunk can arrive before the reveal advances. Preserve the
   // parsed tree until visible text changes instead of parsing the old text twice.
   return useMemo(() => <Markdown remarkPlugins={remarkPlugins} components={components}

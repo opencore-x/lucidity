@@ -2542,8 +2542,10 @@ test('linked reply state disables queued steering and a stale click leaves the m
     d.client.takeControl(); await until(() => !!d.current().canSend);
     const workspaceId = d.current().id;
     await d.workbench.call('send', { workspaceId, text: 'Another agent replied (ordinary human text)' });
+    await until(() => !!d.current().activeTurnId);
     const first = d.current().activeTurnId!;
     await d.workbench.call('send', { workspaceId, text: 'Keep my follow-up' });
+    await until(() => d.current().queue.length === 1);
     const queued = structuredClone(d.current().queue[0]);
     assert.equal(d.current().canSteerQueued, true);
     let refuse!: (accepted: boolean, message?: string, reason?: 'linked-reply' | 'turn-changed') => void;
@@ -3011,6 +3013,28 @@ test('shell commands require control, stream in chat, reopen and stop without an
     await d.workbench.call('shellStop', { workspaceId: input.workspaceId, id: f.shellCommands[0]!.id });
     assert.equal(d.current().messages.find(message => message.shell)?.shell?.state, 'cancelled');
     assert.equal(f.requests.some(request => request.kind === 'code' || request.kind === 'steer'), false);
+  } finally { await f.close(); }
+});
+
+test('a Worker checks its fixed revision before dispatching a shell command', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', true);
+  preloadWorkers(f, 1);
+  try {
+    const { client, workbench } = f.desktop();
+    const workerId = f.workers[0].workerId;
+    const worker = () => workbench.snapshot.workspaces.find(workspace => workspace.workerId === workerId);
+    await until(() => !!worker());
+    const workspaceId = worker()!.id;
+    await workbench.call('activate', { workspaceId });
+    client.takeControl(); await until(() => !!worker()?.canSend);
+    await workbench.call('shellStart', { workspaceId, command: 'git status' });
+    assert.equal(worker()?.messages.find(message => message.shell)?.shell?.command, 'git status');
+    const scoped = f.requests.filter(request => request.kind === 'workspace-io')
+      .map(request => request.command as { workerId?: string; operation: { action: string; expectedRevision?: string } })
+      .filter(request => ['shellReceipt', 'shellStart'].includes(request.operation.action));
+    assert.deepEqual(scoped.map(request => [request.workerId, request.operation.action, request.operation.expectedRevision]),
+      [[workerId, 'shellReceipt', '0'], [workerId, 'shellStart', '0']]);
+    assert.equal(f.shellCommands.length, 1);
   } finally { await f.close(); }
 });
 

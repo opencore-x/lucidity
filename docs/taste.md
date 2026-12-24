@@ -307,6 +307,18 @@ The owner called the native result “Nearly perfect” and corrected the fan to
 curve toward the right edge like macOS. Keep its bottom item anchored above More,
 with the higher items bending right and the labels upright.
 
+On 24 December 2026 the owner asked for a dim backdrop behind the open fan, on
+every screen it opens over, Code included, because bright Code replies competed
+with the fan. After seeing a flat 45% scrim, the owner said the dark screen can
+be dimmed further, light screens don't need dimming, and a bottom-to-top
+gradient is preferred. In dark appearance the bar's dismiss backdrop now carries
+a black gradient from the bottom edge: 74% at the bar, 66% at 35% of the height,
+40% at 60%, and clear from 80% to the top. It follows the fan in (immediately
+with reduced motion). In light appearance the backdrop stays clear and still
+dismisses on tap. The fan, its labels and the bar draw above it at full
+strength. The stops were tuned on a web render and still need review on a
+device.
+
 ## Website direction (3 December 2026, confirmed scope)
 
 The owner approved the dark website direction, then requested an actual desktop
