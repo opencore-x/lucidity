@@ -68,9 +68,15 @@ test('Markdown marks only the first mention of each person', () => {
     + `<span class="person-mention-slot" data-person-id="${arjun.id}">Arjun</span>, and `
     + `<span class="person-mention-slot" data-person-id="${lower.id}" data-first="true">priya</span> too. `
     + `<span class="person-mention-slot" data-person-id="${lower.id}">Priya</span> agreed.</p>`);
-  assert.equal(render('**Arjun Mehta** owns LUCI-12.'),
-    `<p><strong><span class="person-mention-slot" data-person-id="${arjun.id}" data-first="true">Arjun<span class="person-mention-rest" aria-hidden="true"> Mehta</span></span></strong>`
-    + ' owns <span class="task-reference">LUCI-12</span>.</p>');
+  // A task reference beside a mention keeps its own element. Its data attributes and inner layout
+  // belong to the task reference tests, so this checks only the class, the text and where it sits.
+  const owner = render('**Arjun Mehta** owns LUCI-12.');
+  const reference = owner.match(/^(.*) owns <span class="task-reference"(?: data-[a-z-]+="[^"]*")*>(.*)<\/span>\.<\/p>$/);
+  assert.ok(reference, owner);
+  assert.equal(reference[1],
+    `<p><strong><span class="person-mention-slot" data-person-id="${arjun.id}" data-first="true">Arjun<span class="person-mention-rest" aria-hidden="true"> Mehta</span></span></strong>`);
+  assert.equal(reference[2].replace(/<[^>]+>/g, ''), 'LUCI-12');
+  assert.doesNotMatch(reference[2], /person-mention/);
 });
 
 test('links, code and unrelated prose keep their literal text', () => {
@@ -96,4 +102,3 @@ test('only trusted participants of the message are candidates', () => {
   assert.deepEqual(messageMentionPeople({ agentReport: { label: '', body: '' } }, undefined), []);
   assert.deepEqual(messageMentionPeople({}, arjun), []);
 });
-
