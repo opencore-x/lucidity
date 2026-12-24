@@ -161,3 +161,5 @@ selection is refused. `DesktopConnection` keeps the enrollment lifecycle,
 sign-in, account and device it started with for the whole selection, so a
 change between discovery pages or before history ends it rather than
 continuing under another grant (`apps/desktop/src/offlineDiscovery.test.ts`).
+
+While the API cannot judge the host (usually the daemon's relay socket has not come back after a drop) it answers 503, not 403, and keeps the offer. It does the same for an unknown offer in the 5 minutes after it restarts. Desktop retries an offer the daemon never claimed and adopts a late claim over the local socket. `hostReadDrops.test.ts` replays 48 drops by default; `LUCIDITY_REPLAY_DROPS=168` replays a working day.
