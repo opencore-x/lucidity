@@ -203,21 +203,27 @@ test('connection warnings take priority and clearing them reveals the still-acti
   assert.equal(state(view), GREEN);
 });
 
-test('Code diagnostics distinguish LAN verification from a missing relay participant', async t => {
+test('Code diagnostics distinguish a relay drop from explicit offline presence', async t => {
   const snap = { ...healthy, daemonConnected: false, machine: 'Fixture Mac' };
   const lan: CodeConnectionInput = {
-    identity: 'current', relay: 'connected', presenceFresh: true,
-    presence: { type: 'presence', daemonConnected: false },
+    identity: 'current', relay: 'reconnecting', presenceFresh: false,
+    presence: { type: 'presence', daemonConnected: true },
     direct: [{ route: 'lan', state: 'verified', verifiedUntil: Infinity }],
+  };
+  const offline: CodeConnectionInput = {
+    identity: 'current', relay: 'connected', presenceFresh: true, direct: [],
+    presence: { type: 'presence', daemonConnected: false, runtime: null,
+      computer: { id: 'fixture', name: 'Fixture Mac', pairedAt: '2026-01-01T00:00:00Z', lastSeenAt: '2026-01-01T00:00:00Z' } },
   };
   // The raw socket diagnostics retain their previous wording for non-Code callers.
   assert.match(diagnostics.healthVerdict(snap, 100, false, false).text, /Mac offline/);
-  const result = diagnostics.codeConnectionSummary(lan, snap, 100);
-  assert.equal(result.verdict.text, 'Verified on local network');
+  const result = diagnostics.codeConnectionSummary(offline, snap, 100);
+  assert.equal(result.verdict.text, 'Unavailable through relay');
   assert.equal(result.verdict.text, result.rows[0]?.value);
-  assert.equal(diagnostics.codeRelayNote(lan, snap, false, false), 'Computer absent from the relay room');
+  assert.equal(diagnostics.codeRelayNote(offline, snap, false, false), 'Computer absent from the relay room');
   const cases: [CodeConnectionInput | undefined, string][] = [
     [lan, 'Verified on local network'],
+    [offline, 'Unavailable through relay'],
     [{ ...lan, direct: [{ route: 'lan', state: 'verified', verifiedUntil: 0 }] }, 'Last local check is stale'],
     [{ ...lan, direct: [{ route: 'lan', state: 'denied' }] }, 'Local access could not be verified'],
     [{ ...lan, direct: [], presenceFresh: false, presence: { type: 'presence', daemonConnected: true } }, 'Reachability unknown'],

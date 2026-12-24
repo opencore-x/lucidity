@@ -36,21 +36,26 @@ const { ConnectionBar } = await import('./renderer/ConnectionBar');
 const routes = new CodeReadRoutes();
 let input;
 async function setState(state) {
-  const online = ['relay','lan','awaiting-presence','unknown-provider','observer','recovered'].includes(state);
+  const online = ['relay','offline-presence','awaiting-presence','unknown-provider','observer','recovered'].includes(state);
   const signedIn = state !== 'changed';
-  const live = { type:'presence', daemonConnected:online && state !== 'lan', computer, runtime, readOnly:state === 'observer' };
+  const daemonConnected = (online && state !== 'offline-presence') || state === 'lan-relay-drop';
+  const live = { type:'presence', daemonConnected, computer, runtime:daemonConnected ? runtime : null, readOnly:state === 'observer' };
   const presence = signedIn ? live : null;
   routes.bind();
   routes.bind(scope);
-  if (['local','lan','revoked','stale'].includes(state)) await routes.probe(state === 'local' ? 'same-host' : 'lan', async () =>
+  // Model previously verified evidence, then apply the observed mobile lifecycle:
+  // a socket drop leaves the scope intact; explicit offline presence has no protocol.
+  if (['local','lan-relay-drop','offline-presence','revoked','stale'].includes(state)) await routes.probe(state === 'local' ? 'same-host' : 'lan', async () =>
     state === 'revoked' ? {state:'denied',reason:'Revoked'} : {state:'ready',value:{
       scope, expiresAt:Date.now() + 60_000, read:async () => ({state:'unavailable'}),
     }});
+  if (state === 'offline-presence') routes.bind();
   const direct = routes.directEvidence(scope).map(item => state === 'stale' ? {...item, verifiedUntil: 1} : item);
-  current = { ...current, connected:online, workReady:online, account:signedIn ? account : undefined, presence, directReadEvidence:direct };
+  current = { ...current, connected:online, workReady:online && daemonConnected, account:signedIn ? account : undefined, presence, directReadEvidence:direct };
   observers.forEach(fn => fn({type:'connection',connection:current}));
-  input = { identity:signedIn ? 'current' : 'unknown', relay:!signedIn ? 'unknown' : online ? 'connected' : state === 'reconnecting' ? 'reconnecting' : 'disconnected',
-    presence, presenceFresh:state !== 'awaiting-presence', direct, provider:state === 'unknown-provider' ? 'codex' : 'claude' };
+  input = { identity:signedIn ? 'current' : 'unknown', relay:!signedIn ? 'unknown' : online ? 'connected'
+      : ['reconnecting','lan-relay-drop'].includes(state) ? 'reconnecting' : 'disconnected',
+    presence, presenceFresh:online && state !== 'awaiting-presence', direct, provider:state === 'unknown-provider' ? 'codex' : 'claude' };
 }
 await setState('relay');
 
@@ -64,7 +69,8 @@ function Fixture() {
     set(next); setClient(platform); setScheme(theme);
   };
   const mobile = client !== 'desktop';
-  const snap = { status:current.connected ? 'open' : 'closed', daemonConnected:current.presence?.daemonConnected, pongsSeen:1 };
+  const snap = { status:input.relay === 'reconnecting' ? 'connecting' : current.connected ? 'open' : 'closed',
+    daemonConnected:current.connected && current.presence?.daemonConnected, pongsSeen:1 };
   const code = codeConnectionSummary(input, snap);
   const relayNote = codeRelayNote(input, snap, false, false);
   const colors = scheme === 'dark' ? { color:'#ededed', background:'#151515' } : { color:'#202020', background:'#f8f8f8' };
@@ -183,15 +189,23 @@ try {
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), 'Computer connection');
 
   await setViewport(320, 568);
-  await show('lan', 'ios', 'light');
+  await show('lan-relay-drop', 'ios', 'light');
   await until(() => evaluate('!!document.querySelector(\'[aria-label="Connection diagnostics"]\')'));
   await click('[aria-label="Connection diagnostics"]');
   await includes('Verified on local network');
-  await includes('Computer absent from the relay room');
-  assert.equal(await evaluate('document.querySelector("[role=dialog]").textContent.includes("Mac offline")'), false);
+  await includes('Relay reconnecting');
+  await includes('Send access unconfirmed');
   assert.equal(await evaluate('!!document.querySelector(\'[aria-label="Verified on local network"]\')'), true);
   assert.equal(await fits(), true);
-  await capture('mobile-lan-light-narrow');
+  await capture('mobile-lan-relay-drop-light-narrow');
+  await show('offline-presence', 'android', 'dark');
+  await includes('Unavailable through relay');
+  await includes('Computer absent from the relay room');
+  await includes('Send access unconfirmed');
+  assert.equal(await evaluate('!!document.querySelector(\'[aria-label="Unavailable through relay"]\')'), true);
+  assert.equal(await evaluate('document.querySelector("[role=dialog]").textContent.includes("Verified on local network")'), false);
+  assert.equal(await fits(), true);
+  await capture('mobile-offline-presence-dark-narrow');
   for (const [state, label] of [['stale','Last local check is stale'], ['revoked','Local access could not be verified'],
     ['unknown-provider','Readiness unknown'], ['disconnected','Reachability unknown'], ['changed','Sync unverified'],
     ['awaiting-presence','Waiting for current relay presence'],
