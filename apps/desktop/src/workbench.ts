@@ -178,6 +178,8 @@ export class RemoteWorkbench {
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
   private listing?: Promise<void>;
+  private listRetry?: ReturnType<typeof setTimeout>;
+  private listFailures = 0;
   private workspaceRestoreGeneration?: number;
   private historyGeneration = 0;
   private olderHistory = new OlderHistory();
@@ -220,6 +222,7 @@ export class RemoteWorkbench {
   close(): void {
     this.documentUploads.clear();
     this.closed = true;
+    clearTimeout(this.listRetry);
     this.latestHistoryReads.abort();
     this.searchRead?.controller.abort();
     this.olderHistory.clear();
@@ -401,6 +404,7 @@ export class RemoteWorkbench {
       this.usageReadings.clear();
       this.modelCatalogs.clear();
       this.activeId = undefined; this.creatingWorker = undefined; this.uncertainRoles.clear(); this.config = undefined; this.repos = []; this.listRevision = -1; this.listing = undefined;
+      clearTimeout(this.listRetry); this.listFailures = 0;
       for (const id of this.watches) this.connection.client?.unwatchTurn(id);
       this.watches.clear();
       for (const id of this.receipts.keys()) this.finishReceipt(id, new Error('The signed-in account or paired computer changed.'));
@@ -1334,6 +1338,7 @@ export class RemoteWorkbench {
   async refresh(): Promise<void> {
     if (!this.ready) return;
     if (this.listing) return this.listing;
+    clearTimeout(this.listRetry);
     const operation = this.loadList(); this.listing = operation;
     try { await operation; } finally { if (this.listing === operation) this.listing = undefined; }
   }
@@ -1341,13 +1346,17 @@ export class RemoteWorkbench {
     const epoch = this.epoch;
     const generation = this.historyGeneration;
     const current = () => !this.closed && this.ready && epoch === this.epoch && generation === this.historyGeneration;
-    try { await this.loadWorkspaceList(generation, current); }
+    let listed = false;
+    try { await this.loadWorkspaceList(generation, current); listed = true; }
     finally {
-      if (epoch === this.epoch && this.workspaceRestoreGeneration === generation) {
+      // With nothing listed yet, ending the restore would publish an empty list over the saved view.
+      if (!listed && !this.entries.size) { if (current()) this.retryList(); }
+      else if (epoch === this.epoch && this.workspaceRestoreGeneration === generation) {
         this.workspaceRestoreGeneration = undefined;
         this.publish();
       }
     }
+    this.listFailures = 0;
     if (!current()) return;
     await this.restoreDeliveries();
     try {
@@ -1358,6 +1367,13 @@ export class RemoteWorkbench {
         this.preloadHistory();
       }
     }
+  }
+  /** Connection events are not guaranteed to arrive again, so a failed first list is read again here. */
+  private retryList(): void {
+    clearTimeout(this.listRetry);
+    const delay = Math.min(30_000, (this.deliveryOptions.retryMs ?? 2000) * 2 ** Math.min(this.listFailures++, 4));
+    this.listRetry = setTimeout(() => { if (!this.entries.size) this.background(this.refresh()); }, delay);
+    this.listRetry.unref?.();
   }
   private async loadWorkspaceList(generation: number, current: () => boolean): Promise<void> {
     const [repos, config, saved] = await Promise.all([
