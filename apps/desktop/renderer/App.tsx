@@ -1119,7 +1119,9 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
           <AutomationsIndicator />
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <DeviceNotifications key={accountId} accountId={accountId} onReview={() => setModal('devices')} />
-          <ConnectionBar compact reconnecting={away && reconnecting} onSettings={() => setModal('devices')} />
+          <ConnectionBar key={JSON.stringify([accountId, computerId])} compact reconnecting={away && reconnecting}
+            codeContext={active ? { accountId, computerId, workspace: cached ? undefined : ws, reconnecting } : undefined}
+            onSettings={() => setModal('devices')} />
           {!active && <IconButton label="Appearance settings" onClick={() => setModal('appearance')}><Settings2 size={16} /></IconButton>}
         </div>
       </header>

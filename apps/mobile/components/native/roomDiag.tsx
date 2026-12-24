@@ -10,6 +10,7 @@ import {
   type TurnRecord,
 } from '@/lib/roomClient';
 import type { TurnState } from '@/lib/flightRecorder';
+import { codeConnectionDetails, type CodeConnectionInput } from '@lucidity/shared';
 
 /**
  * Everything the room diagnostics panel *reads*, in a module with no platform twin.
@@ -104,6 +105,34 @@ export function healthVerdict(
     text: `Healthy · ${snap.machine ? `${snap.machine} online` : 'Mac online'} · reply ${ago(now, snap.lastInboundAt)}`,
     color: GREEN,
   };
+}
+
+export function codeConnectionSummary(input: CodeConnectionInput | undefined, snap: RoomSnapshot | null, now = Date.now()) {
+  const evidence = input ?? { identity: 'unknown', relay: 'unknown' };
+  const rows = codeConnectionDetails(evidence, now);
+  const { identity, relay, presence, presenceFresh, direct } = evidence;
+  const relayReady = relay === 'connected' && presenceFresh !== false && !!presence?.daemonConnected;
+  const localEvidence = direct?.some(route => route.state !== 'unavailable');
+  const color = identity === 'unknown' ? GRAY
+    : identity === 'revoked' || snap?.yielded || snap?.lastTurnDropped ? AMBER
+    : relayReady ? GREEN
+    : relay === 'disconnected' && !localEvidence ? RED : AMBER;
+  return { rows, verdict: { text: rows[0]!.value, color } };
+}
+
+/** Relay troubleshooting for Code, where a missing room participant says nothing about local access. */
+export function codeRelayNote(input: CodeConnectionInput | undefined, snap: RoomSnapshot | null,
+  mismatch: boolean, liveStale: boolean) {
+  if (input?.identity !== 'current' || !snap) return;
+  if (snap.yielded) return 'Relay parked · Use here';
+  if (mismatch) return 'Wrong relay room · reload to re-dial';
+  if (liveStale) return 'Relay keepalives unanswered';
+  if (input.relay === 'reconnecting' && snap.attempt > 0) return `Relay retry #${snap.attempt}`;
+  if (input.relay !== 'connected') return;
+  if (input.presenceFresh === false || !input.presence) return 'Waiting for current relay presence';
+  if (!input.presence.daemonConnected) return 'Computer absent from the relay room';
+  if (snap.lastTurnDropped) return 'Last reply dropped · the computer may have finished it';
+  if (snap.pongsSeen === 0) return 'Relay has yet to echo a keepalive';
 }
 
 // Human labels for the WebSocket close codes this app actually produces or sees.
@@ -244,10 +273,12 @@ export function buildDump(
 export function DiagDot({
   onPress,
   getSnapshot,
+  getCodeConnection,
   restoringWorkspaces,
 }: {
   onPress: () => void;
   getSnapshot: () => RoomSnapshot | null;
+  getCodeConnection?: () => CodeConnectionInput | undefined;
   restoringWorkspaces: boolean;
 }) {
   const [, refresh] = React.useReducer((tick: number) => tick + 1, 0);
@@ -256,14 +287,17 @@ export function DiagDot({
     return () => clearInterval(id);
   }, []);
   // A restore transition can render between polls. Read the room then too.
-  const color = dotColor(getSnapshot());
+  const snap = getSnapshot();
+  const code = getCodeConnection && codeConnectionSummary(getCodeConnection(), snap);
+  const color = code?.verdict.color ?? dotColor(snap);
   const restoring = restoringWorkspaces && color === GREEN;
   return (
     <Pressable
       onPress={onPress}
       hitSlop={14}
       accessibilityRole="button"
-      accessibilityLabel={restoring ? 'Connection diagnostics, restoring workspaces' : 'Connection diagnostics'}
+      accessibilityLabel={restoring ? 'Connection diagnostics, restoring workspaces'
+        : code ? `Connection diagnostics. ${code.verdict.text}. ${code.rows[1]?.value}.` : 'Connection diagnostics'}
       aria-busy={restoring}
       style={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}
     >
@@ -290,6 +324,7 @@ export interface RoomDiagnosticsProps {
   visible: boolean;
   onClose: () => void;
   getSnapshot: () => RoomSnapshot | null;
+  getCodeConnection?: () => CodeConnectionInput | undefined;
   getDiagLog: () => readonly RoomDiagEvent[];
   getLedger: () => readonly TurnRecord[];
   sendIncident: IncidentSend;

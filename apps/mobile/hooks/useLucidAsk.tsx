@@ -383,6 +383,7 @@ function useLucidAskState() {
     const client = new LucidRoomClient({
       url,
       pairedLan: lanOwner && { owner: lanOwner, accountId, deviceId },
+      indicatorScope: { accountId, deviceId },
       getToken: () => getTokenRef.current(),
       getInstallationProof: getDeviceInstallationProof,
       recorderStore: fileFlightRecorderStore(accountId), // durable ledger (#314); the client stays expo-agnostic
@@ -474,6 +475,10 @@ function useLucidAskState() {
   // Diagnostics accessors for the dev transparency panel — stable identities that read
   // the live client on demand (the panel polls; we never re-render the screen per event).
   const getSnapshot = React.useCallback(() => clientRef.current?.snapshot() ?? null, []);
+  const getCodeConnection = React.useCallback((computerId?: string) => {
+    if (!accountId || !deviceId || useComputerStore.getState().account !== accountId) return;
+    return clientRef.current?.codeConnectionInput({ accountId, deviceId, computerId });
+  }, [accountId, deviceId]);
   const getDiagLog = React.useCallback(() => clientRef.current?.getDiagLog() ?? [], []);
   // The durable per-message ledger (#314) — every prompt turn's lifecycle keyed by requestId.
   const getLedger = React.useCallback(() => clientRef.current?.getLedger() ?? [], []);
@@ -1731,6 +1736,7 @@ function useLucidAskState() {
       providerOf,
       cloneRepo,
       getSnapshot,
+      getCodeConnection,
       getDiagLog,
       getLedger,
       sendIncident,
@@ -1781,6 +1787,7 @@ function useLucidAskState() {
       providerOf,
       cloneRepo,
       getSnapshot,
+      getCodeConnection,
       getDiagLog,
       getLedger,
       sendIncident,

@@ -125,6 +125,7 @@ export default function CodeScreen() {
     clearSession,
     cloneRepo,
     getSnapshot,
+    getCodeConnection,
     getDiagLog,
     getLedger,
     sendIncident,
@@ -220,7 +221,16 @@ export default function CodeScreen() {
   const connState = useStableConnState(
     connStateOf(status, daemonConnected, closeCode, yielded),
   );
-  const [diagOpen, setDiagOpen] = React.useState(false);
+  const diagScope = JSON.stringify([activityAccount, computerId]);
+  const [inspectedScope, setInspectedScope] = React.useState<string>();
+  const diagOpen = inspectedScope === diagScope && !!isSignedIn;
+  React.useEffect(() => { setInspectedScope(undefined); }, [diagScope]);
+  const provider = worker ? sessionProvider(worker.resume) ?? pendingSwitch(messages)?.to : activeRepo ? providerOf(activeRepo) : undefined;
+  const readConnectionDetails = () => {
+    if (!isSignedIn || computerAccount !== activityAccount) return;
+    const input = getCodeConnection?.(computerId);
+    return input && { ...input, provider: provider ?? input.presence?.runtime?.defaults.code };
+  };
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
   // One map holds the worktrees of every repo; the board on screen is only this repo's. Filter
@@ -585,8 +595,9 @@ export default function CodeScreen() {
           headerStyle: { backgroundColor: 'transparent' },
           headerLeft: () => (
             <DiagDot
-              onPress={() => setDiagOpen(true)}
+              onPress={() => setInspectedScope(diagScope)}
               getSnapshot={getSnapshot}
+              getCodeConnection={readConnectionDetails}
               restoringWorkspaces={focused && worktrees.restoringWorkspaces}
             />
           ),
@@ -615,7 +626,7 @@ export default function CodeScreen() {
             draftKey={draftKey}
             supportsImages
             feature="code"
-            provider={worker ? sessionProvider(worker.resume) ?? pendingSwitch(messages)?.to : activeRepo ? providerOf(activeRepo) : undefined}
+            provider={provider}
             onContinueWith={
               workerId ? (to) => worktrees.continueWith(workerId, to) : activeRepo ? (to) => continueWith(activeRepo, to) : undefined
             }
@@ -745,11 +756,12 @@ export default function CodeScreen() {
         onReconnect={reconnect}
         colorScheme={scheme}
       />
-      <RoomDiagnostics
+      <RoomDiagnostics key={diagScope}
         focusRequestId={messages.findLast((message) => message.requestId)?.requestId}
         visible={diagOpen}
-        onClose={() => setDiagOpen(false)}
+        onClose={() => setInspectedScope(undefined)}
         getSnapshot={getSnapshot}
+        getCodeConnection={readConnectionDetails}
         getDiagLog={getDiagLog}
         getLedger={getLedger}
         sendIncident={sendIncident}

@@ -531,7 +531,11 @@ export { TurnReplay } from './turnReplay.js';
 export { codeReceiptDecision, unconfirmedCodeError } from './codeDelivery.js';
 
 export { ConnectionSupervisor } from './connectionSupervisor.js';
-export { CodeReadRoutes, type CodeReadReply, type CodeReadRequest, type CodeReadResult, type CodeReadScope, type DirectReadRoute, type RelayCodeReadRequest, type VerifiedReadSession } from './codeReadRoutes.js';
+export {
+  CodeReadRoutes, type CodeReadReply, type CodeReadRequest, type CodeReadResult, type CodeReadScope,
+  type DirectReadEvidence, type DirectReadRoute, type RelayCodeReadRequest, type VerifiedReadSession,
+} from './codeReadRoutes.js';
+export { codeConnectionDetails, type CodeConnectionInput, type CodeConnectionDetail } from './codeConnectionDetails.js';
 export {
   DiscoveredWorkspaceSchema, WORKSPACE_DISCOVERY_PAGE, WorkspaceDiscoveryPageSchema, WorkspaceDiscoveryReplySchema,
   discoveryCursor, matchesDiscoveryPage, pageDiscovery, parseDiscoveryReply,

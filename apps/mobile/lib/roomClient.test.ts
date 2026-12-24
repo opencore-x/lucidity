@@ -18,7 +18,7 @@ import {
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
-import { CodeRequestSchema, type WorkspaceCommand } from '@lucidity/shared';
+import { codeConnectionDetails, CodeRequestSchema, type WorkspaceCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { recoverOrSendCode } from './savedCodeDelivery';
 import type { OutboxItem } from './outbox';
@@ -28,7 +28,34 @@ import { pairedLanOwner } from '../modules/paired-lan/transport';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
-test('enabled fixture routes Settings and revisioned history, while opening a checkout stays on relay', async t => {
+test('Code indicators need current presence after each reconnect and hide evidence after an identity change', async t => {
+  const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
+  const { client, socket } = await makeClient({ indicatorScope: scope });
+  t.after(() => client.close());
+  socket().open();
+  const connection = (target = scope) => codeConnectionDetails(client.codeConnectionInput(target));
+  assert.equal(connection()[0]?.value, 'Connected through relay');
+  for (let attempt = 0; attempt < 20; attempt++) {
+    client.reconnect();
+    await tick();
+    socket().onopen?.(); // The new relay socket opened, but it has yet to report presence.
+    assert.equal(connection()[0]?.value, 'Reachability unknown');
+    presence(socket(), true);
+    assert.equal(connection()[0]?.value, 'Connected through relay');
+  }
+  client.codeReadRoutes.bind(scope);
+  await client.codeReadRoutes.probe('lan', async () => ({ state: 'ready', value: {
+    scope, expiresAt: Date.now() + 60_000, read: async () => assert.fail('observing must not issue reads'),
+  } }));
+  assert.equal(connection()[0]?.value, 'Verified on local network');
+  assert.equal(connection({ ...scope, accountId: 'another-account' })[0]?.value, 'Reachability unknown');
+  assert.equal(connection({ ...scope, computerId: 'another-computer' })[0]?.value, 'Reachability unknown');
+  socket().drop(4401);
+  assert.equal(connection()[0]?.value, 'Access needs verification');
+  assert.equal(connection()[3]?.value, 'Access needs verification');
+});
+
+async function connectLanFixture(t: TestContext) {
   const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
   const trace: string[] = [];
   const config = {
@@ -62,20 +89,80 @@ test('enabled fixture routes Settings and revisioned history, while opening a ch
     },
     cancel() {},
   });
-  const { client, socket } = await makeClient({ pairedLan: { accountId: scope.accountId, deviceId: scope.deviceId, owner } });
+  const { client, socket } = await makeClient({ indicatorScope: scope, pairedLan: { accountId: scope.accountId, deviceId: scope.deviceId, owner } });
   t.after(() => client.close());
   socket().open();
-  const startingFrames = socket().sent.length;
+  const history = { action: 'history', repoId: 'repo', checkout: true, revision: '4' } as const;
+  return { client, socket: socket(), scope, config, snapshot, history, trace };
+}
+
+test('enabled fixture routes Settings and revisioned history, while opening a checkout stays on relay', async t => {
+  const { client, socket, scope, config, snapshot, history, trace } = await connectLanFixture(t);
+  const startingFrames = socket.sent.length;
   assert.deepEqual(await new Promise((resolve, reject) => client.getConfig(resolve, reject)), config);
-  assert.deepEqual(await client.workspaces({ action: 'history', repoId: 'repo', checkout: true, revision: '4' }), snapshot);
-  assert.equal(socket().sent.length, startingFrames);
+  assert.deepEqual(await client.workspaces(history), snapshot);
+  assert.equal(socket.sent.length, startingFrames);
   assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
+  assert.equal(codeConnectionDetails(client.codeConnectionInput(scope))[0]?.value, 'Verified on local network');
   const opening = client.workspaces({ action: 'history', repoId: 'repo', checkout: true, open: true });
-  const outgoing = JSON.parse(socket().sent.at(-1)!);
+  const outgoing = JSON.parse(socket.sent.at(-1)!);
   assert.equal(outgoing.command.open, true);
-  socket().message({ kind: 'workspaces', requestId: outgoing.id, snapshot });
+  socket.message({ kind: 'workspaces', requestId: outgoing.id, snapshot });
   await opening;
   assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
+});
+
+test('Code diagnostics reflect real mobile LAN evidence after relay and pairing changes', async t => {
+  for (const scenario of ['socket drop', 'offline presence', 'permission refusal', 'computer change'] as const) {
+    await t.test(scenario, async t => {
+      const { client, socket, scope, snapshot, history, trace } = await connectLanFixture(t);
+      const before = socket.sent.length;
+      assert.deepEqual(await client.workspaces(history), snapshot);
+      const active = client.getComputerPresence()!;
+      assert.equal(active.computer?.id, scope.computerId);
+      assert.equal(active.runtime?.protocol, scope.protocol);
+      const connection = () => client.codeConnectionInput(scope);
+      const verified = connection().direct?.[0];
+      assert.equal(verified?.state, 'verified');
+      assert.equal(verified?.route, 'lan');
+      const until = verified?.verifiedUntil;
+      assert.ok(until && until > Date.now());
+
+      if (scenario === 'socket drop') {
+        socket.drop();
+        const input = connection();
+        assert.equal(input.relay, 'reconnecting');
+        assert.equal(input.presenceFresh, false);
+        assert.deepEqual(input.direct, [verified]);
+        assert.equal(codeConnectionDetails(input, until - 1)[0]?.value, 'Verified on local network');
+        assert.equal(codeConnectionDetails(input, until)[0]?.value, 'Last local check is stale');
+      } else if (scenario === 'offline presence') {
+        socket.message({ ...active, daemonConnected: false, runtime: null });
+        const input = connection();
+        assert.equal(input.relay, 'connected');
+        assert.equal(input.presenceFresh, true);
+        assert.equal(input.presence?.computer?.id, scope.computerId);
+        assert.equal(input.presence?.runtime, null);
+        assert.equal(codeConnectionDetails(input)[0]?.value, 'Unavailable through relay');
+      } else if (scenario === 'permission refusal') {
+        socket.drop(4403);
+        assert.equal(connection().identity, 'revoked');
+        assert.equal(codeConnectionDetails(connection())[0]?.value, 'Access needs verification');
+      } else {
+        socket.message({ ...active, computer: { ...active.computer, id: 'another-computer' } });
+        assert.equal(connection().identity, 'unknown');
+        assert.equal(codeConnectionDetails(connection())[0]?.value, 'Reachability unknown');
+      }
+      if (scenario !== 'socket drop') {
+        assert.deepEqual(client.codeReadRoutes.directEvidence(scope), []);
+        assert.equal(connection().direct?.length ?? 0, 0);
+      }
+      assert.equal(codeConnectionDetails(connection())[3]?.value,
+        scenario === 'permission refusal' ? 'Access needs verification' : 'Send access unconfirmed');
+      assert.deepEqual(trace, ['probe', 'workspaces'], 'render evidence does not dial again');
+      assert.equal(socket.sent.length, before, 'render evidence does not issue relay reads');
+    });
+  }
 });
 
 test('mobile LAN history fallback verifies the requested scope on the relay reply', async t => {
@@ -613,6 +700,7 @@ async function makeClient(
     onReposPush?: (repos: unknown[]) => void;
     onYield?: (outcome: DeviceYield | null) => void;
     onObservedEvent?: ConstructorParameters<typeof LucidRoomClient>[0]['onObservedEvent'];
+    indicatorScope?: ConstructorParameters<typeof LucidRoomClient>[0]['indicatorScope'];
     pairedLan?: ConstructorParameters<typeof LucidRoomClient>[0]['pairedLan'];
   } = {}
 ) {
@@ -630,6 +718,7 @@ async function makeClient(
     onReposPush: opts.onReposPush,
     onYield: opts.onYield,
     onObservedEvent: opts.onObservedEvent,
+    indicatorScope: opts.indicatorScope,
     pairedLan: opts.pairedLan,
     socketFactory: (url) => {
       urls.push(url);
