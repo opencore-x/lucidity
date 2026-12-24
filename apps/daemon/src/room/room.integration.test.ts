@@ -15,6 +15,8 @@ import type { DaemonConfig } from '../config.js';
 import type { Vault } from '../vault.js';
 import { startRoomClient, type RelayStatus } from './client.js';
 import { TurnLogStore } from '../turnLog.js';
+import { RuntimeStore } from '../runtimeStore.js';
+import { cancellationStatus, type StopAttribution } from '../coding/turnCancellation.js';
 import { WorkAdmission } from '../updates/admission.js';
 import { SpeechService } from '../speech/service.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -379,47 +381,102 @@ test('coding attachments are saved before delivery and replay after reconnect', 
   }
 });
 
-test('shutdown waits for provider cleanup and records cancellation before the ledger can close', { timeout: 10000 }, async () => {
-  const { server, wss, port } = await startTestServer();
-  const store = tmpTurnStore();
-  let release!: () => void;
-  const cleanup = new Promise<void>((resolve) => { release = resolve; });
-  let started!: () => void;
-  const running = new Promise<void>((resolve) => { started = resolve; });
-  let aborted = false;
-  wss.on('connection', (ws) => {
-    ws.send(JSON.stringify({ id: rid(901), kind: 'code', repoId: 'fixture', prompt: 'work', stream: true }));
-  });
-  const client = startRoomClient({
-    computerId: 'shutdown-fixture', config: baseConfig(port), harness: fakeHarness,
-    vault: fakeVault, turnLogs: store, logger: () => {},
-    async codeHandler(_, ctx) {
-      ctx.signal!.addEventListener('abort', () => { aborted = true; }, { once: true });
+const shutdownCases: { name: string; bySignal?: boolean; first?: 'owner' | 'orchestrator';
+  buffered?: boolean; storageFailure?: boolean; ask?: boolean }[] = [
+  { name: 'explicit stop' },
+  { name: 'abort-triggered stop', bySignal: true },
+  { name: 'prior owner stop', first: 'owner', bySignal: true },
+  { name: 'prior Orchestrator stop', first: 'orchestrator' },
+  { name: 'buffered Code result', buffered: true },
+  { name: 'unwritable stop record', storageFailure: true },
+  { name: 'active Ask', ask: true },
+];
+for (const scenario of shutdownCases) {
+  test(`room shutdown preserves cancellation receipts with ${scenario.name}`, { timeout: 10000 }, async () => {
+    const { server, wss, port } = await startTestServer();
+    const store = tmpTurnStore();
+    const shutdown = new AbortController();
+    const id = rid(901);
+    const reason = 'Pause fixture work';
+    const attribution: StopAttribution | undefined = scenario.buffered || scenario.storageFailure || scenario.ask ? undefined
+      : scenario.first === 'orchestrator' ? { actor: scenario.first, reason } : { actor: scenario.first ?? 'system' };
+    let release!: () => void;
+    const cleanup = new Promise<void>((resolve) => { release = resolve; });
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    let aborted!: () => void;
+    const interrupted = new Promise<void>((resolve) => { aborted = resolve; });
+    let peer!: WebSocket;
+    wss.on('connection', (ws) => {
+      peer = ws;
+      ws.send(JSON.stringify({ id, ...(scenario.ask ? { kind: 'ask' } : { kind: 'code', repoId: 'fixture' }),
+        prompt: 'work', stream: true }));
+    });
+    const harness: LucidHarness = { ...fakeHarness, async *askStream({ signal }) {
+      signal!.addEventListener('abort', aborted, { once: true });
       started();
       await cleanup;
-    },
+    } };
+    const client = startRoomClient({
+      computerId: 'shutdown-fixture', config: baseConfig(port), harness,
+      vault: fakeVault, turnLogs: store, logger: () => {}, signal: shutdown.signal,
+      async codeHandler(req, ctx) {
+        ctx.signal!.addEventListener('abort', aborted, { once: true });
+        if (scenario.buffered) ctx.send({ type: 'done', requestId: req.id, text: 'Saved result' });
+        started();
+        await cleanup;
+      },
+    });
+    try {
+      await running;
+      const unrelated = rid(912);
+      store.runtime.accept({ id: unrelated, kind: 'code', repoId: 'fixture', prompt: 'queued', senderKind: 'human' });
+      if (scenario.first === 'owner') {
+        peer.send(JSON.stringify({ id: rid(913), kind: 'cancel', targetId: id }));
+        await interrupted;
+      } else if (scenario.first === 'orchestrator') {
+        assert.equal(client.stopActiveAgentTurn(id, { actor: 'orchestrator', reason }), true);
+        await interrupted;
+      }
+      const set = store.runtime.set;
+      let writeFailed = false;
+      if (scenario.storageFailure) store.runtime.set = () => {
+        writeFailed = true;
+        throw new Error('Fixture could not persist attribution');
+      };
+      try {
+        if (!scenario.bySignal) client.stop(); // Daemon cleanup stops the room before aborting its parent signal.
+        shutdown.abort();
+      } finally { store.runtime.set = set; }
+      await interrupted;
+      assert.equal(writeFailed, !!scenario.storageFailure);
+      let drained = false;
+      const drain = client.drain().then(() => { drained = true; });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(drained, false);
+      assert.equal(store.read(id).terminated, false);
+      assert.deepEqual(cancellationStatus(store.runtime, id), attribution && { phase: 'requested', ...attribution });
+      assert.equal(cancellationStatus(store.runtime, unrelated), undefined);
+      release();
+      await drain;
+      const reopened = new RuntimeStore(join(store.queueDirectory(), '..', 'runtime.sqlite'));
+      try {
+        assert.equal(reopened.terminal(id)?.type, scenario.buffered ? 'done' : 'cancelled');
+        if (scenario.buffered) assert.equal(reopened.terminal(id)?.text, 'Saved result');
+        assert.deepEqual(cancellationStatus(reopened, id), scenario.buffered ? undefined
+          : { phase: 'stopped', ...(attribution ?? { actor: 'unknown' }) });
+      } finally { reopened.close(); }
+      assert.equal(drained, true);
+    } finally {
+      release();
+      client.stop();
+      await client.drain();
+      store.runtime.close();
+      wss.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
-  try {
-    await running;
-    client.stop();
-    assert.equal(aborted, true);
-    let drained = false;
-    const drain = client.drain().then(() => { drained = true; });
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(drained, false);
-    assert.equal(store.read(rid(901)).terminated, false);
-    release();
-    await drain;
-    assert.equal(store.read(rid(901)).frames.at(-1)?.type, 'cancelled');
-    assert.equal(drained, true);
-  } finally {
-    release();
-    client.stop();
-    await client.drain();
-    wss.close();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-});
+}
 
 test(
   'Watch capture accepts once, completes while disconnected and recovers its result on reconnect',

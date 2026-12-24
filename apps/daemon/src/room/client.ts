@@ -9,7 +9,7 @@ import { diskFailure } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
-import { finishTurn, recordObservedStop, requestTurnStop, type StopAttribution } from '../coding/turnCancellation.js';
+import { abortTurnForShutdown, finishTurn, recordObservedStop, requestTurnStop, type StopAttribution } from '../coding/turnCancellation.js';
 import type { ChatAttachment, FileUploadMetadata, HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
 import { WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
@@ -1895,7 +1895,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     opts.updateReadiness?.changed(false);
     captures?.stop();
     durableQueue?.stop();
-    for (const controller of inFlight.values()) controller.abort();
+    for (const [id, controller] of inFlight) abortTurnForShutdown(turnLogs.runtime, id, controller);
     clearInterval(redialWatchdog);
     clearInterval(activityTimer);
     unsubscribeHealth?.();

@@ -27,9 +27,16 @@ export function requestTurnStop(store: RuntimeStore, id: string, controller: Abo
 
 export function recordObservedStop(store: RuntimeStore, id: string, actor: 'system' | 'provider') {
   try {
-    if (!store.get(stops, id)) store.set(stops, id, { actor } satisfies StopAttribution);
+    if (store.command(id)?.kind === 'code' && !store.status(id).terminated && !store.get(stops, id))
+      store.set(stops, id, { actor } satisfies StopAttribution);
   }
   catch { /* Preserve normal shutdown even if storage is unavailable. */ }
+}
+
+export function abortTurnForShutdown(store: RuntimeStore, id: string, controller: AbortController) {
+  if (!controller.signal.aborted && !finishing.has(controller)) recordObservedStop(store, id, 'system');
+  // Even a buffered result can still have provider cleanup waiting on the signal.
+  controller.abort();
 }
 
 export function cancellationStatus(store: RuntimeStore, id: string) {
