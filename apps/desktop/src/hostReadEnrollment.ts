@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, DeviceInstallationProofSchema,
@@ -14,6 +16,17 @@ const verificationTimeoutMs = 30_000;
 // The daemon polls every 15s with a 3s fetch budget. Allow another 2s for
 // scheduling and persistence when the offer lands just after a poll.
 const firstVerificationDelayMs = 20_000;
+// The daemon retires the previous bearer when it installs a new grant, so a
+// renewal checks for that install at this pace rather than waiting the full
+// delay. A changed grant file only prompts verification; it proves nothing.
+const installCheckMs = 250;
+// Renew while the current grant still has time for a full offer (15s) and
+// verification window (30s from acceptance), plus margin for a late poll.
+export const HOST_READ_RENEW_LEAD_MS = 75_000;
+// A renewal that failed for a transient reason is retried at this pace, only
+// while the current grant has not expired.
+const renewRetryMs = 15_000;
+type Outcome = 'denied' | 'rejected' | { renewAt: number } | undefined;
 
 export type HostRosterLink = { id: string; proof: string };
 export type HostReadRegistration = {
@@ -44,6 +57,8 @@ export class DesktopHostReadEnrollment {
   private restricted = false;
   private pending?: Promise<void>;
   private attempted?: HostReadRegistration;
+  private registration?: HostReadRegistration;
+  private renewal?: ReturnType<typeof setTimeout>;
   private denied = false;
   private closed = false;
 
@@ -81,6 +96,7 @@ export class DesktopHostReadEnrollment {
     this.restricted = restricted;
     if (pair) this.pair = { ...pair, protocol: pair.protocol ?? this.pair?.protocol, version: pair.version ?? this.pair?.version };
     if (view.localComputerId) this.localComputer = view.localComputerId;
+    this.registration = registration;
 
     if (!identity || restricted || this.denied || !registration || this.attempted === registration || this.pending ||
         credential !== registration.credential || !isHostedApiUrl(this.options.apiUrl)) return;
@@ -93,8 +109,13 @@ export class DesktopHostReadEnrollment {
       const selected = readyPeer(active.view);
       return !lifecycle.aborted && active.credential === credential && !!selected && matches(peer, selected);
     };
-    const task = this.offer(registration, peer, current, lifecycle).then(outcome => {
-      if (!lifecycle.aborted && outcome === 'denied') this.denied = true;
+    const task = this.offer(registration, peer, current, lifecycle).then(async outcome => {
+      if (lifecycle.aborted) return;
+      if (typeof outcome === 'object') return this.renewAt(outcome.renewAt, registration, lifecycle);
+      if (!outcome) return;
+      this.denied = true;
+      // The hosted service refused this Desktop. Keep no earlier grant from it.
+      if (outcome === 'rejected') await this.options.store.clear();
     }).catch(() => { /* Storage or transport failure leaves enrollment unverified. */ }).finally(() => {
       if (this.pending === task) this.pending = undefined;
     });
@@ -102,7 +123,22 @@ export class DesktopHostReadEnrollment {
     return task;
   }
 
+  /** Offer again before the grant expires, through the same online checks as the first offer. */
+  private renewAt(at: number, registration: HostReadRegistration, lifecycle: AbortSignal) {
+    clearTimeout(this.renewal);
+    const timer = setTimeout(() => {
+      if (this.renewal === timer) this.renewal = undefined;
+      if (lifecycle.aborted || this.closed) return;
+      if (this.attempted === registration) this.attempted = undefined;
+      void this.update(this.registration);
+    }, Math.max(0, at - (this.options.now ?? Date.now)()));
+    timer.unref?.();
+    this.renewal = timer;
+  }
+
   invalidate() {
+    clearTimeout(this.renewal);
+    this.renewal = undefined;
     this.lifecycle.abort();
     this.lifecycle = new AbortController();
     this.identity = undefined;
@@ -116,11 +152,21 @@ export class DesktopHostReadEnrollment {
 
   close() {
     this.closed = true;
+    clearTimeout(this.renewal);
+    this.renewal = undefined;
     this.lifecycle.abort();
   }
 
+  /** Identifies the daemon's grant file without reading it. Any rename or removal changes it. */
+  private async grantStamp() {
+    try {
+      const info = await lstat(join(this.options.directory, 'grant.json'), { bigint: true });
+      return `${info.dev}:${info.ino}:${info.ctimeNs}:${info.size}`;
+    } catch { return 'absent'; }
+  }
+
   private async offer(registration: HostReadRegistration, peer: HostReadCredential['peer'], current: () => boolean,
-    lifecycle: AbortSignal): Promise<'denied' | undefined> {
+    lifecycle: AbortSignal): Promise<Outcome> {
     const opts = this.options;
     const now = opts.now ?? Date.now;
     let signal = AbortSignal.any([lifecycle, AbortSignal.timeout(offerTimeoutMs)]);
@@ -130,46 +176,84 @@ export class DesktopHostReadEnrollment {
       return usable() && link?.id === peer.computerId && link.proof === registration.link.proof;
     };
     const saved = await opts.store.load();
-    if (!usable() || (saved?.release === opts.release && saved.principal === hostReadPrincipal(registration.credential) &&
-        matches(saved.credential.peer, peer) && saved.credential.expiresAt > now() + 30_000)) return;
+    if (!usable()) return;
+    const held = saved?.release === opts.release && saved.principal === hostReadPrincipal(registration.credential) &&
+      matches(saved.credential.peer, peer) ? saved.credential.expiresAt : undefined;
+    if (held !== undefined && held - HOST_READ_RENEW_LEAD_MS > now()) return { renewAt: held - HOST_READ_RENEW_LEAD_MS };
+    // Never past the held grant's own expiry. A lapsed grant waits for the next registration or reconnect.
+    const retry = (): Outcome => held !== undefined && now() + renewRetryMs < held ? { renewAt: now() + renewRetryMs } : undefined;
     if (!DeviceInstallationProofSchema.safeParse(registration.installationProof).success ||
-        !DeviceInstallationProofSchema.safeParse(registration.link.proof).success || !await linkCurrent()) return;
+        !DeviceInstallationProofSchema.safeParse(registration.link.proof).success || !await linkCurrent()) return retry();
     const endpoint = await discoverHostReadSocket(opts.directory);
-    if (!endpoint || !usable()) return;
+    if (!endpoint || !usable()) return retry();
 
     const token = randomBytes(32).toString('hex');
+    const before = await this.grantStamp();
+    if (!usable()) return retry();
     const offer = HostReadOfferSchema.parse({ release: opts.release, tokenDigest: hostReadPrincipal(token) });
-    const response = await (opts.fetch ?? fetch)(new URL(HOST_READ_CONTROL_PATH, opts.apiUrl), {
-      method: 'POST', redirect: 'error', signal, body: JSON.stringify(offer), headers: {
-        Authorization: `Bearer ${registration.credential}`, 'Content-Type': 'application/json',
-        [DEVICE_INSTALLATION_PROOF_HEADER]: registration.installationProof,
-        [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: registration.link.proof,
-      },
-    });
-    if (!usable()) return;
-    if (response.status !== 202) return response.status >= 500 || response.status === 429 ? undefined : 'denied';
+    let response: Response;
+    try {
+      response = await (opts.fetch ?? fetch)(new URL(HOST_READ_CONTROL_PATH, opts.apiUrl), {
+        method: 'POST', redirect: 'error', signal, body: JSON.stringify(offer), headers: {
+          Authorization: `Bearer ${registration.credential}`, 'Content-Type': 'application/json',
+          [DEVICE_INSTALLATION_PROOF_HEADER]: registration.installationProof,
+          [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: registration.link.proof,
+        },
+      });
+    } catch { return retry(); }
+    if (!usable()) return retry();
+    if (response.status !== 202) return response.status >= 500 || response.status === 429 ? retry() : 'rejected';
 
     // Start the verification budget at acceptance so a slow POST cannot use
     // the daemon's poll window. An unknown bearer and a denial both return 403.
     signal = AbortSignal.any([lifecycle, AbortSignal.timeout(verificationTimeoutMs)]);
     const wait = opts.wait ?? ((ms, signal) => delay(ms, undefined, { signal, ref: false }));
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await wait(attempt === 0 ? firstVerificationDelayMs : 2_000, signal);
-      if (!usable()) return;
+    const verify = async (final: boolean): Promise<Outcome | 'pending'> => {
       const socket = await discoverHostReadSocket(opts.directory);
-      if (!usable()) return;
-      if (!socket) continue;
+      if (!usable()) return retry();
+      if (!socket) return 'pending';
       const result = await verifyOfferedHostRead(socket, token, peer.computerId, signal);
-      if (!usable()) return;
-      if (result.status === 'unavailable') continue;
+      if (!usable()) return retry();
+      if (result.status === 'unavailable') return 'pending';
+      // Before the scheduled check a 403 may only mean the daemon has not activated this offer yet.
+      // Any other refusal or malformed reply ends the offer.
+      if (result.status === 'forbidden') return final ? 'denied' : 'pending';
       if (result.status === 'denied') return 'denied';
       const verified = result.response;
       const currentExpiry = () => verified.expiresAt > now() && verified.expiresAt <= now() + HOST_READ_CONTROL_MS;
       if (!matches(verified.peer, peer) || !currentExpiry()) return 'denied';
-      if (!await linkCurrent() || await discoverHostReadSocket(opts.directory) !== socket) return;
+      if (!await linkCurrent() || await discoverHostReadSocket(opts.directory) !== socket) return retry();
       await opts.store.save({ release: opts.release, principal: hostReadPrincipal(registration.credential),
         credential: { ...verified, token } }, () => usable() && currentExpiry());
-      return;
+      // The daemon bounds each grant. Renewal is a new offer, never a local extension.
+      return { renewAt: verified.expiresAt - HOST_READ_RENEW_LEAD_MS };
+    };
+    // At most one early check, made once the daemon has replaced its grant file.
+    // The verdict still comes from the original schedule below.
+    let waited = 0;
+    while (waited < firstVerificationDelayMs) {
+      if (await this.grantStamp() !== before) {
+        // The daemon activates a grant just after renaming it into place.
+        await wait(installCheckMs, signal);
+        waited += installCheckMs;
+        if (!usable()) return retry();
+        const early = await verify(false);
+        if (early !== 'pending') return early;
+        break;
+      }
+      if (!usable()) return retry();
+      const step = Math.min(installCheckMs, firstVerificationDelayMs - waited);
+      await wait(step, signal);
+      waited += step;
+      if (!usable()) return retry();
     }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const pause = attempt === 0 ? firstVerificationDelayMs - waited : 2_000;
+      if (pause > 0) await wait(pause, signal);
+      if (!usable()) return retry();
+      const outcome = await verify(true);
+      if (outcome !== 'pending') return outcome;
+    }
+    return retry();
   }
 }

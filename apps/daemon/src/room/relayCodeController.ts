@@ -15,11 +15,11 @@ export class RelayCodeController {
   private controller?: Controller;
   private readonly now: () => number;
 
-  constructor(private readonly computerId: string, private readonly protocol: number, deps: AdmissionInputs) {
+  constructor(private readonly computerId: string, private readonly protocol: number, runtimeVersion: string, deps: AdmissionInputs) {
     this.now = deps.now ?? Date.now;
     this.gate = new VerifiedCodeAdmission({ ...deps, identity: () => {
       if (this.accountId && this.current())
-        return { accountId: this.accountId, computerId: this.computerId, protocol: this.protocol };
+        return { accountId: this.accountId, computerId, protocol, runtimeVersion };
     } });
   }
 

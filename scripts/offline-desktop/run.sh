@@ -9,4 +9,6 @@ env HOME="$fixture_home" LUCIDITY_OFFLINE_FIXTURE_ROOT="$fixture_home" \
   node --import tsx --import ../../scripts/offline-desktop/no-network.mjs \
   --test --test-concurrency=1 --test-timeout=40000 ../../scripts/offline-desktop/baseline.test.ts \
   ../../scripts/offline-desktop/offline.test.ts ../../scripts/offline-desktop/settingsReconnect.test.ts \
-  ../../scripts/offline-desktop/hostRead.test.ts ../../scripts/offline-desktop/discovery.test.ts
+  ../../scripts/offline-desktop/hostRead.test.ts ../../scripts/offline-desktop/hostReadStartup.test.ts \
+  ../../scripts/offline-desktop/hostReadRenewal.test.ts \
+  ../../scripts/offline-desktop/discovery.test.ts

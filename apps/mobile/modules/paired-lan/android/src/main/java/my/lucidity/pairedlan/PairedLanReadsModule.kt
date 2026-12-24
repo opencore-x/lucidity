@@ -1,6 +1,9 @@
 package my.lucidity.pairedlan
 
+import android.Manifest
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -12,6 +15,7 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.net.Socket
+import java.util.UUID
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
@@ -19,6 +23,7 @@ private const val SERVICE_TYPE = "_lucidity-reads._tcp"
 private const val DENIED = "LAN_DENIED"
 private const val FAILED = "LAN_FAILED"
 private const val UNREACHABLE = "LAN_UNREACHABLE"
+private const val MIN_LAN_SDK = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
 class PairedLanReadsModule : Module() {
   private val handler = Handler(Looper.getMainLooper())
@@ -27,6 +32,9 @@ class PairedLanReadsModule : Module() {
   private val jobs = mutableMapOf<String, Job>()
   private val candidates = mutableMapOf<String, Discovery>()
   private var destroyed = false
+  private var foreground = true
+  @Volatile private var token = UUID.randomUUID().toString()
+  private var stopNetworkObservation: (() -> Unit)? = null
 
   private class Job(val id: String, val promise: Promise) {
     var cancel: () -> Unit = {}
@@ -42,6 +50,31 @@ class PairedLanReadsModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("PairedLanReads")
+    Events("onSelectionChanged")
+    OnStartObserving { handler.post { observeNetwork() } }
+    OnStopObserving { handler.post { stopObservingNetwork() } }
+    OnActivityEntersBackground { handler.post { foreground = false; invalidateSelection() } }
+    OnActivityEntersForeground { handler.post { foreground = true; invalidateSelection() } }
+    AsyncFunction("select") { account: String, device: String, computer: String, protocol: Int, promise: Promise ->
+      handler.post {
+        val selected = if (!destroyed && foreground && stopNetworkObservation != null && networkApproved())
+          enrollment.selection(PairedLanEnrollmentLookup.Scope(account, device, computer, protocol))
+        else null
+        if (selected == null) {
+          promise.reject(DENIED, DENIED, null)
+          return@post
+        }
+        val handle = token
+        worker.execute {
+          val loaded = enrollment.load(selected) != null
+          handler.post {
+            if (!loaded || !isCurrent(handle, selected)) promise.reject(DENIED, DENIED, null)
+            else promise.resolve(mapOf("identityHandle" to handle,
+              "hostname" to selected.record.hostname, "port" to selected.record.port))
+          }
+        }
+      }
+    }
     AsyncFunction("resolve") { id: String, handle: String, hostname: String, promise: Promise ->
       handler.post { resolve(id, handle, hostname, promise) }
     }
@@ -55,35 +88,76 @@ class PairedLanReadsModule : Module() {
     OnDestroy {
       handler.post {
         destroyed = true
-        jobs.values.toList().forEach { finish(it, error = FAILED) }
-        candidates.clear()
+        stopObservingNetwork()
         worker.shutdownNow()
       }
     }
   }
 
-  // Native-only entry point. The installed app does not wire an enrollment owner.
+  // The trusted pairing owner supplies the record and permission decision in native code.
   internal fun updateEnrollment(revision: Long, active: PairedLanEnrollmentLookup.Scope?,
     localNetworkApproved: Boolean, record: PairedLanEnrollmentLookup.Enrollment?) {
     handler.post {
       if (destroyed || !enrollment.replace(revision, active, localNetworkApproved, record)) return@post
-      candidates.clear()
-      jobs.values.toList().forEach { finish(it, error = DENIED) }
+      invalidateSelection()
     }
+  }
+
+  private fun invalidateSelection() {
+    token = UUID.randomUUID().toString()
+    candidates.clear()
+    if (!destroyed) sendEvent("onSelectionChanged", emptyMap<String, Any>())
+    jobs.values.toList().forEach { finish(it, error = DENIED) }
+  }
+
+  private fun observeNetwork() {
+    if (Build.VERSION.SDK_INT < MIN_LAN_SDK || destroyed || stopNetworkObservation != null) return
+    val context = appContext.reactContext ?: return
+    if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE) != PackageManager.PERMISSION_GRANTED) return
+    val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
+    val callback = object : ConnectivityManager.NetworkCallback() {
+      private var previousNetwork: Network? = null
+      private var previous: LinkProperties? = null
+      override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+        if (stopNetworkObservation == null) return
+        if (previous != null && (previousNetwork != network || previous != properties)) invalidateSelection()
+        previousNetwork = network
+        previous = properties
+      }
+      override fun onLost(network: Network) {
+        if (stopNetworkObservation == null) return
+        previousNetwork = null
+        previous = null
+        invalidateSelection()
+      }
+    }
+    try {
+      manager.registerDefaultNetworkCallback(callback, handler)
+      stopNetworkObservation = { runCatching { manager.unregisterNetworkCallback(callback) } }
+    } catch (_: RuntimeException) {
+      // Without path-change observation, selection stays unavailable.
+    }
+  }
+
+  private fun stopObservingNetwork() {
+    stopNetworkObservation?.invoke()
+    stopNetworkObservation = null
+    invalidateSelection()
   }
 
   private fun networkApproved(): Boolean {
     val context = appContext.reactContext ?: return false
     // No service picker, permission request or multicast lock is initiated here.
-    return Build.VERSION.SDK_INT >= 34 && (Build.VERSION.SDK_INT < 37 ||
+    return Build.VERSION.SDK_INT >= MIN_LAN_SDK && (Build.VERSION.SDK_INT < 37 ||
       context.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED)
   }
 
   private fun selection(handle: String, hostname: String): PairedLanEnrollmentLookup.Selection? =
-    if (networkApproved()) enrollment.selection(handle, hostname) else null
+    if (foreground && handle == token && stopNetworkObservation != null && networkApproved())
+      enrollment.selectionForEndpoint(hostname) else null
 
-  private fun isCurrent(selected: PairedLanEnrollmentLookup.Selection): Boolean =
-    networkApproved() && enrollment.isCurrent(selected)
+  private fun isCurrent(handle: String, selected: PairedLanEnrollmentLookup.Selection): Boolean =
+    handle == token && networkApproved() && enrollment.isCurrent(selected)
 
   private fun start(id: String, promise: Promise): Job? {
     if (destroyed || jobs.size >= 8 || id in jobs) {
@@ -108,7 +182,7 @@ class PairedLanReadsModule : Module() {
       val available = enrollment.load(selected) != null
       handler.post {
         if (jobs[id] !== job) return@post
-        if (!available || !isCurrent(selected)) finish(job, error = DENIED)
+        if (!available || !isCurrent(handle, selected)) finish(job, error = DENIED)
         else discover(job, handle, selected)
       }
     }
@@ -128,7 +202,7 @@ class PairedLanReadsModule : Module() {
       override fun onServiceLost() = Unit
       override fun onServiceUpdated(service: NsdServiceInfo) {
         if (jobs[id] !== job) return
-        if (!isCurrent(selected)) return finish(job, error = DENIED)
+        if (!isCurrent(handle, selected)) return finish(job, error = DENIED)
         if (service.serviceName != enrolled.serviceName || service.port != enrolled.port) return
         val network = service.network ?: return
         val addresses = service.hostAddresses.mapNotNull { it.hostAddress }
@@ -148,7 +222,7 @@ class PairedLanReadsModule : Module() {
       override fun onServiceLost(service: NsdServiceInfo) = Unit
       override fun onServiceFound(service: NsdServiceInfo) {
         if (jobs[id] !== job || watching || service.serviceName != enrolled.serviceName) return
-        if (!isCurrent(selected)) return finish(job, error = DENIED)
+        if (!isCurrent(handle, selected)) return finish(job, error = DENIED)
         try {
           nsd.registerServiceInfoCallback(service, context.mainExecutor, info)
           watching = true
@@ -162,7 +236,7 @@ class PairedLanReadsModule : Module() {
       if (browsing) runCatching { nsd.stopServiceDiscovery(discovery) }
     }
     job.timer = Runnable {
-      finish(job, error = if (isCurrent(selected)) UNREACHABLE else DENIED)
+      finish(job, error = if (isCurrent(handle, selected)) UNREACHABLE else DENIED)
     }.also { handler.postDelayed(it, 1500) }
     try {
       nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, null as Network?, context.mainExecutor, discovery)
@@ -190,18 +264,18 @@ class PairedLanReadsModule : Module() {
     job.cancel = { runCatching { socket.close() } }
     job.timer = Runnable { finish(job, error = FAILED) }.also { handler.postDelayed(it, 6500) }
     worker.execute {
-      val current = { !socket.isClosed && isCurrent(selected) }
+      val current = { !socket.isClosed && isCurrent(handle, selected) }
       try {
         val client = enrollment.load(selected) ?: throw PairedLanHttps.Failure(DENIED)
         val reply = PairedLanHttps.post(socket, numeric, hostname, port, budget, bytes,
           client, enrolled.clientCertificate, enrolled.root, enrolled.peer, current)
         handler.post {
-          if (!isCurrent(selected)) finish(job, error = DENIED)
+          if (!isCurrent(handle, selected)) finish(job, error = DENIED)
           else finish(job, mapOf("status" to reply.status, "body" to reply.body))
         }
       } catch (error: Exception) {
         handler.post {
-          val code = if (!isCurrent(selected)) DENIED else
+          val code = if (!isCurrent(handle, selected)) DENIED else
             (error as? PairedLanHttps.Failure)?.code ?: FAILED
           finish(job, error = code)
         }

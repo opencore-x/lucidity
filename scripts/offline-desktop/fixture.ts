@@ -25,4 +25,5 @@ export type Request =
   | { kind: 'host-read-offer'; headers: Record<string, string>; body: string }
   | { kind: 'host-read-poll' }
   | { kind: 'host-read-revoke' }
+  | { kind: 'clock'; at: number }
   | { kind: 'shutdown' };

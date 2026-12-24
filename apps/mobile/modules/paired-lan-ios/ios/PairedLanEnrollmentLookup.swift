@@ -121,6 +121,16 @@ final class PairedLanAppleEnrollmentLookup {
     return selected
   }
 
+  func selection(scope: PairedLanAppleScope) -> Selection? {
+    guard let record = activeSelection?.record, record.scope == scope else { return nil }
+    return selection(handle: record.handle, hostname: record.hostname)
+  }
+
+  func selectionForEndpoint(hostname: String) -> Selection? {
+    guard let record = activeSelection?.record else { return nil }
+    return selection(handle: record.handle, hostname: hostname)
+  }
+
   func isCurrent(_ selected: Selection) -> Bool {
     guard activeSelection === selected else { return false }
     let date = now()

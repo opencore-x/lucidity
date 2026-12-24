@@ -84,7 +84,7 @@ export function throwIfLanReadAborted(signal: AbortSignal): void {
   if (signal.aborted) throw signal.reason ?? new Error('Paired LAN read cancelled.');
 }
 
-function matchesHistoryScope(command: Extract<PairedLanReadRequest, { kind: 'workspaces' }>['command'],
+export function matchesPairedLanHistoryScope(command: Extract<PairedLanReadRequest, { kind: 'workspaces' }>['command'],
   { checkout, workers }: ReturnType<typeof historyReply.parse>): boolean {
   if ('workerId' in command) {
     const worker = workers[0];
@@ -109,7 +109,7 @@ function decodeReply(request: PairedLanReadRequest, body: string): PairedLanRead
     }
     if (request.kind !== 'workspaces' || reply.kind !== 'workspaces') throw new PairedLanReadError('failed');
     const snapshot = historyReply.parse(reply.snapshot);
-    if (!matchesHistoryScope(request.command, snapshot)) throw new PairedLanReadError('failed');
+    if (!matchesPairedLanHistoryScope(request.command, snapshot)) throw new PairedLanReadError('failed');
     return { kind: 'workspaces', requestId: request.id, snapshot };
   } catch (cause) {
     throw new PairedLanReadError('failed', { cause });
@@ -164,12 +164,16 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
     },
 
     /** The TLS peer supplies the live lease binding before the supervisor marks LAN ready. */
-    async probe(scope: Readonly<CodeReadScope>, signal = new AbortController().signal): Promise<CodeReadResult<VerifiedReadSession>> {
+    async probe(scope: Readonly<CodeReadScope>, signal = new AbortController().signal,
+      expectedGrant?: Readonly<Pick<PairedLanBinding, 'leaseId' | 'expiresAt'>>): Promise<CodeReadResult<VerifiedReadSession>> {
       try {
         const expected = { ...scope };
+        const grant = expectedGrant && { ...expectedGrant };
         const body = JSON.stringify({ kind: 'paired-lan-probe', scope: expected });
         const binding = PairedLanBindingSchema.parse(JSON.parse(await exchange(body, signal)));
         if (!samePairedLanScope(expected, binding.scope) || binding.expiresAt <= Date.now())
+          throw new PairedLanReadError('denied');
+        if (grant && (binding.leaseId !== grant.leaseId || binding.expiresAt !== grant.expiresAt))
           throw new PairedLanReadError('denied');
         const expired = { state: 'denied', reason: 'The paired LAN read lease expired.' } as const;
         return { state: 'ready', value: {

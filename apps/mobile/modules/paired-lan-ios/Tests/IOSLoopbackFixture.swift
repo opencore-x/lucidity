@@ -46,6 +46,9 @@ struct IOSLoopbackFixture {
     precondition(lookup.selection(handle: "other", hostname: "fixture.local") == nil)
     precondition(lookup.selection(handle: "handle", hostname: "other.local") == nil)
     let first = select()!
+    precondition(lookup.selection(scope: scope) === first && lookup.selectionForEndpoint(hostname: "fixture.local") === first)
+    precondition(lookup.selection(scope: otherDevice) == nil && lookup.selection(scope: otherAccount) == nil)
+    precondition(lookup.selectionForEndpoint(hostname: "other.local") == nil)
     precondition(lookup.load(first) != nil)
     store.stored = nil
     precondition(lookup.load(first) == nil)

@@ -23,6 +23,10 @@
       "types": "./dist/roomClient.d.ts",
       "default": "./dist/roomClient.js"
     },
+    "./client-code-writes": {
+      "types": "./dist/clientCodeWrites.d.ts",
+      "default": "./dist/clientCodeWrites.js"
+    },
     "./thinking-orb": {
       "types": "./dist/thinking-orb/index.d.ts",
       "default": "./dist/thinking-orb/index.js"
@@ -38,6 +42,14 @@
     "./host-read-discovery": {
       "types": "./dist/hostReadDiscovery.d.ts",
       "default": "./dist/hostReadDiscovery.js"
+    },
+    "./code-output": {
+      "types": "./dist/codeOutput.d.ts",
+      "default": "./dist/codeOutput.js"
+    },
+    "./code-output-watch": {
+      "types": "./dist/codeOutputWatch.d.ts",
+      "default": "./dist/codeOutputWatch.js"
     },
     "./paired-lan-reads": {
       "types": "./dist/pairedLanReads.d.ts",

@@ -106,8 +106,18 @@ export function storedOutbox(disk: OutboxDisk): StateCreator<OutboxState> {
         });
       },
       add: item => change(items => items.some(saved => saved.id === item.id) ? items : [...items, item]),
-      patch: (id, patch) => change(items => items.some(item => item.id === id && !isOutboxEdit(item))
-        ? items.map(item => item.id === id && !isOutboxEdit(item) ? { ...item, ...patch } : item) : items),
+      patch: (id, patch) => change(items => {
+        const saved = items.find(item => item.id === id && !isOutboxEdit(item));
+        if (!saved) return items;
+        const next = { ...saved, ...patch };
+        if (saved.sent?.frozen && (JSON.stringify(next.sent) !== JSON.stringify(saved.sent) ||
+            next.id !== saved.id || next.key !== saved.key || next.computerId !== saved.computerId ||
+            next.revision !== saved.revision || next.repoId !== saved.repoId || next.text !== saved.text))
+          throw new Error('The verified saved message cannot change after dispatch.');
+        if (saved.sent && !saved.sent.frozen && next.sent?.frozen)
+          throw new Error('An attempted message cannot change its delivery authorization.');
+        return items.map(item => item === saved ? next : item);
+      }),
       async remove(id) {
         const generation = get().generation;
         await change(items => items.some(item => item.id === id && !isOutboxEdit(item))
