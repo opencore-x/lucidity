@@ -144,14 +144,17 @@ test('mounted host-read control checks registered devices, live compatibility an
   const pairedAt = await pair(hostKey);
   await empty(await poll(hostKey), 403);
   const { daemon, supervisor } = await connectHost(hostKey);
-  await empty(await poll(hostKey), 204);
+  // The process has just started, so an offer from before a restart could still be live.
+  await empty(await poll(hostKey), 503);
 
   const registration = await request('PUT', '/api/devices/current', desktopKey, {
     name: 'Fixture Desktop', kind: 'desktop', installationId: deviceId, localComputerId: computerId, appVersion: release,
   }, proofs);
   assert.equal(registration.status, 200);
   const { id: desktopRow } = await registration.json() as { id: string };
-  await empty(await submit(), 403);
+  // No status from the updater yet, which is not a refusal. A wrong proof still is.
+  await empty(await submit(), 503);
+  await empty(await submit(desktopKey, { ...proofs, [DEVICE_INSTALLATION_PROOF_HEADER]: hostProof }), 403);
   await publish(supervisor, runtime.protocol);
   await empty(await submit(ALICE.key), 403);
   await empty(await submit(hostKey), 403);
@@ -161,7 +164,8 @@ test('mounted host-read control checks registered devices, live compatibility an
   await empty(await submit(desktopKey, { [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: hostProof }), 403);
   await empty(await submit(desktopKey, { ...proofs, [DEVICE_INSTALLATION_PROOF_HEADER]: hostProof }), 403);
   await empty(await submit(desktopKey, { ...proofs, [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: desktopProof }), 403);
-  await empty(await submit(desktopKey, proofs, { ...offer, release: 'other-release' }), 403);
+  // The updater has given no verdict for this release.
+  await empty(await submit(desktopKey, proofs, { ...offer, release: 'other-release' }), 503);
   await empty(await poll(desktopKey), 403);
   await empty(await submit(), 202);
   const first = await read(hostKey);
