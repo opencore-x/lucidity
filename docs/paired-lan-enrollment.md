@@ -56,6 +56,8 @@ The app declares `NSLocalNetworkUsageDescription`, and iOS asks at the first loo
 
 A computer that drops off the relay reports no runtime. The phone keeps the route bound to it until the lease ends, so history and Settings still read over LAN. No computer, another computer, protocol, account or device unbinds it at once, and presence alone never binds.
 
+The phone asks the computer only for what the applied lease covers: Settings, and history for the leased repository, Worker and revision. A history read that names no revision counts as covered until the phone sees that conversation at another one. Anything else, including a read with no lease or an expired one, goes over the relay when its presence names the same computer and protocol, and is refused otherwise. That relay reply is checked against the computer, repository, Worker and revision asked for, and only a change of computer, account or foreground state retires it. A covered read keeps its own rules: the LAN peer's refusal, a native refusal, and a lease replaced or expired while the read is in flight are final.
+
 The saved enrollment is not restored when the app is relaunched offline, because the selection needs the pairing from the control plane first.
 
 ### Still to do

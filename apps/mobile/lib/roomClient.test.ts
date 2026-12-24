@@ -67,12 +67,19 @@ async function connectLanFixture(t: TestContext) {
     workspaceRoot: null, repos: [], repoRoots: [], hasOauthToken: false,
   };
   const snapshot = { workers: [], checkout: { repoId: 'repo', conversationId: 'main', revision: '4' } };
+  const leased = { repoId: 'repo', revision: '4' };
+  const lan = {
+    grant: { scope, read: { settings: true as const, history: leased }, expiresAt: Date.now() + 60_000 } as
+      { scope: typeof scope; read: { settings: true; history?: typeof leased }; expiresAt: number } | undefined,
+    refused: false, changed: () => {},
+  };
   const owner = pairedLanOwner({
     async select(...args) {
       assert.deepEqual(args, Object.values(scope));
+      if (!lan.grant) throw Object.assign(new Error('nothing is enrolled'), { code: 'LAN_DENIED' });
       return { identityHandle: 'native-selection', hostname: 'fixture.local', port: 3771 };
     },
-    addListener: () => ({ remove() {} }),
+    addListener(_event, changed) { lan.changed = changed; return { remove() {} }; },
     async resolve() { return ['192.168.4.2']; },
     async post(_id, _handle, _host, _port, _address, body) {
       const message = JSON.parse(body);
@@ -81,20 +88,146 @@ async function connectLanFixture(t: TestContext) {
         return { status: 200, body: JSON.stringify({ scope, leaseId: 'fixture-lease', expiresAt: Date.now() + 60_000 }) };
       }
       trace.push(message.request.kind);
-      const requestId = message.request.id;
-      if (message.request.kind === 'getConfig')
+      const { id: requestId, kind, command } = message.request;
+      if (lan.refused) return { status: 403, body: '' };
+      if (kind === 'getConfig')
         return { status: 200, body: JSON.stringify({ kind: 'config', requestId, config: { ...config, oauthToken: 'fixture-only' } }) };
-      assert.deepEqual(message.request.command, { action: 'history', repoId: 'repo', checkout: true, revision: '4' });
+      // The Mac refuses anything outside the lease, as the daemon does.
+      if (command.repoId !== leased.repoId || command.workerId || (command.revision ?? '4') !== leased.revision)
+        return { status: 403, body: '' };
       return { status: 200, body: JSON.stringify({ kind: 'workspaces', requestId, snapshot }) };
     },
     cancel() {},
-  });
+  }, () => lan.grant);
   const { client, socket } = await makeClient({ indicatorScope: scope, pairedLan: { accountId: scope.accountId, deviceId: scope.deviceId, owner } });
   t.after(() => client.close());
   socket().open();
   const history = { action: 'history', repoId: 'repo', checkout: true, revision: '4' } as const;
-  return { client, socket: socket(), scope, config, snapshot, history, trace };
+  return { client, socket: socket(), scope, config, snapshot, history, trace, lan };
 }
+
+const otherWorker = '01900000-0000-7000-8000-000000000001';
+const workerReply = (state = 'ready') => ({ workers: [{
+  workerId: otherWorker, repoId: 'repo', title: 'Worker', brief: '', workspaceId: 'workspace',
+  conversationId: 'worker', state, createdAt: '2026-12-24T00:00:00Z', updatedAt: '2026-12-24T00:00:00Z',
+}] });
+const mainReply = (repoId = 'repo', revision = '4') => ({ workers: [], checkout: { repoId, conversationId: 'main', revision } });
+type LanFixture = Awaited<ReturnType<typeof connectLanFixture>>;
+
+const uncovered: { name: string; command: Parameters<LucidRoomClient['workspaces']>[0]; reply: object; arrange?(f: LanFixture): void }[] = [
+  { name: 'another conversation', command: { action: 'history', repoId: 'repo', workerId: otherWorker }, reply: workerReply() },
+  { name: 'an archived worker', command: { action: 'history', repoId: 'repo', workerId: otherWorker }, reply: workerReply('archived') },
+  { name: 'another repository', command: { action: 'history', repoId: 'second', checkout: true }, reply: mainReply('second') },
+  { name: 'another revision', command: { action: 'history', repoId: 'repo', checkout: true, revision: '5' }, reply: mainReply('repo', '5') },
+  { name: 'no lease yet', command: { action: 'history', repoId: 'repo', checkout: true }, reply: mainReply(),
+    arrange: f => { f.lan.grant = undefined; } },
+  { name: 'an expired lease', command: { action: 'history', repoId: 'repo', checkout: true }, reply: mainReply(),
+    arrange: f => { f.lan.grant!.expiresAt = Date.now() - 1; } },
+  { name: 'a lease for another computer', command: { action: 'history', repoId: 'repo', checkout: true }, reply: mainReply(),
+    arrange: f => { f.lan.grant!.scope = { ...f.scope, computerId: 'c2' }; } },
+];
+
+/** Answer the read the client just put on the relay. */
+function answer(socket: FakeSocket, sent: number, reply: object) {
+  assert.equal(socket.sent.length, sent + 1, 'the read went to the relay');
+  const outgoing = JSON.parse(socket.sent.at(-1)!);
+  socket.message({ kind: 'workspaces', requestId: outgoing.id, snapshot: reply });
+  return outgoing;
+}
+
+test('with the relay open, a read the lease does not cover is served by the relay', async t => {
+  for (const { name, command, reply, arrange } of uncovered) {
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      arrange?.(f);
+      const sent = f.socket.sent.length;
+      const read = f.client.workspaces(command);
+      read.catch(() => {});
+      await tick();
+      assert.deepEqual(answer(f.socket, sent, reply).command, command);
+      assert.deepEqual(await read, reply);
+      assert.deepEqual(f.trace, [], 'nothing outside the lease reaches the Mac over LAN');
+    });
+  }
+  await t.test('Settings with no lease', async t => {
+    const f = await connectLanFixture(t);
+    f.lan.grant = undefined;
+    const sent = f.socket.sent.length;
+    const read = new Promise((resolve, reject) => f.client.getConfig(resolve, reject));
+    await tick();
+    assert.equal(f.socket.sent.length, sent + 1);
+    const outgoing = JSON.parse(f.socket.sent.at(-1)!);
+    assert.equal(outgoing.kind, 'getConfig');
+    f.socket.message({ kind: 'config', requestId: outgoing.id, config: f.config });
+    assert.deepEqual(await read, f.config);
+    assert.deepEqual(f.trace, []);
+  });
+});
+
+test('without the relay, a read the lease does not cover is refused and never reaches the Mac', async t => {
+  for (const { name, command, arrange } of uncovered) {
+    // Only history and Settings have an offline rule. An archived worker is the other-conversation case.
+    if (name === 'an archived worker') continue;
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      f.socket.message({ ...f.client.getComputerPresence()!, daemonConnected: false, runtime: null });
+      arrange?.(f);
+      const sent = f.socket.sent.length;
+      await assert.rejects(f.client.workspaces(command), /could not be verified|Could not verify the paired LAN read/i);
+      assert.equal(f.socket.sent.length, sent);
+      assert.deepEqual(f.trace.filter(kind => kind !== 'probe'), []);
+    });
+  }
+});
+
+test('a relay reply for a read outside the lease must still match what was asked', async t => {
+  const cases = [
+    ['another repository', { action: 'history', repoId: 'second', checkout: true }, mainReply('third')],
+    ['another revision', { action: 'history', repoId: 'repo', checkout: true, revision: '5' }, mainReply('repo', '6')],
+    ['another Worker', { action: 'history', repoId: 'repo', workerId: '01900000-0000-7000-8000-000000000002' }, workerReply()],
+  ] as const;
+  for (const [name, command, reply] of cases) {
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      const sent = f.socket.sent.length;
+      const rejected = assert.rejects(f.client.workspaces(command), /did not match/);
+      await tick();
+      answer(f.socket, sent, reply);
+      await rejected;
+    });
+  }
+});
+
+test('a relay read outside the lease outlives a lease rotation but not a change of target', async t => {
+  const command = { action: 'history', repoId: 'second', checkout: true } as const;
+  for (const change of ['lease rotation', 'another computer', 'background'] as const) {
+    await t.test(change, async t => {
+      const f = await connectLanFixture(t);
+      const sent = f.socket.sent.length;
+      const read = f.client.workspaces(command);
+      const outcome = change === 'lease rotation'
+        ? read.then(result => assert.deepEqual(result, mainReply('second')))
+        : assert.rejects(read, /selection changed|computer changed/);
+      await tick();
+      const presence = f.client.getComputerPresence()!;
+      if (change === 'lease rotation') f.lan.changed();
+      else if (change === 'background') f.client.activity('background');
+      else f.socket.message({ ...presence, computer: { ...presence.computer!, id: 'c2' } });
+      if (change === 'lease rotation') answer(f.socket, sent, mainReply('second'));
+      await outcome;
+      assert.deepEqual(f.trace, []);
+    });
+  }
+});
+
+test('a refusal of a covered read stays final with the relay open', async t => {
+  const f = await connectLanFixture(t);
+  f.lan.refused = true;
+  const sent = f.socket.sent.length;
+  await assert.rejects(f.client.workspaces(f.history), /Could not verify the paired LAN read/);
+  await assert.rejects(new Promise((resolve, reject) => f.client.getConfig(resolve, message => reject(new Error(message)))));
+  assert.equal(f.socket.sent.length, sent);
+});
 
 test('enabled fixture routes Settings and revisioned history, while opening a checkout stays on relay', async t => {
   const { client, socket, scope, config, snapshot, history, trace } = await connectLanFixture(t);
@@ -215,6 +348,7 @@ test('Code diagnostics reflect real mobile LAN evidence after relay and pairing 
 test('mobile LAN history fallback verifies the requested scope on the relay reply', async t => {
   let identityHandle = 'native-selection';
   let dials = 0;
+  let history: { repoId: string; revision: string; workerId?: string } | undefined;
   const owner = pairedLanOwner({
     async select() { return { identityHandle, hostname: 'fixture.local', port: 3771 }; },
     addListener: () => ({ remove() {} }),
@@ -224,7 +358,8 @@ test('mobile LAN history fallback verifies the requested scope on the relay repl
       throw Object.assign(new Error('TCP connection refused'), { code: 'LAN_UNREACHABLE' });
     },
     cancel() {},
-  });
+  }, () => ({ scope: { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 },
+    read: { settings: true, history }, expiresAt: Date.now() + 60_000 }));
   const { client, socket } = await makeClient({ pairedLan: { accountId: 'account', deviceId: 'this-one', owner } });
   t.after(() => client.close());
   socket().open();
@@ -264,6 +399,9 @@ test('mobile LAN history fallback verifies the requested scope on the relay repl
     await t.test(name, async () => {
       const before = socket().sent.length;
       const beforeDial = dials;
+      // The lease names exactly what is read, so the unreachable peer is tried first.
+      history = { repoId: command.repoId!, revision: command.revision ?? '4',
+        ...(command.workerId ? { workerId: command.workerId } : {}) };
       const read = client.workspaces(command);
       const outcome = error ? assert.rejects(read, error) : read.then(result => assert.deepEqual(result, snapshot));
       await tick();

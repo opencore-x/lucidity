@@ -4,6 +4,7 @@ import {
 } from '@lucidity/shared/paired-lan-reads';
 import type { CodeReadScope } from '@lucidity/shared';
 import type { MobileLanOwner } from '../../lib/mobileLanReads';
+import { appliedLanGrant } from '../../lib/pairedLanGrant';
 import type { MobileLanEnrollment, MobileLanTransport } from '../../lib/pairedLanReadRoute';
 
 export interface PairedLanNative {
@@ -32,8 +33,10 @@ export function eligiblePairedLanOwner(
   if (typeof native?.select === 'function') return pairedLanOwner(native);
 }
 
-export function pairedLanOwner(native: PairedLanSelectionNative): MobileLanOwner {
+export function pairedLanOwner(native: PairedLanSelectionNative,
+  granted: MobileLanOwner['granted'] = appliedLanGrant.get): MobileLanOwner {
   return {
+    granted,
     async select(scope: CodeReadScope, signal) {
       const enrollment = await runNative(native, signal, () =>
         native.select(scope.accountId, scope.deviceId, scope.computerId, scope.protocol));

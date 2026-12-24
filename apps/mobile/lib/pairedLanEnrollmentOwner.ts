@@ -5,6 +5,7 @@ import {
 import type { pairedLanClientStore } from '@lucidity/shared/paired-lan-client-store';
 import type { LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
 import { LanOffer, sameLanRead, type LanPair } from '@lucidity/shared/paired-lan-enrollment';
+import { appliedLanGrant } from './pairedLanGrant';
 
 /** The native module's key and enrollment operations. Private keys stay behind it. */
 export type PairedLanKeys = {
@@ -82,6 +83,7 @@ export function pairedLanEnrollmentOwner(options: {
 
   function withdraw() {
     applied = undefined;
+    appliedLanGrant.set();
     keys?.withdrawEnrollment(nextRevision());
   }
 
@@ -146,7 +148,11 @@ export function pairedLanEnrollmentOwner(options: {
     const ok = await keys.applyEnrollment(nextRevision(), active.handle, JSON.stringify(active.enrollment),
       accountId, deviceId, computerId, protocol);
     // A change of target withdraws with a later revision, so only the bookkeeping is left.
-    if (ok && bound?.key === mine.key) applied = active.handle;
+    if (!ok || bound?.key !== mine.key) return;
+    applied = active.handle;
+    const { read, expiresAt } = active.enrollment.lease;
+    appliedLanGrant.set({ scope, read, expiresAt });
+    appliedLanGrant.viewing(bound.read.history);
   }
 
   /** Call on a timer well inside the lease. Safe to call at any time. */
@@ -183,6 +189,7 @@ export function pairedLanEnrollmentOwner(options: {
     const viewed = LanOffer.shape.read.safeParse({ settings: true, history: input.conversation });
     const read: LanClientSelection['read'] = viewed.success ? viewed.data : { settings: true };
     if (bound && bound.key !== key) retire();
+    appliedLanGrant.viewing(input.conversation);
     // Presence repeats often. Only a return from waiting is worth a request ahead of the timer.
     if (bound && sameLanRead(bound.read, read)) return resumed ? tick() : Promise.resolve();
     // Another conversation: enroll again. The current lease serves until the new one is installed.

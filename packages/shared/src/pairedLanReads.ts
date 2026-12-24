@@ -85,12 +85,14 @@ export function throwIfLanReadAborted(signal: AbortSignal): void {
 }
 
 export function matchesPairedLanHistoryScope(command: Extract<PairedLanReadRequest, { kind: 'workspaces' }>['command'],
-  { checkout, workers }: ReturnType<typeof historyReply.parse>): boolean {
+  { checkout, workers }: ReturnType<typeof historyReply.parse>,
+  /** The relay also serves an archived Worker's history. A LAN lease never does. */
+  archived = false): boolean {
   if ('workerId' in command) {
     const worker = workers[0];
     // Worker history has a fixed revision of 0 and no checkout projection.
     return !checkout && workers.length === 1 && worker?.workerId === command.workerId &&
-      worker.repoId === command.repoId && worker.state !== 'archived' &&
+      worker.repoId === command.repoId && (archived || worker.state !== 'archived') &&
       (command.revision === undefined || command.revision === '0');
   }
   return command.checkout === true && workers.length === 0 && checkout?.repoId === command.repoId &&

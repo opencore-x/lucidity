@@ -1,10 +1,13 @@
-import { WorkspaceSnapshotSchema, type CodeReadRequest, type CodeReadResult, type CodeReadRoutes, type CodeReadScope } from '@lucidity/shared';
-import { matchesPairedLanHistoryScope, throwIfLanReadAborted } from '@lucidity/shared/paired-lan-reads';
+import { CodeReadRoutes, WorkspaceSnapshotSchema, type CodeReadRequest, type CodeReadResult, type CodeReadScope } from '@lucidity/shared';
+import { matchesPairedLanHistoryScope, samePairedLanScope, throwIfLanReadAborted } from '@lucidity/shared/paired-lan-reads';
+import type { LanGrant } from './pairedLanGrant';
 import { probeMobileLanReadRoute, retireMobileLanReadRoute, type MobileLanEnrollment, type MobileLanTransport } from './pairedLanReadRoute';
 
 export type MobileLanSelection = { enrollment: MobileLanEnrollment; transport: MobileLanTransport };
 
 export type MobileLanOwner = {
+  /** What the applied lease covers. Nothing else is asked of the computer. */
+  granted(): LanGrant | undefined;
   select(scope: CodeReadScope, signal: AbortSignal): Promise<MobileLanSelection>;
   subscribe(invalidate: () => void): () => void;
 };
@@ -19,17 +22,69 @@ const retired = { state: 'denied', reason: 'The paired LAN selection changed.' }
 const denied = { state: 'denied', reason: 'The paired LAN selection could not be verified.' } as const;
 const historyScope = WorkspaceSnapshotSchema.pick({ checkout: true, workers: true });
 const historyMismatch = { state: 'denied', reason: 'The history response did not match the requested workspace and revision.' } as const;
+const uncovered = { state: 'denied', reason: 'Could not verify the paired LAN read.' } as const;
+
+/** `outside` has a usable lease that does not cover the read. `none` has no usable lease. */
+function lanCoverage(request: CodeReadRequest, scope: CodeReadScope, grant?: LanGrant) {
+  if (!grant || grant.expiresAt <= Date.now() || !samePairedLanScope(grant.scope, scope)) return 'none';
+  if (request.kind === 'getConfig') return grant.read.settings ? 'covered' : 'outside';
+  if (request.kind !== 'workspaces') return 'covered';
+  const { command } = request;
+  const { history } = grant.read;
+  return history && history.repoId === command.repoId &&
+    history.workerId === ('workerId' in command ? command.workerId : undefined) &&
+    (command.revision === undefined || command.revision === history.revision) ? 'covered' : 'outside';
+}
+
+/** Presence verified on the open relay names the computer these reads are bound to. */
+function relayServes(relay: Relay, scope: CodeReadScope) {
+  const pair = relay.pair();
+  return pair?.computerId === scope.computerId && pair.protocol === scope.protocol;
+}
+
+function matchedHistory(request: CodeReadRequest, result: CodeReadResult, archived: boolean): CodeReadResult {
+  if (request.kind !== 'workspaces' || result.state !== 'ready') return result;
+  if (result.value.kind !== 'workspaces') return historyMismatch;
+  const snapshot = historyScope.safeParse(result.value.snapshot);
+  return snapshot.success && matchesPairedLanHistoryScope(request.command, snapshot.data, archived) ? result : historyMismatch;
+}
+
+/** A signal that ends with either the caller or the binding it was made under. */
+function boundRead(lifetime: AbortSignal, signal?: AbortSignal) {
+  const controller = new AbortController();
+  // The supervisor calls the DOM method, which React Native's signal omits.
+  if (!controller.signal.throwIfAborted) Object.defineProperty(controller.signal, 'throwIfAborted', {
+    value: () => throwIfLanReadAborted(controller.signal),
+  });
+  const abort = () => controller.abort(signal?.reason);
+  const interrupted = new Promise<typeof retired>(resolve => {
+    controller.signal.addEventListener('abort', () => resolve(retired), { once: true });
+  });
+  signal?.addEventListener('abort', abort, { once: true });
+  lifetime.addEventListener('abort', abort, { once: true });
+  return {
+    signal: controller.signal,
+    interrupted,
+    release() {
+      signal?.removeEventListener('abort', abort);
+      lifetime.removeEventListener('abort', abort);
+    },
+  };
+}
 
 export class MobileLanReads {
   private scope?: CodeReadScope;
+  /** Ends with the native selection, which a renewed lease or another network replaces. */
   private lifetime = new AbortController();
+  /** Ends only when the computer, account or foreground state changes. */
+  private target = new AbortController();
   private selection?: Promise<CodeReadResult<PreparedSelection>>;
   private preparing = 0;
   private foreground = true;
   private readonly unsubscribe: () => void;
 
   constructor(private readonly routes: CodeReadRoutes, private readonly owner: MobileLanOwner) {
-    this.unsubscribe = owner.subscribe(() => this.invalidate());
+    this.unsubscribe = owner.subscribe(() => this.reselect());
   }
 
   bind(scope?: CodeReadScope) {
@@ -38,7 +93,7 @@ export class MobileLanReads {
     if (scope && current && scope.accountId === current.accountId && scope.deviceId === current.deviceId &&
         scope.computerId === current.computerId && scope.protocol === current.protocol) return;
     this.scope = scope;
-    this.invalidate();
+    this.retire();
   }
 
   get bound() {
@@ -54,7 +109,7 @@ export class MobileLanReads {
   setForeground(foreground: boolean) {
     if (this.foreground === foreground) return;
     this.foreground = foreground;
-    this.invalidate();
+    this.retire();
   }
 
   close() {
@@ -62,7 +117,14 @@ export class MobileLanReads {
     this.bind();
   }
 
-  private invalidate() {
+  private retire() {
+    const previous = this.target;
+    this.target = new AbortController();
+    this.reselect();
+    previous.abort();
+  }
+
+  private reselect() {
     const previous = this.lifetime;
     this.lifetime = new AbortController();
     this.selection = undefined;
@@ -89,36 +151,54 @@ export class MobileLanReads {
     }
   }
 
+  /** A relay read needs no lease, so only the caller or a change of target ends it. */
+  private async readOverRelay(request: CodeReadRequest, scope: CodeReadScope, relay: Relay,
+    signal?: AbortSignal): Promise<CodeReadResult> {
+    const lifetime = this.target.signal;
+    const reading = boundRead(lifetime, signal);
+    const routes = new CodeReadRoutes();
+    routes.bind(scope);
+    try {
+      const result = await Promise.race([routes.read(request, {
+        pair: relay.pair,
+        read: async read => matchedHistory(read, await relay.read(read, reading.signal), true),
+      }, reading.signal), reading.interrupted]);
+      if (signal) throwIfLanReadAborted(signal);
+      return lifetime.aborted ? retired : result;
+    } catch (error) {
+      if (lifetime.aborted) return retired;
+      throw error;
+    } finally {
+      reading.release();
+    }
+  }
+
   async read(request: CodeReadRequest, relay: Relay, signal?: AbortSignal): Promise<CodeReadResult> {
     if (signal) throwIfLanReadAborted(signal);
     const scope = this.scope;
     if (!scope || !this.foreground) return retired;
+    const coverage = lanCoverage(request, scope, this.owner.granted());
+    // The computer is asked only for what the lease covers. The relay authorizes everything else itself.
+    if (coverage !== 'covered') {
+      if (relayServes(relay, scope)) return this.readOverRelay(request, scope, relay, signal);
+      return coverage === 'outside' ? uncovered : denied;
+    }
     const lifetime = this.lifetime.signal;
-    const controller = new AbortController();
-    // The supervisor calls the DOM method, which React Native's signal omits.
-    if (!controller.signal.throwIfAborted) Object.defineProperty(controller.signal, 'throwIfAborted', {
-      value: () => throwIfLanReadAborted(controller.signal),
-    });
-    const abort = () => controller.abort(signal?.reason);
-    const interrupted = new Promise<typeof retired>(resolve => {
-      controller.signal.addEventListener('abort', () => resolve(retired), { once: true });
-    });
-    signal?.addEventListener('abort', abort, { once: true });
-    lifetime.addEventListener('abort', abort, { once: true });
+    const reading = boundRead(lifetime, signal);
     let preparing = true;
     this.preparing++;
     try {
       this.selection ??= this.prepare(scope, lifetime);
-      const selected = await Promise.race([this.selection, interrupted]);
+      const selected = await Promise.race([this.selection, reading.interrupted]);
       if (signal) throwIfLanReadAborted(signal);
       if (lifetime.aborted) return retired;
       preparing = false;
       this.preparing--;
       if (selected.state !== 'ready') return selected;
       const currentSelection = async () => {
-        if (controller.signal.aborted || (selected.value.leaseExpiresAt ?? Infinity) <= Date.now()) return false;
-        const current = await this.owner.select(scope, controller.signal).catch(() => undefined);
-        return !controller.signal.aborted && current?.enrollment.identityHandle === selected.value.enrollment.identityHandle &&
+        if (reading.signal.aborted || (selected.value.leaseExpiresAt ?? Infinity) <= Date.now()) return false;
+        const current = await this.owner.select(scope, reading.signal).catch(() => undefined);
+        return !reading.signal.aborted && current?.enrollment.identityHandle === selected.value.enrollment.identityHandle &&
           (selected.value.leaseExpiresAt ?? Infinity) > Date.now();
       };
       const result = await Promise.race([this.routes.read(request, {
@@ -126,16 +206,11 @@ export class MobileLanReads {
         read: async read => {
           // Recheck native authority before falling back from genuine unreachability.
           if (!await currentSelection()) return retired;
-          const result = await relay.read(read, controller.signal);
+          const result = await relay.read(read, reading.signal);
           if (!await currentSelection()) return retired;
-          if (read.kind === 'workspaces' && result.state === 'ready') {
-            if (result.value.kind !== 'workspaces') return historyMismatch;
-            const scope = historyScope.safeParse(result.value.snapshot);
-            if (!scope.success || !matchesPairedLanHistoryScope(read.command, scope.data)) return historyMismatch;
-          }
-          return result;
+          return matchedHistory(read, result, false);
         },
-      }, controller.signal), interrupted]);
+      }, reading.signal), reading.interrupted]);
       if (signal) throwIfLanReadAborted(signal);
       return lifetime.aborted ? retired : result;
     } catch (error) {
@@ -144,9 +219,8 @@ export class MobileLanReads {
     } finally {
       if (preparing && !lifetime.aborted) this.preparing--;
       // A cancelled last waiter must stop discovery and any probe it started.
-      if (signal?.aborted && !lifetime.aborted && this.preparing === 0 && preparing) this.invalidate();
-      signal?.removeEventListener('abort', abort);
-      lifetime.removeEventListener('abort', abort);
+      if (signal?.aborted && !lifetime.aborted && this.preparing === 0 && preparing) this.reselect();
+      reading.release();
     }
   }
 }
