@@ -99,7 +99,11 @@ try {
     stdin: { contents: fixture, resolveDir: desktop, loader: 'tsx' }, bundle: true, jsx: 'automatic',
     format: 'esm', target: 'chrome120', outfile: join(profile, 'fixture.js'), write: false,
     tsconfigRaw: { compilerOptions: { baseUrl: resolve(desktop, '../..'),
-      paths: { '@/*': ['apps/mobile/*'], '@lucidity/shared': ['packages/shared/src/index.ts'] } } },
+      paths: {
+        '@/*': ['apps/mobile/*'],
+        '@lucidity/shared': ['packages/shared/src/index.ts'],
+        '@lucidity/shared/paired-lan-reads': ['packages/shared/src/pairedLanReads.ts'],
+      } } },
     alias: { 'react-native': resolve(desktop, '../mobile/node_modules/react-native-web'),
       react: join(desktop, 'node_modules/react'), 'react-dom': join(desktop, 'node_modules/react-dom') },
     plugins: [{ name: 'navigation-theme', setup(bundle) {
