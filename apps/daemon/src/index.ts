@@ -64,6 +64,7 @@ import { WorkAdmission } from './updates/admission.js';
 import { DevelopmentAdmission, developmentStartupNonce } from './updates/developmentAdmission.js';
 import { ManagedDaemonLifecycle, watchManagedPairing } from './updates/managedLifecycle.js';
 import { startDaemonHostReads } from './hostReads/lifecycle.js';
+import { startDaemonHostWrites } from './hostWrites/host.js';
 import { OfflineReadDenied } from './scopedReads.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -709,6 +710,18 @@ async function main(): Promise<void> {
     signal: managed?.shutdownSignal ?? roomController.signal,
     onError: hostReadError,
   }).catch(() => { hostReadError(); return undefined; });
+  const hostWriteError = () => console.warn('[host-writes] The private write endpoint or enrollment could not be maintained.');
+  const codeController = process.env.LUCIDITY_RELAY_CODE_CONTROLLER === '1';
+  // Same-Mac writes follow the relay's controller, so they need its observation switched on too.
+  const hostWrites = await startDaemonHostWrites({
+    enabled: codeController && process.env.LUCIDITY_DAEMON_HOST_WRITES === '1',
+    root: CONFIG_DIR,
+    installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
+      version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
+    accepting: () => admission.accepting,
+    signal: managed?.shutdownSignal ?? roomController.signal,
+    onError: hostWriteError,
+  }).catch(() => { hostWriteError(); return undefined; });
   const pairedLanError = () => console.warn('[paired-lan] The local network host could not be maintained.');
   // Loaded on demand: its certificate library slows startup and patches the global Reflect.
   const pairedLan = process.env.LUCIDITY_DAEMON_PAIRED_LAN !== '1' ? undefined
@@ -724,8 +737,8 @@ async function main(): Promise<void> {
   })).catch(() => { pairedLanError(); return undefined; });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
-    // Opt in to controller observation only. No installed transport issues scoped write grants yet.
-    ...(process.env.LUCIDITY_RELAY_CODE_CONTROLLER === '1' ? { verifiedCodeController: {} } : {}),
+    ...(codeController ? { verifiedCodeController: hostWrites
+      ? { authority: hostWrites.authority, retainHolder: true } : {} } : {}),
     computerId: pairedComputerId,
     installationProof,
     modelLoadouts: true,
@@ -739,6 +752,7 @@ async function main(): Promise<void> {
         relayStatus = state;
         if (state === 'authentication' || state === 'compatibility') {
           hostReads?.relayDenied();
+          hostWrites?.relayDenied();
           pairedLan?.relayDenied();
         }
       },
@@ -747,6 +761,7 @@ async function main(): Promise<void> {
         managed?.relayChanged(ready, capabilities);
         development?.relayChanged(ready);
         hostReads?.setRelayAvailable(ready);
+        hostWrites?.setRelayAvailable(ready);
         pairedLan?.setRelayAvailable(ready);
       } },
     videos,
@@ -947,6 +962,7 @@ async function main(): Promise<void> {
       }, RESTART_ACK_FLUSH_MS);
     },
   });
+  hostWrites?.attach(roomClient.verifiedCodeAdmission);
 
   // Now that the socket exists, the publisher wired into the jobs above can actually reach the
   // phone. A board composed before this point is logged and dropped rather than queued (#320).
@@ -1055,6 +1071,7 @@ async function main(): Promise<void> {
     editor.close();
     roomController.abort();
     const stoppedHostReads = hostReads?.close().catch(hostReadError);
+    const stoppedHostWrites = hostWrites?.close().catch(hostWriteError);
     const stoppedPairedLan = pairedLan?.close();
     accountService.dispose();
     cleaningUp = (async () => {
@@ -1063,6 +1080,7 @@ async function main(): Promise<void> {
         stoppedAutomations,
         stoppedAttachmentCleanup,
         stoppedHostReads,
+        stoppedHostWrites,
         stoppedPairedLan,
         roomClient.drain(),
         lucidInvocations.drain(),

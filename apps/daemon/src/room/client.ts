@@ -1200,7 +1200,10 @@ export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready
 export interface RoomClientOptions {
   skipStoppedCode?: (request: import('@lucidity/shared').CodeRequest) => boolean;
   /** Experimental controller observation. Without a trusted issuer, writes and receipts remain denied. */
-  verifiedCodeController?: Pick<ConstructorParameters<typeof VerifiedCodeAdmission>[0], 'authority'>;
+  verifiedCodeController?: Pick<ConstructorParameters<typeof VerifiedCodeAdmission>[0], 'authority'> & {
+    /** Same-Mac writes keep the last named holder while the relay is away. */
+    retainHolder?: boolean;
+  };
   codeOrigin?: CodeOrigin;
   modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
@@ -1273,7 +1276,7 @@ export interface RoomClientOptions {
 }
 
 export interface RoomClientHandle {
-  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'>;
+  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'> & Pick<RelayCodeController, 'relayReachable' | 'holder'>;
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
@@ -1677,6 +1680,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const relayCodeController = observeController ? new RelayCodeController(identity, COMPUTER_PROTOCOL, opts.updateReadiness!.version, {
     admission: opts.admission!, workspaces: opts.workspaces!, logs: turnLogs, queue: durableQueue,
     authority: opts.verifiedCodeController?.authority,
+    retainHolder: opts.verifiedCodeController?.retainHolder,
   }) : undefined;
 
   if (opts.speech) {
@@ -1768,6 +1772,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
 
     ws.on('open', () => {
       if (stopped || socket !== ws) { ws.terminate(); return; }
+      relayCodeController?.opened();
       if (!readiness) attempt = 0;
       telemetry.record('open', url);
       if (readiness) {
@@ -1851,7 +1856,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       }
       if (stopped || socket !== ws) return;
       socket = null;
-      relayCodeController?.disconnect();
+      if (code === 4400 || code === 4401 || code === 4403) relayCodeController?.revoke();
+      else relayCodeController?.disconnect();
       opts.updateReadiness?.changed(false);
       readiness?.status?.(code === 4401 || code === 4403 ? 'authentication' :
         code === 4400 ? 'compatibility' : code === 1011 || registrationTimedOut ? 'registration_failed' : 'network');
@@ -1873,7 +1879,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       // Arm it here too; scheduleReconnect is a no-op when an attempt is already pending,
       // so the ordinary error-then-close path still dials exactly once.
       socket = null;
-      relayCodeController?.disconnect();
+      if (/server response: (401|403)\b/i.test(err.message)) relayCodeController?.revoke();
+      else relayCodeController?.disconnect();
       opts.updateReadiness?.changed(false);
       ws.terminate();
       scheduleReconnect();
@@ -1898,7 +1905,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function stop(): void {
     if (stopped) return;
     stopped = true;
-    relayCodeController?.disconnect();
+    relayCodeController?.revoke();
     opts.updateReadiness?.status?.('stopped');
     opts.updateReadiness?.changed(false);
     captures?.stop();
@@ -1926,6 +1933,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const gate = relayCodeController?.gate;
   const verifiedCodeAdmission = gate && {
     get fence() { return gate.fence; },
+    get relayReachable() { return relayCodeController!.relayReachable; },
+    holder: () => relayCodeController!.holder(),
     route: gate.route.bind(gate),
   };
   return { stop, push: sendRaw, pushRepos, verifiedCodeAdmission, enqueueCode(request) {
