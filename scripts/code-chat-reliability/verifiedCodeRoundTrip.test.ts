@@ -18,7 +18,7 @@ import { FileDeliveryStore, isShellDelivery } from '../../apps/desktop/src/deliv
 import { watchDesktopCodeOutput } from '../../apps/desktop/src/scopedCodeOutput.js';
 import { pullMobileCodeOutput } from '../../apps/mobile/lib/scopedCodeOutput.js';
 import { FrozenCodeSendSchema, verifiedCodeRoutes, type VerifiedCodeWriteProvider } from '../../packages/shared/src/clientCodeWrites.js';
-import { CodeOutputPullSchema, isCodeOutputTerminal, type CodeOutputEvent, type CodeOutputPage, type CodeOutputSession } from '../../packages/shared/src/codeOutput.js';
+import { CodeOutputPullSchema, isCodeOutputTerminal, type CodeOutputEvent, type CodeOutputPage, type CodeOutputReply, type CodeOutputSession } from '../../packages/shared/src/codeOutput.js';
 import type { CodeOutputRoute } from '../../packages/shared/src/codeOutputWatch.js';
 import { CodeRequestSchema } from '../../packages/shared/src/schemas/harness.js';
 import { deliverFrozenCode, freezeCodeSend, type CodeSendRoute, type FrozenCodeSend } from '../../packages/shared/src/verifiedCodeDelivery.js';
@@ -325,16 +325,39 @@ test('eight verified Code turns survive lost acknowledgements and independently 
   }
 
   assert.ok(stale);
+  const stalePage = stale;
   const renewed = { ...first.session, scope: { ...first.session.scope, generation: randomUUID() } };
   for (const fault of ['stale-page', 'expired-session'] as const) {
-    const handler = transport.bind((raw, disconnected) => fault === 'stale-page' ? Promise.resolve(stale) :
+    const handler = transport.bind<CodeOutputReply>((raw, disconnected) => fault === 'stale-page' ? Promise.resolve(stalePage) :
       pull(raw, { disconnected, session: () => ({ ...renewed, expiresAt: Date.now() - 1 }) }));
+    let primaryCalls = 0, laterCalls = 0, deliveries = 0;
+    const replies: CodeOutputReply[] = [];
+    const primary: CodeOutputRoute = {
+      disconnected: alternateLink.signal,
+      async pull(request, signal) {
+        primaryCalls++;
+        const reply = await handler(request, signal);
+        replies.push(reply);
+        return reply;
+      },
+    };
+    const later: CodeOutputRoute = {
+      disconnected: alternateLink.signal,
+      async pull() {
+        laterCalls++;
+        return unavailable;
+      },
+    };
     const denied = pullMobileCodeOutput({ enabled: true, session: renewed, sinceSeq: 0, current: () => true,
-      routes: () => [{ disconnected: alternateLink.signal, pull: handler }, {
-        disconnected: alternateLink.signal, pull: async () => assert.fail('denial cannot use a later output route'),
-      }],
-    }, () => assert.fail('denied or stale output cannot be rendered'))!;
-    assert.deepEqual(await denied.resume(), { state: 'denied', sinceSeq: 0 });
+      routes: () => [primary, later],
+    }, () => { deliveries++; })!;
+    const result = await denied.resume();
+    assert.equal(primaryCalls, 1, `${fault}: primary pulls`);
+    assert.deepEqual(replies, [fault === 'stale-page' ? stalePage : { state: 'denied' }], `${fault}: successful HTTP replies`);
+    assert.equal(laterCalls, 0, `${fault}: later route pulls`);
+    assert.equal(deliveries, 0, `${fault}: delivered events`);
+    assert.deepEqual(result, { state: 'denied', sinceSeq: 0 }, fault);
+    assert.equal(denied.sinceSeq, 0, `${fault}: watcher cursor`);
   }
   assert.equal(writeTrace.filter(call => call.op === 'send').length, 8);
   const timing = (values: number[]) => {
