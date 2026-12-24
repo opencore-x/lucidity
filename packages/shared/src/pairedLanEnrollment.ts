@@ -84,6 +84,11 @@ export function sameLanRead(a: LanOffer['read'], b: LanOffer['read']) {
     a.history?.revision === b.history?.revision && a.history?.workerId === b.history?.workerId;
 }
 
+/** A host may grant less than was asked, but only the Settings part alone. */
+export function grantsLanRead(asked: LanOffer['read'], granted: LanOffer['read']) {
+  return sameLanRead(asked, granted) || (!!asked.settings && sameLanRead({ settings: true }, granted));
+}
+
 /** Canonical UTF-8 message signed with the private half of the TLS client key. */
 export function lanProofMessage(challenge: LanChallenge) {
   const { id, pair, offer, issuedAt, deadline } = challenge;

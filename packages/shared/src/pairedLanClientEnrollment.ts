@@ -1,7 +1,7 @@
 import { samePairedLanScope } from './pairedLanReads.js';
 import {
   LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
-  lanProofMessage, sameLanPair, sameLanRead,
+  grantsLanRead, lanProofMessage, sameLanPair, sameLanRead,
 } from './pairedLanEnrollment.js';
 import { pairedLanControlClient, type LanControlIdentity } from './pairedLanControlClient.js';
 
@@ -87,7 +87,7 @@ export function pairedLanClientEnrollment(options: {
     const parsed = LanEnrollment.safeParse(saved.enrollment);
     if (!parsed.success || !selected(selection, parsed.data.pair)) return;
     const { lease } = parsed.data;
-    if (!sameLanRead(lease.read, selection.read) || lease.issuedAt > now() || lease.expiresAt <= now() ||
+    if (!grantsLanRead(selection.read, lease.read) || lease.issuedAt > now() || lease.expiresAt <= now() ||
         lease.expiresAt - lease.issuedAt > PAIRED_LAN_LEASE_MS) return;
     return { handle: saved.handle, enrollment: parsed.data };
   }
@@ -148,7 +148,7 @@ export function pairedLanClientEnrollment(options: {
             const enrollment = LanEnrollment.parse(await result.json());
             const { lease } = enrollment;
             if (valid() && sameLanPair(enrollment.pair, challenge.pair) && lease.id === challenge.id &&
-                sameLanRead(lease.read, selection.read) && lease.issuedAt === challenge.issuedAt &&
+                grantsLanRead(selection.read, lease.read) && lease.issuedAt === challenge.issuedAt &&
                 lease.expiresAt <= challenge.issuedAt + PAIRED_LAN_LEASE_MS && lease.expiresAt > now()) {
               installed = await store.install(revision, key.handle, enrollment, signal);
             }

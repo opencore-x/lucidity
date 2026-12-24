@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { isAppError } from '../lib/errors.js';
 import {
   LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_CONTROL_REQUEST_BYTES, PAIRED_LAN_ENROLLMENT_WINDOW_MS,
-  PAIRED_LAN_LEASE_MS, sameLanPair, sameLanRead, type LanRequest,
+  PAIRED_LAN_LEASE_MS, grantsLanRead, sameLanPair, type LanRequest,
 } from '@lucidity/shared/paired-lan-enrollment';
 
 type Principal = { accountId: string; deviceRecord: string; computerId?: string; generation?: string };
@@ -149,7 +149,7 @@ export function createPairedLanEnrollmentControl(authority: Authority) {
     if (!await checked(entry)) return c.body(null, 403);
     if (entry.response) return c.body(null, 409);
     const { pair, lease } = result.data;
-    if (!sameLanPair(entry.challenge.pair, pair) || !sameLanRead(entry.challenge.offer.read, lease.read) ||
+    if (!sameLanPair(entry.challenge.pair, pair) || !grantsLanRead(entry.challenge.offer.read, lease.read) ||
         lease.issuedAt < entry.challenge.issuedAt || lease.issuedAt > now() || lease.expiresAt <= now() ||
         lease.expiresAt > entry.challenge.issuedAt + PAIRED_LAN_LEASE_MS) return c.body(null, 403);
     entry.response = result.data;
