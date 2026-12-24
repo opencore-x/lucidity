@@ -18,7 +18,7 @@ import {
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
-import { CodeRequestSchema } from '@lucidity/shared';
+import { CodeRequestSchema, type WorkspaceCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { recoverOrSendCode } from './savedCodeDelivery';
 import type { OutboxItem } from './outbox';
@@ -76,6 +76,74 @@ test('enabled fixture routes Settings and revisioned history, while opening a ch
   socket().message({ kind: 'workspaces', requestId: outgoing.id, snapshot });
   await opening;
   assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
+});
+
+test('mobile LAN history fallback verifies the requested scope on the relay reply', async t => {
+  let identityHandle = 'native-selection';
+  let dials = 0;
+  const owner = pairedLanOwner({
+    async select() { return { identityHandle, hostname: 'fixture.local', port: 3771 }; },
+    addListener: () => ({ remove() {} }),
+    async resolve() { return ['127.0.0.1']; },
+    async post() {
+      dials++;
+      throw Object.assign(new Error('TCP connection refused'), { code: 'LAN_UNREACHABLE' });
+    },
+    cancel() {},
+  });
+  const { client, socket } = await makeClient({ pairedLan: { accountId: 'account', deviceId: 'this-one', owner } });
+  t.after(() => client.close());
+  socket().open();
+
+  const checkout = { repoId: 'repo', conversationId: 'main', revision: '4' };
+  const worker = {
+    workerId: '01900000-0000-7000-8000-000000000001', repoId: 'repo', title: 'Worker', brief: '',
+    workspaceId: 'workspace', conversationId: 'worker', state: 'ready' as const,
+    createdAt: '2026-12-24T00:00:00Z', updatedAt: '2026-12-24T00:00:00Z',
+  };
+  const mainCommand = { action: 'history', repoId: checkout.repoId, checkout: true, revision: '4' } as const;
+  const workerCommand = { action: 'history', repoId: worker.repoId, workerId: worker.workerId, revision: '0' } as const;
+  const mainSnapshot = { checkout, workers: [] };
+  const workerSnapshot = { workers: [worker] };
+  const wrongRevision = { workers: [], checkout: { ...checkout, revision: '5' } };
+  const cases: {
+    name: string; command: WorkspaceCommand; snapshot: unknown; error?: RegExp; cursor?: boolean; rotate?: boolean;
+  }[] = [
+    { name: 'matching Main', command: mainCommand, snapshot: mainSnapshot },
+    { name: 'matching unpinned Main', command: { action: 'history', repoId: 'repo', checkout: true }, snapshot: mainSnapshot },
+    { name: 'matching worker', command: workerCommand, snapshot: workerSnapshot },
+    { name: 'wrong Main revision', command: mainCommand, snapshot: wrongRevision, error: /did not match/ },
+    { name: 'wrong Main repo', command: mainCommand, snapshot: { workers: [], checkout: { ...checkout, repoId: 'other' } }, error: /did not match/ },
+    { name: 'wrong worker', command: workerCommand,
+      snapshot: { workers: [{ ...worker, workerId: '01900000-0000-7000-8000-000000000002' }] }, error: /did not match/ },
+    { name: 'wrong worker repo', command: workerCommand, snapshot: { workers: [{ ...worker, repoId: 'other' }] }, error: /did not match/ },
+    { name: 'worker projection for Main', command: mainCommand, snapshot: workerSnapshot, error: /did not match/ },
+    { name: 'Main projection for worker', command: workerCommand, snapshot: mainSnapshot, error: /did not match/ },
+    { name: 'archived worker', command: workerCommand, snapshot: { workers: [{ ...worker, state: 'archived' }] }, error: /did not match/ },
+    { name: 'invalid history projection', command: mainCommand, snapshot: { checkout }, error: /did not match/ },
+    { name: 'cursor bypasses the scoped route', command: { ...mainCommand, before: 'older' },
+      snapshot: { ...mainSnapshot, nextBefore: 'next' }, cursor: true },
+    { name: 'native selection replaced while relay is pending', command: mainCommand, snapshot: mainSnapshot,
+      error: /selection changed/, rotate: true },
+  ];
+  for (const { name, command, snapshot, error, cursor, rotate } of cases) {
+    await t.test(name, async () => {
+      const before = socket().sent.length;
+      const beforeDial = dials;
+      const read = client.workspaces(command);
+      const outcome = error ? assert.rejects(read, error) : read.then(result => assert.deepEqual(result, snapshot));
+      await tick();
+      assert.equal(socket().sent.length, before + 1);
+      const outbound = JSON.parse(socket().sent.at(-1)!);
+      assert.equal(outbound.kind, 'workspaces');
+      assert.deepEqual(outbound.command, command);
+      if (rotate) identityHandle = 'replacement';
+      socket().message({ kind: 'workspaces', requestId: outbound.id, snapshot });
+      await outcome;
+      assert.equal(socket().sent.length, before + 1);
+      assert.equal(dials - beforeDial, cursor ? 0 : 1);
+    });
+  }
 });
 
 test('tagged Code turns carry the original source and workspace revision, and require reply support', async t => {

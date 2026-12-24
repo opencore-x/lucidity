@@ -1,5 +1,5 @@
-import type { CodeReadRequest, CodeReadResult, CodeReadRoutes, CodeReadScope } from '@lucidity/shared';
-import { throwIfLanReadAborted } from '@lucidity/shared/paired-lan-reads';
+import { WorkspaceSnapshotSchema, type CodeReadRequest, type CodeReadResult, type CodeReadRoutes, type CodeReadScope } from '@lucidity/shared';
+import { matchesPairedLanHistoryScope, throwIfLanReadAborted } from '@lucidity/shared/paired-lan-reads';
 import { probeMobileLanReadRoute, retireMobileLanReadRoute, type MobileLanEnrollment, type MobileLanTransport } from './pairedLanReadRoute';
 
 export type MobileLanSelection = { enrollment: MobileLanEnrollment; transport: MobileLanTransport };
@@ -17,6 +17,8 @@ type PreparedSelection = MobileLanSelection & { leaseExpiresAt?: number };
 
 const retired = { state: 'denied', reason: 'The paired LAN selection changed.' } as const;
 const denied = { state: 'denied', reason: 'The paired LAN selection could not be verified.' } as const;
+const historyScope = WorkspaceSnapshotSchema.pick({ checkout: true, workers: true });
+const historyMismatch = { state: 'denied', reason: 'The history response did not match the requested workspace and revision.' } as const;
 
 export class MobileLanReads {
   private scope?: CodeReadScope;
@@ -115,7 +117,13 @@ export class MobileLanReads {
           // Recheck native authority before falling back from genuine unreachability.
           if (!await currentSelection()) return retired;
           const result = await relay.read(read, controller.signal);
-          return await currentSelection() ? result : retired;
+          if (!await currentSelection()) return retired;
+          if (read.kind === 'workspaces' && result.state === 'ready') {
+            if (result.value.kind !== 'workspaces') return historyMismatch;
+            const scope = historyScope.safeParse(result.value.snapshot);
+            if (!scope.success || !matchesPairedLanHistoryScope(read.command, scope.data)) return historyMismatch;
+          }
+          return result;
         },
       }, controller.signal), interrupted]);
       if (signal) throwIfLanReadAborted(signal);
