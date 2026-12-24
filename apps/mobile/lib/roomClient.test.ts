@@ -18,12 +18,13 @@ import {
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
-import { codeConnectionDetails, CodeRequestSchema } from '@lucidity/shared';
+import { codeConnectionDetails, CodeRequestSchema, type WorkspaceCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { recoverOrSendCode } from './savedCodeDelivery';
 import type { OutboxItem } from './outbox';
 import { outOfOrderDeltas, turnId } from '../../../packages/shared/test/codeReplayCases';
 import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
+import { pairedLanOwner } from '../modules/paired-lan/transport';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
 
@@ -52,6 +53,125 @@ test('Code indicators need current presence after each reconnect and hide eviden
   socket().drop(4401);
   assert.equal(connection()[0]?.value, 'Access needs verification');
   assert.equal(connection()[3]?.value, 'Access needs verification');
+});
+
+test('enabled fixture routes Settings and revisioned history, while opening a checkout stays on relay', async t => {
+  const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
+  const trace: string[] = [];
+  const config = {
+    chatModel: 'fixture', codeModel: 'fixture', chatEffort: 'medium', codeEffort: 'medium',
+    reflect: false, allowInPlace: true, briefingTime: '09:00', weeklyReview: false, weeklyReviewDay: 0,
+    weeklyReviewTime: '09:00', delivery: 'stdout', machineName: 'Fixture', timezone: null,
+    capabilities: { tasks: false, memory: false, connected: true },
+    agentMode: 'off', apiUrl: '', chatPort: 0, shellCwd: '', vaultPath: '', notesPath: null,
+    workspaceRoot: null, repos: [], repoRoots: [], hasOauthToken: false,
+  };
+  const snapshot = { workers: [], checkout: { repoId: 'repo', conversationId: 'main', revision: '4' } };
+  const owner = pairedLanOwner({
+    async select(...args) {
+      assert.deepEqual(args, Object.values(scope));
+      return { identityHandle: 'native-selection', hostname: 'fixture.local', port: 3771 };
+    },
+    addListener: () => ({ remove() {} }),
+    async resolve() { return ['192.168.4.2']; },
+    async post(_id, _handle, _host, _port, _address, body) {
+      const message = JSON.parse(body);
+      if (message.kind === 'paired-lan-probe') {
+        trace.push('probe');
+        return { status: 200, body: JSON.stringify({ scope, leaseId: 'fixture-lease', expiresAt: Date.now() + 60_000 }) };
+      }
+      trace.push(message.request.kind);
+      const requestId = message.request.id;
+      if (message.request.kind === 'getConfig')
+        return { status: 200, body: JSON.stringify({ kind: 'config', requestId, config: { ...config, oauthToken: 'fixture-only' } }) };
+      assert.deepEqual(message.request.command, { action: 'history', repoId: 'repo', checkout: true, revision: '4' });
+      return { status: 200, body: JSON.stringify({ kind: 'workspaces', requestId, snapshot }) };
+    },
+    cancel() {},
+  });
+  const { client, socket } = await makeClient({ indicatorScope: scope, pairedLan: { accountId: scope.accountId, deviceId: scope.deviceId, owner } });
+  t.after(() => client.close());
+  socket().open();
+  const startingFrames = socket().sent.length;
+  assert.deepEqual(await new Promise((resolve, reject) => client.getConfig(resolve, reject)), config);
+  assert.deepEqual(await client.workspaces({ action: 'history', repoId: 'repo', checkout: true, revision: '4' }), snapshot);
+  assert.equal(socket().sent.length, startingFrames);
+  assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
+  assert.equal(codeConnectionDetails(client.codeConnectionInput(scope))[0]?.value, 'Verified on local network');
+  const opening = client.workspaces({ action: 'history', repoId: 'repo', checkout: true, open: true });
+  const outgoing = JSON.parse(socket().sent.at(-1)!);
+  assert.equal(outgoing.command.open, true);
+  socket().message({ kind: 'workspaces', requestId: outgoing.id, snapshot });
+  await opening;
+  assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
+});
+
+test('mobile LAN history fallback verifies the requested scope on the relay reply', async t => {
+  let identityHandle = 'native-selection';
+  let dials = 0;
+  const owner = pairedLanOwner({
+    async select() { return { identityHandle, hostname: 'fixture.local', port: 3771 }; },
+    addListener: () => ({ remove() {} }),
+    async resolve() { return ['127.0.0.1']; },
+    async post() {
+      dials++;
+      throw Object.assign(new Error('TCP connection refused'), { code: 'LAN_UNREACHABLE' });
+    },
+    cancel() {},
+  });
+  const { client, socket } = await makeClient({ pairedLan: { accountId: 'account', deviceId: 'this-one', owner } });
+  t.after(() => client.close());
+  socket().open();
+
+  const checkout = { repoId: 'repo', conversationId: 'main', revision: '4' };
+  const worker = {
+    workerId: '01900000-0000-7000-8000-000000000001', repoId: 'repo', title: 'Worker', brief: '',
+    workspaceId: 'workspace', conversationId: 'worker', state: 'ready' as const,
+    createdAt: '2026-12-24T00:00:00Z', updatedAt: '2026-12-24T00:00:00Z',
+  };
+  const mainCommand = { action: 'history', repoId: checkout.repoId, checkout: true, revision: '4' } as const;
+  const workerCommand = { action: 'history', repoId: worker.repoId, workerId: worker.workerId, revision: '0' } as const;
+  const mainSnapshot = { checkout, workers: [] };
+  const workerSnapshot = { workers: [worker] };
+  const wrongRevision = { workers: [], checkout: { ...checkout, revision: '5' } };
+  const cases: {
+    name: string; command: WorkspaceCommand; snapshot: unknown; error?: RegExp; cursor?: boolean; rotate?: boolean;
+  }[] = [
+    { name: 'matching Main', command: mainCommand, snapshot: mainSnapshot },
+    { name: 'matching unpinned Main', command: { action: 'history', repoId: 'repo', checkout: true }, snapshot: mainSnapshot },
+    { name: 'matching worker', command: workerCommand, snapshot: workerSnapshot },
+    { name: 'wrong Main revision', command: mainCommand, snapshot: wrongRevision, error: /did not match/ },
+    { name: 'wrong Main repo', command: mainCommand, snapshot: { workers: [], checkout: { ...checkout, repoId: 'other' } }, error: /did not match/ },
+    { name: 'wrong worker', command: workerCommand,
+      snapshot: { workers: [{ ...worker, workerId: '01900000-0000-7000-8000-000000000002' }] }, error: /did not match/ },
+    { name: 'wrong worker repo', command: workerCommand, snapshot: { workers: [{ ...worker, repoId: 'other' }] }, error: /did not match/ },
+    { name: 'worker projection for Main', command: mainCommand, snapshot: workerSnapshot, error: /did not match/ },
+    { name: 'Main projection for worker', command: workerCommand, snapshot: mainSnapshot, error: /did not match/ },
+    { name: 'archived worker', command: workerCommand, snapshot: { workers: [{ ...worker, state: 'archived' }] }, error: /did not match/ },
+    { name: 'invalid history projection', command: mainCommand, snapshot: { checkout }, error: /did not match/ },
+    { name: 'cursor bypasses the scoped route', command: { ...mainCommand, before: 'older' },
+      snapshot: { ...mainSnapshot, nextBefore: 'next' }, cursor: true },
+    { name: 'native selection replaced while relay is pending', command: mainCommand, snapshot: mainSnapshot,
+      error: /selection changed/, rotate: true },
+  ];
+  for (const { name, command, snapshot, error, cursor, rotate } of cases) {
+    await t.test(name, async () => {
+      const before = socket().sent.length;
+      const beforeDial = dials;
+      const read = client.workspaces(command);
+      const outcome = error ? assert.rejects(read, error) : read.then(result => assert.deepEqual(result, snapshot));
+      await tick();
+      assert.equal(socket().sent.length, before + 1);
+      const outbound = JSON.parse(socket().sent.at(-1)!);
+      assert.equal(outbound.kind, 'workspaces');
+      assert.deepEqual(outbound.command, command);
+      if (rotate) identityHandle = 'replacement';
+      socket().message({ kind: 'workspaces', requestId: outbound.id, snapshot });
+      await outcome;
+      assert.equal(socket().sent.length, before + 1);
+      assert.equal(dials - beforeDial, cursor ? 0 : 1);
+    });
+  }
 });
 
 test('tagged Code turns carry the original source and workspace revision, and require reply support', async t => {
@@ -522,6 +642,7 @@ async function makeClient(
     onYield?: (outcome: DeviceYield | null) => void;
     onObservedEvent?: ConstructorParameters<typeof LucidRoomClient>[0]['onObservedEvent'];
     indicatorScope?: ConstructorParameters<typeof LucidRoomClient>[0]['indicatorScope'];
+    pairedLan?: ConstructorParameters<typeof LucidRoomClient>[0]['pairedLan'];
   } = {}
 ) {
   const sockets: FakeSocket[] = [];
@@ -539,6 +660,7 @@ async function makeClient(
     onYield: opts.onYield,
     onObservedEvent: opts.onObservedEvent,
     indicatorScope: opts.indicatorScope,
+    pairedLan: opts.pairedLan,
     socketFactory: (url) => {
       urls.push(url);
       const s = new FakeSocket();

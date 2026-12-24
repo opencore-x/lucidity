@@ -1,4 +1,5 @@
 import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { CODE_OUTPUT_FRAME_BYTES, CODE_OUTPUT_PAGE_SIZE } from '@lucidity/shared/code-output';
 import { daemonCodeTrace } from './codeTurnTrace.js';
 // @ts-expect-error Node 22 runtime API; the repository's Node type baseline is 20.
 import { DatabaseSync } from 'node:sqlite';
@@ -329,6 +330,13 @@ export class RuntimeStore {
     const row = this.db.prepare('SELECT terminal FROM runs WHERE id=?').get(id);
     return row?.terminal ? JSON.parse(row.terminal) : undefined;
   }
+  /** Bounded, read-only SQLite page. Oversized records are returned as gaps. */
+  codeOutputPage(id: string, sinceSeq: number): { seq: number; frame: string | null }[] {
+    return this.db.prepare(`SELECT seq, CASE WHEN length(CAST(frame AS BLOB)) <= ? THEN frame END AS frame
+      FROM events WHERE run_id=? AND seq>? ORDER BY seq LIMIT ?`)
+      .all(CODE_OUTPUT_FRAME_BYTES, id, sinceSeq, CODE_OUTPUT_PAGE_SIZE);
+  }
+
   read(id: string, sinceSeq?: number): TurnState {
     const status = this.status(id);
     if (!status.exists) return { ...status, frames: [] };

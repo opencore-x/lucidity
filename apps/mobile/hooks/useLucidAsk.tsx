@@ -40,6 +40,7 @@ import {
   type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
+import { installedMobileLanOwner } from '../modules/paired-lan';
 import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
 import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
@@ -378,8 +379,10 @@ function useLucidAskState() {
 
   React.useEffect(() => {
     if (!url || !accountId || !deviceId) return;
+    const lanOwner = installedMobileLanOwner();
     const client = new LucidRoomClient({
       url,
+      pairedLan: lanOwner && { owner: lanOwner, accountId, deviceId },
       indicatorScope: { accountId, deviceId },
       getToken: () => getTokenRef.current(),
       getInstallationProof: getDeviceInstallationProof,

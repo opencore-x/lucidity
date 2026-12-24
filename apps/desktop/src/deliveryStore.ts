@@ -3,19 +3,24 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promise
 import path from 'node:path';
 import { z } from 'zod';
 import { CodeRequestSchema } from '@lucidity/shared';
+import { FrozenCodeSendSchema, restoreFrozenCodeSend } from '@lucidity/shared/client-code-writes';
 import type { CredentialEncryption } from './auth.js';
 import { UploadedDocumentSchema } from './documentTypes.js';
 
 const CodeDeliverySchema = z.object({
   identity: z.string(), workspaceId: z.string(), revision: z.string(),
   request: CodeRequestSchema, error: z.string().optional(),
+  frozen: FrozenCodeSendSchema.optional(),
   submittedWhileIdle: z.boolean().optional(),
   previewImages: CodeRequestSchema.shape.images,
   uploadedDocuments: UploadedDocumentSchema.array().max(6).optional(),
   /** Saved before dispatch. Its images can still be uploading. */
   unsent: z.boolean().optional(),
   needsImageUpload: z.boolean().optional(),
-});
+}).refine(item => !item.frozen || (!item.unsent && item.revision === item.frozen.revision &&
+  item.identity === JSON.stringify([item.frozen.scope.accountId, item.frozen.scope.computerId]) &&
+  !!restoreFrozenCodeSend(item.frozen, item.request, body => createHash('sha256').update(body).digest('hex'))),
+'The saved Code write scope or body changed.');
 export type Delivery = z.infer<typeof CodeDeliverySchema>;
 const ShellDeliverySchema = z.object({
   version: z.literal(2), identity: z.string(), workspaceId: z.string(), revision: z.string(), error: z.string().optional(),
