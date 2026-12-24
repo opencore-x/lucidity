@@ -64,6 +64,7 @@ import { WorkAdmission } from './updates/admission.js';
 import { DevelopmentAdmission, developmentStartupNonce } from './updates/developmentAdmission.js';
 import { ManagedDaemonLifecycle, watchManagedPairing } from './updates/managedLifecycle.js';
 import { startDaemonHostReads } from './hostReads/lifecycle.js';
+import { startPairedLanOwner } from './pairedLan/owner.js';
 import { OfflineReadDenied } from './scopedReads.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -706,6 +707,17 @@ async function main(): Promise<void> {
     signal: managed?.shutdownSignal ?? roomController.signal,
     onError: hostReadError,
   }).catch(() => { hostReadError(); return undefined; });
+  const pairedLanError = () => console.warn('[paired-lan] The local network host could not be maintained.');
+  const pairedLan = await startPairedLanOwner({
+    enabled: process.env.LUCIDITY_DAEMON_PAIRED_LAN === '1',
+    root: CONFIG_DIR,
+    installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
+      version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
+    sources: { config: speechConfigView, history: scope => workspaces.readScopedHistory(scope) },
+    allowInPlace: () => config.allowInPlace,
+    signal: managed?.shutdownSignal ?? roomController.signal,
+    onError: pairedLanError,
+  }).catch(() => { pairedLanError(); return undefined; });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
     // Opt in to controller observation only. No installed transport issues scoped write grants yet.
@@ -721,13 +733,17 @@ async function main(): Promise<void> {
     updateReadiness: { managed: !!managed,
       status: state => {
         relayStatus = state;
-        if (state === 'authentication' || state === 'compatibility') hostReads?.relayDenied();
+        if (state === 'authentication' || state === 'compatibility') {
+          hostReads?.relayDenied();
+          pairedLan?.relayDenied();
+        }
       },
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
       changed: (ready, capabilities) => {
         managed?.relayChanged(ready, capabilities);
         development?.relayChanged(ready);
         hostReads?.setRelayAvailable(ready);
+        pairedLan?.setRelayAvailable(ready);
       } },
     videos,
     attachments,
@@ -1035,6 +1051,7 @@ async function main(): Promise<void> {
     editor.close();
     roomController.abort();
     const stoppedHostReads = hostReads?.close().catch(hostReadError);
+    const stoppedPairedLan = pairedLan?.close();
     accountService.dispose();
     cleaningUp = (async () => {
       await Promise.all([
@@ -1042,6 +1059,7 @@ async function main(): Promise<void> {
         stoppedAutomations,
         stoppedAttachmentCleanup,
         stoppedHostReads,
+        stoppedPairedLan,
         roomClient.drain(),
         lucidInvocations.drain(),
         repositoryRequests.drain(),
