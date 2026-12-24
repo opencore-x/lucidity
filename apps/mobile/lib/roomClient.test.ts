@@ -72,16 +72,26 @@ async function connectLanFixture(t: TestContext) {
     grant: { scope, read: { settings: true as const, history: leased }, expiresAt: Date.now() + 60_000 } as
       { scope: typeof scope; read: { settings: true; history?: typeof leased }; expiresAt: number } | undefined,
     refused: false, changed: () => {},
+    /** Native codes for a step that fails, and how often the phone looked the Mac up. */
+    select: undefined as string | undefined, lookup: undefined as string | undefined,
+    send: undefined as string | undefined, lookups: 0, held: undefined as Promise<void> | undefined,
   };
   const owner = pairedLanOwner({
     async select(...args) {
       assert.deepEqual(args, Object.values(scope));
+      if (lan.select) throw Object.assign(new Error('the native module refused'), { code: lan.select });
       if (!lan.grant) throw Object.assign(new Error('nothing is enrolled'), { code: 'LAN_DENIED' });
       return { identityHandle: 'native-selection', hostname: 'fixture.local', port: 3771 };
     },
     addListener(_event, changed) { lan.changed = changed; return { remove() {} }; },
-    async resolve() { return ['192.168.4.2']; },
+    async resolve() {
+      lan.lookups++;
+      await lan.held;
+      if (lan.lookup) throw Object.assign(new Error('the lookup failed'), { code: lan.lookup });
+      return ['192.168.4.2'];
+    },
     async post(_id, _handle, _host, _port, _address, body) {
+      if (lan.send) throw Object.assign(new Error('the connection failed'), { code: lan.send });
       const message = JSON.parse(body);
       if (message.kind === 'paired-lan-probe') {
         trace.push('probe');
@@ -226,6 +236,115 @@ test('a refusal of a covered read stays final with the relay open', async t => {
   const sent = f.socket.sent.length;
   await assert.rejects(f.client.workspaces(f.history), /Could not verify the paired LAN read/);
   await assert.rejects(new Promise((resolve, reject) => f.client.getConfig(resolve, message => reject(new Error(message)))));
+  assert.equal(f.socket.sent.length, sent);
+});
+
+/** Steps that fail before anything has been sent to the Mac. */
+const beforeSending: [string, (f: LanFixture) => void][] = [
+  ['a refused selection', f => { f.lan.select = 'LAN_DENIED'; }],
+  ['a failed selection', f => { f.lan.select = 'LAN_FAILED'; }],
+  // iOS answers a declined Local Network permission this way. Android refuses the selection.
+  ['a failed lookup', f => { f.lan.lookup = 'LAN_FAILED'; }],
+];
+
+function answerConfig(f: LanFixture, sent: number) {
+  assert.equal(f.socket.sent.length, sent + 1, 'the read went to the relay');
+  const outgoing = JSON.parse(f.socket.sent.at(-1)!);
+  assert.equal(outgoing.kind, 'getConfig');
+  f.socket.message({ kind: 'config', requestId: outgoing.id, config: f.config });
+}
+const readConfig = (f: LanFixture) => new Promise((resolve, reject) => f.client.getConfig(resolve, message => reject(new Error(message))));
+const goOffline = (f: LanFixture) => f.socket.message({ ...f.client.getComputerPresence()!, daemonConnected: false, runtime: null });
+
+test('the relay serves a covered read when nothing could be sent to the Mac', async t => {
+  for (const [name, fail] of beforeSending) {
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      fail(f);
+      let sent = f.socket.sent.length;
+      const read = f.client.workspaces(f.history);
+      read.catch(() => {});
+      await tick();
+      answer(f.socket, sent, f.snapshot);
+      assert.deepEqual(await read, f.snapshot);
+      sent = f.socket.sent.length;
+      const settings = readConfig(f);
+      await tick();
+      answerConfig(f, sent);
+      assert.deepEqual(await settings, f.config);
+      assert.deepEqual(f.trace, []);
+    });
+    await t.test(name + ', without the relay', async t => {
+      const f = await connectLanFixture(t);
+      goOffline(f);
+      fail(f);
+      const sent = f.socket.sent.length;
+      await assert.rejects(f.client.workspaces(f.history));
+      await assert.rejects(readConfig(f));
+      assert.equal(f.socket.sent.length, sent);
+      assert.deepEqual(f.trace, []);
+    });
+  }
+});
+
+test('a failed lookup is not repeated while the relay can serve', async t => {
+  const f = await connectLanFixture(t);
+  f.lan.lookup = 'LAN_FAILED';
+  for (let read = 0; read < 3; read++) {
+    const sent = f.socket.sent.length;
+    const history = f.client.workspaces(f.history);
+    history.catch(() => {});
+    await tick();
+    answer(f.socket, sent, f.snapshot);
+    await history;
+  }
+  assert.equal(f.lan.lookups, 1);
+  // Another network or a new lease looks again.
+  f.lan.lookup = undefined;
+  f.lan.changed();
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+  assert.deepEqual(f.trace, ['probe', 'workspaces']);
+});
+
+test('without the relay every read looks the Mac up again', async t => {
+  const f = await connectLanFixture(t);
+  f.lan.lookup = 'LAN_FAILED';
+  goOffline(f);
+  await assert.rejects(f.client.workspaces(f.history));
+  f.lan.lookup = undefined;
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+});
+
+test('a failure once the Mac was dialed stays final with the relay open', async t => {
+  const failures: [string, (f: LanFixture) => void][] = [
+    ['a lookup the platform denies, as for an expired certificate', f => { f.lan.lookup = 'LAN_DENIED'; }],
+    ['a TLS or peer denial', f => { f.lan.send = 'LAN_DENIED'; }],
+    ['a failure after connecting', f => { f.lan.send = 'LAN_FAILED'; }],
+    ['a refusal from the Mac', f => { f.lan.refused = true; }],
+  ];
+  for (const [name, fail] of failures) {
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      fail(f);
+      const sent = f.socket.sent.length;
+      await assert.rejects(f.client.workspaces(f.history), /Could not verify the paired LAN read/);
+      assert.equal(f.socket.sent.length, sent);
+    });
+  }
+});
+
+test('a withdrawal during a slow lookup stays final', async t => {
+  const f = await connectLanFixture(t);
+  let release!: () => void;
+  f.lan.held = new Promise<void>(resolve => { release = resolve; });
+  f.lan.lookup = 'LAN_FAILED';
+  const sent = f.socket.sent.length;
+  const rejected = assert.rejects(f.client.workspaces(f.history), /selection changed/);
+  await tick();
+  f.lan.grant = undefined;
+  f.lan.changed();
+  release();
+  await rejected;
   assert.equal(f.socket.sent.length, sent);
 });
 

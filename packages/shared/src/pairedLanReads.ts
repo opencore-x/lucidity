@@ -123,7 +123,12 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
   async function exchange(body: string, signal: AbortSignal): Promise<string> {
     throwIfLanReadAborted(signal);
     try {
-      const addresses = await io.resolveLocal(target.hostname, signal);
+      // Nothing has reached the peer yet, so a lookup that fails leaves the read to another route.
+      // A denial is the platform's verdict on the enrollment itself, and stays one.
+      const addresses = await io.resolveLocal(target.hostname, signal).catch(cause => {
+        if (cause instanceof PairedLanReadError && cause.code === 'denied') throw cause;
+        throw new PairedLanReadError('unreachable', { cause });
+      });
       throwIfLanReadAborted(signal);
       const endpoints = [...new Set(addresses.filter(isPairedLanAddress))].slice(0, 4);
       const dialUntil = performance.now() + DIAL_BUDGET_MS;
