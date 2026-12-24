@@ -26,10 +26,12 @@ export const HOST_READ_RENEW_LEAD_MS = 75_000;
 // While online, renew this long after the daemon accepted an offer, so the offline period
 // starts from about when the connection was lost.
 export const HOST_READ_RENEW_MS = 225_000;
-// A renewal that failed for a transient reason is retried at this pace, only
-// while the current grant has not expired.
-const renewRetryMs = 15_000;
-type Outcome = 'denied' | 'rejected' | { renewAt: number } | undefined;
+// An offer that failed for a transient reason is retried, doubling from this pace up to the
+// renewal interval. Nothing here extends a grant: a retry is a new offer.
+const firstRetryMs = 15_000;
+// Tokens the relay may have accepted that Desktop has not yet seen the daemon use.
+const unclaimedLimit = 8;
+type Outcome = 'denied' | 'rejected' | { renewAt: number; retry?: true } | undefined;
 
 export type HostRosterLink = { id: string; proof: string };
 export type HostReadRegistration = {
@@ -64,6 +66,9 @@ export class DesktopHostReadEnrollment {
   private renewal?: ReturnType<typeof setTimeout>;
   private denied = false;
   private closed = false;
+  private failures = 0;
+  private unclaimed: { token: string; peer: HostReadCredential['peer']; registration: HostReadRegistration }[] = [];
+  private adopting?: Promise<boolean>;
 
   constructor(private readonly options: {
     apiUrl: string;
@@ -100,6 +105,8 @@ export class DesktopHostReadEnrollment {
     if (pair) this.pair = { ...pair, protocol: pair.protocol ?? this.pair?.protocol, version: pair.version ?? this.pair?.version };
     if (view.localComputerId) this.localComputer = view.localComputerId;
     this.registration = registration;
+    // The daemon may have claimed an offer after its verification window, possibly while now offline.
+    if (identity && !restricted && !this.pending && this.unclaimed.length) void this.adopt();
 
     if (!identity || restricted || this.denied || !registration || this.attempted === registration || this.pending ||
         credential !== registration.credential || !isHostedApiUrl(this.options.apiUrl)) return;
@@ -114,9 +121,13 @@ export class DesktopHostReadEnrollment {
     };
     const task = this.offer(registration, peer, current, lifecycle).then(async outcome => {
       if (lifecycle.aborted) return;
-      if (typeof outcome === 'object') return this.renewAt(outcome.renewAt, registration, lifecycle);
+      if (typeof outcome === 'object') {
+        if (!outcome.retry) this.failures = 0;
+        return this.renewAt(outcome.renewAt, registration, lifecycle);
+      }
       if (!outcome) return;
       this.denied = true;
+      this.unclaimed = [];
       // The hosted service refused this Desktop. Keep no earlier grant from it.
       if (outcome === 'rejected') await this.options.store.clear();
     }).catch(() => { /* Storage or transport failure leaves enrollment unverified. */ }).finally(() => {
@@ -133,7 +144,14 @@ export class DesktopHostReadEnrollment {
       if (this.renewal === timer) this.renewal = undefined;
       if (lifecycle.aborted || this.closed) return;
       if (this.attempted === registration) this.attempted = undefined;
-      void this.update(this.registration);
+      void this.adopt().then(async () => {
+        if (lifecycle.aborted) return;
+        await this.update(this.registration);
+        // Offline, nothing can be offered. Keep checking for a claim the daemon makes meanwhile.
+        if (!lifecycle.aborted && !this.pending && !this.renewal && this.unclaimed.length) {
+          this.renewAt((this.options.now ?? Date.now)() + firstRetryMs, registration, lifecycle);
+        }
+      });
     }, Math.max(0, at - (this.options.now ?? Date.now)()));
     timer.unref?.();
     this.renewal = timer;
@@ -150,6 +168,8 @@ export class DesktopHostReadEnrollment {
     this.attempted = undefined;
     this.pending = undefined;
     this.denied = false;
+    this.failures = 0;
+    this.unclaimed = [];
     return this.options.store.clear().catch(() => { /* The store rejects reads after a failed write. */ });
   }
 
@@ -158,6 +178,44 @@ export class DesktopHostReadEnrollment {
     clearTimeout(this.renewal);
     this.renewal = undefined;
     this.lifecycle.abort();
+  }
+
+  /** The daemon holds one grant at a time, so an older offer can no longer become it. */
+  private forgetThrough(token: string) {
+    this.unclaimed = this.unclaimed.slice(this.unclaimed.findIndex(offered => offered.token === token) + 1);
+  }
+
+  /** Save a token the daemon turns out to hold. It was offered under this sign-in and lifecycle, and
+   * the daemon alone says how long it lasts. Works without the hosted service. */
+  private adopt(): Promise<boolean> {
+    if (this.adopting) return this.adopting;
+    const lifecycle = this.signal;
+    const opts = this.options;
+    const now = opts.now ?? Date.now;
+    const run = async () => {
+      for (const offered of [...this.unclaimed].reverse()) {
+        const { token, peer, registration } = offered;
+        const signal = AbortSignal.any([lifecycle, AbortSignal.timeout(3000)]);
+        const current = () => !signal.aborted && !this.closed && opts.current().credential === registration.credential;
+        const socket = await discoverHostReadSocket(opts.directory);
+        if (!socket || !current()) return false;
+        const result = await verifyOfferedHostRead(socket, token, peer.computerId, signal);
+        if (result.status !== 'ready' || !current()) continue;
+        const { response } = result;
+        if (!matches(response.peer, peer) || response.expiresAt <= now() ||
+            response.expiresAt > now() + SAME_HOST_OFFLINE_READ_MS) continue;
+        const link = await opts.localLink();
+        if (link?.id !== peer.computerId || link.proof !== registration.link.proof || !current()) return false;
+        await opts.store.save({ release: opts.release, principal: hostReadPrincipal(registration.credential),
+          credential: { ...response, token } }, () => current() && response.expiresAt > now());
+        this.forgetThrough(token);
+        return true;
+      }
+      return false;
+    };
+    const task = run().catch(() => false).finally(() => { if (this.adopting === task) this.adopting = undefined; });
+    this.adopting = task;
+    return task;
   }
 
   /** Identifies the daemon's grant file without reading it. Any rename or removal changes it. */
@@ -185,8 +243,9 @@ export class DesktopHostReadEnrollment {
     const heldRenewal = held === undefined ? 0
       : Math.min(held - SAME_HOST_OFFLINE_READ_MS + HOST_READ_RENEW_MS, held - HOST_READ_RENEW_LEAD_MS);
     if (heldRenewal > now()) return { renewAt: heldRenewal };
-    // Never past the held grant's own expiry. A lapsed grant waits for the next registration or reconnect.
-    const retry = (): Outcome => held !== undefined && now() + renewRetryMs < held ? { renewAt: now() + renewRetryMs } : undefined;
+    // A drop is never final. The next registration or reconnect also offers again.
+    const retry = (): Outcome => ({ retry: true,
+      renewAt: now() + Math.min(HOST_READ_RENEW_MS, firstRetryMs * 2 ** Math.min(this.failures++, 4)) });
     if (!DeviceInstallationProofSchema.safeParse(registration.installationProof).success ||
         !DeviceInstallationProofSchema.safeParse(registration.link.proof).success || !await linkCurrent()) return retry();
     const endpoint = await discoverHostReadSocket(opts.directory);
@@ -196,6 +255,8 @@ export class DesktopHostReadEnrollment {
     const before = await this.grantStamp();
     if (!usable()) return retry();
     const offer = HostReadOfferSchema.parse({ release: opts.release, tokenDigest: hostReadPrincipal(token) });
+    this.unclaimed = [...this.unclaimed, { token, peer, registration }].slice(-unclaimedLimit);
+    const forget = () => { this.unclaimed = this.unclaimed.filter(offered => offered.token !== token); };
     let response: Response;
     try {
       response = await (opts.fetch ?? fetch)(new URL(HOST_READ_CONTROL_PATH, opts.apiUrl), {
@@ -207,22 +268,26 @@ export class DesktopHostReadEnrollment {
       });
     } catch { return retry(); }
     if (!usable()) return retry();
-    if (response.status !== 202) return response.status >= 500 || response.status === 429 ? retry() : 'rejected';
+    if (response.status !== 202) {
+      if (response.status < 500 && response.status !== 429) return 'rejected';
+      forget();
+      return retry();
+    }
 
     // Start the verification budget at acceptance so a slow POST cannot use
     // the daemon's poll window. An unknown bearer and a denial both return 403.
     signal = AbortSignal.any([lifecycle, AbortSignal.timeout(verificationTimeoutMs)]);
     const wait = opts.wait ?? ((ms, signal) => delay(ms, undefined, { signal, ref: false }));
-    const verify = async (final: boolean): Promise<Outcome | 'pending'> => {
+    const verify = async (): Promise<Outcome | 'pending'> => {
       const socket = await discoverHostReadSocket(opts.directory);
       if (!usable()) return retry();
       if (!socket) return 'pending';
       const result = await verifyOfferedHostRead(socket, token, peer.computerId, signal);
       if (!usable()) return retry();
       if (result.status === 'unavailable') return 'pending';
-      // Before the scheduled check a 403 may only mean the daemon has not activated this offer yet.
-      // Any other refusal or malformed reply ends the offer.
-      if (result.status === 'forbidden') return final ? 'denied' : 'pending';
+      // A 403 may only mean the daemon has not claimed this offer yet, for example while it cannot
+      // reach the service. Any other refusal or malformed reply ends the offer.
+      if (result.status === 'forbidden') return 'pending';
       if (result.status === 'denied') return 'denied';
       const verified = result.response;
       const currentExpiry = () => verified.expiresAt > now() && verified.expiresAt <= now() + SAME_HOST_OFFLINE_READ_MS;
@@ -230,6 +295,7 @@ export class DesktopHostReadEnrollment {
       if (!await linkCurrent() || await discoverHostReadSocket(opts.directory) !== socket) return retry();
       await opts.store.save({ release: opts.release, principal: hostReadPrincipal(registration.credential),
         credential: { ...verified, token } }, () => usable() && currentExpiry());
+      this.forgetThrough(token);
       // The daemon bounds each grant. Renewal is a new offer, never a local extension.
       // An older daemon grants minutes rather than hours, so its expiry still bounds the wait.
       return { renewAt: Math.min(now() + HOST_READ_RENEW_MS, verified.expiresAt - HOST_READ_RENEW_LEAD_MS) };
@@ -243,7 +309,7 @@ export class DesktopHostReadEnrollment {
         await wait(installCheckMs, signal);
         waited += installCheckMs;
         if (!usable()) return retry();
-        const early = await verify(false);
+        const early = await verify();
         if (early !== 'pending') return early;
         break;
       }
@@ -257,7 +323,7 @@ export class DesktopHostReadEnrollment {
       const pause = attempt === 0 ? firstVerificationDelayMs - waited : 2_000;
       if (pause > 0) await wait(pause, signal);
       if (!usable()) return retry();
-      const outcome = await verify(true);
+      const outcome = await verify();
       if (outcome !== 'pending') return outcome;
     }
     return retry();

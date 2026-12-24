@@ -181,7 +181,7 @@ test('a restart with a partly used grant renews at once and a lapsed one waits f
   assert.equal(state.offers.length, 1);
 });
 
-test('hosted rejection clears the grant, a verification denial keeps its deadline, and neither renews', darwin, async t => {
+test('a hosted rejection is final, while an unclaimed offer keeps the old deadline and is retried', darwin, async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
   const host = await daemonSocket(t);
   const rejected = enrollment(t, host, stored(lease));
@@ -198,24 +198,45 @@ test('hosted rejection clears the grant, a verification denial keeps its deadlin
   await unverified.enrolling.update(registration());
   assert.equal(unverified.state.offers.length, 1);
   assert.deepEqual(unverified.state.saved, stored(lease), 'the old grant keeps its original hard expiry');
-  t.mock.timers.tick(lease);
-  await unverified.enrolling.update(registration());
-  assert.equal(unverified.state.offers.length, 1);
+  // Unlike a hosted refusal, an unclaimed offer is made again.
+  t.mock.timers.tick(15_000);
+  await settle(() => unverified.state.offers.length === 2);
+  unverified.enrolling.close();
+  assert.deepEqual(unverified.state.saved, stored(lease));
 });
 
-test('a transient failure retries only until the held grant expires and never extends it', darwin, async t => {
+test('a transient failure backs off to the renewal interval and never extends the held grant', darwin, async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
   const host = await daemonSocket(t);
   const { enrolling, state } = enrollment(t, host, stored(300_000));
   state.status = 503;
   await enrolling.update(registration());
-  for (let i = 1; i < 6; i++) {
-    t.mock.timers.tick(15_000);
-    await settle(() => state.offers.length >= Math.min(i + 1, 4));
+  const waits = [15_000, 30_000, 60_000, 120_000, HOST_READ_RENEW_MS, HOST_READ_RENEW_MS];
+  for (const [i, wait] of waits.entries()) {
+    t.mock.timers.tick(wait - 1);
+    await idle();
+    assert.equal(state.offers.length, i + 1);
+    t.mock.timers.tick(1);
+    await settle(() => state.offers.length === i + 2);
     await idle();
   }
-  assert.deepEqual(state.offers, [240_000, 255_000, 270_000, 285_000]);
   assert.deepEqual(state.saved, stored(300_000));
+});
+
+test('a claim made after the verification window is adopted while offline', darwin, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
+  const host = await daemonSocket(t);
+  const { enrolling, state } = enrollment(t, host, stored(lease));
+  state.pollAfter = Number.POSITIVE_INFINITY;
+  await enrolling.update(registration());
+  assert.deepEqual(state.saved, stored(lease));
+  state.view = { ...readyView(), connected: false };
+  await host.install(state.offered!, true);
+  assert.ok(!host.accepts(state.saved!.credential.token), 'the claim replaced the saved grant');
+  t.mock.timers.tick(15_000);
+  await settle(() => host.accepts(state.saved?.credential.token));
+  assert.equal(state.saved!.credential.expiresAt, 240_000 + lease, 'the daemon alone sets the deadline');
+  assert.equal(state.offers.length, 1);
 });
 
 test('renewal waits for a connected, ready view and stops on close, identity change or sign-out', darwin, async t => {
@@ -319,7 +340,7 @@ test('a grant file written before activation leaves the verdict to the scheduled
   assert.equal(state.saved!.credential.expiresAt, 240_000 + lease);
 });
 
-test('a refused renewal is denied at the scheduled check and keeps the original deadline', darwin, async t => {
+test('a renewal the daemon never activates keeps the original deadline and is offered again', darwin, async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
   const host = await daemonSocket(t);
   const { enrolling, state } = enrollment(t, host, stored(lease));
@@ -327,13 +348,12 @@ test('a refused renewal is denied at the scheduled check and keeps the original 
   // The daemon rewrites its grant file to revoke the offer and never activates it.
   state.activate = false;
   await enrolling.update(registration());
-  assert.deepEqual(host.verifications.map(at => at - 240_000), [500, 20_000]);
+  assert.deepEqual(host.verifications.map(at => at - 240_000), [500, 20_000, 22_000, 24_000]);
   assert.deepEqual(state.saved, stored(lease));
-  t.mock.timers.tick(lease);
-  await enrolling.update(registration());
-  await idle();
-  assert.equal(state.offers.length, 1);
-  assert.equal(host.verifications.length, 2);
+  state.activate = true;
+  t.mock.timers.tick(15_000);
+  await settle(() => host.accepts(state.saved?.credential.token) && state.saved!.credential.token !== 'aa'.repeat(32));
+  assert.equal(state.offers.length, 2);
 });
 
 test('sign-out between the install and verification saves nothing', darwin, async t => {
@@ -406,5 +426,5 @@ test('a daemon that grants only minutes is renewed before each expiry without lo
   await idle();
   assert.equal(state.offers.length, 1);
   t.mock.timers.tick(1);
-  await settle(() => state.offers.length === 2);
+  await settle(() => state.offers.length === 2 && state.saved?.credential.expiresAt !== 240_000 + short);
 });
