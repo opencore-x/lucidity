@@ -1748,6 +1748,10 @@ export class RemoteWorkbench {
     const saved = result.response.snapshot;
     if (entry.local) entry.loaded = true;
     entry.legacy = saved.legacyMessages ?? [];
+    // The saved reply is the newest page. Keeping its cursor shows that older turns are on the computer.
+    this.olderHistory.observe(entry.workspace.id, saved, { action: 'history', ...this.scope(entry) },
+      () => !this.ready && epoch === this.epoch && this.entries.get(entry.workspace.id) === entry,
+      () => Promise.reject(new Error('Computer unavailable')), () => {});
     this.acceptHistoryRuns(entry, saved.runs ?? [], false);
     this.publish();
   }

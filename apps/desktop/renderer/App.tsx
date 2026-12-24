@@ -534,7 +534,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const olderControl = (gap: boolean) => <div key="history-page-control" className="history-page-control">
     {olderLoading ? <span role="status">Loading {gap ? 'missing' : 'earlier'} messages…</span> :
       <button type="button" className="text-button" disabled={away} onClick={loadEarlier}>
-        {olderFailed ? 'Retry' : 'Load'} {gap ? 'missing' : 'earlier'} messages
+        {away ? 'Connect to load' : olderFailed ? 'Retry' : 'Load'} {gap ? 'missing' : 'earlier'} messages
       </button>}
   </div>;
   const buffer =
@@ -1602,7 +1602,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                   style={{ overflowAnchor: chatScroll.readingHistory && !chatScroll.anchoring ? 'auto' : 'none' }}
                 >
                   <div ref={chatScroll.body} className="messages-body" style={{ paddingBottom: chatDockHeight + 24 }}>
-                    {ws.nextBefore && !ws.historyGapBefore && (chatScroll.shortHistory || olderLoading || olderFailed) && olderControl(false)}
+                    {ws.nextBefore && !ws.historyGapBefore && (chatScroll.shortHistory || olderLoading || olderFailed || away) && olderControl(false)}
                     {!ws.messages.length && (
                       <div className="chat-empty">
                         <BrandMark size={66} />

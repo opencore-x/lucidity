@@ -13,7 +13,7 @@ export type HostReadRequest = { id: string } & (
   { kind: 'discoverWorkspaces'; page?: WorkspaceDiscoveryPage }
 );
 const historyResponse = z.strictObject({ kind: z.literal('workspaces'), requestId: z.uuidv7(),
-  snapshot: WorkspaceSnapshotSchema.pick({ workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true }).strict(),
+  snapshot: WorkspaceSnapshotSchema.pick({ workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true, nextBefore: true }).strict(),
 });
 type Response = ConfigResponse | z.infer<typeof historyResponse> | WorkspaceDiscoveryReply;
 type Result<T> = { status: 'ready'; computerId: string; response: T } |
