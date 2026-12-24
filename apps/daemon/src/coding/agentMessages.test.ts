@@ -1826,3 +1826,117 @@ test('handoffs recheck the sender on queued execution and the recipient before a
     await assert.rejects(f.service.command({ action: 'read', sourceId: f.send.sourceId, requestId: f.send.requestId }), /handoff repositories/);
   }
 });
+
+test('an assignment moves an idle Worker to the sending Orchestrator, with its permissions, and keeps the old exchange', async t => {
+  const controllers = new Map<string, AbortController>();
+  const f = fixture(t, undefined, undefined, {
+    stopActive: (id: string, attribution: StopAttribution): boolean =>
+      requestTurnStop(f.logs.runtime, id, controllers.get(id), attribution),
+  });
+  const store = f.logs.runtime;
+  const repoId = f.repos[0]!.id;
+  const main = f.ids[0]!, worker = freshTarget(f), other = freshTarget(f);
+  f.registry.orchestration.assign({ repoId, workerId: other.workerId }, false);
+  store.set('code-orchestration', conversationKey(f.requests[0]!), { mode: 'orchestrator' });
+  f.registry.orchestration.assign({ repoId, workerId: worker.workerId }, false, { revision: '0' });
+  // An untouched default title, which its parent may replace.
+  store.set('workers', worker.workerId, { ...store.get<WorkerWorkspace>('workers', worker.workerId)!, shortName: 'New agent' });
+  f.linkCompletions(() => {});
+  const parent = () => f.registry.orchestration.view({ repoId, workerId: worker.workerId }).parentWorkerId;
+  const idle = () => until(() => !store.unfinished(worker.conversationId) && !store.list('pending-agent-completion').length &&
+    !store.unfinished(conversationKey(f.requests[0]!)) && !store.unfinished(other.conversationId));
+  // Every send comes from a turn a person started, as it would from the composer.
+  const send = async (sourceId: string, extra: Record<string, unknown> = {}) => {
+    const scope = sourceId === main ? { mode: 'in-place' as const } : { workerId: other.workerId };
+    const turn = { id: uuidv7(), kind: 'code' as const, repoId, ...scope, senderKind: 'human' as const, prompt: 'Coordinate' };
+    store.accept(turn);
+    await f.service.prepareExecution(turn);
+    f.logs.append(turn.id, { type: 'done', text: 'Sent', sessionId: 'claude-session' });
+    return f.service.command({ ...f.send, sourceId, targetId: worker.targetId, requestId: uuidv7(), ...extra });
+  };
+
+  const old = await send(main);
+  assert.ok(!('assigned' in old));
+  await idle();
+  await send(other.targetId);
+  assert.equal(parent(), undefined, 'a question does not move it');
+  await idle();
+  assert.equal((await send(other.targetId, { assign: true, steer: true })).assigned, false, 'a steer does not move it');
+  assert.equal(parent(), undefined);
+  await idle();
+
+  const requestId = uuidv7();
+  const moved = await send(other.targetId, { assign: true, requestId });
+  assert.equal(moved.assigned, true);
+  assert.equal(parent(), other.workerId);
+  await idle();
+  assert.equal((await send(other.targetId, { assign: true, requestId })).assigned, true, 'an exact retry');
+  await assert.rejects(send(other.targetId, { requestId }), /already belongs/);
+
+  // The old parent's finished exchange and its reply are still its own.
+  assert.equal((await f.service.command({ action: 'read', sourceId: main, requestId: old.requestId })).status, 'done');
+  const anchors = new Set(store.commands(conversationKey(f.requests[0]!)).map(row => row.request.id));
+  assert.ok(f.service.completions({ repoId, mode: 'in-place' }, '0', anchors, true)
+    .some(run => run.linkedCompletion?.handoffId === old.requestId), 'the old parent keeps its reply');
+
+  // Rename and stop follow the new parent.
+  const caller = async (sourceId: string, workerId?: string) => {
+    const turn = { id: uuidv7(), kind: 'code' as const, repoId, ...(workerId ? { workerId } : { mode: 'in-place' as const }),
+      senderKind: 'human' as const, prompt: 'Coordinate' };
+    store.accept(turn);
+    await f.service.prepareExecution(turn);
+    const permit = openWorkerNamingTurn(turn.id, sourceId);
+    t.after(permit.close);
+    return permit.token;
+  };
+  let release!: () => void;
+  const held = new Promise<void>(done => { release = done; });
+  t.after(() => release());
+  f.setExecute(async request => {
+    controllers.set(request.id, new AbortController());
+    await held;
+    f.logs.append(request.id, { type: 'cancelled' });
+  });
+  const running = uuidv7();
+  await send(other.targetId, { assign: true, requestId: running });
+  await until(() => controllers.has(running));
+  const listed = async (sourceId: string) => ((await f.service.command({ action: 'list', sourceId, repoId, query: worker.workerId }))
+    .agents as { activeDelegatedTurnId?: string; titleVersion: string }[])[0]!;
+  assert.equal((await listed(other.targetId)).activeDelegatedTurnId, running);
+  assert.equal((await listed(main)).activeDelegatedTurnId, undefined);
+  assert.equal((await send(main, { assign: true })).assigned, false, 'a running Worker does not move');
+  assert.equal(parent(), other.workerId);
+  const { titleVersion } = await listed(other.targetId);
+  const oldToken = await caller(main), newToken = await caller(other.targetId, other.workerId);
+  const rename = (sourceId: string, turnToken: string) => f.service.command({ action: 'rename-worker', sourceId, repoId,
+    workerId: worker.workerId, title: 'Moved assignment', titleVersion, turnToken });
+  await assert.rejects(rename(main, oldToken), /current parent/);
+  assert.equal((await rename(other.targetId, newToken)).changed, true);
+  const stop = (sourceId: string, turnToken: string) => f.service.command({ action: 'stop-agent-turn', sourceId, repoId,
+    workerId: worker.workerId, requestId: running, turnToken });
+  await assert.rejects(stop(main, oldToken), /does not belong/);
+  assert.equal((await stop(other.targetId, newToken)).status, 'stop-requested');
+  release();
+});
+
+test('a follow-up from a linked reply turn cannot take a Worker over', async t => {
+  const f = fixture(t);
+  const store = f.logs.runtime;
+  const repoId = f.repos[0]!.id;
+  const worker = freshTarget(f), other = freshTarget(f);
+  f.registry.orchestration.assign({ repoId, workerId: other.workerId }, false);
+  store.set('code-orchestration', conversationKey(f.requests[0]!), { mode: 'orchestrator' });
+  f.registry.orchestration.assign({ repoId, workerId: worker.workerId }, false, { revision: '0' });
+  let followed: Record<string, unknown> | undefined;
+  f.setExecute(async request => {
+    if (request.agentContinuationOf && !followed) followed = await f.service.command({ ...f.send, sourceId: other.targetId,
+      targetId: worker.targetId, requestId: uuidv7(), message: 'Now do this too.', assign: true });
+    f.logs.append(request.id, { type: 'done', text: 'Done', sessionId: 'claude-session' });
+  });
+  f.linkCompletions(() => {});
+  await f.service.command({ ...f.send, sourceId: other.targetId, targetId: worker.targetId });
+  await until(() => !!followed);
+  assert.equal(followed!.assigned, false);
+  assert.equal(f.registry.orchestration.view({ repoId, workerId: worker.workerId }).parentWorkerId, undefined);
+  await until(() => !store.unfinished(worker.conversationId));
+});

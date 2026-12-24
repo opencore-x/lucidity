@@ -479,9 +479,10 @@ export class AgentMessages {
           !isDeepStrictEqual(previous.agentMessage.context, command.context) ||
           !isDeepStrictEqual(previous.agentMessage.images, command.images) ||
           !isDeepStrictEqual(previous.agentMessage.initialSettings, command.initialSettings) ||
-          !isDeepStrictEqual(previous.agentMessage.continuation, command.continuation))
+          !isDeepStrictEqual(previous.agentMessage.continuation, command.continuation) ||
+          !previous.agentMessage.assign !== !command.assign)
         throw new Error('This request ID already belongs to another message. Retry with the original ID and input.');
-      return this.read(source.id, command.requestId, 0);
+      return this.assignment(source, target, command.assign, this.read(source.id, command.requestId, 0));
     }
     const sendingTurn = this.deps.store.get(runningTurns, source.conversationId);
     const exchange = this.sendingExchange(source.conversationId);
@@ -556,7 +557,9 @@ export class AgentMessages {
         ...(command.images ? { images: command.images } : {}),
         ...(command.initialSettings ? { initialSettings: command.initialSettings } : {}),
         ...(command.continuation ? { continuation: command.continuation } : {}),
-        dispatch: { at: new Date().toISOString(), delivery: 'turn', chain, ...(owner ? { owner } : {}), source: { title: sourceTitle, conversationId: source.conversationId,
+        ...(command.assign ? { assign: true } : {}),
+        dispatch: { at: new Date().toISOString(), delivery: 'turn', chain,
+          ...(command.assign && !command.steer && !exchange?.linked ? { takeover: true as const } : {}), ...(owner ? { owner } : {}), source: { title: sourceTitle, conversationId: source.conversationId,
           revision: source.revision, scope: { repoId: source.repoId, workerId: source.workerId, mode: source.mode },
           ...(sourceBranch ? { branch: sourceBranch } : {}) },
           target: { title: current.title, conversationId: current.conversationId, revision: current.revision },
@@ -575,7 +578,7 @@ export class AgentMessages {
       this.admitting = undefined;
     }
     if (command.batch) this.deps.batch?.(request.id);
-    if (!command.steer) return this.read(source.id, request.id, 0);
+    if (!command.steer) return this.assignment(source, current, command.assign, this.read(source.id, request.id, 0));
     let steerError: string | undefined;
     try {
       if (!this.deps.steer) throw new Error('Steering is unavailable on this computer.');
@@ -585,8 +588,17 @@ export class AgentMessages {
       this.deps.store.delete(steeredInto, request.id);
       steerError = (error as Error).message;
     }
-    const receipt = this.read(source.id, request.id, 0);
+    const receipt = this.assignment(source, current, command.assign, this.read(source.id, request.id, 0));
     return steerError ? { ...receipt, steerError, notice: `${receipt.notice} Steering failed, so the message stays queued as its own turn.` } : receipt;
+  }
+
+  /** Says whether an `assign` send left the worker under its sender, as admission decided. */
+  private assignment<T extends { notice?: unknown }>(source: Agent, target: Agent, assign: boolean | undefined, receipt: T) {
+    if (!assign) return receipt;
+    const assigned = !!target.workerId && source.repoId === target.repoId &&
+      this.deps.workspaces.orchestration.ownsWorker(source, target.workerId);
+    return { ...receipt, assigned, ...(assigned ? {} : { notice: `${receipt.notice} The message was delivered, but this agent did not move under you. ` +
+      'Only an idle worker in your repository moves, from another current Orchestrator that has nothing left to receive or review from it.' }) };
   }
 
   /** A steered message is answered by the turn it joined, so its result is that turn's. */

@@ -87,6 +87,20 @@ export class CodeOrchestration {
       this.parentAvailable(request.repoId, role.parent, role.parentRevision, role.parentWorkerId);
   }
 
+  /** A worker leaves its parent only when that parent is still current and nothing is left between
+   * them: no unfinished turn here, no reply on its way and no review of one waiting. */
+  private movable(repoId: string, conversation: string, role: Role, next: string): boolean {
+    if (role.mode !== 'worker' || role.parent === next || this.store.unfinished(conversation) ||
+        !this.parentAvailable(repoId, role.parent, role.parentRevision, role.parentWorkerId)) return false;
+    return !this.store.commands(conversation, { limit: 20 }).some(({ request }) => {
+      const handoff = request?.kind === 'code' ? request.agentMessage : undefined;
+      if (!request || handoff?.dispatch?.source.conversationId !== role.parent) return false;
+      if (this.store.get('pending-agent-completion', request.id)) return true;
+      const review = this.store.get<{ continuationId?: string }>(`agent-completions:${handoff.sourceId}`, request.id)?.continuationId;
+      return !!review && !!this.store.command(review) && !this.store.status(review).terminated;
+    });
+  }
+
   /** Called once for new receipts, before inserting the run, including offline queue deliveries. */
   admit(request: CodeRequest): boolean {
     const { workerId, repoId, agentMessage } = request;
@@ -96,14 +110,17 @@ export class CodeOrchestration {
     const role = this.store.get<Role>(roles, id);
     if (agentMessage) {
       const source = agentMessage.dispatch?.source;
-      // Only a locally dispatched first handoff can establish a parent. A question to
-      // an existing manual conversation must never adopt it or move its sidebar row.
-      if (!workerId || role || request.senderKind !== 'agent' || source?.revision === undefined ||
+      // Only a locally dispatched first handoff can establish a parent, and only an explicit
+      // assignment can change it. A question to an existing manual conversation must never
+      // adopt it or move its sidebar row.
+      if (!workerId || request.senderKind !== 'agent' || source?.revision === undefined ||
           source.scope?.repoId !== repoId || source.conversationId === id || source.conversationId !== key(source.scope) ||
           !this.parentAvailable(repoId, source.conversationId, source.revision, source.scope.workerId)) return false;
       const worker = this.store.get<WorkerWorkspace & Pick<WorkspaceSnapshot, 'legacyMessages'>>('workers', workerId);
-      if (worker?.repoId !== repoId || worker.state !== 'ready' || worker.resume ||
-          worker.legacyMessages?.length || this.store.lastCommand(id)) return false;
+      if (worker?.repoId !== repoId || worker.state !== 'ready') return false;
+      if (role) {
+        if (!agentMessage.dispatch?.takeover || !this.movable(repoId, id, role, source.conversationId)) return false;
+      } else if (worker.resume || worker.legacyMessages?.length || this.store.lastCommand(id)) return false;
       this.store.set(roles, id, { mode: 'worker', parent: source.conversationId,
         parentRevision: source.revision, parentWorkerId: source.scope.workerId });
       return true;
