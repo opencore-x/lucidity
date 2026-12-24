@@ -1,3 +1,4 @@
+import { useViewedLanConversation } from '@/lib/pairedLanViewing';
 import { historyKey, useOlderHistory } from '@/lib/historyPages';
 import { worktreeActivity } from '@/lib/worktree-sync';
 import { desktopWorkspaceRepos, worktreeDisplayName, type WorkspaceMenuProps } from '@/lib/worktree-menu';
@@ -436,6 +437,7 @@ export default function CodeScreen() {
         : undefined
       : checkout?.computerId === computerId ? { repoId: activeRepo, revision: checkout.revision } : undefined
     : undefined;
+  useViewedLanConversation(workspaceTarget);
   const allowTaskLinks = !!isSignedIn && !!activityAccount && activityAccount === computerAccount &&
     focused && !wheelVisible && !overviewOpen;
   React.useLayoutEffect(() => taskLinks.cancel,

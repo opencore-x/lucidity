@@ -41,6 +41,7 @@ import {
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
 import { installedMobileLanOwner } from '../modules/paired-lan';
+import { usePairedLanEnrollment } from './usePairedLanEnrollment';
 import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
 import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
@@ -376,6 +377,8 @@ function useLucidAskState() {
     void useDecisionStore.getState().activate(accountId);
     void useDaemonConfigStore.getState().activate(accountId);
   }, [accountId]);
+
+  usePairedLanEnrollment(accountId, deviceId, getTokenRef);
 
   React.useEffect(() => {
     if (!url || !accountId || !deviceId) return;
