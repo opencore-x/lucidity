@@ -104,10 +104,12 @@ test('a Desktop with no saved workspace discovers its granted conversation and r
       const before = await host.call<Record<string, unknown>>({ kind: 'state' });
 
       if (generation === 3) {
-        // The grant still names revision 1, so the cleared conversation is not listed or readable.
-        assert.deepEqual(await select(), { status: 'empty', computerId });
-        for (const revision of ['1', '2'])
-          assert.equal((await reader.read(history(revision), new AbortController().signal)).status, 'denied');
+        // Main was cleared to revision 2 after the grant: the new revision is listed and the old one refused.
+        const cleared = await select();
+        assert.ok(cleared.status === 'ready');
+        assert.deepEqual(cleared.selection, { repoId, label: 'Main', revision: '2' });
+        assert.equal((await reader.read(history('1'), new AbortController().signal)).status, 'denied');
+        assert.equal((await reader.read(history('2'), new AbortController().signal)).status, 'ready');
         await host.call({ kind: 'host-read-revoke' });
         assert.deepEqual(await select(), { status: 'denied' });
       } else {

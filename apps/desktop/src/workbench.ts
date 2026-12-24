@@ -30,6 +30,7 @@ import type { AgentModelOption, AiUsage } from '@lucidity/shared';
 import { automationJobRows } from './automations.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests, SubscriptionUsage } from './protocol.js';
 import type { SupervisedHostReads } from './supervisedHostReads.js';
+import { discoverOfflineWorkspaces } from './offlineDiscovery.js';
 
 const desktopCodeTrace = createCodeTurnTrace('desktop', process.env.LUCIDITY_CODE_TURN_TRACE === '1');
 const MAX_DELIVERY_CHECKS = 5;
@@ -62,6 +63,8 @@ export interface WorkbenchConnection {
   subscribe(listener: (event: RoomClientEvent) => void): () => void;
 }
 interface Conversation {
+  /** Listed by the daemon on this Mac while offline. Read-only until the computer lists it. */
+  local?: true;
   workspace: Workspace;
   orchestration?: import('@lucidity/shared').WorkspaceOrchestration;
   changingMode?: boolean;
@@ -178,6 +181,7 @@ export class RemoteWorkbench {
   private refreshes = new Map<string, ReturnType<typeof setTimeout>>();
   private listRevision = -1;
   private listing?: Promise<void>;
+  private discovering = false;
   private listRetry?: ReturnType<typeof setTimeout>;
   private listFailures = 0;
   private workspaceRestoreGeneration?: number;
@@ -297,7 +301,7 @@ export class RemoteWorkbench {
       const view = this.project(entry);
       const { hiddenMessageIds, ...presentation } = view;
       const messages = hiddenMessageIds.size ? view.messages.filter(message => !hiddenMessageIds.has(message.id) || message.delivery) : view.messages;
-      approvals.push(...view.approvals);
+      if (!entry.local) approvals.push(...view.approvals);
       const account = this.exclusive(entry);
       const canQueue = this.canQueue(entry, view);
       const allowed = !account || account.state === 'ready';
@@ -327,7 +331,7 @@ export class RemoteWorkbench {
         toolsAvailable: !entry.workspace.preparing && !this.archiving.has(entry) && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         messageReplyAvailability: this.messageReplyAvailability,
         imagePreviewsAvailable: this.connection.view.presence?.runtime?.features.includes('image-preview') ?? false,
-        shellCommandsAvailable: true,
+        shellCommandsAvailable: !entry.local,
         canStopShell: this.ready && control,
         queueStatusAvailable: this.connection.view.presence?.runtime?.features.includes('queue-status') ?? false,
         sessions: entry.resume ? { [sessionProvider(entry.resume) ?? provider]: entry.resume } : {},
@@ -347,7 +351,9 @@ export class RemoteWorkbench {
         canSteerQueued: !!(allowed && this.ready && control && entry.workspace.writable && this.steeringAvailable &&
           view.activeId && !view.queueSteeringBlocked && !view.queueBlocked && !view.reviewRequestId),
         queueSteeringBlocked: view.queueSteeringBlocked,
-        composerNotice: canQueue && !this.ready
+        composerNotice: entry.local && !this.ready
+          ? 'Offline. Reading from this Mac, read-only.'
+          : canQueue && !this.ready
           ? 'Your computer is away. Messages send when it is back.'
           : !this.online
           ? connection.connected && connection.presence?.daemonConnected === false ? 'Your computer is offline.' : 'Reconnecting to your computer…'
@@ -459,7 +465,49 @@ export class RemoteWorkbench {
         if (this.ready && generation === this.historyGeneration && epoch === this.epoch) await this.refresh();
       };
       this.background(previous ? previous.catch(() => {}).then(refresh) : refresh());
-    } else if (ready && !this.entries.size && !this.listing) this.background(this.refresh());
+    } else if (ready && this.unlisted && !this.listing) this.background(this.refresh());
+    else if (!online && view.auth === 'signed-in' && !view.signInRequired && this.unlisted) this.background(this.discoverOffline());
+  }
+  /** Nothing has come from the computer's own list yet. */
+  private get unlisted(): boolean { return [...this.entries.values()].every(entry => entry.local); }
+  /** With nothing listed and no computer connection, open what the daemon on this Mac offers. */
+  private async discoverOffline(): Promise<void> {
+    const reader = this.connection.hostReads;
+    const account = this.connection.view.account?.id;
+    if (!reader || !account || this.discovering || this.closed) return;
+    this.discovering = true;
+    const epoch = this.epoch;
+    try {
+      const result = await discoverOfflineWorkspaces(reader, AbortSignal.timeout(10_000));
+      if (this.closed || this.online || epoch !== this.epoch || account !== this.connection.view.account?.id ||
+          !this.unlisted || result.status === 'unavailable') return;
+      if (result.status === 'denied') return this.forgetLocal();
+      const identity = JSON.stringify([account, result.computerId]);
+      if (this.identity && this.identity !== identity) return;
+      this.identity = identity;
+      const listed = new Set<string>();
+      for (const { repoId, workerId, label, revision } of result.workspaces) {
+        const id = this.workspaceId(repoId, workerId); listed.add(id);
+        const old = this.entries.get(id);
+        if (old && (workerId || old.revision === revision)) { old.workspace.name = label; continue; }
+        this.entries.set(id, { local: true, runs: new Map(), legacy: [], loaded: false, ...(workerId ? {} : { revision }),
+          workspace: { id, repoId, workerId, name: label, path: '', repoPath: repoId, mode: workerId ? 'worktree' : 'in-place',
+            branch: '', baseBranch: '', baseSha: '', isolated: !!workerId, provider: 'claude', permissionMode: 'auto',
+            model: '', runCommand: '', sessions: {}, messages: [], queue: [], queuePaused: false, status: 'idle',
+            opened: true, writable: false } });
+      }
+      for (const id of this.entries.keys()) if (!listed.has(id)) this.entries.delete(id);
+      if (!this.activeId || !listed.has(this.activeId)) this.activeId = listed.values().next().value;
+      this.publish();
+      const active = this.activeId ? this.entries.get(this.activeId) : undefined;
+      if (active && !active.loaded) await this.refreshHistory(active);
+    } finally { this.discovering = false; }
+  }
+  /** Access through this Mac ended: nothing it listed stays on screen. */
+  private forgetLocal(): void {
+    for (const [id, entry] of this.entries) if (entry.local) this.entries.delete(id);
+    if (this.activeId && !this.entries.has(this.activeId)) this.activeId = undefined;
+    this.publish();
   }
   private get messageReplyAvailability(): MessageReplyAvailability {
     const { connected, presence } = this.connection.view;
@@ -1350,7 +1398,7 @@ export class RemoteWorkbench {
     try { await this.loadWorkspaceList(generation, current); listed = true; }
     finally {
       // With nothing listed yet, ending the restore would publish an empty list over the saved view.
-      if (!listed && !this.entries.size) { if (current()) this.retryList(); }
+      if (!listed && this.unlisted) { if (current()) this.retryList(); }
       else if (epoch === this.epoch && this.workspaceRestoreGeneration === generation) {
         this.workspaceRestoreGeneration = undefined;
         this.publish();
@@ -1372,7 +1420,7 @@ export class RemoteWorkbench {
   private retryList(): void {
     clearTimeout(this.listRetry);
     const delay = Math.min(30_000, (this.deliveryOptions.retryMs ?? 2000) * 2 ** Math.min(this.listFailures++, 4));
-    this.listRetry = setTimeout(() => { if (!this.entries.size) this.background(this.refresh()); }, delay);
+    this.listRetry = setTimeout(() => { if (this.unlisted) this.background(this.refresh()); }, delay);
     this.listRetry.unref?.();
   }
   private async loadWorkspaceList(generation: number, current: () => boolean): Promise<void> {
@@ -1447,6 +1495,7 @@ export class RemoteWorkbench {
         this.archiveAttempts.delete(entry); this.archiving.delete(entry);
       }
     }
+    for (const [id, entry] of this.entries) if (entry.local) this.entries.delete(id);
     const retained = new Set<string>();
     const checkoutRevisions = new Map(saved.checkoutRevisions?.map(({ repoId, revision }) => [repoId, revision]));
     const roles = new Map(saved.orchestration?.map(role => [this.workspaceId(role.repoId, role.workerId), role]));
@@ -1684,9 +1733,12 @@ export class RemoteWorkbench {
         (!workerId && entry.revision !== revision)) return;
     if (result.status === 'unavailable') return;
     if (result.status !== 'ready' || result.response.kind !== 'workspaces' ||
-        JSON.stringify([this.connection.view.account?.id, result.computerId]) !== identity)
+        JSON.stringify([this.connection.view.account?.id, result.computerId]) !== identity) {
+      if (entry.local) this.forgetLocal();
       throw Error('Local conversation access could not be verified. Reconnect to check access.');
+    }
     const saved = result.response.snapshot;
+    if (entry.local) entry.loaded = true;
     entry.legacy = saved.legacyMessages ?? [];
     this.acceptHistoryRuns(entry, saved.runs ?? [], false);
     this.publish();

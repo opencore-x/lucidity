@@ -282,9 +282,9 @@ export class HostReadGrants {
 
   async drain() { await this.writing; }
 
-  /** Whether the relay should still be holding the offer behind the current grant. */
-  offerPending() {
-    return !!this.active?.relay && this.active.relay.expiresAt > this.now();
+  /** Whether an accepted grant outlived its offer, so the relay no longer holds one for it. */
+  offerLapsed() {
+    return !!this.active?.relay && this.active.relay.expiresAt <= this.now();
   }
 
   relayAuthority(): Omit<OfflineReadPeer, 'deviceId'> | undefined {
