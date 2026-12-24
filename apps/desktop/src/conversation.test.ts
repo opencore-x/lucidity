@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkspaceRun } from '@lucidity/shared';
 import { conversationView, createConversationProjector, insertConversationOverlays, liveTranscriptActivity, mergeHistoryOrder, mergeRun, type ConversationRun } from './conversation.js';
+import { visibleQueue } from './queueOrder.js';
 import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 test('a linked completion adds a single transcript reply without changing queue state', () => {
@@ -20,7 +21,7 @@ test('a linked completion adds a single transcript reply without changing queue 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
 
-test('a matching linked report hides only its generated transcript notice and exact report replays', () => {
+test('the generated transcript notice and exact report replays stay hidden', () => {
   const reportId = '01900000-0000-7000-8000-000000000008';
   const replayId = '01900000-0000-7000-8000-000000000009';
   const worker = 'Review "Build"';
@@ -40,22 +41,28 @@ test('a matching linked report hides only its generated transcript notice and ex
     assert.deepEqual(view.messages.filter(message => !view.hiddenMessageIds.has(message.id)).map(message => message.text),
       ['Coordinator follow-up.', `${worker} · ${outcome}\n\nWorker details.`]);
 
-    const unmatched: [ConversationRun, ConversationRun[]][] = [
-      [continuation, []],
-      [continuation, [{ ...report, linkedCompletion: { handoffId: first } }]],
-      [continuation, [report, { ...report, requestId: replayId, frames: [{ type: 'done', text: 'Conflicting report.' }] }]],
-      [continuation, [{ ...report, frames: [{ type: 'done', text: 'Another title · Reply received\n\nUnrelated.' }] }]],
-      [{ ...continuation, agentHandoff: undefined }, [report]],
-      [{ ...continuation, agentHandoff: { ...handoff, sender: 'Worker' } }, [report]],
-      [{ ...continuation, prompt: 'Meaningful next action' }, [report]],
-      [{ ...continuation, prompt: 'Inspect the result', agentHandoff: { ...handoff, message: 'Inspect the result' } }, [report]],
-      [{ ...continuation, fileNames: ['notes.md'] }, [report]],
+    assert.ok(conversationView('workspace', [continuation]).hiddenMessageIds.has(`${first}:user`), 'hidden before its report loads');
+    const conflicting = conversationView('workspace', [continuation, report,
+      { ...report, requestId: replayId, frames: [{ type: 'done', text: 'Conflicting report.' }] }]);
+    assert.ok(!conflicting.hiddenMessageIds.has(`${replayId}:handoff-completion`), 'a different report stays visible');
+
+    const visible: ConversationRun[] = [
+      { ...continuation, agentHandoff: undefined },
+      { ...continuation, agentHandoff: { ...handoff, sender: 'Worker' } },
+      { ...continuation, agentHandoff: { ...handoff, continuationOf: first } },
+      { ...continuation, prompt: 'Meaningful next action' },
+      { ...continuation, prompt: 'Inspect the result', agentHandoff: { ...handoff, message: 'Inspect the result' } },
+      { ...continuation, fileNames: ['notes.md'] },
     ];
-    for (const [candidate, reports] of unmatched) {
-      assert.equal(conversationView('workspace', [candidate, ...reports]).hiddenMessageIds.has(`${first}:user`), false);
+    for (const candidate of visible) {
+      assert.equal(conversationView('workspace', [candidate, report]).hiddenMessageIds.has(`${first}:user`), false);
     }
     const queued = conversationView('workspace', [{ ...continuation, terminated: false, frames: [{ type: 'queue_state', state: 'queued' }] }, report]);
     assert.equal(queued.queue[0]?.text, prompt);
+    assert.deepEqual(visibleQueue(queued), []);
+    assert.equal(visibleQueue({ ...queued, queuePaused: true }).length, 1, 'a held queue shows what is waiting');
+    const nextAction = { ...queued.queue[0]!, agentHandoff: { ...handoff, message: 'Inspect the result' } };
+    assert.deepEqual(visibleQueue({ ...queued, queue: [...queued.queue, nextAction] }), [nextAction]);
     assert.ok(!queued.hiddenMessageIds.has(`${first}:user`));
   }
 });

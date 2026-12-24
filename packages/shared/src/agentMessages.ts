@@ -16,6 +16,18 @@ export const AgentHandoffSchema = z.object({
 });
 export type AgentHandoff = z.infer<typeof AgentHandoffSchema>;
 
+const continuationNotice = /^(?:Another agent replied|A request to another agent was cancelled|Another agent could not finish): ("(?:[^"\\]|\\.)*"), request ([\da-f-]+)(?: \(round \d+ of \d+, first request [\da-f-]+\))?\.$/;
+
+/** True for the prompt the daemon writes to hand an agent its reply. The reply has its own card,
+ * so people don't need to see it. An authorized next action also has continuationOf and stays visible. */
+export function isContinuationNotice(handoff: AgentHandoff | undefined): boolean {
+  if (handoff?.sender !== 'Lucidity' || !handoff.continuationOf || handoff.kind || handoff.owner ||
+      handoff.approvedBy || handoff.sourceConversationId) return false;
+  const notice = continuationNotice.exec(handoff.message);
+  if (!notice || notice[2] !== handoff.continuationOf) return false;
+  try { return typeof JSON.parse(notice[1]!) === 'string'; } catch { return false; }
+}
+
 const agentId = z.string().regex(/^[a-f0-9]{64}$/);
 /** A retained image in the sending conversation; never a caller-supplied path or URL. */
 export const AgentImageReferenceSchema = z.object({

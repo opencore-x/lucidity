@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Hammer } from 'lucide-react';
 import { DEFAULT_BATCH_INSTRUCTIONS } from '@lucidity/shared';
 import type { Workspace } from '../src/protocol';
+import { visibleQueue } from '../src/queueOrder';
 import { Modal } from './ui';
 
-export function batchChipLabel(workspace: Pick<Workspace, 'batch' | 'queue'>): string | undefined {
+export function batchChipLabel(workspace: Pick<Workspace, 'batch' | 'queue'> & Partial<Pick<Workspace, 'queuePaused' | 'reviewRequestId'>>): string | undefined {
   if (!workspace.batch?.on) return undefined;
-  return `Batch mode on · ${workspace.queue.length} queued`;
+  return `Batch mode on · ${visibleQueue(workspace).length} queued`;
 }
 
 /** Batch mode reaches the agent through its standing instructions, so the chat never shows

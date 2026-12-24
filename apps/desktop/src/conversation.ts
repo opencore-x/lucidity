@@ -1,5 +1,5 @@
 import { ChatAttachmentSchema, withAttachment, applyTurnTiming, PROVIDER_ERROR_KINDS, DecisionSetSchema, withDecisions, providerRetryFromFrame, type ChatAttachment, type DecisionSet, type ProviderRetry } from '@lucidity/shared';
-import { sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
+import { isContinuationNotice, sessionProvider, type HarnessImage, type WorkspaceRun, type WorkspaceSnapshot } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import { sortWaitingQueue } from './queueOrder.js';
 import type { Approval, Message, Provider, QueuedPrompt, TurnStatus } from './protocol.js';
@@ -151,22 +151,9 @@ function lineChanges(value: unknown): Message['changes'] {
   return { added, removed };
 }
 
-const continuationNotice = /^(Another agent replied|A request to another agent was cancelled|Another agent could not finish): ("(?:[^"\\]|\\.)*"), request ([\da-f-]+)(?: \(round \d+ of \d+, first request [\da-f-]+\))?\.$/;
-
-function duplicatesLinkedReport(run: ConversationRun, report: Message | null | undefined) {
-  const handoff = run.agentHandoff;
-  if (!report?.agentReport?.body.trim() || !handoff || handoff.sender !== 'Lucidity' ||
-      handoff.kind || handoff.owner || handoff.approvedBy || handoff.sourceConversationId ||
-      handoff.message !== run.prompt || run.replyTo || run.localDraft || run.images?.length ||
-      run.imageCount || run.attachments?.length || run.fileNames?.length || run.files?.length || run.uploadedDocuments?.length) return false;
-  const notice = continuationNotice.exec(run.prompt);
-  if (!notice || notice[3] !== handoff.continuationOf) return false;
-  const outcome = notice[1] === 'Another agent replied' ? 'Reply received'
-    : notice[1] === 'A request to another agent was cancelled' ? 'Cancelled' : 'Could not finish';
-  try {
-    const worker = JSON.parse(notice[2]);
-    return typeof worker === 'string' && report.agentReport.label === `${worker} · ${outcome}`;
-  } catch { return false; }
+function isGeneratedNotice(run: ConversationRun) {
+  return isContinuationNotice(run.agentHandoff) && run.agentHandoff?.message === run.prompt && !run.replyTo && !run.localDraft &&
+    !run.images?.length && !run.imageCount && !run.attachments?.length && !run.fileNames?.length && !run.files?.length && !run.uploadedDocuments?.length;
 }
 
 /** Render durable history and live events identically. The daemon owns the
@@ -180,7 +167,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     at: typeof message.at === 'number' ? message.at : undefined }));
   const queue: QueuedPrompt[] = [], approvals: Approval[] = [];
   const linkedCompletions: Message[] = [];
-  const linkedReports = new Map<string, Message | null>();
+  const linkedReports = new Map<string, Message>();
   const hiddenMessageIds = new Set<string>();
   const transcript: { id: string; at?: number; pending: boolean; messages: Message[] }[] = [];
   const ranks = new Map(historyOrder.map((id, index) => [id, index]));
@@ -207,8 +194,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         const { handoffId } = run.linkedCompletion;
         const previous = linkedReports.get(handoffId);
         if (previous?.text === text && previous.id !== message.id) hiddenMessageIds.add(message.id);
-        else if (run.terminated && run.frames.at(-1)?.type === 'done')
-          linkedReports.set(handoffId, previous === undefined ? message : null);
+        else if (!previous && run.terminated && run.frames.at(-1)?.type === 'done') linkedReports.set(handoffId, message);
       }
       continue;
     }
@@ -368,10 +354,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   if (queue.length && !activeId && !queuePaused) status = 'running';
   const pendingMessages: Message[] = [];
   for (const turn of transcript.sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || comparePosition(a.id, b.id))) {
-    const run = runsById.get(turn.id)!;
-    const handoffId = run.agentHandoff?.continuationOf;
-    if (handoffId && duplicatesLinkedReport(run, linkedReports.get(handoffId)))
-      hiddenMessageIds.add(`${turn.id}:user`);
+    if (isGeneratedNotice(runsById.get(turn.id)!)) hiddenMessageIds.add(`${turn.id}:user`);
     (turn.pending ? pendingMessages : messages).push(...turn.messages);
   }
   const ordered = linkedCompletions.length ? insertConversationOverlays(messages, linkedCompletions) : messages;

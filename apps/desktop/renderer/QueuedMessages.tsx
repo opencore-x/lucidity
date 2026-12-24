@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, GripVertical, Hammer, Maximize2, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import { useQueueReorder } from './useQueueReorder';
 import type { QueueMove, QueuedPrompt, Workspace } from '../src/protocol';
+import { visibleQueue } from '../src/queueOrder';
 import { HeldNotice } from './HeldNotice';
 import { AgentMessageLabel } from './AgentMessageLabel';
 import { PastedMessage } from './PastedMessage';
@@ -60,13 +61,14 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
 }) {
   const accountBlocked = !!workspace.exclusiveAccount && workspace.exclusiveAccount.state !== 'ready';
   const queueContentId = useId();
+  const queue = visibleQueue(workspace);
   const [expanded, setExpanded] = useState(true);
   const [viewed, setViewed] = useState<QueuedPrompt>();
   const busy = useRef(false);
   const [changingPause, setChangingPause] = useState(false);
   const [changingBatch, setChangingBatch] = useState(false);
   const [pending, setPending] = useState<{ id: string; action: QueueAction | 'reorderQueued' }>();
-  const reorder = useQueueReorder(workspace,
+  const reorder = useQueueReorder(workspace, queue,
     !!onReorder && expanded && !viewed && !pending && !changingBatch && !changingPause && !accountBlocked,
     async move => {
       if (busy.current || !onReorder) return;
@@ -98,14 +100,14 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     : batchMode ? `Batch on${workspace.batch?.mode === 'on' ? '' : ' by itself'}. Turn off to check and commit after each message.`
     : `Batch off${workspace.batch?.mode === 'off' ? '' : ' until two messages are queued'}. Turn on to check and push once the queue empties.`;
 
-  if (!workspace.queue.length && !viewed) return null;
-  const failedDelivery = workspace.queue.some(prompt => prompt.delivery?.retryable);
-  const sending = workspace.queue.find(prompt => prompt.delivery?.transient)?.delivery;
+  if (!queue.length && !viewed) return null;
+  const failedDelivery = queue.some(prompt => prompt.delivery?.retryable);
+  const sending = queue.find(prompt => prompt.delivery?.transient)?.delivery;
   const idle = workspace.queueChecking ? 'Updating queue…' : workspace.checkingRepositoryPermissions ? 'Checking repository permissions…'
     : workspace.queuePaused ? 'Paused queue' : 'Up next';
 
-  const heading = (label: string) => `${label} · ${workspace.queue.length}`;
-  return <>{workspace.queue.length > 0 && <div className="queue" data-collapsed={!expanded || undefined} aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
+  const heading = (label: string) => `${label} · ${queue.length}`;
+  return <>{queue.length > 0 && <div className="queue" data-collapsed={!expanded || undefined} aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>
     <div className="queue-heading"><span className="queue-heading-status" role="status">
       {failedDelivery ? heading('Saved message needs attention')
         : sending ? <HeldNotice fallback={heading(idle)}>{heading(sending.label)}</HeldNotice> : heading(idle)}
@@ -122,7 +124,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         <QueueButton label={workspace.queueManuallyPaused ? 'Resume queue' : 'Pause queue'}
           title={!workspace.canPauseQueue ? 'Connect to an updated computer to pause the queue.'
             : workspace.queueManuallyPaused ? 'Resume sending queued messages.' : 'Pause the queue after the current turn.'}
-          disabled={workspace.queueChecking || !workspace.canPauseQueue || (accountBlocked && workspace.queueManuallyPaused) || !!pending || changingBatch || changingPause || workspace.queue.every(prompt => prompt.pending)}
+          disabled={workspace.queueChecking || !workspace.canPauseQueue || (accountBlocked && workspace.queueManuallyPaused) || !!pending || changingBatch || changingPause || queue.every(prompt => prompt.pending)}
           onClick={() => {
             if (busy.current) return;
             busy.current = true; setChangingPause(true);
@@ -141,7 +143,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     <span className="sr-only" role="status">{reorder.announcement}</span>
     {expanded && linkedReply && <p className="queue-steering-notice" role="status">Steering is unavailable during the linked reply. Messages stay queued.</p>}
     <div className="queue-messages" ref={reorder.list} data-moving={reorder.source !== undefined || undefined} id={queueContentId} hidden={!expanded}>
-    {workspace.queue.map((prompt, index) => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={(prompt.pending && !prompt.delivery?.retryable && !prompt.delivery?.removable) || pending?.id === prompt.id}
+    {queue.map((prompt, index) => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={(prompt.pending && !prompt.delivery?.retryable && !prompt.delivery?.removable) || pending?.id === prompt.id}
       data-dragging={reorder.source === index || undefined} data-drop={reorder.indicator(index)}
       data-linked={prompt.agentHandoff?.continuationOf ? true : undefined}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
