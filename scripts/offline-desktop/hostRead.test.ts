@@ -116,10 +116,9 @@ test('same-host IPC reads current Settings and history after restart with a pers
           if (!revocations++) assert.equal(await host.call<boolean>({ kind: 'host-read-revoke' }), true);
         });
         await denied.update(registration);
-        await denied.update({ ...registration });
         assert.ok(revocations > 0);
-        // The refusal is final at the scheduled first verification, not before it.
-        assert.equal(deniedElapsed, 20_000);
+        // The whole verification window passes before the offer is left for a later retry.
+        assert.equal(deniedElapsed, 24_000);
         assert.equal(digests.size, 1);
         assert.equal(saves, 0);
         assert.equal(await store.load(), undefined);

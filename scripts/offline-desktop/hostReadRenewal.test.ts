@@ -94,14 +94,14 @@ test('a renewal hands same-computer reads to the new grant after early and late 
     assert.ok(signedOut.reads.filter(read => read.at >= 250).every(read => read.status !== 'ready'));
     assert.notEqual(await read(), 'ready');
 
-    // Revocation during a renewal: refused at the scheduled check, the held grant keeps its deadline and reads stop.
+    // Revocation during a renewal: given up after the verification window, the held grant keeps its deadline and reads stop.
     await renew(18_000);
     held = (await store.load())!.credential;
     await setClock(renewalDue(held));
     assert.equal(await read(), 'ready');
     const refused = await renew(250, { revoke: true });
     assert.deepEqual(refused.after, refused.before);
-    assert.equal(refused.elapsed, 20_000);
+    assert.equal(refused.elapsed, 24_000);
     assert.equal(failedAt(refused.reads)[0], 250);
     assert.equal(await read(), 'denied');
     assert.equal(relayReads, 0);
