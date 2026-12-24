@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { OFFLINE_READ_LEASE_MS, OfflineReadDenied, ScopedComputerReads, type OfflineReadSession } from './scopedReads.js';
+import { OFFLINE_READ_LEASE_MS, OfflineReadDenied, OfflineReadMoved, ScopedComputerReads, type OfflineReadSession } from './scopedReads.js';
 
 const id = '01900000-0000-7000-8000-000000000099';
 const scope = { repoId: 'fixture/checkout', revision: 'revision-1' };
@@ -37,6 +37,20 @@ test('a history reply says that older turns exist, for a leased and a same-Mac r
   Object.assign(f.snapshot, { nextBefore: 'older-run' });
   const reply = await f.reads.read(request, () => f.session) as { snapshot: { nextBefore?: string } };
   assert.equal(reply.snapshot.nextBefore, 'older-run');
+});
+
+test('only a leased Main that moved on is told apart from other refusals', async () => {
+  const f = fixture();
+  f.snapshot.checkout.revision = 'revision-2';
+  await assert.rejects(f.reads.read(request, () => f.session), OfflineReadMoved);
+  const plain = (error: unknown) => error instanceof OfflineReadDenied && !(error instanceof OfflineReadMoved);
+  await assert.rejects(f.reads.read({ ...request, command: { ...request.command, revision: 'revision-2' } }, () => f.session), plain);
+  f.snapshot.checkout.repoId = 'other';
+  await assert.rejects(f.reads.read(request, () => f.session), plain);
+  f.snapshot.checkout.repoId = scope.repoId;
+  // A lease that ends while the history is read says nothing about the conversation.
+  let asked = 0;
+  await assert.rejects(f.reads.read(request, () => ++asked === 1 ? f.session : undefined), plain);
 });
 
 test('invalid or incompatible authority is refused before accessing history', async () => {

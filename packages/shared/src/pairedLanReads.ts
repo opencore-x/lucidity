@@ -42,7 +42,8 @@ export type PairedLanReadReply =
   | WorkspaceDiscoveryReply;
 
 export class PairedLanReadError extends Error {
-  constructor(readonly code: 'unreachable' | 'denied' | 'failed', options?: ErrorOptions) {
+  /** `moved` is the peer saying its leased conversation has a newer revision. */
+  constructor(readonly code: 'unreachable' | 'denied' | 'failed' | 'moved', options?: ErrorOptions) {
     super(`Paired LAN read ${code}.`, options);
   }
 }
@@ -146,6 +147,7 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
         }
         throwIfLanReadAborted(signal);
         if (response.status === 401 || response.status === 403) throw new PairedLanReadError('denied');
+        if (response.status === 409) throw new PairedLanReadError('moved');
         if (response.status !== 200 || response.body.length > PAIRED_LAN_REPLY_BYTES)
           throw new PairedLanReadError('failed');
         return response.body;
@@ -159,7 +161,7 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
 
   function failure(error: unknown, signal: AbortSignal): CodeReadResult<never> {
     throwIfLanReadAborted(signal);
-    return error instanceof PairedLanReadError && error.code === 'unreachable'
+    return error instanceof PairedLanReadError && (error.code === 'unreachable' || error.code === 'moved')
       ? { state: 'unavailable' }
       : { state: 'denied', reason: 'Could not verify the paired LAN read.' };
   }

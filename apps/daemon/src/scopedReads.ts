@@ -50,6 +50,9 @@ export class OfflineReadDenied extends Error {
   constructor() { super('Offline read scope denied.'); }
 }
 
+/** The leased Main has moved on. The paired peer may ask the relay, and learns nothing else. */
+export class OfflineReadMoved extends OfflineReadDenied {}
+
 /** Only an authenticated transport may supply the live session. Requests carry no authority. */
 export class ScopedComputerReads {
   constructor(private readonly reads: {
@@ -117,6 +120,8 @@ export class ScopedComputerReads {
       const { snapshot } = result;
       if (!target) throw new OfflineReadDenied();
       const worker = snapshot.workers[0];
+      if (!conversations && !target.workerId && !snapshot.workers.length && snapshot.checkout?.repoId === target.repoId &&
+          snapshot.checkout.revision !== target.revision) throw new OfflineReadMoved();
       if (target.workerId
         ? snapshot.checkout || snapshot.workers.length !== 1 || worker?.workerId !== target.workerId ||
           worker.repoId !== target.repoId || worker.state === 'archived' || target.revision !== '0'

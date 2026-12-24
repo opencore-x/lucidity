@@ -5,7 +5,7 @@ import {
   PAIRED_LAN_READ_PATH, PAIRED_LAN_REPLY_BYTES, PAIRED_LAN_REQUEST_BYTES, PairedLanBindingSchema,
   PairedLanBoundReadSchema, PairedLanProbeSchema, samePairedLanScope,
 } from '@lucidity/shared/paired-lan-reads';
-import { OFFLINE_READ_LEASE_MS, OfflineReadDenied, type OfflineReadSession, type ScopedComputerReads } from './scopedReads.js';
+import { OFFLINE_READ_LEASE_MS, OfflineReadDenied, OfflineReadMoved, type OfflineReadSession, type ScopedComputerReads } from './scopedReads.js';
 
 type ServerOptions = {
   cert: string | Buffer;
@@ -79,7 +79,8 @@ export function createPairedLanReadServer({ cert, key, clientCa, reads, session,
       if (Buffer.byteLength(body) > PAIRED_LAN_REPLY_BYTES) return send(response, 500);
       send(response, 200, body);
     } catch (error) {
-      send(response, error instanceof OfflineReadDenied ? 403 : error instanceof SyntaxError ? 400 : 500);
+      send(response, error instanceof OfflineReadMoved ? 409 : error instanceof OfflineReadDenied ? 403 :
+        error instanceof SyntaxError ? 400 : 500);
     }
   });
 }

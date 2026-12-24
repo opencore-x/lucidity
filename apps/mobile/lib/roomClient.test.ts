@@ -75,6 +75,8 @@ async function connectLanFixture(t: TestContext) {
     /** Native codes for a step that fails, and how often the phone looked the Mac up. */
     select: undefined as string | undefined, lookup: undefined as string | undefined,
     send: undefined as string | undefined, lookups: 0, held: undefined as Promise<void> | undefined,
+    /** What the Mac answers a read with, in place of a reply. */
+    status: undefined as number | undefined,
   };
   const owner = pairedLanOwner({
     async select(...args) {
@@ -100,6 +102,7 @@ async function connectLanFixture(t: TestContext) {
       trace.push(message.request.kind);
       const { id: requestId, kind, command } = message.request;
       if (lan.refused) return { status: 403, body: '' };
+      if (lan.status) return { status: lan.status, body: '' };
       if (kind === 'getConfig')
         return { status: 200, body: JSON.stringify({ kind: 'config', requestId, config: { ...config, oauthToken: 'fixture-only' } }) };
       // The Mac refuses anything outside the lease, as the daemon does.
@@ -368,6 +371,29 @@ test('a LAN history reply keeps the older-turns cursor, and older pages wait for
   assert.equal(pages.status('main'), 'ready');
   await pages.loadOlder('main');
   assert.equal(pages.status('main'), 'error');
+});
+
+test('a read of a leased conversation that moved on uses the relay, and is refused without it', async t => {
+  const command = { action: 'history', repoId: 'repo', checkout: true } as const;
+  await t.test('relay open', async t => {
+    const f = await connectLanFixture(t);
+    f.lan.status = 409;
+    const sent = f.socket.sent.length;
+    const read = f.client.workspaces(command);
+    read.catch(() => {});
+    await tick();
+    answer(f.socket, sent, mainReply('repo', '5'));
+    assert.deepEqual(await read, mainReply('repo', '5'));
+    assert.deepEqual(f.trace, ['probe', 'workspaces']);
+  });
+  await t.test('without the relay', async t => {
+    const f = await connectLanFixture(t);
+    f.lan.status = 409;
+    goOffline(f);
+    const sent = f.socket.sent.length;
+    await assert.rejects(f.client.workspaces(command));
+    assert.equal(f.socket.sent.length, sent);
+  });
 });
 
 test('enabled fixture routes Settings and revisioned history, while opening a checkout stays on relay', async t => {
