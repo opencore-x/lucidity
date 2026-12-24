@@ -2542,8 +2542,10 @@ test('linked reply state disables queued steering and a stale click leaves the m
     d.client.takeControl(); await until(() => !!d.current().canSend);
     const workspaceId = d.current().id;
     await d.workbench.call('send', { workspaceId, text: 'Another agent replied (ordinary human text)' });
+    await until(() => !!d.current().activeTurnId);
     const first = d.current().activeTurnId!;
     await d.workbench.call('send', { workspaceId, text: 'Keep my follow-up' });
+    await until(() => d.current().queue.length === 1);
     const queued = structuredClone(d.current().queue[0]);
     assert.equal(d.current().canSteerQueued, true);
     let refuse!: (accepted: boolean, message?: string, reason?: 'linked-reply' | 'turn-changed') => void;
