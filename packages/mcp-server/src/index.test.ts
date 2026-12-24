@@ -260,6 +260,11 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal(send.inputSchema.properties!.continuation, undefined);
   assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...input, continuation: { nextAction: 'Answer it.' } } })).isError, undefined);
   assert.equal(Object.hasOwn(bodies.at(-1), 'continuation'), false);
+  // Only an explicit assignment can move a Worker, so a plain send must not carry the field.
+  assert.equal((send.inputSchema.properties!.assign as any).type, 'boolean');
+  assert.equal(Object.hasOwn(bodies[1], 'assign'), false);
+  assert.equal((await client.callTool({ name: 'send_agent_message', arguments: { ...input, assign: true } })).isError, undefined);
+  assert.equal(bodies.at(-1).assign, true);
   const models = tools.find(tool => tool.name === 'list_agent_models')!;
   assert.equal(models.annotations?.readOnlyHint, true);
   assert.equal((await disabled.client.listTools()).tools.some(tool => tool.name === 'list_agent_models'), false);

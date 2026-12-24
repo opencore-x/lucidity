@@ -477,6 +477,37 @@ test('orchestration keeps Main and worker names, binds children to this computer
   } finally { await f.close(); }
 });
 
+test('a Worker moved to another Orchestrator stays selected with its conversation', async () => {
+  const f = await fixture(true);
+  try {
+    const repoId = 'repo', first = uuidv7(), second = uuidv7(), workerId = uuidv7(), now = new Date().toISOString();
+    for (const [id, title] of [[first, 'First'], [second, 'Second'], [workerId, 'Fix uploads']] as const) {
+      f.workers.push({ repoId, workerId: id, workspaceId: id, conversationId: id,
+        title, state: 'ready', brief: '', createdAt: now, updatedAt: now });
+    }
+    const roles = (parentWorkerId: string) => [{ repoId, mode: 'direct' as const },
+      { repoId, workerId: first, mode: 'orchestrator' as const }, { repoId, workerId: second, mode: 'orchestrator' as const },
+      { repoId, workerId, mode: 'worker' as const, parentWorkerId }];
+    f.setRoles(roles(first));
+    const d = f.desktop();
+    const rows = () => d.workbench.snapshot.workspaces;
+    const row = (id: string) => rows().find(item => item.workerId === id)!;
+    await until(() => !!row(workerId) && !d.current().historyLoading);
+    await d.workbench.call('activate', { workspaceId: row(workerId).id });
+    const selected = () => rows().find(item => item.id === d.workbench.snapshot.activeId)!;
+    await until(() => !selected().historyLoading);
+    const before = selected();
+    assert.equal(before.workerId, workerId);
+    assert.equal(before.orchestratorWorkspaceId, row(first).id);
+    f.workspaceUpdate({ workers: f.workers, scope: { repoIds: [repoId], revision: 2 }, orchestration: roles(second) });
+    await until(() => row(workerId).orchestratorWorkspaceId === row(second).id);
+    assert.equal(d.workbench.snapshot.activeId, before.id);
+    assert.equal(selected().workerId, workerId);
+    assert.deepEqual(selected().messages, before.messages);
+    assert.equal(rows().filter(item => item.workerId === workerId).length, 1);
+  } finally { await f.close(); }
+});
+
 test('creating an orchestrator keeps the outgoing peer and copies only model preferences', async () => {
   const f = await fixture(true);
   try {
