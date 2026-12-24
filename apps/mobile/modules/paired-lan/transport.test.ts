@@ -20,7 +20,7 @@ test('the rollout gate and unsupported Android SDKs keep the existing relay path
   assert.equal(eligiblePairedLanOwner(true, 'web', 0, loadNative), undefined);
 });
 
-test('eligible Android and iOS observe once and keep native permission denial terminal', async () => {
+test('eligible Android and iOS observe once, and a native permission denial leaves the read to an open relay', async () => {
   const scope = { accountId: 'fixture-account', deviceId: 'fixture-device', computerId: 'fixture-host', protocol: 1 };
   for (const [platform, version] of [['android', 34], ['android', 37], ['ios', '17.0']] as const) {
     let loads = 0, observations = 0, selections = 0, removals = 0;
@@ -45,10 +45,13 @@ test('eligible Android and iOS observe once and keep native permission denial te
     try {
       reads.bind(scope);
       assert.equal(observations, 1);
-      const result = await reads.read({ kind: 'getConfig', id: '01900000-0000-7000-8000-000000000010' },
-        { pair: () => scope, read: async () => assert.fail('permission denial fell back to relay') });
-      assert.equal(result.state, 'denied');
-      assert.equal(selections, 1);
+      const request = { kind: 'getConfig', id: '01900000-0000-7000-8000-000000000010' } as const;
+      const refused = await reads.read(request, { pair: () => undefined, read: async () => assert.fail('the relay is closed') });
+      assert.equal(refused.state, 'denied');
+      let relays = 0;
+      await reads.read(request, { pair: () => scope, read: async () => { relays++; return { state: 'unavailable' }; } });
+      assert.equal(relays, 1);
+      assert.equal(selections, 2);
     } finally {
       reads.close();
       appliedLanGrant.set();

@@ -1,5 +1,7 @@
 import { CodeReadRoutes, WorkspaceSnapshotSchema, type CodeReadRequest, type CodeReadResult, type CodeReadScope } from '@lucidity/shared';
-import { matchesPairedLanHistoryScope, samePairedLanScope, throwIfLanReadAborted } from '@lucidity/shared/paired-lan-reads';
+import {
+  matchesPairedLanHistoryScope, PairedLanReadError, samePairedLanScope, throwIfLanReadAborted,
+} from '@lucidity/shared/paired-lan-reads';
 import type { LanGrant } from './pairedLanGrant';
 import { probeMobileLanReadRoute, retireMobileLanReadRoute, type MobileLanEnrollment, type MobileLanTransport } from './pairedLanReadRoute';
 
@@ -23,6 +25,11 @@ const denied = { state: 'denied', reason: 'The paired LAN selection could not be
 const historyScope = WorkspaceSnapshotSchema.pick({ checkout: true, workers: true });
 const historyMismatch = { state: 'denied', reason: 'The history response did not match the requested workspace and revision.' } as const;
 const uncovered = { state: 'denied', reason: 'Could not verify the paired LAN read.' } as const;
+/** The native module would not select an enrollment, so nothing was sent. */
+const unselected = { state: 'refused' } as const;
+type Prepared = CodeReadResult<PreparedSelection> | typeof unselected;
+/** How long an open relay serves reads before a failed lookup is tried again. */
+const LOOKUP_RETRY_MS = 30_000;
 
 /** `outside` has a usable lease that does not cover the read. `none` has no usable lease. */
 function lanCoverage(request: CodeReadRequest, scope: CodeReadScope, grant?: LanGrant) {
@@ -78,7 +85,8 @@ export class MobileLanReads {
   private lifetime = new AbortController();
   /** Ends only when the computer, account or foreground state changes. */
   private target = new AbortController();
-  private selection?: Promise<CodeReadResult<PreparedSelection>>;
+  private selection?: Promise<Prepared>;
+  private lookupFailedAt?: number;
   private preparing = 0;
   private foreground = true;
   private readonly unsubscribe: () => void;
@@ -128,6 +136,7 @@ export class MobileLanReads {
     const previous = this.lifetime;
     this.lifetime = new AbortController();
     this.selection = undefined;
+    this.lookupFailedAt = undefined;
     this.preparing = 0;
     this.routes.bind();
     retireMobileLanReadRoute(this.routes);
@@ -135,11 +144,41 @@ export class MobileLanReads {
     previous.abort();
   }
 
-  private async prepare(scope: CodeReadScope, signal: AbortSignal): Promise<CodeReadResult<PreparedSelection>> {
+  /** Remember a lookup that found nothing, so it does not delay every read the relay can serve. */
+  private watched(transport: MobileLanTransport, lifetime: AbortSignal): MobileLanTransport {
+    const note = (found: boolean) => {
+      if (!lifetime.aborted) this.lookupFailedAt = found ? undefined : Date.now();
+    };
+    return {
+      post: transport.post,
+      async resolveLocal(hostname, signal) {
+        try {
+          const addresses = await transport.resolveLocal(hostname, signal);
+          note(addresses.length > 0);
+          return addresses;
+        } catch (error) {
+          // A denial is not a slow lookup. The probe keeps it, and it ends the read.
+          if (!signal.aborted && !(error instanceof PairedLanReadError && error.code === 'denied')) note(false);
+          throw error;
+        }
+      },
+    };
+  }
+
+  private async prepare(scope: CodeReadScope, signal: AbortSignal): Promise<Prepared> {
+    let selection: MobileLanSelection;
     try {
-      const selection = await this.owner.select(scope, signal);
+      selection = await this.owner.select(scope, signal);
+    } catch {
       if (signal.aborted) return retired;
-      const result = await probeMobileLanReadRoute(this.routes, selection.enrollment, selection.transport, signal);
+      // Ask again on the next read. The native module may only be starting up.
+      this.selection = undefined;
+      return unselected;
+    }
+    try {
+      if (signal.aborted) return retired;
+      const result = await probeMobileLanReadRoute(this.routes, selection.enrollment,
+        this.watched(selection.transport, signal), signal);
       if (signal.aborted) return retired;
       if (result.state === 'denied') return result;
       // The lease is cached only for a verified session. With no reachable peer,
@@ -183,6 +222,8 @@ export class MobileLanReads {
       if (relayServes(relay, scope)) return this.readOverRelay(request, scope, relay, signal);
       return coverage === 'outside' ? uncovered : denied;
     }
+    if (this.lookupFailedAt !== undefined && Date.now() - this.lookupFailedAt < LOOKUP_RETRY_MS &&
+        relayServes(relay, scope)) return this.readOverRelay(request, scope, relay, signal);
     const lifetime = this.lifetime.signal;
     const reading = boundRead(lifetime, signal);
     let preparing = true;
@@ -194,6 +235,11 @@ export class MobileLanReads {
       if (lifetime.aborted) return retired;
       preparing = false;
       this.preparing--;
+      if (selected.state === 'refused') {
+        // A lease withdrawn while the module was asked ends the read.
+        if (lanCoverage(request, scope, this.owner.granted()) !== 'covered') return retired;
+        return relayServes(relay, scope) ? this.readOverRelay(request, scope, relay, signal) : denied;
+      }
       if (selected.state !== 'ready') return selected;
       const currentSelection = async () => {
         if (reading.signal.aborted || (selected.value.leaseExpiresAt ?? Infinity) <= Date.now()) return false;

@@ -92,10 +92,15 @@ test('on-demand mobile history discovers address changes and falls back only for
   f.changed();
   assert.equal((await f.reads.read(history, f.relay)).state, 'ready');
   assert.equal(f.relays(), 2);
+  // A refused selection sends nothing to the Mac, so only an open relay may serve.
   f.state.denied = true;
   f.changed();
-  assert.equal((await f.reads.read(history, f.relay)).state, 'denied');
+  const posts = f.posts.length;
+  assert.equal((await f.reads.read(history, { ...f.relay, pair: () => undefined as never })).state, 'denied');
   assert.equal(f.relays(), 2);
+  assert.equal((await f.reads.read(history, f.relay)).state, 'ready');
+  assert.equal(f.relays(), 3);
+  assert.equal(f.posts.length, posts);
 });
 
 for (const change of ['withdraw', 'network', 'background', 're-pair', 'account', 'cancel'] as const) {
