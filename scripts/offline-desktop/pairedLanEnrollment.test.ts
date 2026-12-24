@@ -327,8 +327,8 @@ test('status checks cover all live grants within the UTF-8 body cap and persist 
   }));
   await writeFile(file, JSON.stringify({ version: 1, active, revoked: [] }), { mode: 0o600 });
   const entries = active.map(entry => entry.enrollment.pair);
-  const ar = new Map(entries.map(pair => [pair.deviceRecord, pair]));
-  const removals = new Set([entries[0]!.deviceRecord, entries[98]!.deviceRecord]);
+  const ar = new Map<string, (typeof entries)[number]>(entries.map(pair => [pair.deviceRecord, pair]));
+  const removals = new Set<string>([entries[0]!.deviceRecord, entries[98]!.deviceRecord]);
   const hostRecord = randomUUID();
   const app = createPairedLanEnrollmentControl({
     enabled: () => true,
