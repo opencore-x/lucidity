@@ -30,7 +30,8 @@ async function privatePath(path: string, kind: 'root' | 'directory' | 'file' | '
 }
 
 async function checkDirectory(directory: string) {
-  if (join(dirname(directory), 'offline-reads') !== directory) throw Error('Invalid host read directory.');
+  if (!['offline-reads', 'offline-writes'].some(name => join(dirname(directory), name) === directory))
+    throw Error('Invalid host read directory.');
   await privatePath(dirname(directory), 'root');
   await privatePath(directory, 'directory');
 }

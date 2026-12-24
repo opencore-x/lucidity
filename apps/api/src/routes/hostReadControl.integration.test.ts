@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { serve } from '@hono/node-server';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER,
-  HOST_READ_CONTROL_MS, HOST_READ_CONTROL_PATH, HostReadEvidenceSchema,
+  HOST_READ_CONTROL_MS, HOST_READ_CONTROL_PATH, HOST_WRITE_CONTROL_PATH, HostReadEvidenceSchema, HostWriteEvidenceSchema,
   type ComputerRuntime, type UpdatePublish,
 } from '@lucidity/shared';
 import { LanChallenge, PAIRED_LAN_ENROLLMENT_PATH } from '@lucidity/shared/paired-lan-enrollment';
@@ -42,7 +42,7 @@ test('mounted host-read control checks registered devices, live compatibility an
     else process.env.LUCIDITY_HOST_READ_CONTROL = flag;
   });
   const { db } = await import('../lib/db.js');
-  const { computerCredentials } = await import('@lucidity/db');
+  const { accountDevices, computerCredentials, eq } = await import('@lucidity/db');
   await resetDatabase(db as unknown as { execute(sql: string): Promise<unknown> });
   // Seed the authenticated sign-ins after approval. Registration and host pairing use the mounted API.
   await db.insert(computerCredentials).values([
@@ -176,6 +176,31 @@ test('mounted host-read control checks registered devices, live compatibility an
     version: runtime.appVersion, protocol: runtime.protocol,
   });
   assert.equal(expiresAt - issuedAt, HOST_READ_CONTROL_MS);
+
+  // Writing is a separate grant with its own switch, offers and evidence.
+  const writeFlag = process.env.LUCIDITY_HOST_WRITE_CONTROL;
+  delete process.env.LUCIDITY_HOST_WRITE_CONTROL;
+  t.after(() => {
+    if (writeFlag === undefined) delete process.env.LUCIDITY_HOST_WRITE_CONTROL;
+    else process.env.LUCIDITY_HOST_WRITE_CONTROL = writeFlag;
+  });
+  const worktrees = [{ repoId: 'fixture/repo', workerId: uuidv7() }];
+  const writeOffer = { ...offer, scope: 'code:write', worktrees };
+  const submitWrite = (body: unknown = writeOffer, headers: Record<string, string> = proofs) =>
+    request('POST', HOST_WRITE_CONTROL_PATH, desktopKey, body, headers);
+  await empty(await submitWrite(), 404);
+  process.env.LUCIDITY_HOST_WRITE_CONTROL = '1';
+  await empty(await submitWrite(offer), 400);
+  await empty(await request('POST', HOST_READ_CONTROL_PATH, desktopKey, writeOffer, proofs), 400);
+  await empty(await submitWrite(writeOffer, {}), 403);
+  await empty(await submitWrite(), 202);
+  const granted = await request('GET', HOST_WRITE_CONTROL_PATH, hostKey);
+  assert.equal(granted.status, 200);
+  const write = HostWriteEvidenceSchema.parse(await granted.json());
+  const [{ group }] = await db.select({ group: accountDevices.installationGroupId }).from(accountDevices)
+    .where(eq(accountDevices.id, desktopRow));
+  assert.deepEqual([write.scope, write.worktrees, write.controllerDeviceId], ['code:write', worktrees, group]);
+  assert.equal((await read(hostKey)).id, id, 'a write offer leaves the read offer alone');
 
   await hello(daemon, { ...runtime, appVersion: '1.2.2' });
   await empty(await poll(hostKey), 204);
