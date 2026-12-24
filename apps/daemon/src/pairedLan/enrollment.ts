@@ -47,8 +47,8 @@ function matches(runtime: HostRuntime, pair: LanPair) {
     peer.protocol === runtime.protocol && pair.generation === runtime.generation && pair.daemonRelease === runtime.daemonRelease;
 }
 
-function sameHostRuntime(live: HostRuntime, expected: HostRuntime) {
-  return live.revision === expected.revision && live.generation === expected.generation &&
+function sameHostRuntime(live: HostRuntime | undefined, expected: HostRuntime) {
+  return live !== undefined && live.revision === expected.revision && live.generation === expected.generation &&
     live.accountId === expected.accountId && live.computerId === expected.computerId &&
     live.daemonRelease === expected.daemonRelease && live.protocol === expected.protocol &&
     live.serverCertificate === expected.serverCertificate && live.endpoint.hostname === expected.endpoint.hostname &&
@@ -132,7 +132,7 @@ export function pairedLanEnrollment(options: Options) {
     const latest = () => {
       const live = current();
       const active = options.identity();
-      return !signal.aborted && live && sameHostRuntime(live, runtime) &&
+      return !signal.aborted && sameHostRuntime(live, runtime) &&
         active?.credential === identity.credential && active.installationProof === identity.installationProof;
     };
     const task = (async () => {
