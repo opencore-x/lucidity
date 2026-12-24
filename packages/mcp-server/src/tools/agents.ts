@@ -126,10 +126,11 @@ export function registerAgentTools(server: McpServer) {
       request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
       images: z.array(z.object({ requestId: sourceRequestId, steeringId: requestId.describe('Exact steeringId returned by list_agent_images; omit for original turn attachments.').optional(), imageIndex: z.number().int().min(0).max(5),
         caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional(),
+      assign: z.boolean().optional().describe('Give this idle worker a new job and take it over from its current Orchestrator. Leave out for questions and follow-ups. A busy or unassigned agent still receives the message but does not move.'),
       steer: z.boolean().optional().describe('Inject into the recipient\'s running turn instead of queueing behind it. Queues as usual when nothing is running.'),
       batch: z.boolean().optional().describe('Turn on batch mode in the recipient conversation for the messages you are about to queue. It ends by itself when its queue empties.') },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    ({ target_id, worker_id, request_id, message, context, initial_settings, images, steer, batch }) => result({ action: 'send', targetId: target_id, workerId: worker_id, requestId: request_id, message, context, images, initialSettings: initial_settings, steer, batch }));
+    ({ target_id, worker_id, request_id, message, context, initial_settings, images, assign, steer, batch }) => result({ action: 'send', targetId: target_id, workerId: worker_id, requestId: request_id, message, context, images, initialSettings: initial_settings, assign, steer, batch }));
   server.tool('finish_agent_exchange',
     'Close the current linked exchange for a blocker or approval need. The initiating coordinator can use completed after reviewing the linked reply and finishing the authorized work. Workers deliver successful assignments in their final reply.',
     { reason: z.enum(['completed', 'blocked', 'approval']) },
