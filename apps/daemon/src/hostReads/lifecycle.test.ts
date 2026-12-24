@@ -7,7 +7,7 @@ import { request } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
-import { HOSTED_API_URL, HOST_READ_CONTROL_PATH, type HostReadEvidence } from '@lucidity/shared';
+import { HOSTED_API_URL, HOST_READ_CONTROL_PATH, SAME_HOST_OFFLINE_READ_MS, type HostReadEvidence } from '@lucidity/shared';
 import { COMPUTER_INSTALLATION_PROOF_FILE } from '@lucidity/shared/device-proof-file';
 import { discoverHostReadSocket } from '@lucidity/shared/host-read-discovery';
 import { WorkspaceRegistry } from '../coding/workspaceRegistry.js';
@@ -152,7 +152,7 @@ test('verified online enrollment survives an offline restart and reads fresh Set
   });
   assert.equal(f.calls(), 1);
   assert.deepEqual(verified, { peer: { accountId: evidence.accountId, deviceId: evidence.deviceId,
-    computerId: evidence.computerId, protocol: evidence.protocol }, expiresAt: evidence.expiresAt });
+    computerId: evidence.computerId, protocol: evidence.protocol }, expiresAt: evidence.issuedAt + SAME_HOST_OFFLINE_READ_MS });
   assert.equal((await read(firstSocket, '/verify', undefined, 'f'.repeat(64))).status, 403);
   assert.equal((await read(firstSocket, '/read', settings)).body.config.machineName, 'First boot');
   boot.seed('First saved reply');
@@ -181,7 +181,9 @@ test('verified online enrollment survives an offline restart and reads fresh Set
   assert.equal(f.calls(), 1, 'offline restart never refreshed enrollment');
   assert.equal((await read(restart.socket, '/read', { id, kind: 'setConfig' })).status, 403);
   assert.equal((await read(restart.socket, '/read', { ...conversation, command: { ...conversation.command, revision: 'old' } })).status, 403);
-  f.clock(evidence.expiresAt);
+  f.clock(evidence.issuedAt + SAME_HOST_OFFLINE_READ_MS - 1);
+  assert.equal((await read(restart.socket, '/read', settings)).status, 200);
+  f.clock(evidence.issuedAt + SAME_HOST_OFFLINE_READ_MS);
   assert.equal((await read(restart.socket, '/verify')).status, 403);
 });
 

@@ -4,10 +4,12 @@ import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { HostReadEvidenceSchema, HOST_READ_CONTROL_MS, type HostReadEvidence } from '@lucidity/shared';
+import {
+  HostReadEvidenceSchema, HOST_READ_CONTROL_MS, SAME_HOST_OFFLINE_READ_MS, type HostReadEvidence,
+} from '@lucidity/shared';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
 import {
-  OFFLINE_READ_LEASE_MS, OfflineHistoryScopeSchema, OfflineReadDenied,
+  OfflineHistoryScopeSchema, OfflineReadDenied,
   type OfflineReadPeer, type OfflineReadSession,
 } from '../scopedReads.js';
 
@@ -21,7 +23,7 @@ const scopeSchema = z.strictObject({
 const enrollmentSchema = z.strictObject({ peer: peerSchema, binding: identity, validUntil: z.number().int().positive() });
 const hexToken = /^[a-f0-9]{64}$/;
 const recordSchema = enrollmentSchema.extend({
-  version: z.literal(1), id: z.uuid(), digest: z.string().regex(hexToken),
+  version: z.literal(2), id: z.uuid(), digest: z.string().regex(hexToken),
   issuedAt: z.number().int().nonnegative(), expiresAt: z.number().int().positive(),
   scope: scopeSchema,
   relay: HostReadEvidenceSchema.optional(),
@@ -32,6 +34,7 @@ const retirementsSchema = z.array(z.strictObject({
   id: z.uuid(), digest: z.string().regex(hexToken), expiresAt: z.number().int().positive(),
 })).max(retirementLimit);
 type Retirements = z.infer<typeof retirementsSchema>;
+const earlierSchema = z.object({ version: z.literal(1), retired: retirementsSchema.optional() });
 const storedSchema = z.union([
   recordSchema.extend({ retired: retirementsSchema.optional() }),
   z.strictObject({ retired: retirementsSchema }),
@@ -65,8 +68,12 @@ async function readRecord(file: string) {
     const data = Buffer.alloc(fileLimit + 1);
     const { bytesRead } = await handle.read(data, 0, data.length, 0);
     if (bytesRead !== info.size) throw Error('Invalid host read grant file length.');
-    const { retired = [], ...saved } = storedSchema.parse(JSON.parse(data.subarray(0, bytesRead).toString('utf8')));
-    return { retired, record: 'peer' in saved ? saved : undefined };
+    const value: unknown = JSON.parse(data.subarray(0, bytesRead).toString('utf8'));
+    // A grant in an earlier shape is dropped, keeping what it had already retired. Desktop enrolls again.
+    const earlier = earlierSchema.safeParse(value);
+    if (earlier.success) return { retired: earlier.data.retired ?? [], record: undefined, earlier: true };
+    const { retired = [], ...saved } = storedSchema.parse(value);
+    return { retired, record: 'peer' in saved ? saved : undefined, earlier: false };
   } finally { await handle.close(); }
 }
 
@@ -112,7 +119,7 @@ export class HostReadGrants {
     const record = stored?.record;
     const store = new HostReadGrants(directory, record, stored?.retired ?? [], options.currentBinding,
       options.now ?? Date.now, options.local, options.allowed);
-    if (record?.relay && (store.isRetired(record.relay) || !store.relayCurrent(record.relay, record.scope))) await store.revoke();
+    if (stored?.earlier || (record?.relay && (store.isRetired(record.relay) || !store.relayCurrent(record)))) await store.revoke();
     return store;
   }
 
@@ -161,14 +168,23 @@ export class HostReadGrants {
     this.generation++;
   }
 
-  private relayCurrent(evidence: HostReadEvidence, scope: HostReadScope) {
+  /** The offer is only fresh for a few minutes; the grant it produced lasts longer. */
+  private offerCurrent(evidence: HostReadEvidence, scope: HostReadScope) {
+    return this.boundHere(evidence, scope) && evidence.expiresAt > this.now();
+  }
+
+  private relayCurrent({ relay, scope, expiresAt }: Record) {
+    return !!relay && this.boundHere(relay, scope) && expiresAt > this.now() &&
+      expiresAt <= relay.issuedAt + SAME_HOST_OFFLINE_READ_MS;
+  }
+
+  private boundHere(evidence: HostReadEvidence, scope: HostReadScope) {
     const local = this.local?.();
-    const now = this.now();
     return local?.host === evidence.host && local.computerId === evidence.computerId &&
       local.version === evidence.version && local.protocol === evidence.protocol &&
       (local.hostProof === undefined || local.hostProof === evidence.hostProof) &&
       (!this.allowed || isDeepStrictEqual(this.allowed(), scope)) &&
-      evidence.issuedAt <= now && evidence.expiresAt > now &&
+      evidence.issuedAt <= this.now() &&
       evidence.expiresAt - evidence.issuedAt <= HOST_READ_CONTROL_MS;
   }
 
@@ -200,13 +216,14 @@ export class HostReadGrants {
     return this.change(async () => {
       if (this.revision !== expected) return false;
       if (this.isRetired(relay)) return false;
-      const valid = () => current() && scope.success && this.relayCurrent(relay, scope.data);
+      const valid = () => current() && scope.success && this.offerCurrent(relay, scope.data);
       if (!scope.success || !valid()) {
         await this.remove();
         return false;
       }
-      const { accountId, computerId, deviceId, protocol, issuedAt, expiresAt, id, tokenDigest } = relay;
-      const record = recordSchema.parse({ version: 1, id, digest: tokenDigest, issuedAt, expiresAt,
+      const { accountId, computerId, deviceId, protocol, issuedAt, id, tokenDigest } = relay;
+      const expiresAt = issuedAt + SAME_HOST_OFFLINE_READ_MS;
+      const record = recordSchema.parse({ version: 2, id, digest: tokenDigest, issuedAt, expiresAt,
         validUntil: expiresAt, binding: id, peer: { accountId, computerId, deviceId, protocol }, scope: scope.data, relay });
       if (JSON.stringify(this.active) === JSON.stringify(record)) {
         // Compare the persisted representation, ignoring absent optional fields.
@@ -243,12 +260,12 @@ export class HostReadGrants {
     const scope = scopeSchema.parse(allowed);
     return this.change(async () => {
       const issuedAt = this.now();
-      const expiresAt = Math.min(verified.validUntil, issuedAt + OFFLINE_READ_LEASE_MS);
+      const expiresAt = Math.min(verified.validUntil, issuedAt + SAME_HOST_OFFLINE_READ_MS);
       if (this.currentBinding(verified.peer) !== verified.binding || expiresAt <= issuedAt) throw new OfflineReadDenied();
       this.retire(this.active?.relay);
       this.invalidate();
       const token = randomBytes(32).toString('hex');
-      const record = recordSchema.parse({ ...verified, version: 1, id: randomUUID(),
+      const record = recordSchema.parse({ ...verified, version: 2, id: randomUUID(),
         digest: digest(token).toString('hex'), issuedAt, expiresAt, scope });
       await this.persist(record);
       if (this.currentBinding(verified.peer) !== verified.binding || this.now() >= expiresAt) throw new OfflineReadDenied();
@@ -266,16 +283,21 @@ export class HostReadGrants {
 
   async drain() { await this.writing; }
 
+  /** Whether the relay should still be holding the offer behind the current grant. */
+  offerPending() {
+    return !!this.active?.relay && this.active.relay.expiresAt > this.now();
+  }
+
   relayAuthority(): Omit<OfflineReadPeer, 'deviceId'> | undefined {
     const record = this.active;
-    if (!record?.relay || !this.relayCurrent(record.relay, record.scope)) return;
+    if (!record?.relay || !this.relayCurrent(record)) return;
     const { accountId, computerId, protocol } = record.peer;
     return { accountId, computerId, protocol };
   }
 
   session(token: unknown): OfflineReadSession | undefined {
     const record = this.active;
-    if (record?.relay && !this.relayCurrent(record.relay, record.scope)) {
+    if (record?.relay && !this.relayCurrent(record)) {
       this.invalidate();
       void this.change(() => this.remove(record.relay)).catch(() => { /* The in-memory grant remains invalid. */ });
       return;
@@ -284,7 +306,7 @@ export class HostReadGrants {
         !timingSafeEqual(digest(token), Buffer.from(record.digest, 'hex'))) return;
     const now = this.now();
     if (record.issuedAt > now || record.expiresAt <= now || record.expiresAt > record.validUntil ||
-        record.expiresAt - record.issuedAt > OFFLINE_READ_LEASE_MS ||
+        record.expiresAt - record.issuedAt > SAME_HOST_OFFLINE_READ_MS ||
         (!record.relay && this.currentBinding(record.peer) !== record.binding)) return;
     const peer = { ...record.peer };
     return { peer, compatible: true,

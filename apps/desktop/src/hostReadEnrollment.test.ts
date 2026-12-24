@@ -5,10 +5,10 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { HOSTED_API_URL } from '@lucidity/shared';
+import { HOSTED_API_URL, SAME_HOST_OFFLINE_READ_MS } from '@lucidity/shared';
 import { publishHostReadSocket } from '@lucidity/shared/host-read-discovery';
 import { hostReadPrincipal, type StoredHostRead } from './hostReadCredential.js';
-import { DesktopHostReadEnrollment, HOST_READ_RENEW_LEAD_MS, type HostReadRegistration } from './hostReadEnrollment.js';
+import { DesktopHostReadEnrollment, HOST_READ_RENEW_LEAD_MS, HOST_READ_RENEW_MS, type HostReadRegistration } from './hostReadEnrollment.js';
 import type { ConnectionView } from './protocol.js';
 
 const release = 'fixture-release';
@@ -17,7 +17,7 @@ const account = { id: '10000000-0000-4000-8000-000000000001', name: 'Synthetic',
 const peer = { accountId: account.id, deviceId: '20000000-0000-4000-8000-000000000001', computerId: 'fixture-daemon', protocol: 3 };
 const link = { id: peer.computerId, proof: 'cd'.repeat(32) };
 const registration = (): HostReadRegistration => ({ credential: signIn, deviceId: peer.deviceId, link, installationProof: 'bc'.repeat(32) });
-const lease = 300_000;
+const lease = SAME_HOST_OFFLINE_READ_MS;
 
 function readyView(): ConnectionView {
   return { auth: 'signed-in', account, connected: true, workReady: true, localComputerId: peer.computerId,
@@ -144,26 +144,26 @@ async function idle() {
 
 const darwin = { skip: process.platform !== 'darwin' };
 
-test('a held grant renews before its expiry without a new registration', darwin, async t => {
+test('a held grant renews shortly after it was accepted without a new registration', darwin, async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const host = await daemonSocket(t);
   const { enrolling, state } = enrollment(t, host, stored(lease));
   await enrolling.update(registration());
-  assert.deepEqual(state.offers, [], 'a grant with more than the renewal lead left is kept');
-  t.mock.timers.tick(lease - HOST_READ_RENEW_LEAD_MS - 1);
+  assert.deepEqual(state.offers, [], 'a recently accepted grant is kept');
+  t.mock.timers.tick(HOST_READ_RENEW_MS - 1);
   await idle();
   assert.deepEqual(state.offers, []);
   t.mock.timers.tick(1);
   await settle(() => state.saved?.credential.expiresAt !== lease);
   await idle();
-  assert.deepEqual(state.offers, [lease - HOST_READ_RENEW_LEAD_MS]);
+  assert.deepEqual(state.offers, [HOST_READ_RENEW_MS]);
   // The new grant carries the daemon's own bound, not a local extension of the old one.
   const renewed = state.saved!.credential;
-  assert.equal(renewed.expiresAt, lease - HOST_READ_RENEW_LEAD_MS + lease);
+  assert.equal(renewed.expiresAt, HOST_READ_RENEW_MS + lease);
   assert.notEqual(renewed.token, 'aa'.repeat(32));
-  assert.ok(renewed.expiresAt - HOST_READ_RENEW_LEAD_MS > Date.now(), 'the renewed grant is usable before the old one lapses');
+  assert.ok(renewed.expiresAt - Date.now() > lease - 1_000, 'the offline period restarts from the renewal');
   // And it schedules its own renewal.
-  t.mock.timers.tick(renewed.expiresAt - HOST_READ_RENEW_LEAD_MS - Date.now());
+  t.mock.timers.tick(HOST_READ_RENEW_MS);
   await settle(() => state.offers.length === 2 && state.saved?.credential.expiresAt !== renewed.expiresAt);
 });
 
@@ -206,7 +206,7 @@ test('hosted rejection clears the grant, a verification denial keeps its deadlin
 test('a transient failure retries only until the held grant expires and never extends it', darwin, async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
   const host = await daemonSocket(t);
-  const { enrolling, state } = enrollment(t, host, stored(lease));
+  const { enrolling, state } = enrollment(t, host, stored(300_000));
   state.status = 503;
   await enrolling.update(registration());
   for (let i = 1; i < 6; i++) {
@@ -215,13 +215,13 @@ test('a transient failure retries only until the held grant expires and never ex
     await idle();
   }
   assert.deepEqual(state.offers, [240_000, 255_000, 270_000, 285_000]);
-  assert.deepEqual(state.saved, stored(lease));
+  assert.deepEqual(state.saved, stored(300_000));
 });
 
 test('renewal waits for a connected, ready view and stops on close, identity change or sign-out', darwin, async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const host = await daemonSocket(t);
-  const renewAt = lease - HOST_READ_RENEW_LEAD_MS;
+  const renewAt = HOST_READ_RENEW_MS;
 
   // Offline at the renewal time: nothing is offered and the grant is not extended.
   const offline = enrollment(t, host, stored(lease));
@@ -390,4 +390,21 @@ test('an unreachable daemon at the early check still leaves the verdict to the s
   assert.deepEqual(host.verifications.map(at => at - 240_000), [20_000]);
   assert.equal(state.savedAt, 260_000);
   assert.equal(state.saved!.credential.expiresAt, 240_000 + lease);
+});
+
+test('a daemon that grants only minutes is renewed before each expiry without looping', darwin, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 240_000 });
+  const host = await daemonSocket(t);
+  const short = 300_000;
+  const { enrolling, state } = enrollment(t, host, stored(240_000 + HOST_READ_RENEW_LEAD_MS));
+  // The fake daemon stamps each new grant with a day; hand Desktop the older daemon's shorter one instead.
+  const install = host.install;
+  host.install = (offer, activate) => install({ ...offer, expiresAt: offer.expiresAt - lease + short }, activate);
+  await enrolling.update(registration());
+  assert.equal(state.saved?.credential.expiresAt, 240_000 + short);
+  t.mock.timers.tick(state.saved!.credential.expiresAt - HOST_READ_RENEW_LEAD_MS - Date.now() - 1);
+  await idle();
+  assert.equal(state.offers.length, 1);
+  t.mock.timers.tick(1);
+  await settle(() => state.offers.length === 2);
 });

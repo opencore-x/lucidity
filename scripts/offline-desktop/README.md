@@ -21,7 +21,7 @@ bash scripts/offline-desktop/run.sh
 
 - **Baseline observations.** Real Desktop main loaded the synthetic cached account but attempted one room socket, one profile fetch and one device registration fetch. With all three blocked, it had no live Computer Settings or history and no saved preview. The baseline display probe reports whether the dirty name survives a real null-presence transition, whether the repository border shows during reconnect and failed refresh, and whether the offline snapshot includes the lock. At the baseline revision all four were absent. These are observations, so the probe also passes if those behaviors improve.
 - **Read path.** A real Desktop RoomClient and ComputerSettingsService use fixture IPC to reach `ScopedComputerReads`, the daemon's redacted config view, WorkspaceRegistry and SQLite log. The read service recognizes only Settings and a single revisioned conversation. It validates the lease before the read and again before releasing the response. History excludes `open`, workspace lists, navigation and pagination. A second cold child loads changed config and a new history revision and reply on an empty preview cache. SQLite's data version, opened state, revision, command IDs and stored turn stay unchanged across reads.
-- **Scope.** The fixture binds each pre-enrolled synthetic account, device, computer and opaque grant to the current protocol and a five-minute maximum lifetime on a controlled clock. It checks the binding at connect and before returning each read. Wrong identities, known revocation, expiry and incompatible protocol fail closed. History permission can be withdrawn independently. A revocation while a reply is held prevents that reply from reaching the client. Settings writes stop at the Desktop control check. The fixture also refuses reads that would open or list workspaces or escape the configured repository. A lease models locally known authority. It cannot discover cloud-side revocation during an outage.
+- **Scope.** The fixture binds each pre-enrolled synthetic account, device, computer and opaque grant to the current protocol and a bounded lifetime on a controlled clock (five minutes for paired LAN, `SAME_HOST_OFFLINE_READ_MS`, 24 hours, for the same Mac). It checks the binding at connect and before returning each read. Wrong identities, known revocation, expiry and incompatible protocol fail closed. History permission can be withdrawn independently. A revocation while a reply is held prevents that reply from reaching the client. Settings writes stop at the Desktop control check. The fixture also refuses reads that would open or list workspaces or escape the configured repository. A lease models locally known authority. It cannot discover cloud-side revocation during an outage.
 - **Paired-device simulation.** A second Desktop RoomClient kept the same enrollment across 20 changes between two loopback address labels. The test supplies the new address locally. The old address is rejected and recovery reaches the one SQLite authority without hosted discovery or signaling. The fixture display adapter consumes the actual connection events, including null presence, and keeps the dirty draft for the same verified pairing while marking it disconnected. It uses `AccountRoutes` reconnect mode on the same pairing and reset for a new identity. It renders the retained lock as `Personal (checking)` during every recheck, while authorization remains unready. A different repository or revision gets no retained label. Synthetic account and sign-out lifecycle changes and a changed-computer presence event clear both draft and label. Delayed prior-owner policy replies leave them cleared. This adapter is fixture policy. Production does not use it.
 
 The event-driven rerun on an arm64 Mac with Node 22.17.0 observed 40 null-presence events over 20 reconnects and emitted **zero additional outbound Node fetch or socket attempts** on the proposed path. All measurements use the Desktop test process's monotonic clock.
@@ -40,7 +40,7 @@ The cold interval includes TSX, child startup and synthetic seeding. Read interv
 
 ## Decision
 
-**Go for the scoped read boundary. Production local and LAN routing remain gated.** The fixture supplies synthetic peer authentication, lease issuance, compatibility and revocation. The production read service consumes those decisions from a trusted transport and caps leases at five minutes. The relay forwards request payloads to the daemon without a verified caller-device field. The existing loopback token proves access to the host account, and attachment sessions prove the Lucidity account. Neither provides a verified device-bound offline read lease. Managed compatibility currently depends on the update control connection.
+**Go for the scoped read boundary. Production local and LAN routing remain gated.** The fixture supplies synthetic peer authentication, lease issuance, compatibility and revocation. The production read service consumes those decisions from a trusted transport and caps leases at five minutes unless the same-Mac reader raises the limit. The relay forwards request payloads to the daemon without a verified caller-device field. The existing loopback token proves access to the host account, and attachment sessions prove the Lucidity account. Neither provides a verified device-bound offline read lease. Managed compatibility currently depends on the update control connection.
 
 Before enabling host reads, bind issuance to the authenticated Desktop device and current account and daemon pairing. Store the bounded lease and its compatibility evidence through the platform credential store. Define how the daemon verifies expiry and invalidates leases on pairing replacement, known revocation or incompatible updates, including after a cold restart. Connect the read route to Desktop main with a typed distinction between an unavailable transport and an explicit denial. Only transport unavailability may choose the relay. Keep write, Terminal and approval paths on their existing control checks.
 
@@ -88,10 +88,17 @@ Production bootstrap and routing stay gated. To activate this path:
 2. Schedule the daemon control poll when installed routing is enabled. The
    daemon only accepts evidence from separately authenticated HTTPS, compares
    its current host credential, computer ID, version and protocol, and stores
-   the original bounded expiry. Explicit control denial removes the grant.
+   the grant until `SAME_HOST_OFFLINE_READ_MS` (24 hours) after the offer was
+   issued. The offer itself stays fresh for five minutes, and Desktop renews
+   about every four while online, so the 24 hours starts from about when the
+   connection was lost. Explicit control denial removes the grant, as does an
+   empty reply while the accepted offer should still be held. An empty reply
+   after that changes nothing, so quitting Desktop does not end access.
    The daemon drops a stored binding when a changed local installation is
    observed. A relay restart clears pending offers. During a hosted outage,
-   revocations the host has yet to learn may take effect at expiry.
+   revocations the host has yet to learn may take effect only at expiry, which
+   means a removal made on another device can take up to 24 hours to reach an
+   offline Mac.
 3. Start the private endpoint from installed daemon startup after establishing
    directory ownership. Desktop allows 20 seconds after offer acceptance for
    the daemon's normal 15-second poll, 3-second response budget and 2 seconds

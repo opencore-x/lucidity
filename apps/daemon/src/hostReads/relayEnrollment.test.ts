@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { HOSTED_API_URL, HOST_READ_CONTROL_PATH, type HostReadEvidence } from '@lucidity/shared';
+import { HOSTED_API_URL, HOST_READ_CONTROL_PATH, SAME_HOST_OFFLINE_READ_MS, type HostReadEvidence } from '@lucidity/shared';
 import { HostReadGrants } from './grants.js';
 import { RelayHostReadEnrollment, hostReadLocalBinding } from './relayEnrollment.js';
 
@@ -165,6 +165,8 @@ test('a replacement control offer retires the old bearer across restart', macOnl
   assert.ok(reopened.session(replacement));
 });
 
+const expiry = (f: { evidence: HostReadEvidence }) => f.evidence.issuedAt + SAME_HOST_OFFLINE_READ_MS;
+
 test('an identical valid refresh keeps the grant readable and preserves its original expiry', macOnly, async t => {
   const f = await fixture(t);
   const store = await f.open();
@@ -176,10 +178,10 @@ test('an identical valid refresh keeps the grant readable and preserves its orig
   await new Promise<void>(resolve => setImmediate(resolve));
   const during = store.session(token);
   assert.equal(await pending, 'ready');
-  assert.equal(during?.lease.expiresAt, f.evidence.expiresAt);
+  assert.equal(during?.lease.expiresAt, expiry(f));
   assert.equal((await stat(path)).ino, original.ino);
   const reopened = await f.open();
-  assert.equal(reopened.session(token)?.lease.expiresAt, f.evidence.expiresAt);
+  assert.equal(reopened.session(token)?.lease.expiresAt, expiry(f));
   assert.equal(await reopened.acceptRelay(f.evidence, { settings: true, history: undefined }, reopened.revision, () => true), true);
   assert.equal((await stat(path)).ino, original.ino);
   f.setTime(f.evidence.expiresAt);
@@ -208,4 +210,33 @@ test('network loss preserves the bounded grant and explicit control denial remov
   const denied = f.refresh(store, async () => new Response(null, { status: 403 }));
   assert.equal(await denied.refresh(signal), 'denied');
   assert.equal((await f.open()).session(token), undefined);
+});
+
+test('an accepted grant outlives its offer and ends at the offline limit, also after a restart', macOnly, async t => {
+  const f = await fixture(t);
+  const store = await f.open();
+  assert.equal(await f.refresh(store).refresh(signal), 'ready');
+  f.setTime(f.evidence.expiresAt);
+  // Once the offer has lapsed an empty relay says nothing about the grant, for example with Desktop closed.
+  const empty = f.refresh(store, async () => new Response(null, { status: 204 }));
+  assert.equal(await empty.refresh(signal), 'unavailable');
+  f.setTime(expiry(f) - 1);
+  assert.ok((await f.open()).session(token));
+  f.setTime(expiry(f));
+  assert.equal(store.session(token), undefined);
+  assert.equal((await f.open()).session(token), undefined);
+});
+
+test('a withdrawn offer and a later refusal end a grant at once; a replaced offer does not', macOnly, async t => {
+  for (const [status, lapsed, kept] of [[204, false, false], [403, true, false], [404, true, false], [409, false, true]] as const) {
+    await t.test(`${status}${lapsed ? ' after the offer lapsed' : ''}`, async sub => {
+      const f = await fixture(sub);
+      const store = await f.open();
+      assert.equal(await f.refresh(store).refresh(signal), 'ready');
+      if (lapsed) f.setTime(f.evidence.expiresAt);
+      const reply = f.refresh(store, async () => new Response(null, { status }));
+      assert.equal(await reply.refresh(signal), kept ? 'unavailable' : 'denied');
+      assert.equal(!!(await f.open()).session(token), kept);
+    });
+  }
 });

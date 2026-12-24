@@ -3,12 +3,15 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { HostReadCredentialFile } from '../../apps/desktop/src/hostReadCredential.js';
-import { DesktopHostReadEnrollment, HOST_READ_RENEW_LEAD_MS } from '../../apps/desktop/src/hostReadEnrollment.js';
+import { DesktopHostReadEnrollment, HOST_READ_RENEW_MS } from '../../apps/desktop/src/hostReadEnrollment.js';
 import { SupervisedHostReads } from '../../apps/desktop/src/supervisedHostReads.js';
 import { CodeReadRoutes } from '../../packages/shared/src/codeReadRoutes.js';
 import { HOSTED_API_URL } from '../../packages/shared/src/constants.js';
-import { devices, leaseMs } from './fixture.js';
+import { SAME_HOST_OFFLINE_READ_MS } from '../../packages/shared/src/hostReadControl.js';
+import { devices } from './fixture.js';
 import { encryption, history, key, link, readyView, release, signal, startDaemon } from './hostReadDesktop.js';
+
+const renewalDue = (held: { expiresAt: number }) => held.expiresAt - SAME_HOST_OFFLINE_READ_MS + HOST_READ_RENEW_MS;
 
 // Its own file, so its real reads at every install check get the full per-file limit apart from the startup test.
 test('a renewal hands same-computer reads to the new grant after early and late daemon polls, sign-out and revocation',
@@ -66,16 +69,16 @@ test('a renewal hands same-computer reads to the new grant after early and late 
 
     // First grant, then a late and an early poll for each renewal. The old bearer stops working at the poll.
     const first = await renew(18_000);
-    assert.equal(first.after?.credential.expiresAt, leaseMs);
+    assert.equal(first.after?.credential.expiresAt, SAME_HOST_OFFLINE_READ_MS);
     assert.equal(await read(), 'ready');
     for (const [poll, pollAfter] of [['late', 18_000], ['early', 250]] as const) {
       const held = (await store.load())!.credential;
-      await setClock(held.expiresAt - HOST_READ_RENEW_LEAD_MS);
+      await setClock(renewalDue(held));
       assert.equal(await read(), 'ready');
       const renewed = await renew(pollAfter);
       assert.equal(renewed.polledAt, pollAfter);
       assert.notEqual(renewed.after?.credential.token, held.token);
-      assert.equal(renewed.after?.credential.expiresAt, clock + leaseMs);
+      assert.equal(renewed.after?.credential.expiresAt, clock + SAME_HOST_OFFLINE_READ_MS);
       // Desktop verifies one 250 ms install check after the poll; the sample at each end of it is the only failure.
       assert.equal(renewed.elapsed, pollAfter + 250);
       assert.deepEqual(failedAt(renewed.reads), [pollAfter, pollAfter + 250]);
@@ -85,7 +88,7 @@ test('a renewal hands same-computer reads to the new grant after early and late 
 
     // Sign-out after the daemon installed the new grant: nothing is saved and reads stop.
     let held = (await store.load())!.credential;
-    await setClock(held.expiresAt - HOST_READ_RENEW_LEAD_MS);
+    await setClock(renewalDue(held));
     const signedOut = await renew(250, { afterPoll: enrolling => enrolling.invalidate() });
     assert.equal(signedOut.after, undefined);
     assert.ok(signedOut.reads.filter(read => read.at >= 250).every(read => read.status !== 'ready'));
@@ -94,7 +97,7 @@ test('a renewal hands same-computer reads to the new grant after early and late 
     // Revocation during a renewal: refused at the scheduled check, the held grant keeps its deadline and reads stop.
     await renew(18_000);
     held = (await store.load())!.credential;
-    await setClock(held.expiresAt - HOST_READ_RENEW_LEAD_MS);
+    await setClock(renewalDue(held));
     assert.equal(await read(), 'ready');
     const refused = await renew(250, { revoke: true });
     assert.deepEqual(refused.after, refused.before);
