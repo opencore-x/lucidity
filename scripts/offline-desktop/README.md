@@ -15,6 +15,8 @@ corepack pnpm --filter @lucidity/desktop exec tsc -p ../../scripts/offline-deskt
 bash scripts/offline-desktop/run.sh
 ```
 
+`run.sh` runs the test files one at a time. Several of them cold-start a fixture daemon, and run side by side on a throttled MacBook they slowed each other past the 40 s limit. The limit is unchanged and still applies to each file.
+
 ## Observations
 
 - **Baseline observations.** Real Desktop main loaded the synthetic cached account but attempted one room socket, one profile fetch and one device registration fetch. With all three blocked, it had no live Computer Settings or history and no saved preview. The baseline display probe reports whether the dirty name survives a real null-presence transition, whether the repository border shows during reconnect and failed refresh, and whether the offline snapshot includes the lock. At the baseline revision all four were absent. These are observations, so the probe also passes if those behaviors improve.
@@ -101,9 +103,10 @@ Production bootstrap and routing stay gated. To activate this path:
    processes running with that account are trusted.
 4. Exercise normal installed cold startup, the real keychain, Settings and
    loaded Main and worker history, and update, repair and rollback before
-   enabling it. Offline history requires a workspace and revision already
-   known to the Desktop. The host read API has no cold workspace listing or
-   scope-discovery operation. Existing hosted startup remains in place.
+   enabling it. A Desktop with nothing saved can discover the conversation its
+   grant covers and read it at the discovered revision (below), but the
+   workbench still loads offline history only for a workspace and revision it
+   already knows. Existing hosted startup remains in place.
    The existing pipe simulation covers paired address changes. Physical LAN and
    discovery need a different transport and remain outstanding.
 
@@ -116,3 +119,32 @@ A Desktop that starts before its grant exists gets `unavailable` locally, and Se
 `hostReadRenewal.test.ts` runs renewal against the same fixture daemon on a shared clock, with a real scoped history read after every 250 ms install check: a late and an early daemon poll, sign-out after the daemon installed the new grant, and a revocation during renewal. It used to be the second test in `hostReadStartup.test.ts`. On a MacBook throttled to 20% CPU speed the cold-restart test took about 26.5 s and the renewal test about 25.5 s, so together they ran past the 40 s file limit every time. Most of the renewal time is the 73 reads with a valid grant during the late poll (about 15 s) and the daemon start (about 5.4 s). Each file now has the full limit.
 
 The network guard refuses every hosted request the Desktop attempts (room and update sockets, profile and device refresh, and the sign-out cancellation), and the test reports their counts. The reads don't depend on any of them. Enrollment still uses the fixture's injected device and host identities and a synthetic ready view. The online path where `DesktopConnection` registers the device and reaches a managed compatibility verdict through the hosted room isn't exercised here.
+
+## Discovery from an empty cache
+
+`discovery.test.ts` persists a grant for Main at revision 1 through the real
+enrollment, then starts three daemon generations. Each generation gets a new
+`SupervisedHostReads` and `CodeReadRoutes` with no saved repository, Worker or
+revision. `selectOfflineConversation` asks the daemon over the private socket
+which conversation the grant covers (`discoverWorkspaces`), then reads that
+history at the discovered revision. Generations 1 and 2 return each
+generation's own saved reply. In generation 3 the Main conversation has been
+cleared to revision 2, so the grant no longer covers it: discovery lists
+nothing and both revisions are refused. Cancellation, a replaced sign-in,
+another device, expiry and revocation are refused, and no read reaches the
+relay adapter, writes to the daemon's SQLite store or makes a hosted request.
+
+Discovery returns only the lease's own history scope: repository ID, the
+Worker ID for a Worker, a label (`Main` or the Worker's title) and the current
+revision. It reads through the daemon's existing history source, so the Main
+checkout policy applies and nothing opens a workspace. The relay is never asked
+for discovery. The same read works over paired LAN reads
+(`apps/daemon/src/pairedLanReadServer.test.ts`). The Desktop workbench and
+the phone don't call it yet.
+
+A second test selects through a real `DesktopConnection` with `hostReadDirectory`
+set and no saved workspace, then signs out while the history read is held; that
+selection is refused. `DesktopConnection` keeps the enrollment lifecycle,
+sign-in, account and device it started with for the whole selection, so a
+change between discovery pages or before history ends it rather than
+continuing under another grant (`apps/desktop/src/offlineDiscovery.test.ts`).

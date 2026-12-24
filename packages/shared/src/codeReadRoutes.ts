@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import type { HarnessResponse } from './types.js';
+import {
+  WorkspaceDiscoveryPageSchema, parseDiscoveryReply, type WorkspaceDiscoveryPage, type WorkspaceDiscoveryReply,
+} from './workspaceDiscovery.js';
 
 const base = z.strictObject({ id: z.uuidv7() });
 const history = z.strictObject({ action: z.literal('history'), repoId: z.string().min(1).max(300),
@@ -9,9 +12,13 @@ const requestSchema = z.discriminatedUnion('kind', [
   base.extend({ kind: z.literal('workspaces'), command: z.union([
     history.extend({ checkout: z.literal(true) }), history.extend({ workerId: z.uuidv7() }),
   ]) }),
+  base.extend({ kind: z.literal('discoverWorkspaces'), page: WorkspaceDiscoveryPageSchema.optional() }),
 ]);
 export type CodeReadRequest = z.infer<typeof requestSchema>;
-export type CodeReadResult<T = HarnessResponse> = { state: 'ready'; value: T } |
+/** The relay serves the existing room reads. It never receives discovery. */
+export type RelayCodeReadRequest = Exclude<CodeReadRequest, { kind: 'discoverWorkspaces' }>;
+export type CodeReadReply = HarnessResponse | WorkspaceDiscoveryReply;
+export type CodeReadResult<T = CodeReadReply> = { state: 'ready'; value: T } |
   { state: 'unavailable' } | { state: 'denied'; reason: string };
 
 export type CodeReadScope = { accountId: string; deviceId: string; computerId: string; protocol: number };
@@ -71,17 +78,21 @@ export class CodeReadRoutes {
 
   async read(input: CodeReadRequest, relay: {
     pair(): { computerId?: string; protocol?: number } | undefined;
-    read(request: CodeReadRequest): Promise<CodeReadResult>;
+    read(request: RelayCodeReadRequest): Promise<CodeReadResult>;
   }, signal?: AbortSignal): Promise<CodeReadResult> {
     const scope = this.scope, epoch = this.epoch;
     const parsed = requestSchema.safeParse(input);
     if (!scope || !parsed.success) return scopeChanged;
     const request = parsed.data;
     const correlated = (result: CodeReadResult): CodeReadResult => {
+      if (result.state !== 'ready') return result;
+      const mismatch = { state: 'denied', reason: 'The read response did not match the request.' } as const;
+      if (request.kind === 'discoverWorkspaces') {
+        const reply = parseDiscoveryReply(result.value, request.id, request.page);
+        return reply ? { state: 'ready', value: reply } : mismatch;
+      }
       const kind = request.kind === 'getConfig' ? 'config' : 'workspaces';
-      if (result.state === 'ready' && (result.value.kind !== kind || result.value.requestId !== request.id))
-        return { state: 'denied', reason: 'The read response did not match the request.' };
-      return result;
+      return result.value.kind !== kind || result.value.requestId !== request.id ? mismatch : result;
     };
     for (const route of ['same-host', 'lan'] as const) {
       signal?.throwIfAborted();
@@ -96,6 +107,8 @@ export class CodeReadRoutes {
       if (result.state !== 'unavailable') return correlated(result);
     }
     signal?.throwIfAborted();
+    // The relay has only the general workspace listing. Discovery is served by a verified direct session.
+    if (request.kind === 'discoverWorkspaces') return unavailable;
     const relayState = () => {
       const pair = relay.pair();
       if (!pair) return unavailable;
@@ -109,4 +122,14 @@ export class CodeReadRoutes {
     signal?.throwIfAborted();
     return epoch === this.epoch ? relayState() ?? correlated(result) : scopeChanged;
   }
+
+  /** List the workspaces this device's direct read grant covers, with their current revisions. */
+  async discover(id: string, page?: WorkspaceDiscoveryPage, signal?: AbortSignal): Promise<CodeReadResult<WorkspaceDiscoveryReply>> {
+    const result = await this.read({ id, kind: 'discoverWorkspaces', ...(page ? { page } : {}) }, noRelay, signal);
+    if (result.state !== 'ready') return result;
+    return result.value.kind === 'workspaceDiscovery' ? { state: 'ready', value: result.value } :
+      { state: 'denied', reason: 'The read response did not match the request.' };
+  }
 }
+
+const noRelay = { pair: () => undefined, read: async () => unavailable };

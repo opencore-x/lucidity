@@ -96,3 +96,103 @@ test('a result held across a lease change is withheld', async () => {
   release();
   await denied;
 });
+
+const discover = (page?: unknown) => ({ id, kind: 'discoverWorkspaces', ...(page === undefined ? {} : { page }) });
+
+test('discovery lists only the granted Main conversation at its current revision', async () => {
+  const f = fixture();
+  // Extra registry data in the snapshot must not leak into discovery.
+  Object.assign(f.snapshot.checkout, { path: '/Users/synthetic/repo', branch: 'main' });
+  assert.deepEqual(await f.reads.read(discover(), () => f.session), {
+    kind: 'workspaceDiscovery', requestId: id, workspaces: [{ repoId: scope.repoId, label: 'Main', revision: 'revision-1' }],
+  });
+  assert.equal(f.calls(), 1);
+  // A cleared conversation has a new revision the lease does not cover. Nothing is listed.
+  f.snapshot.checkout.revision = 'revision-2';
+  assert.deepEqual(await f.reads.read(discover(), () => f.session), { kind: 'workspaceDiscovery', requestId: id, workspaces: [] });
+  // A settings-only lease covers no conversation and reads no history.
+  const settingsOnly = fixture();
+  delete settingsOnly.session.lease.history;
+  settingsOnly.session.lease.settings = true;
+  assert.deepEqual(await settingsOnly.reads.read(discover(), () => settingsOnly.session), { kind: 'workspaceDiscovery', requestId: id, workspaces: [] });
+  assert.equal(settingsOnly.calls(), 0);
+});
+
+test('discovery omits a Main checkout the daemon policy refuses and any unreadable scope', async () => {
+  const { session } = fixture();
+  for (const history of [() => { throw new OfflineReadDenied(); }, () => { throw new Error('This repository is not available on the paired computer.'); },
+    async () => ({ workers: [], checkout: { repoId: 'another/repo', conversationId: 'x', revision: 'revision-1' } })]) {
+    const reads = new ScopedComputerReads({ authority, now: () => 1000, config: () => assert.fail('Unexpected Settings read'), history });
+    assert.deepEqual(await reads.read(discover(), () => session), { kind: 'workspaceDiscovery', requestId: id, workspaces: [] });
+  }
+});
+
+test('discovery labels a granted Worker and never lists another or an archived one', async () => {
+  const { session } = fixture();
+  const workerId = '01900000-0000-7000-8000-000000000010';
+  session.lease.history = { repoId: scope.repoId, workerId, revision: '0' };
+  const worker = { workerId, repoId: scope.repoId, title: 'Synthetic worker', brief: '', path: '/Users/synthetic/worktree',
+    workspaceId: workerId, conversationId: 'worker', state: 'ready' as 'ready' | 'archived',
+    createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+  let rows = [worker];
+  const targets: unknown[] = [];
+  const reads = new ScopedComputerReads({ authority, now: () => 1000,
+    config: () => assert.fail('Unexpected Settings read'), history: target => { targets.push(target); return { workers: rows }; } });
+  const listed = async () => (await reads.read(discover(), () => session) as { workspaces: unknown[] }).workspaces;
+  assert.deepEqual(await listed(), [{ repoId: scope.repoId, workerId, label: 'Synthetic worker', revision: '0' }]);
+  worker.title = '   ';
+  assert.deepEqual(await listed(), [{ repoId: scope.repoId, workerId, label: 'Worktree', revision: '0' }]);
+  worker.title = 'x'.repeat(500);
+  assert.equal(((await listed())[0] as { label: string }).label.length, 200);
+  rows = [{ ...worker, workerId: '01900000-0000-7000-8000-000000000011' }];
+  assert.deepEqual(await listed(), []);
+  rows = [worker, { ...worker, workerId: '01900000-0000-7000-8000-000000000011' }];
+  assert.deepEqual(await listed(), []);
+  rows = [worker];
+  worker.state = 'archived';
+  assert.deepEqual(await listed(), []);
+  // The history source only ever sees the lease's own scope.
+  assert.ok(targets.every(target => JSON.stringify(target) === JSON.stringify(session.lease.history)));
+});
+
+test('discovery checks identity, compatibility and lease before and after reading', async () => {
+  const cases: Array<(f: ReturnType<typeof fixture>) => void> = [
+    f => { f.session.peer = { ...f.session.peer, deviceId: 'wrong' }; },
+    f => { f.session.peer = { ...f.session.peer, protocol: 2 }; },
+    f => { f.session.compatible = false; },
+    f => f.expire(),
+  ];
+  for (const change of cases) {
+    const f = fixture();
+    change(f);
+    await assert.rejects(f.reads.read(discover(), () => f.session), OfflineReadDenied);
+    assert.equal(f.calls(), 0);
+  }
+  const f = fixture();
+  await assert.rejects(f.reads.read(discover(), () => undefined), OfflineReadDenied);
+  for (const during of [(s: OfflineReadSession) => { s.lease.id = 'replacement'; },
+    (s: OfflineReadSession) => { s.lease.history = { ...s.lease.history!, revision: 'revision-2' }; },
+    (s: OfflineReadSession) => { s.compatible = false; }]) {
+    const g = fixture();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const reads = new ScopedComputerReads({ authority, now: () => 1000,
+      config: () => assert.fail('Unexpected Settings read'), history: async () => { await held; return g.snapshot; } });
+    const answer = assert.rejects(reads.read(discover(), () => g.session), OfflineReadDenied);
+    during(g.session);
+    release();
+    await answer;
+  }
+});
+
+test('discovery pages are bounded and carry no other input', async () => {
+  const f = fixture();
+  for (const page of [{ limit: 0 }, { limit: 21 }, { limit: 1.5 }, { after: '' }, { after: 'not a cursor' }, { path: '/' }, null])
+    await assert.rejects(f.reads.read(discover(page), () => f.session), OfflineReadDenied);
+  await assert.rejects(f.reads.read({ ...discover(), repoId: scope.repoId }, () => f.session), OfflineReadDenied);
+  await assert.rejects(f.reads.read({ ...discover(), senderKind: 'agent' }, () => f.session), OfflineReadDenied);
+  assert.equal(f.calls(), 0);
+  assert.deepEqual(await f.reads.read(discover({ limit: 1, after: JSON.stringify([scope.repoId, '']) }), () => f.session),
+    { kind: 'workspaceDiscovery', requestId: id, workspaces: [] });
+  assert.deepEqual((await f.reads.read(discover({ limit: 1 }), () => f.session) as { workspaces: unknown[] }).workspaces.length, 1);
+});

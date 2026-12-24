@@ -1,17 +1,21 @@
 import { request } from 'node:http';
 import { isAbsolute } from 'node:path';
-import { ConfigResponseSchema, WorkspaceSnapshotSchema, type ConfigResponse } from '@lucidity/shared';
+import {
+  ConfigResponseSchema, WorkspaceSnapshotSchema, parseDiscoveryReply,
+  type ConfigResponse, type WorkspaceDiscoveryPage, type WorkspaceDiscoveryReply,
+} from '@lucidity/shared';
 import { z } from 'zod';
 
 export type HostReadRequest = { id: string } & (
   { kind: 'getConfig' } |
   { kind: 'workspaces'; command: { action: 'history'; repoId: string; revision: string } &
-    ({ checkout: true } | { workerId: string }) }
+    ({ checkout: true } | { workerId: string }) } |
+  { kind: 'discoverWorkspaces'; page?: WorkspaceDiscoveryPage }
 );
 const historyResponse = z.strictObject({ kind: z.literal('workspaces'), requestId: z.uuidv7(),
   snapshot: WorkspaceSnapshotSchema.pick({ workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true }).strict(),
 });
-type Response = ConfigResponse | z.infer<typeof historyResponse>;
+type Response = ConfigResponse | z.infer<typeof historyResponse> | WorkspaceDiscoveryReply;
 type Result<T> = { status: 'ready'; computerId: string; response: T } |
   { status: 'unavailable' } | { status: 'denied' };
 export type HostReadResult = Result<Response>;
@@ -96,8 +100,9 @@ export class HostReadClient {
 
   read(body: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> {
     return this.send(signal, (target, budget) => exchange(socketTarget(target), '/read', body, budget, payload => {
-      const response = body.kind === 'getConfig' ? ConfigResponseSchema.parse(payload) : historyResponse.parse(payload);
-      if (response.requestId !== body.id) throw Error('Unexpected host read response.');
+      const response = body.kind === 'getConfig' ? ConfigResponseSchema.parse(payload) :
+        body.kind === 'workspaces' ? historyResponse.parse(payload) : parseDiscoveryReply(payload, body.id, body.page);
+      if (response?.requestId !== body.id) throw Error('Unexpected host read response.');
       return response;
     }));
   }
