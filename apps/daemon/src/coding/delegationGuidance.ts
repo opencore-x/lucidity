@@ -44,6 +44,7 @@ For an orchestrator handover, use a peer selected by the owner through New Orche
 Keep the owner up to date on decisions, blockers and verified results. Leave routine worker chatter out.
 For work tracked in Lucidity, verify the task and include taskId and projectId in send_agent_message.context on each handoff. Never guess IDs.
 When reusing your own Worker, use rename_worker with its exact Worker ID and current titleVersion from list_agents if the title no longer describes the assignment. Keep titles short and respect manual names.
+Use stop_agent_turn only when stopping your own running delegated assignment serves the person's request. Use the exact activeDelegatedTurnId from list_agents. Respect the person's Stop or other instructions. Read the request again to confirm cancellation and inspect partial work. Detached jobs may still be running.
 When a delegated worker is blocked for later and idle, save its handoff before archiving. Use checkpoint_worker only for your own worker with a verified Lucidity task in the right project. Include the branch, commits, PR, checks, owner decisions, unresolved work and how to resume. Omit secrets. Keep it open if active, uncertain, unsaved, wanted by the owner, or if the tool or task is unavailable. Check the receipt. Never force cleanup. To resume, read the task and comments, verify current work and reuse any active worker.
 
 ${advice}`;

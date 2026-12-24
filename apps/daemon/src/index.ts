@@ -564,6 +564,7 @@ async function main(): Promise<void> {
     batch: id => roomClient.batchQueued(id),
     waiting: scope => roomClient.waitingIn(scope),
     cancel: id => roomClient.cancelQueued(id),
+    stopActive: (id, attribution) => roomClient.stopActiveAgentTurn(id, attribution),
     routing: {
       active: () => repositoryPolicy.active(),
       transfer: (source, target, initial) => {
@@ -843,7 +844,7 @@ async function main(): Promise<void> {
         ctx.send(event);
       };
       try {
-        await runCodeTurn({ ...request, linkedResult, linkedReply, exchangePolicy }, {
+        await runCodeTurn({ ...request, linkedResult, linkedReply, exchangePolicy, previousStop: prepared.previousStop }, {
           orchestrationMode: !request.scheduledTaskId && !request.teamRequest && (request.workerId || request.mode === 'in-place')
             ? workspaces.orchestration.view(request).mode : undefined,
           taskRunsComputer: computerId(),

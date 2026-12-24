@@ -60,6 +60,7 @@ export function registerAgentTools(server: McpServer) {
     'Find Lucidity Build conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
     'Returns currentAgentId, nextRequestId and currentOwner (verified account name/handle when available) for sending. Select the exact id; ask if multiple agents match. ' +
     'Omit repo_id to include all accessible repositories. Each worktree agent has title, shortName (as get_worktrees reports it, such as "Worktree 83") and workerId. ' +
+    'A running assignment on your own direct Worker includes its activeDelegatedTurnId. ' +
     'query finds an agent by name: case-insensitive, matched against title, shortName or workerId, exact matches first. Short names repeat across repositories, so check every returned repoId before choosing. ' +
     'Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
     { repo_id: z.string().min(1).max(300).optional(),
@@ -68,6 +69,19 @@ export function registerAgentTools(server: McpServer) {
       offset: z.number().int().min(0).max(10000).optional().describe('Pagination offset: integer 0-10000; use nextOffset.') },
     readOnly, ({ repo_id, ...page }) => result({ action: 'list', repoId: repo_id, ...page }));
   const mode = process.env.LUCIDITY_ORCHESTRATION_MODE;
+  if (mode === 'orchestrator') server.tool('stop_agent_turn',
+    'Request a stop for your own direct Worker’s exact running delegated assignment in this repository. ' +
+    'Use the workerId, repoId and activeDelegatedTurnId from a fresh list_agents result. Respect all owner instructions. ' +
+    'Read the message again to confirm cancellation. A stop request does not establish that detached jobs have exited.',
+    { worker_id: requestId.describe('Exact Worker UUID from list_agents.'), repo_id: z.string().min(1).max(300),
+      request_id: requestId.describe('Exact activeDelegatedTurnId from list_agents. Retry only with this same ID.'),
+      reason: z.string().trim().min(1).max(500).optional().describe('Short explanation for the owner and Worker. Omit secrets.') },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    ({ worker_id, repo_id, request_id, reason }) => {
+      const turnToken = turnRequestId('workerNaming');
+      if (!turnToken) return localDaemonToolError(new Error(NO_ACTIVE_TURN));
+      return result({ action: 'stop-agent-turn', workerId: worker_id, repoId: repo_id, requestId: request_id, reason, turnToken });
+    });
   if (mode === 'orchestrator') server.tool('rename_worker',
     'Change the display title of your own ready Worker in this repository. Use workerId, repoId and titleVersion from a fresh list_agents result. ' +
     'Choose a short title for its current assignment. Manual names are protected. This neither starts nor interrupts a turn.',
