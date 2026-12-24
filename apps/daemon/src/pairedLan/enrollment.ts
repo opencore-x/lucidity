@@ -166,24 +166,30 @@ export function pairedLanEnrollment(options: Options) {
         deadline > now() && deadline - issuedAt === PAIRED_LAN_ENROLLMENT_WINDOW_MS;
       const resultPath = '/requests/' + id;
       if (!valid()) return;
-      const allowedUntil = options.authorize(pair, offer.read);
+      let read = offer.read;
+      let allowedUntil = options.authorize(pair, read);
+      // A conversation the Mac does not allow is left out. Settings is not lost with it.
+      if (!allowedUntil && read.settings) {
+        read = { settings: true };
+        allowedUntil = options.authorize(pair, read);
+      }
       if (!lanClientKey(request) || !allowedUntil || allowedUntil <= now()) {
         await call(identity, resultPath, 'DELETE', signal);
         return;
       }
       const saved = options.store.records().find(entry => entry.enrollment.lease.id === id);
       if (saved) {
-        if (grant(saved.fingerprint256) && sameLanRead(saved.enrollment.lease.read, offer.read))
+        if (grant(saved.fingerprint256) && sameLanRead(saved.enrollment.lease.read, read))
           await call(identity, resultPath + '/result', 'PUT', signal, saved.enrollment);
         return;
       }
       const certs = await options.issue(request, runtime.endpoint.hostname, signal);
       if (!certs || !valid() || certs.server !== runtime.serverCertificate || certs.validFrom > now()) return;
       const expiresAt = Math.min(issuedAt + PAIRED_LAN_LEASE_MS, allowedUntil, certs.validTo);
-      const live = () => valid() && expiresAt > now() && (options.authorize(pair, offer.read) ?? 0) >= expiresAt;
+      const live = () => valid() && expiresAt > now() && (options.authorize(pair, read) ?? 0) >= expiresAt;
       const enrollment = LanEnrollment.parse({ pair, endpoint: runtime.endpoint,
         anchor: certs.anchor, client: certs.client, server: certs.server,
-        lease: { id, issuedAt, expiresAt, read: offer.read } });
+        lease: { id, issuedAt, expiresAt, read } });
       if (!live() || !await options.store.install({ enrollment, fingerprint256: certs.fingerprint256 }, now(), live) || !live()) return;
       await call(identity, resultPath + '/result', 'PUT', signal, enrollment);
     })().finally(() => { if (running === task) running = undefined; });

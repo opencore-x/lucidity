@@ -20,7 +20,7 @@ On explicit revocation call `revoke` with the verified pair. The host checks for
 
 It keeps a CA and server identity in `paired-lan-control` under the daemon directory, using certificates built by `@peculiar/x509` over Node's WebCrypto, because the LibreSSL on stock macOS cannot certify a public key alone. The identity is replaced when it is damaged, within 30 days of expiry, or when the Mac is paired again. Files with loose permissions or links are refused, not repaired.
 
-It starts listening once the relay reports this build ready and the control plane confirms the pairing, on the first private IPv4 address of an `en` interface. It keeps listening while the Mac is offline, and after a restart waits for the relay again. It rebinds when the address changes and closes on relay refusal, a withdrawn or replaced pairing, sign-out and shutdown. This account's paired devices may read Settings and one requested conversation, with Main only where in-place work is allowed. Leases still last five minutes.
+It starts listening once the relay reports this build ready and the control plane confirms the pairing, on the first private IPv4 address of an `en` interface. It keeps listening while the Mac is offline, and after a restart waits for the relay again. It rebinds when the address changes and closes on relay refusal, a withdrawn or replaced pairing, sign-out and shutdown. This account's paired devices may read Settings and one requested conversation, with Main only where in-place work is allowed. Asking for Main where it is not allowed gets a lease for Settings alone, and the control plane and the client accept that narrowing and nothing else. Leases still last five minutes.
 
 ## Discovery contract
 

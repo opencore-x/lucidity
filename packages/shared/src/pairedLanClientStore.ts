@@ -1,11 +1,15 @@
 import { z } from 'zod';
-import { LanEnrollment, PAIRED_LAN_LEASE_MS, sameLanRead, type LanPair } from './pairedLanEnrollment.js';
+import {
+  grantsLanRead, LanEnrollment, LanOffer, PAIRED_LAN_LEASE_MS, sameLanRead, type LanPair,
+} from './pairedLanEnrollment.js';
 import { samePairedLanScope } from './pairedLanReads.js';
 import type { LanClientSelection, PairedLanProtectedClient } from './pairedLanClientEnrollment.js';
 
 const stored = z.strictObject({
   version: z.literal(1),
-  active: z.strictObject({ handle: z.string().min(1).max(128), enrollment: LanEnrollment }).optional(),
+  active: z.strictObject({ handle: z.string().min(1).max(128), enrollment: LanEnrollment,
+    /** What was asked for. The lease may hold less, and then it answers only this request. */
+    asked: LanOffer.shape.read.optional() }).optional(),
   revoked: z.array(z.string().max(120)).max(4096),
 });
 type NativeIdentity = Pick<PairedLanProtectedClient, 'prepare' | 'sign' | 'discard'> & {
@@ -46,12 +50,12 @@ export function pairedLanClientStore(options: {
     catch (error) { failed = true; throw error; }
   };
   const binding = (pair: LanPair) => pair.generation + ':' + pair.deviceRecord;
-  const selected = (revision: string, enrollment: LanEnrollment) => {
+  const selected = (revision: string, enrollment: LanEnrollment, asked = enrollment.lease.read) => {
     const current = options.current();
     const { pair, lease } = enrollment;
     return current?.revision === revision && current.generation === pair.generation &&
       current.daemonRelease === pair.daemonRelease && current.release === pair.clientRelease &&
-      samePairedLanScope(current.scope, pair.peer) && sameLanRead(current.read, lease.read) &&
+      samePairedLanScope(current.scope, pair.peer) && sameLanRead(current.read, asked) && grantsLanRead(asked, lease.read) &&
       lease.issuedAt <= now() && lease.expiresAt > now() && lease.expiresAt - lease.issuedAt <= PAIRED_LAN_LEASE_MS;
   };
   return {
@@ -67,17 +71,19 @@ export function pairedLanClientStore(options: {
     load: revision => serialize(async () => {
       const saved = await load();
       const active = saved.active;
-      if (!active || saved.revoked.includes(binding(active.enrollment.pair)) || !selected(revision, active.enrollment)) return;
+      if (!active || saved.revoked.includes(binding(active.enrollment.pair)) ||
+          !selected(revision, active.enrollment, active.asked)) return;
       if (!withdrawing.has(active.handle) && await options.native.matchesIdentity(active.handle, active.enrollment) &&
-          !withdrawing.has(active.handle) && selected(revision, active.enrollment)) return active;
+          !withdrawing.has(active.handle) && selected(revision, active.enrollment, active.asked)) return active;
     }),
     install: (revision, handle, enrollment, signal) => serialize(async () => {
       const saved = await load();
-      const valid = () => !signal.aborted && selected(revision, enrollment) && !withdrawing.has(handle) && !saved.revoked.includes(binding(enrollment.pair));
+      const asked = options.current()?.read;
+      const valid = () => !signal.aborted && selected(revision, enrollment, asked) && !withdrawing.has(handle) && !saved.revoked.includes(binding(enrollment.pair));
       if (!valid() || (saved.active && binding(saved.active.enrollment.pair) === binding(enrollment.pair) &&
           saved.active.enrollment.lease.issuedAt >= enrollment.lease.issuedAt)) return false;
       if (!await options.native.installIdentity(revision, handle, enrollment) || !valid()) return false;
-      await persist({ ...saved, active: { handle, enrollment } });
+      await persist({ ...saved, active: { handle, enrollment, asked } });
       if (!valid()) {
         await persist(saved);
         return false;
