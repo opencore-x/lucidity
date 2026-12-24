@@ -18,6 +18,7 @@ import { loadDeviceProfile, saveDeviceProfile } from './deviceProfile.js';
 import { DesktopHostReadEnrollment, type HostReadRegistration } from './hostReadEnrollment.js';
 import { HostReadCredentialFile } from './hostReadCredential.js';
 import { SupervisedHostReads } from './supervisedHostReads.js';
+import { DesktopHostWrites } from './hostWrites.js';
 import { selectOfflineConversation, type OfflineStartup } from './offlineDiscovery.js';
 import { CodeReadRoutes, ControlDeviceProfileSchema, DEVICE_INSTALLATION_PROOF_HEADER, type ControlDeviceProfile,
   type CodeReadRequest } from '@lucidity/shared';
@@ -29,6 +30,7 @@ interface Options {
   name: string;
   release?: string;
   hostReadDirectory?: string;
+  hostWriteDirectory?: string;
   encryption: CredentialEncryption;
   openBrowser(url: string): Promise<void>;
   approved?(): void;
@@ -59,6 +61,7 @@ export class DesktopConnection {
   readonly hostReads?: SupervisedHostReads;
   private readonly hostEnrollment?: DesktopHostReadEnrollment;
   private hostRegistration?: HostReadRegistration;
+  readonly hostWrites?: DesktopHostWrites;
   private signingOut = false;
   private deviceList?: DeviceList;
   private installationProof?: string;
@@ -81,7 +84,15 @@ export class DesktopConnection {
   constructor(private readonly options: Options) {
     this.devices = new AccountDevicesClient(options.apiUrl, () => this.auth.credential);
     this.auth = new DesktopAuth({ ...options, changed: () => this.synchronize() });
-    const { release, hostReadDirectory: directory } = options;
+    const { release, hostReadDirectory: directory, hostWriteDirectory } = options;
+    if (release && hostWriteDirectory) {
+      this.hostWrites = new DesktopHostWrites({ apiUrl: options.apiUrl, release, directory: hostWriteDirectory,
+        current: () => ({
+          view: { ...this.view, signInRequired: this.view.signInRequired || this.updates?.signInRequired || this.signingOut },
+          credential: this.closed ? undefined : this.auth.credential,
+        }),
+        localLink: () => this.local.deviceRosterLink(true) });
+    }
     if (release && directory) {
       const store = new HostReadCredentialFile(options.directory, options.encryption);
       const view = () => {
@@ -143,6 +154,7 @@ export class DesktopConnection {
     this.signingOut = true;
     this.hostRegistration = undefined;
     const cleared = this.hostEnrollment?.invalidate();
+    await this.hostWrites?.invalidate();
     this.codeReadRoutes.bind();
     this.client?.close(); this.updates?.close();
     try {
@@ -185,7 +197,7 @@ export class DesktopConnection {
     }
     if (this.closed) throw new Error('Desktop connection is closed.');
     if (credential !== this.auth.credential) throw new Error('Your account changed. Reopen Devices.');
-    if (this.hostEnrollment && credential && !this.signingOut && client === this.client && deviceId === this.auth.deviceId &&
+    if ((this.hostEnrollment || this.hostWrites) && credential && !this.signingOut && client === this.client && deviceId === this.auth.deviceId &&
         link && this.installationProof)
       this.hostRegistration = { credential, deviceId, link, installationProof: this.installationProof };
     const list = await this.devices.list();
@@ -300,7 +312,7 @@ export class DesktopConnection {
     }, signal);
   }
 
-  close(): void { this.closed = true; this.hostEnrollment?.close(); this.codeReadRoutes.bind(); this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
+  close(): void { this.closed = true; this.hostEnrollment?.close(); this.hostWrites?.close(); this.codeReadRoutes.bind(); this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
 
   private synchronize(): void {
     if (this.closed) return;
@@ -371,6 +383,7 @@ export class DesktopConnection {
   private publish(): void {
     if (this.closed) return;
     void this.hostEnrollment?.update(this.hostRegistration);
+    void this.hostWrites?.update(this.hostRegistration);
     const connection = this.view;
     if (this.memoryComputerId && (connection.auth !== 'signed-in' || !connection.presence?.daemonConnected
       || connection.presence.computer?.id !== this.memoryComputerId)) {

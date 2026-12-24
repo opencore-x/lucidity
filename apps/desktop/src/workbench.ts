@@ -30,6 +30,7 @@ import type { AgentModelOption, AiUsage } from '@lucidity/shared';
 import { automationJobRows } from './automations.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests, SubscriptionUsage } from './protocol.js';
 import type { SupervisedHostReads } from './supervisedHostReads.js';
+import type { DesktopHostWrites } from './hostWrites.js';
 import { discoverOfflineWorkspaces } from './offlineDiscovery.js';
 
 const desktopCodeTrace = createCodeTurnTrace('desktop', process.env.LUCIDITY_CODE_TURN_TRACE === '1');
@@ -54,6 +55,7 @@ export interface WorkbenchConnection {
   readonly view: ConnectionView;
   readonly client?: RoomClient;
   readonly hostReads?: Pick<SupervisedHostReads, 'read'>;
+  readonly hostWrites?: Pick<DesktopHostWrites, 'bind' | 'route' | 'covers'>;
   readonly verifiedCodeWrites?: VerifiedCodeWriteProvider;
   ensureCapability?(request: DoctorRequest): void;
   doctorProgress?(id: string): DoctorProgress | undefined;
@@ -203,6 +205,10 @@ export class RemoteWorkbench {
     this.codeTrace = deliveryOptions.trace ?? desktopCodeTrace;
     this.deliveryStore = deliveryOptions.store ?? new MemoryDeliveryStore();
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
+    connection.hostWrites?.bind(() => [...this.entries.values()].flatMap(entry => {
+      const { repoId, workerId } = entry.workspace;
+      return repoId && workerId && this.takesSameMac(entry) ? [{ repoId, workerId }] : [];
+    }));
     this.poll = setInterval(() => {
       if (!visible() || !this.online || !this.ready || !this.activeId) return;
       void this.refreshAccounts('poll');
@@ -354,7 +360,10 @@ export class RemoteWorkbench {
         composerNotice: entry.local && !this.ready
           ? 'Offline. Reading from this Mac, read-only.'
           : canQueue && !this.ready
-          ? 'Your computer is away. Messages send when it is back.'
+          ? entry.workspace.repoId && entry.workspace.workerId && this.takesSameMac(entry) &&
+            this.connection.hostWrites?.covers({ repoId: entry.workspace.repoId, workerId: entry.workspace.workerId })
+            ? 'Relay unreachable. Messages go straight to this Mac.'
+            : 'Your computer is away. Messages send when it is back.'
           : !this.online
           ? connection.connected && connection.presence?.daemonConnected === false ? 'Your computer is offline.' : 'Reconnecting to your computer…'
           : !this.ready ? connection.message ?? 'Checking computer compatibility…'
@@ -897,7 +906,8 @@ export class RemoteWorkbench {
     const id = item.request.id, entry = this.entries.get(item.workspaceId), epoch = this.epoch;
     if (item.error || !entry || this.closed || this.savingDeliveries.has(id) || this.deliveries.get(id) !== item || item.identity !== this.identity) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
-    if (!this.ready || this.earlierDelivery(item)) { this.scheduleDelivery(item); return; }
+    if (this.earlierDelivery(item)) { this.scheduleDelivery(item); return; }
+    if (!this.ready) return this.deliverSameMac(item, entry);
     const account = this.exclusive(entry);
     // Do not upload or spend delivery retries while waiting for a fresh route.
     if (checkingAccountRoute(account)) return;
@@ -1029,6 +1039,70 @@ export class RemoteWorkbench {
         this.scheduleDelivery(latest, this.ready && connection !== this.attachmentReconnect ? 0 : retryDelay);
       }
       this.publish();
+    }
+  }
+  /** A writable worktree the computer itself listed, with no account lock. Never Main. */
+  private takesSameMac(entry: Conversation) {
+    return !entry.local && !!entry.workspace.workerId && entry.workspace.mode !== 'in-place' && !!entry.workspace.writable &&
+      !this.archiving.has(entry) && !this.exclusive(entry);
+  }
+  /** The relay cannot take this message, so offer it to the daemon on this Mac. No route leaves it waiting.
+   * A refusal is final. Anything that may have left is checked by receipt before either route sends it again. */
+  private async deliverSameMac(item: Delivery, entry: Conversation) {
+    const id = item.request.id, epoch = this.epoch, writes = this.connection.hostWrites;
+    const { repoId, workerId } = entry.workspace;
+    if (!writes || item.frozen || !repoId || !workerId || item.needsImageUpload || !this.takesSameMac(entry) ||
+        item.request.repoId !== repoId || item.request.workerId !== workerId || !isVerifiedWorktreeText(item.request)) {
+      this.scheduleDelivery(item); return;
+    }
+    let latest = item;
+    const kept = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === latest &&
+      this.entries.get(item.workspaceId) === entry;
+    // The relay coming back hands the message back to it.
+    const current = () => kept() && !this.ready && !this.savingDeliveries.has(id) && this.connection.view.auth === 'signed-in';
+    const unsure = 'Your computer could not safely confirm this saved message. Review the conversation before retrying.';
+    this.deliveryBusy.add(id);
+    try {
+      const route = await writes.route({ repoId, workerId });
+      if (!route || !current()) return;
+      const frozen = freezeCodeSend(route.scope, item.request, codeDigest);
+      if (item.unsent) {
+        // Persist before dispatch. A crash after this is checked, never replayed blindly.
+        const sent = { ...item, unsent: undefined };
+        this.savingDeliveries.add(id);
+        try { await this.deliveryStore.put(sent); }
+        finally { this.savingDeliveries.delete(id); }
+        if (!current()) return;
+        latest = sent; this.deliveries.set(id, sent); this.firstSends.delete(id);
+      } else {
+        const known = await route.receipt(frozen);
+        if (!kept() || known.state === 'unavailable') return;
+        if (known.state !== 'receipt') return this.failDelivery(latest, known.reason);
+        const decision = codeReceiptDecision(known.value, id, item.revision, frozen.digest);
+        if (decision === 'accepted') return this.acceptedOnThisMac(id, entry);
+        if (decision !== 'resend') return this.failDelivery(latest, unsure);
+        if (!current()) return;
+        this.firstSends.delete(id);
+      }
+      const reply = await route.send(frozen);
+      if (!kept() || reply.state === 'unavailable') return;
+      if (reply.state !== 'receipt') return this.failDelivery(latest, reply.reason);
+      if (codeReceiptDecision(reply.value, id, item.revision, frozen.digest) !== 'accepted') return this.failDelivery(latest, unsure);
+      this.acceptedOnThisMac(id, entry);
+    } catch {
+      // Unconfirmed. The next attempt asks for the receipt first.
+    } finally {
+      this.deliveryBusy.delete(id);
+      if (this.deliveries.get(id) === latest) this.scheduleDelivery(latest);
+      this.publish();
+    }
+  }
+  private acceptedOnThisMac(id: string, entry: Conversation) {
+    this.confirmDelivery(id, true);
+    // Output still arrives by the relay. Watching now picks it up when the connection returns.
+    if (!entry.runs.get(id)?.terminated) {
+      this.connection.client?.watchTurn(id, 0, false);
+      this.watches.add(id);
     }
   }
   private verifiedWriteScope(provider: VerifiedCodeWriteProvider) {
