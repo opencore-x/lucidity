@@ -68,6 +68,16 @@ These fixtures supply separate trusted pairing and Code write grants. They drive
 
 Installed routing stays off. The existing optional relay controller observation provides the current controller and approved runtime, while the daemon has no production issuer of scoped write grants. A future transport must supply a unique authenticated channel ID and current pairing binding. A separate authorized issuer must bind the explicit Code write scope and worktrees to that channel, pairing generation, expiry and current daemon controller fence. The lookup must revoke stale bindings on disconnect or re-pair. Until both sources and the write transport are installed and verified, the gate denies sends and receipts. A receipt lost during revocation can be recovered by the same peer with renewed control and a fresh grant. The frozen request remains unchanged, and an explicit validated missing receipt is required before retry. Physical devices, production credentials, approvals and Terminal are outside this fixture.
 
+## Verified Code delivery and output round trip (LUCI-643)
+
+```sh
+pnpm --filter @lucidity/api exec tsx --test ../../scripts/code-chat-reliability/verifiedCodeRoundTrip.test.ts
+```
+
+Run with the workspace dependencies and compiled shared package available. The test uses a temporary Desktop file outbox with a synthetic encryption adapter, separate fixtures for write and receive-only grants, private HTTP loopback, and disposable daemon SQLite. It drops eight acknowledgements after commit, reopens the outbox, and recovers each receipt through a second verified write route. It then starts Desktop and mobile scoped output watchers and drops their first route after the first saved delta. Each worktree must record exactly one SQLite acceptance, one fake provider start, and one terminal event. The fixture also checks an expired write grant, controller transfer, watcher cancellation, a cancelled fake provider result, and rejection of stale or expired output.
+
+The test reports p50 and p95 across eight worktrees for submission before the outbox save to SQLite acceptance, submission to first saved delta, and output disconnect to the first resumed event. The resume interval includes the authenticated pull and the fixture's release of the next saved event. The test constructs the grants in process and does not exercise production issuers, installed client wiring, real discovery, or physical devices.
+
 ## Daemon performance
 
 Run the same profiles on the baseline and candidate using the same Node version and Mac. Enable fixture-only timing with `LUCIDITY_FIXTURE_PROFILE=1`.

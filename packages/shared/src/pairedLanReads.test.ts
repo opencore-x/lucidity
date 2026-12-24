@@ -148,3 +148,27 @@ test('all unreachable candidates share one dial budget and cancellation stops fu
   await assert.rejects(client.read(request, controller.signal), error => error === cancelled);
   assert.equal(budgets.length, 4);
 });
+
+test('a paired LAN discovery read accepts only a bounded answer to the same page', async () => {
+  const { signal } = new AbortController();
+  const discover = { id: request.id, kind: 'discoverWorkspaces', page: { limit: 1 } } as const;
+  const main = { repoId: checkout.repoId, label: 'Main', revision: '1' };
+  let body: unknown = { kind: 'workspaceDiscovery', requestId: request.id, workspaces: [main] };
+  let dials = 0;
+  const client = pairedLanReadClient(target, {
+    async resolveLocal() { return ['127.0.0.1', '127.0.0.2']; },
+    async post(_endpoint, sent) { dials++; assert.deepEqual(JSON.parse(sent), discover); return { status: 200, body: JSON.stringify(body) }; },
+  });
+  assert.deepEqual(await client.read(discover, signal), body);
+  for (const wrong of [
+    { kind: 'workspaceDiscovery', requestId: request.id, workspaces: [main, { ...main, repoId: 'fixture/other' }] },
+    { kind: 'workspaceDiscovery', requestId: request.id, workspaces: [{ ...main, path: '/Users/synthetic/repo' }] },
+    { kind: 'workspaceDiscovery', requestId: '01900000-0000-7000-8000-000000000098', workspaces: [] },
+    reply,
+  ]) {
+    body = wrong;
+    dials = 0;
+    await assert.rejects(client.read(discover, signal), { code: 'failed' });
+    assert.equal(dials, 1);
+  }
+});

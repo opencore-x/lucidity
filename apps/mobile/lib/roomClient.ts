@@ -59,6 +59,7 @@ import type {
   AttentionBoardEntry,
 } from '@lucidity/shared';
 import { FlightRecorder, type TurnRecord, type FlightRecorderStore } from './flightRecorder';
+import { MobileLanReads, type MobileLanOwner } from './mobileLanReads';
 
 export type { PrInfo, DaemonConfigView, DaemonConfigPatch };
 export type { TurnRecord } from './flightRecorder';
@@ -350,6 +351,7 @@ export type ChatEvent =
     };
 
 export interface RoomClientOptions {
+  pairedLan?: { accountId: string; deviceId: string; owner: MobileLanOwner };
   onComputer?: (presence: ComputerPresence) => void;
   onObservedEvent?: (event: HarnessStreamEvent, seq?: number, scope?: TurnScope) => void;
   /** ws(s)://host/api/room?role=phone */
@@ -633,7 +635,10 @@ export class LucidRoomClient {
   private activityAnnounced = false;
   private lastInputAt = -Infinity;
   activity(state: DeviceActivity): void {
-    if (state !== 'input') this.foreground = state === 'foreground';
+    if (state !== 'input') {
+      this.foreground = state === 'foreground';
+      this.lanReads?.setForeground(this.foreground);
+    }
     if (this.status !== 'open' || !this.computerPresence?.automaticControl) return;
     if (state === 'input') {
       if (Date.now() - this.lastInputAt < 1000) return;
@@ -663,16 +668,19 @@ export class LucidRoomClient {
     return { connection: this.supervisor.epoch, computer: this.computerEpoch, ready: this.status === 'open' && this.daemonConnected };
   }
   readonly codeReadRoutes = new CodeReadRoutes();
+  private readonly lanReads?: MobileLanReads;
+
   readCode(request: CodeReadRequest, signal?: AbortSignal) {
     if (this.closedByUser) return Promise.resolve({ state: 'denied', reason: 'The connection is closed.' } as const);
-    return this.codeReadRoutes.read(request, {
+    const relay = {
       pair: () => {
         if (this.status === 'open' && this.daemonConnected && this.verifiedPresenceEpoch === this.supervisor.epoch &&
             !this.isSocketLikelyDead())
           return { computerId: this.computerPresence?.computer?.id, protocol: this.computerPresence?.runtime?.protocol };
       },
-      read: read => this.readCodeOverRelay(read, signal),
-    }, signal);
+      read: (read: CodeReadRequest, abort = signal) => this.readCodeOverRelay(read, abort),
+    };
+    return this.lanReads?.read(request, relay, signal) ?? this.codeReadRoutes.read(request, relay, signal);
   }
 
   private async readCodeOverRelay(read: CodeReadRequest, signal?: AbortSignal) {
@@ -688,7 +696,7 @@ export class LucidRoomClient {
         onInterrupted: message => reject(new Error(message)),
         onGaveUp: () => reject(new Error('Could not read from your computer.')),
         onConfig: (config, meta) => meta.error ? reject(new Error(meta.error)) :
-          resolve({ state: 'ready', value: { kind: 'config', requestId: read.id, config } }),
+          resolve({ state: 'ready', value: { kind: 'config', requestId: read.id, config, ...meta } }),
         onWorkspaces: snapshot => resolve({ state: 'ready', value: { kind: 'workspaces', requestId: read.id, snapshot } }),
       }, CODE_FIRST_TOKEN_TIMEOUT, read.id);
     }).finally(() => { if (abort) signal?.removeEventListener('abort', abort); });
@@ -757,6 +765,7 @@ export class LucidRoomClient {
   private readonly autoIncidentReported = new Set<string>();
 
   constructor(private readonly opts: RoomClientOptions) {
+    if (opts.pairedLan) this.lanReads = new MobileLanReads(this.codeReadRoutes, opts.pairedLan.owner);
     this.recorder = new FlightRecorder({ store: opts.recorderStore });
     void this.recorder.hydrate();
   }
@@ -802,6 +811,7 @@ export class LucidRoomClient {
    * and preserve its turns if a frame arrives. Proven loss goes through normal recovery. */
   resumeForeground(): void {
     this.foreground = true;
+    this.lanReads?.setForeground(true);
     // A parked client stays parked: picking the phone up is not the same as asking for the
     // room, and if both devices reclaimed on foreground they'd trade it back and forth.
     if (this.closedByUser || this.yielded || this.refused) return;
@@ -1110,7 +1120,10 @@ export class LucidRoomClient {
       this.stopKeepalive();
       this.daemonConnected = false; // socket down → the Mac's presence in this room is unknown
       this.refused = e?.code === 4401 || e?.code === 4403 || e?.code === 4410;
-      if (this.refused) this.codeReadRoutes.bind();
+      if (this.refused) {
+        this.lanReads?.bind();
+        this.codeReadRoutes.bind();
+      }
       if (typeof e?.code === 'number') this.lastCloseCode = e.code;
       this.diag('close', typeof e?.code === 'number' ? String(e.code) : undefined);
       // Quietly end any in-flight turns on a drop — the connection toast now owns all
@@ -1486,6 +1499,19 @@ export class LucidRoomClient {
   }
 
   workspaces(command: import('@lucidity/shared').WorkspaceCommand): Promise<import('@lucidity/shared').WorkspaceSnapshot> {
+    // The scoped read protocol accepts plain history only. Opens and cursor
+    // reads retain their existing relay semantics.
+    if (this.lanReads && command.action === 'history' && command.repoId &&
+        Object.keys(command).every(key => ['action', 'repoId', 'revision', 'checkout', 'workerId'].includes(key))) {
+      const { repoId, revision, workerId, checkout } = command;
+      const history = { action: 'history' as const, repoId, ...(revision ? { revision } : {}) };
+      const target = checkout && !workerId ? { ...history, checkout: true as const }
+        : workerId && !checkout ? { ...history, workerId } : undefined;
+      if (target) return this.readCode({ kind: 'workspaces', id: uuidv7(), command: target }).then(result => {
+        if (result.state === 'ready' && result.value.kind === 'workspaces') return result.value.snapshot;
+        throw new Error(result.state === 'denied' ? result.reason : 'Could not read history. Reconnect and retry.');
+      });
+    }
     const modelRequestFailure = command.action === 'model-settings' ? 'Couldn’t load conversation model settings.'
       : command.action === 'save-model-settings' ? 'Couldn’t confirm your model settings were saved. Reopen the picker to check.'
       : command.action === 'delivery-status' ? 'Could not read the saved delivery receipt. Reconnect and retry.'
@@ -1553,6 +1579,13 @@ export class LucidRoomClient {
 
   /** Read the daemon's current config for the Daemon Settings screen (buffered reply). */
   getConfig(cb: AskCallbacks['onConfig'], onError?: (m: string) => void): void {
+    if (this.lanReads) {
+      void this.readCode({ kind: 'getConfig', id: uuidv7() }).then(result => {
+        if (result.state === 'ready' && result.value.kind === 'config') cb?.(result.value.config, result.value);
+        else onError?.(result.state === 'denied' ? result.reason : 'Could not read computer settings.');
+      }, () => onError?.('Could not read computer settings.'));
+      return;
+    }
     this.enqueue(
       { kind: 'getConfig' },
       { onDelta: () => {}, onDone: () => {}, onError: onError ?? (() => {}), onConfig: cb }
@@ -1712,6 +1745,7 @@ export class LucidRoomClient {
 
   close(): void {
     this.closedByUser = true;
+    this.lanReads?.close();
     this.codeReadRoutes.bind();
     for (const finish of this.controlWaiters) finish(new Error('Connection closed. Your draft is kept.'));
     this.flushRecorder(); // persist the ledger before the client is torn down
@@ -1854,7 +1888,11 @@ export class LucidRoomClient {
       this.verifiedPresenceEpoch = parsed.success ? this.supervisor.epoch : undefined;
       if (parsed.success) {
         const computerId = parsed.data.computer?.id;
-        this.codeReadRoutes.observePair(computerId, parsed.data.runtime?.protocol);
+        const protocol = parsed.data.runtime?.protocol;
+        const pairing = this.opts.pairedLan;
+        if (this.lanReads && pairing) {
+          this.lanReads.bind(computerId && protocol ? { accountId: pairing.accountId, deviceId: pairing.deviceId, computerId, protocol } : undefined);
+        } else this.codeReadRoutes.observePair(computerId, protocol);
         if (computerId && this.lastComputerId && this.lastComputerId !== computerId) {
           this.computerEpoch++;
           this.turnScopes.clear();
@@ -1881,7 +1919,7 @@ export class LucidRoomClient {
         this.opts.onYield?.(parsed.data.readOnly ? 'rejected' : null);
         for (const finish of this.controlWaiters) finish(parsed.data.readOnly
           ? new Error('Another device still has control. Your draft is kept. Try Send again.') : undefined);
-      }
+      } else this.lanReads?.bind();
       const connected = msg.daemonConnected === true;
       const m = typeof msg.machine === 'string' ? msg.machine : null;
       const wasConnected = this.daemonConnected;
@@ -1904,6 +1942,7 @@ export class LucidRoomClient {
     if (msg.type === 'device_conflict') {
       const outcome: DeviceYield = msg.outcome === 'evicted' ? 'evicted' : 'rejected';
       this.yielded = outcome;
+      this.lanReads?.bind();
       for (const finish of this.controlWaiters) finish(new Error('Another device took control. Your draft is kept.'));
       this.diag('yield', outcome);
       this.setStatus('closed');

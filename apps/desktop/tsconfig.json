@@ -9,6 +9,7 @@
       "@lucidity/shared/quick-add": ["../../packages/shared/src/quickAdd.ts"],
       "@lucidity/shared/attachment-peer": ["../../packages/shared/src/attachmentPeer.ts"],
       "@lucidity/shared/room-client": ["../../packages/shared/src/roomClient.ts"],
+      "@lucidity/shared/client-code-writes": ["../../packages/shared/src/clientCodeWrites.ts"],
       "@lucidity/shared/thinking-orb": ["../../packages/shared/src/thinking-orb/index.ts"],
       "@lucidity/shared/chat-activity": ["../../packages/shared/src/chatActivity.ts"],
       "@lucidity/shared/device-proof-file": ["../../packages/shared/src/deviceProofFile.ts"],

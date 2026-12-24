@@ -220,6 +220,38 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
     }
     assert.equal(relayCalls, 2);
   });
+
+  await t.test('a cold reader discovers the granted conversation, then reads its revisioned history', async () => {
+    // A new supervisor with no saved repository, Worker or revision.
+    const cold = new CodeReadRoutes(() => now);
+    cold.bind(peer);
+    assert.equal((await cold.probe('lan', expected => client.probe(expected, signal))).state, 'ready');
+    const before = historyReads;
+    const discovered = await cold.discover(id, { limit: 1 }, signal);
+    assert.deepEqual(discovered, { state: 'ready', value: { kind: 'workspaceDiscovery', requestId: id,
+      workspaces: [{ repoId: scope.repoId, label: 'Main', revision: scope.revision }] } });
+    assert.ok(discovered.state === 'ready');
+    const [selected] = discovered.value.workspaces;
+    const history = await cold.read({ id, kind: 'workspaces', command: { action: 'history', checkout: true,
+      repoId: selected!.repoId, revision: selected!.revision } }, relay, signal);
+    assert.equal(history.state, 'ready');
+    assert.equal(historyReads, before + 2);
+    // Paging past the only entry lists nothing, and an invalid cursor is refused by the host.
+    assert.deepEqual(await cold.discover(id, { after: JSON.stringify([scope.repoId, '']) }, signal),
+      { state: 'ready', value: { kind: 'workspaceDiscovery', requestId: id, workspaces: [] } });
+    assert.equal((await cold.discover(id, { after: 'not a cursor' }, signal)).state, 'denied');
+    // Revocation and a wrong peer are final. Discovery never asks the relay.
+    relayAvailable = true;
+    enrolled = false;
+    assert.equal((await cold.discover(id, undefined, signal)).state, 'denied');
+    enrolled = true;
+    const wrongPeer = new CodeReadRoutes(() => now);
+    wrongPeer.bind({ ...peer, deviceId: 'another-client' });
+    assert.equal((await wrongPeer.probe('lan', expected => client.probe(expected, signal))).state, 'denied');
+    assert.equal((await wrongPeer.discover(id, undefined, signal)).state, 'denied');
+    relayAvailable = false;
+    assert.equal(relayCalls, 2);
+  });
 });
 
 test('daemon lifecycle requires verified grants for each device and stops serving on authority change', async t => {
