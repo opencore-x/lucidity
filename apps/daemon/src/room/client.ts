@@ -9,6 +9,7 @@ import { diskFailure } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
+import { finishTurn, recordObservedStop, requestTurnStop, type StopAttribution } from '../coding/turnCancellation.js';
 import type { ChatAttachment, FileUploadMetadata, HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
 import { WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
@@ -398,10 +399,18 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   const structured = req.kind === 'ask' && (req.dayPlan ? 'day-plan' : req.projectPlan ? 'project-plan' : undefined);
   let deferTerminal = false;
   let terminal: Record<string, unknown> | undefined;
+  let resultBuffered = false;
   const send = (frame: unknown) => {
     const event = frame as Record<string, unknown>;
     if (deferTerminal && event?.requestId === req.id && (['done', 'error', 'cancelled'].includes(String(event.type)) || ['ask', 'briefing', 'attention'].includes(String(event.kind)))) {
-      terminal ??= event;
+      if (!terminal) {
+        terminal = event;
+        if (req.kind === 'code') {
+          resultBuffered = !signal?.aborted;
+          const controller = inFlight?.get(req.id);
+          if (controller) finishTurn(controller);
+        }
+      }
       return;
     }
     sendFrame(structured ? { ...event, purpose: structured } : frame);
@@ -748,8 +757,11 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   if (req.kind === 'cancel') {
     const controller = inFlight?.get(req.targetId);
     if (controller) {
-      controller.abort();
-      // The owner publishes cancellation after the provider and workspace are released.
+      requestTurnStop(deps.turnLogs.runtime, req.targetId, controller, {
+        // Owner controls arrive through the paired room, not through the internal queue.
+        actor: deps.recordAcceptance && req.senderKind === 'human' ? 'owner' : 'unknown',
+      });
+      // Dispatch publishes cancellation after the provider and workspace are released.
     } else {
       await deps.controls?.interrupt(req.targetId);
       // Completion can beat Stop while its terminal frame is lost in transit. Replay
@@ -1172,7 +1184,11 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     deps.controls?.end(req.id);
     inFlight?.delete(req.id);
     deferTerminal = false;
-    if (signal?.aborted) send({ type: 'cancelled', requestId: req.id });
+    if (signal?.aborted && !resultBuffered && !(req.kind === 'code' && terminal?.type === 'done')) {
+      if (req.kind === 'code' && outerSignal?.aborted && !ownController.signal.aborted)
+        recordObservedStop(deps.turnLogs.runtime, req.id, 'system');
+      send({ type: 'cancelled', requestId: req.id });
+    }
     else if (terminal) send(terminal);
     if (req.kind === 'code') deps.workspaces?.refreshOverview(req);
   }
@@ -1259,6 +1275,7 @@ export interface RoomClientHandle {
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
+  stopActiveAgentTurn(id: string, attribution: StopAttribution): boolean;
   /** Steer a queued agent message into the turn running in its conversation. Resolves the joined
    * turn's ID, or undefined when nothing is running and the message stays queued. */
   steerQueued(id: string, joining?: (activeId: string) => void): Promise<string | undefined>;
@@ -1909,7 +1926,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf || parsed.scheduledTaskId) || parsed.senderKind !== 'agent')
       throw new Error('Expected an attributed Code agent message.');
     durableQueue!.enqueue(parsed);
-  }, cancelQueued: id => durableQueue!.cancelUnstarted(id), async steerQueued(id, joining) {
+  }, cancelQueued: id => durableQueue!.cancelUnstarted(id),
+    stopActiveAgentTurn: (id, attribution) => !stopped && !signal?.aborted &&
+      requestTurnStop(turnLogs.runtime, id, inFlight.get(id), attribution), async steerQueued(id, joining) {
     const activeId = durableQueue!.runningBeside(id);
     if (!activeId) return undefined;
     joining?.(activeId);

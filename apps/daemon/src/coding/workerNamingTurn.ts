@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-// A roster id identifies a conversation. Only its scoped MCP server gets the live turn token.
+// A roster id identifies a conversation. Only its scoped MCP server gets the live Orchestrator turn token.
 const turns = new Map<string, { requestId: string; sourceId: string; signal?: AbortSignal }>();
 
 export function openWorkerNamingTurn(requestId: string, sourceId: string, signal?: AbortSignal) {

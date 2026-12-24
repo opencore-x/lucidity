@@ -20,6 +20,22 @@ includes the effective title and its version. Refresh the list if a newer title
 won. A rename preserves the worktree and any running turn, respects manual
 names, and leaves the title eligible for automatic naming on a future assignment.
 
+## Stop a running assignment
+
+An active Orchestrator can use `stop_agent_turn` with `workerId`, `repoId` and
+`activeDelegatedTurnId` from a fresh `list_agents` result. The request targets
+that exact delegated turn on a direct Worker. Use the same ID after a timeout.
+The tool returns `stop-requested` until the daemon records the terminal outcome.
+Use `read_agent_message` to confirm what happened and review any partial work.
+Detached jobs can outlive the turn.
+
+The first accepted stop keeps its attribution. A saved cancellation can name
+the owner, Orchestrator or daemon when that source is known. A generic provider
+or connection interruption supplies no actor and can leave the outcome
+unconfirmed. An optional reason is limited to 500 characters. Status, linked
+replies, and the Worker's next authorized turn carry it as historical data.
+Stopping a turn does not schedule a replacement.
+
 ## Transfer original screenshots
 
 For work that depends on screenshots, call `list_agent_images` in the source

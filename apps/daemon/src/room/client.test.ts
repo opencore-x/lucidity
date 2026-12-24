@@ -15,6 +15,7 @@ import {
 } from './client.js';
 import { computerRuntime } from './computer.js';
 import { TurnLogStore } from '../turnLog.js';
+import { cancellationStatus, requestTurnStop } from '../coding/turnCancellation.js';
 import { createAttentionPublisher } from '../attention.js';
 import { AgentControls } from '../agentControls.js';
 import { AutomationService } from '../automations/service.js';
@@ -256,6 +257,36 @@ test('cancel waits for the running owner to release before publishing its termin
   release();
   await run;
   assert.deepEqual(sent, [{ type: 'cancelled', requestId: rid(984) }]);
+});
+
+test('owner stop owns its attribution and a completed Code reply survives a stop race', async () => {
+  const logs = tmpStore();
+  const { deps } = harness({}, logs);
+  deps.recordAcceptance = true;
+  deps.send = frame => {
+    const event = frame as Record<string, unknown>;
+    if (typeof event.requestId === 'string') logs.append(event.requestId, event);
+  };
+  const targetId = rid(2984);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>(done => { entered = done; });
+  const working = new Promise<void>(done => { release = done; });
+  deps.codeHandler = async (_, ctx) => {
+    entered();
+    await working;
+    ctx.send({ type: 'done', requestId: targetId, text: 'Actual result' });
+  };
+  const delivery = dispatchRequest(JSON.stringify({ id: targetId, kind: 'code', repoId: 'repo', prompt: 'work', stream: true }), deps);
+  await started;
+  try {
+    await dispatchRequest(JSON.stringify({ id: rid(2985), kind: 'cancel', targetId }), deps);
+    assert.equal(requestTurnStop(logs.runtime, targetId, deps.inFlight?.get(targetId),
+      { actor: 'orchestrator', reason: 'Late retry' }), true);
+    assert.deepEqual(cancellationStatus(logs.runtime, targetId), { phase: 'requested', actor: 'owner' });
+  } finally { release(); }
+  await delivery;
+  assert.equal(logs.runtime.terminal(targetId)?.text, 'Actual result');
+  assert.deepEqual(cancellationStatus(logs.runtime, targetId), { phase: 'unconfirmed', actor: 'owner' });
 });
 
 test('a late Stop replays completed work without appending another terminal', async () => {
