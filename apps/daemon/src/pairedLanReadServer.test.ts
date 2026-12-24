@@ -35,6 +35,7 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
   let configReads = 0;
   let historyReads = 0;
   let held: { entered(): void; release: Promise<void> } | undefined;
+  let currentRevision = scope.revision;
   const reads = new ScopedComputerReads({
     authority: () => peer, now: () => now,
     config: () => { configReads++; return settings; },
@@ -43,7 +44,7 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
       historyReads++;
       held?.entered();
       await held?.release;
-      return { workers: [], checkout: { ...target, conversationId: 'fixture-history' } };
+      return { workers: [], checkout: { ...target, revision: currentRevision, conversationId: 'fixture-history' } };
     },
   });
   async function serve(identity: typeof certs.server) {
@@ -251,6 +252,19 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
     assert.equal((await wrongPeer.discover(id, undefined, signal)).state, 'denied');
     relayAvailable = false;
     assert.equal(relayCalls, 2);
+  });
+
+  await t.test('a cleared Main is answered as moved, so an open relay may serve it', async () => {
+    const moved = new CodeReadRoutes(() => now);
+    moved.bind(peer);
+    assert.equal((await moved.probe('lan', expected => client.probe(expected, signal))).state, 'ready');
+    currentRevision = '2';
+    const unnamed = { id, kind: 'workspaces', command: { action: 'history', checkout: true, repoId: scope.repoId } } as const;
+    for (const request of [unnamed, historyRequest])
+      assert.deepEqual(await moved.read(request, relay, signal), { state: 'unavailable' });
+    // Naming a revision the lease never covered is still a plain denial.
+    assert.equal((await moved.read({ ...unnamed, command: { ...unnamed.command, revision: '2' } }, relay, signal)).state, 'denied');
+    currentRevision = scope.revision;
   });
 });
 
