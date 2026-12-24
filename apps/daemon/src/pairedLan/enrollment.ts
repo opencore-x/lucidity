@@ -39,6 +39,8 @@ type Options = {
 export async function loadLanHostPairing(apiUrl: string, identity: LanControlIdentity, signal: AbortSignal, fetcher?: typeof fetch) {
   const response = await pairedLanControlClient(apiUrl, fetcher)(identity, '/host', 'GET', signal);
   if (response.status === 200) return LanHostSelection.parse(await response.json());
+  // Only a refusal withdraws the pairing. A failing server or proxy says nothing about it.
+  if (![401, 403, 404].includes(response.status)) throw Error('Paired LAN control is unavailable.');
 }
 
 function matches(runtime: HostRuntime, pair: LanPair) {
