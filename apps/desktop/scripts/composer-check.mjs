@@ -2022,6 +2022,26 @@ try {
     const time = label.querySelector('time').getBoundingClientRect();
     return Math.abs(sender.top - time.top) < 2 && time.left - sender.right < 20;
   })()`), 'time sits immediately after the sender');
+  const handoffLabel = `document.querySelector('${handoffMessage} .agent-handoff-label')`;
+  const checkNarrowHandoff = async (origin, filename) => {
+    await evaluate(`${handoffLabel}.style.width = '220px'`);
+    try {
+      const layout = await evaluate(`(() => {
+        const label = ${handoffLabel};
+        const bounds = label.getBoundingClientRect();
+        const time = label.querySelector('time').getBoundingClientRect();
+        return { origin: label.querySelector('.agent-handoff-origin').textContent, width: bounds.width,
+          fits: label.scrollWidth <= label.clientWidth && time.left >= bounds.left && time.right <= bounds.right &&
+            time.top >= bounds.top && time.bottom <= bounds.bottom };
+      })()`);
+      assert.deepEqual(layout, { origin, width: 220, fits: true }, 'attribution and timestamp fit the narrow label');
+      await writeFile(path.join(output, filename), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    } finally {
+      await evaluate(`${handoffLabel}.style.removeProperty('width')`);
+    }
+  };
+  await checkNarrowHandoff('Agent message · Desktop Distribution Implementation · 1 hr ago', 'agent-handoff-narrow.png');
+
   const ordinaryHandoff = handoffRun.agentHandoff;
   handoffRun.agentHandoff = { ...ordinaryHandoff, kind: 'team-request',
     owner: { id: '01900000-0000-7000-8000-000000000141', name: 'Fixture Owner', handle: null, avatarUrl: null },
@@ -2035,15 +2055,7 @@ try {
     const origin = label.querySelector('.agent-handoff-origin').getBoundingClientRect();
     return owner.bottom <= origin.top;
   })()`), 'team request owner sits above the approval details');
-  assert.ok(await evaluate(`(() => {
-    const label = document.querySelector('${handoffMessage} .agent-handoff-label');
-    label.style.width = '220px';
-    const bounds = label.getBoundingClientRect();
-    const time = label.querySelector('time').getBoundingClientRect();
-    const fits = label.scrollWidth <= label.clientWidth && time.right <= bounds.right;
-    label.style.removeProperty('width');
-    return fits;
-  })()`), 'long sender details wrap without a detached or overflowing timestamp');
+  await checkNarrowHandoff('Approved by Fixture Approver · 1 hr ago', 'team-request-narrow.png');
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
   handoffRun.agentHandoff = ordinaryHandoff;
