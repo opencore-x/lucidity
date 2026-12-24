@@ -198,6 +198,8 @@ export interface Snapshot {
   workReady?: boolean;
   attachmentReconnect?: number;
   restoringWorkspaces?: boolean;
+  /** Offline, and this Mac refused to list its conversations. */
+  localAccessRefused?: boolean;
   desktopNavigation?: { accountId: string; computerId: string; connection: number };
   usage?: SubscriptionUsage;
   workspaces: Workspace[];

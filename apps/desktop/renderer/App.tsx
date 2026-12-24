@@ -1164,6 +1164,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
               offline={away}
               unlisted={cached}
               restoring={snapshot?.restoringWorkspaces}
+              localAccessRefused={snapshot?.localAccessRefused}
               selected={wsId} collapsed={ui.collapsedRepos}
               reviewedWorktreeRuns={ui.reviewedWorktreeRuns}
               repositoryOrder={ui.repositoryOrder} worktreeOrder={ui.worktreeOrder}
