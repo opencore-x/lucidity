@@ -14,6 +14,8 @@ const TICK_MS = 15_000;
 
 export function usePairedLanEnrollment(accountId: string | null | undefined, deviceId: string | null,
   getToken: React.RefObject<() => Promise<string | null>>) {
+  // Another account never asks for the last one's conversation.
+  React.useEffect(() => () => viewedLanConversation.set(undefined), [accountId]);
   React.useEffect(() => {
     if (!installedLanReadsEnabled || !accountId) return;
     const owner = pairedLanEnrollmentOwner({
@@ -43,7 +45,6 @@ export function usePairedLanEnrollment(accountId: string | null | undefined, dev
       stopViewing();
       stopComputer();
       owner.dispose();
-      viewedLanConversation.set(undefined);
     };
   }, [accountId, deviceId, getToken]);
 }
