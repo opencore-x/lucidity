@@ -2,7 +2,7 @@ import { historyKey, useOlderHistory } from '@/lib/historyPages';
 import { worktreeActivity } from '@/lib/worktree-sync';
 import { desktopWorkspaceRepos, worktreeDisplayName, type WorkspaceMenuProps } from '@/lib/worktree-menu';
 import { apiClient } from '@/api/client';
-import { CodeTaskLinkContext, createCodeTaskLinks } from '@/lib/codeTaskLinks';
+import { CodeTaskLinkContext, createCodeTaskLinks, taskIdentifierResolver } from '@/lib/codeTaskLinks';
 import { CodeReferenceContext } from '@/lib/codeReferences';
 import { useAuth } from '@clerk/clerk-expo';
 import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
@@ -407,7 +407,9 @@ export default function CodeScreen() {
     (id, signal) => apiClient(`/api/tasks/${id}`, { signal }),
     reason => Alert.alert('Could not open task', reason === 'invalid' ? 'This Lucidity link is invalid.'
       : reason === 'unavailable' ? 'This task was deleted or your account does not have access.'
+      : reason === 'ambiguous' ? 'This identifier matches tasks in more than one project.'
       : 'Check your connection and try again.'),
+    taskIdentifierResolver((path, signal) => apiClient(path, { signal })),
   ), []);
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the

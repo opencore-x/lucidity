@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { taskSharePath, type Task } from '@lucidity/shared';
 import { useSheetStore } from '../stores/sheetStore';
-import { createCodeTaskLinks } from './codeTaskLinks';
+import { createCodeTaskLinks, taskIdentifierResolver } from './codeTaskLinks';
 
 const taskId = '019dd044-9b22-7040-a7df-11c932265af4';
 const commentId = '019dd044-9b22-7040-a7df-11c932265af5';
@@ -15,9 +15,11 @@ function fixture() {
   sheet().resetState();
   const requests: { id: string; signal: AbortSignal; resolve: (task: Task) => void; reject: (error: unknown) => void }[] = [];
   const errors: string[] = [];
+  const request = (id: string, signal: AbortSignal) => new Promise<Task>((resolve, reject) => requests.push({ id, signal, resolve, reject }));
   const handler = createCodeTaskLinks(
-    (id, signal) => new Promise<Task>((resolve, reject) => requests.push({ id, signal, resolve, reject })),
+    request,
     reason => errors.push(reason),
+    (identifier, signal) => request(`identifier:${identifier}`, signal),
   );
   return { ...handler, requests, errors };
 }
@@ -97,4 +99,61 @@ test('denied access, missing tasks, mismatched responses and offline failures ne
   await Promise.resolve();
   assert.deepEqual(errors, ['unavailable', 'unavailable', 'unavailable', 'network', 'unavailable']);
   assert.deepEqual(sheet().taskStack, []);
+});
+
+test('a transcript task identifier opens the task its resolver verified', async () => {
+  const { open, requests, errors } = fixture();
+  assert.equal(open('/task/LUCI-638'), true);
+  open('/task/LUCI-638');
+  assert.deepEqual(requests.map(request => request.id), ['identifier:LUCI-638']);
+  requests[0].resolve(task);
+  await Promise.resolve();
+  assert.deepEqual(sheet().taskStack, [task]);
+  assert.equal(sheet().commentFocus, null);
+  assert.deepEqual(errors, []);
+});
+
+test('identifier failures say why and a newer tap or conversation change wins', async () => {
+  const { open, requests, errors, cancel } = fixture();
+  for (const status of [404, 403, 409, 500]) {
+    open('/task/LUCI-638');
+    requests.at(-1)!.reject({ status });
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.deepEqual(errors, ['unavailable', 'unavailable', 'ambiguous', 'network']);
+  for (const url of ['/task/LUCI-638?commentId=x', '/task/luci-638', '/task/LUCI-0']) open(url);
+  assert.deepEqual(errors.slice(4), ['invalid', 'invalid', 'invalid']);
+  assert.equal(requests.length, 4);
+  open('/task/LUCI-638');
+  open('/task/LUCI-639');
+  assert.ok(requests[4].signal.aborted);
+  requests[4].resolve({ ...task, title: 'Stale' });
+  cancel();
+  assert.ok(requests[5].signal.aborted);
+  requests[5].resolve(task);
+  await Promise.resolve();
+  assert.deepEqual(sheet().taskStack, []);
+  assert.equal(errors.length, 7);
+});
+
+test('without an identifier resolver a reference cannot open anything', () => {
+  sheet().resetState();
+  const errors: string[] = [];
+  const loads: string[] = [];
+  const { open } = createCodeTaskLinks(async id => { loads.push(id); return task; }, reason => errors.push(reason));
+  assert.equal(open('/task/LUCI-638'), true);
+  assert.deepEqual([loads, errors], [[], ['invalid']]);
+});
+
+test('the identifier route must answer for the identifier that was tapped', async () => {
+  const paths: string[] = [];
+  let reply: unknown = { task, identifier: 'LUCI-640', matchedOn: 'LUCI-638', redirected: true };
+  const resolve = taskIdentifierResolver(async path => { paths.push(path); return reply; });
+  const signal = new AbortController().signal;
+  assert.equal(await resolve('LUCI-638', signal), task);
+  assert.deepEqual(paths, ['/api/tasks/by-identifier/LUCI-638']);
+  for (const wrong of [{ task, matchedOn: 'LUCI-639' }, { matchedOn: 'LUCI-638' }, { task: {}, matchedOn: 'LUCI-638' }, undefined]) {
+    reply = wrong;
+    await assert.rejects(resolve('LUCI-638', signal), (error: { status?: number }) => error.status === 404);
+  }
 });

@@ -67,7 +67,7 @@ function codeScreen(connection: () => RoomSnapshot, load: () => Promise<void>, f
     '@/lib/historyPages': { historyKey: noop, useOlderHistory: noop },
     '@/lib/worktree-sync': { worktreeActivity: noop },
     '@/lib/worktree-menu': workspaceMenu,
-    '@/lib/codeTaskLinks': { CodeTaskLinkContext: React.createContext(null), createCodeTaskLinks: () => ({ cancel: noop }) },
+    '@/lib/codeTaskLinks': { CodeTaskLinkContext: React.createContext(null), createCodeTaskLinks: () => ({ cancel: noop }), taskIdentifierResolver: noop },
     '@/lib/codeReferences': { CodeReferenceContext: React.createContext(null) },
     '@/stores/pendingCodingActivityStore': { usePendingCodingActivityStore: noop },
     '@/lib/codingProgressNotification': { viewCodingConversation: noop },
