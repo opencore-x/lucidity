@@ -6,6 +6,7 @@ import Animated, {
   cancelAnimation,
   interpolate,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
@@ -40,6 +41,9 @@ import {
   type SlotGeometry,
   BAR_SAFE_AREA_OVERLAP,
 } from './barGeometry';
+
+/** How far the open fan dims the screen behind it. The fan and bar draw above it at full strength. */
+export const MENU_SCRIM_OPACITY = 0.45;
 
 /** The compact bar stays anchored while overflow destinations fan out above More. */
 const CIRCLE_TAB: PillTab = { icon: ChevronUp, label: 'More' };
@@ -188,6 +192,14 @@ export function LucidTabBar({
     return () => sub.remove();
   }, [isMenuOpen, closeMenu]);
 
+  // Follows the fan in, or appears at once when motion is reduced, as the fan's items do.
+  const reducedMotion = useReducedMotion();
+  const scrimStyle = useAnimatedStyle(() => ({
+    opacity: reducedMotion
+      ? MENU_SCRIM_OPACITY
+      : interpolate(menuProgress.get(), [0, 1], [0, MENU_SCRIM_OPACITY], 'clamp'),
+  }));
+
   const pillAnimatedStyle = useAnimatedStyle(() => ({
     width: pillWidth,
     height: PILL_HEIGHT,
@@ -269,8 +281,13 @@ export function LucidTabBar({
           // Absolute insets resolve against the padding box, so without cancelling the wrap's
           // horizontal padding the backdrop leaves a live 16pt strip down each edge.
           style={[StyleSheet.absoluteFill, { marginHorizontal: -TAB_BAR_HORIZONTAL_PADDING }]}
-          onPress={closeMenu}
-        />
+          onPress={closeMenu}>
+          {/* Dims every screen the bar floats over, Code included, so the fan stands out. */}
+          <Animated.View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, styles.scrim, scrimStyle]}
+          />
+        </Pressable>
       ) : null}
       {/* Rides above the pill, where the native BottomAccessory used to sit. That container
           supplied the glass itself, which is why LucidAccessory draws no background of its own —
@@ -523,6 +540,9 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     paddingHorizontal: TAB_BAR_HORIZONTAL_PADDING,
+  },
+  scrim: {
+    backgroundColor: '#000',
   },
   row: {
     flexDirection: 'row',
