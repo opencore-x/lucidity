@@ -154,6 +154,8 @@ try {
   };
   const assertRecovered = async name => {
     await until(() => terminalOpens.includes(worker.workerId), 'the terminal to open');
+    await sleep(500);
+    assert.deepEqual(terminalOpens, [worker.workerId], 'restoring never opens a shell in another workspace');
     await until(() => overviewReads > 0, 'Activity to be read');
     await until(async () => (await text('.explorer-sidebar')).includes('Restored activity'), 'Activity to show');
     assert.ok((await selected()).includes('Saved worktree'));

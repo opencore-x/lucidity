@@ -452,7 +452,10 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
       .map(item => ui.opened.includes(item.id) ? { ...item, opened: true } : item);
   }, [accountId, cached, computerId, savedSnapshot, snapshot, ui.closedRepositories, ui.opened]);
   // A saved view names workspaces the computer has not listed yet. Nothing may ask about them until it has.
-  const selectedWorkspace = cached ? ui.activeWorkspace ?? savedSnapshot?.activeId : snapshot?.activeId;
+  // The first list arrives with the computer's own selection. Hold the saved one until restore has applied it.
+  const [selectionRestored, setSelectionRestored] = useState(false);
+  const restoringSelection = !selectionRestored && sidebarWorkspaces.some(item => item.id === ui.activeWorkspace);
+  const selectedWorkspace = cached || restoringSelection ? ui.activeWorkspace ?? savedSnapshot?.activeId : snapshot?.activeId;
   const ws = sidebarWorkspaces.find(w => w.id === selectedWorkspace) || sidebarWorkspaces.find(w => w.opened !== false);
   const wsId = ws?.id;
   const fast = useComposerFast(active && !cached ? ws : undefined, sidebarWorkspaces);
@@ -620,10 +623,14 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     return () => { active = false; windowStateChanged = true; unsubscribe(); };
   }, []);
   useEffect(() => {
-    if (!ready || !snapshot?.workspaces.length || navigationRestored.current) return;
+    if (!ready || !snapshot?.workspaces.length) return;
+    // The computer selects before it reads history, so stop holding as soon as it agrees.
+    if (snapshot.activeId === latestUI.current.activeWorkspace) setSelectionRestored(true);
+    if (navigationRestored.current) return;
     navigationRestored.current = true;
     const previous = snapshot.workspaces.find(item => item.id === latestUI.current.activeWorkspace);
-    if (previous && previous.id !== snapshot.activeId) void activateWorkspace(previous);
+    if (previous && previous.id !== snapshot.activeId) void activateWorkspace(previous).finally(() => setSelectionRestored(true));
+    else setSelectionRestored(true);
   }, [ready, snapshot]);
   useEffect(() => {
     try {
