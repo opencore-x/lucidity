@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, type ReactNode } from 'react';
-import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
+import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MarkdownCodeBlock } from './CodeBlock';
 import { api, errorText } from './api';
@@ -7,10 +7,10 @@ import { rendererCodeTrace } from './codeTurnTrace';
 import { useStreamingText } from './useStreamingText';
 import { resolveMessageLink } from '../src/messageLinks';
 import { codePromptDisplay } from '../src/codePromptDisplay';
-import { remarkTaskReferences } from '../src/taskReferences';
+import { githubRepository } from '@lucidity/shared';
+import { remarkCodeReferences, TASK_REFERENCE_CLASS, taskReferenceProps } from '../src/taskReferences';
 import './taskReferences.css';
 
-const plugins = [remarkGfm, remarkTaskReferences];
 
 function MarkdownTable({ children }: { children?: ReactNode }) {
   return <div className="markdown-table" role="region" aria-label="Table" tabIndex={0}>
@@ -20,13 +20,17 @@ function MarkdownTable({ children }: { children?: ReactNode }) {
 
 // Draft edits and unrelated workspace snapshots must not reparse chat history.
 // Primitive text props also survive the fresh objects received over IPC.
-export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, traceRequestId, workspacePath, onOpenFile, onError }: {
+export const MessageMarkdown = memo(function MessageMarkdown({ text, live = false, humanPrompt = false, traceRequestId, workspacePath, repoHtmlUrl, onOpenFile, onOpenTask, onError }: {
   text: string;
   live?: boolean;
   humanPrompt?: boolean;
   traceRequestId?: string;
   workspacePath: string;
+  /** The conversation repository's trusted GitHub page. Issue references link only with it. */
+  repoHtmlUrl?: string;
   onOpenFile: (path: string, line?: number, column?: number) => void;
+  /** Opens a task identifier. Without it identifiers keep their styling and stay plain text. */
+  onOpenTask?: (identifier: string) => void;
   onError: (message: string) => void;
 }) {
   const visible = useStreamingText(text, live);
@@ -45,6 +49,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
     return () => cancelAnimationFrame(frame);
   }, [traceRequestId, hasText]);
   const prompt = useMemo(() => humanPrompt ? codePromptDisplay(visible) : undefined, [humanPrompt, visible]);
+  const repository = useMemo(() => githubRepository(repoHtmlUrl), [repoHtmlUrl]);
+  const remarkPlugins = useMemo<Options['remarkPlugins']>(() => [remarkGfm, [remarkCodeReferences, { repository }]], [repository]);
   const components = useMemo<Components>(() => ({
     pre: MarkdownCodeBlock,
     table: MarkdownTable,
@@ -64,9 +70,15 @@ export const MessageMarkdown = memo(function MessageMarkdown({ text, live = fals
       } catch (cause) { onError(errorText(cause)); }
     }}>{children}</a>,
     img: () => null,
-  }), [onError, onOpenFile, prompt, workspacePath]);
+    span: ({ node, className, children, ...props }) => {
+      const identifier = node?.properties?.dataTaskIdentifier;
+      if (className !== TASK_REFERENCE_CLASS || !onOpenTask || typeof identifier !== 'string')
+        return <span className={className} {...props}>{children}</span>;
+      return <span className={className} {...props} {...taskReferenceProps(identifier, onOpenTask)}>{children}</span>;
+    },
+  }), [onError, onOpenFile, onOpenTask, prompt, workspacePath]);
   // A new transport chunk can arrive before the reveal advances. Preserve the
   // parsed tree until visible text changes instead of parsing the old text twice.
-  return useMemo(() => <Markdown remarkPlugins={plugins} components={components}
-    urlTransform={url => /^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url)}>{prompt?.text ?? visible}</Markdown>, [prompt, visible, components]);
+  return useMemo(() => <Markdown remarkPlugins={remarkPlugins} components={components}
+    urlTransform={url => /^(?:file:|[a-z]:[\\/])/i.test(url) ? url : defaultUrlTransform(url)}>{prompt?.text ?? visible}</Markdown>, [prompt, visible, components, remarkPlugins]);
 });

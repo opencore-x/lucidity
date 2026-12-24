@@ -10,6 +10,9 @@
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
+.task-reference[role="link"] { cursor: pointer; }
+.task-reference[role="link"]:hover { background: #93d3ae24; }
+.task-reference[role="link"]:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
 @media (prefers-contrast: more) {
   .task-reference { box-shadow: inset 0 0 0 1px var(--accent-border); }
 }
