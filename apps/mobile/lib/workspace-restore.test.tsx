@@ -55,6 +55,7 @@ function codeScreen(connection: () => RoomSnapshot, load: () => Promise<void>, f
     '@/hooks/useWorktreesContext': { useWorktreesState: () => ({ ...worktrees,
       restoringWorkspaces: useWorkspaceRestore(connection().daemonConnected ? 'mini' : undefined, load),
     }) },
+    '@/lib/pairedLanViewing': { useViewedLanConversation: noop },
     '@/hooks/useLucidAsk': { EMPTY_MESSAGES: [], useLucid: () => ({
       ...connection(), getSnapshot: connection, activeRepo: 'example', openRepos: ['example'],
       getCodeConnection: () => ({
