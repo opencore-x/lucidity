@@ -781,6 +781,21 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
     openFile(path);
     setLocation(line ? { path, line, column: column ?? 1, key: Date.now() } : undefined);
   }, [openFile]);
+  // A task identifier resolves through the signed-in API. Only the latest click may navigate, and
+  // switching account, computer, conversation or mode drops a slow answer instead of following it.
+  const taskReferenceRequest = useRef(0);
+  useLayoutEffect(() => () => { taskReferenceRequest.current++; }, [accountId, computerId, wsId, active]);
+  // The shell passes a new onOpenTask on every render. A stable handler keeps transcripts memoized.
+  const openTaskRef = useRef(onOpenTask);
+  useLayoutEffect(() => { openTaskRef.current = onOpenTask; }, [onOpenTask]);
+  const openTaskReference = useCallback((identifier: string) => {
+    const request = ++taskReferenceRequest.current;
+    api.request('taskResolve', { identifier }).then(task => {
+      if (request === taskReferenceRequest.current) openTaskRef.current?.(task.id);
+    }, cause => {
+      if (request === taskReferenceRequest.current) setError(errorText(cause));
+    });
+  }, [setError]);
   function closeChanges() {
     setDiff(undefined);
     if (editorView === 'changes') {
@@ -1609,10 +1624,11 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                         message.text || (message.live && message.role === 'assistant') ? (
                           message.role === 'user' || message.agentHandoff ? <ExpandableMessage text={message.text || ''}>
                             <MessageMarkdown text={message.text || ''} people={peopleJson} humanPrompt={message.role === 'user' && !message.agentHandoff && !message.agentReport}
-                              workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                              workspacePath={ws.path} repoHtmlUrl={ws.repoHtmlUrl} onOpenFile={openMessageFile} onOpenTask={onOpenTask ? openTaskReference : undefined} onError={setError} />
                           </ExpandableMessage> : <MessageMarkdown text={message.agentReport?.body ?? message.text} people={peopleJson} live={message.live && message.role === 'assistant' && active && content === 'conversation'}
                             traceRequestId={message.role === 'assistant' && !message.agentReport && active && content === 'conversation'
-                              ? tracedReplyRequestId(message.id) : undefined} workspacePath={ws.path} onOpenFile={openMessageFile} onError={setError} />
+                              ? tracedReplyRequestId(message.id) : undefined} workspacePath={ws.path} repoHtmlUrl={ws.repoHtmlUrl} onOpenFile={openMessageFile}
+                              onOpenTask={onOpenTask ? openTaskReference : undefined} onError={setError} />
                         ) : !message.images?.length && !message.attachments?.length && !message.decisions?.length && !message.live && !message.tools?.length ? (
                           <span className="thinking">
                             {message.stopped ? 'Stopped.' : 'No response received.'}

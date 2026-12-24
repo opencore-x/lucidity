@@ -15,6 +15,7 @@ import { tabBarHiddenDuringScroll, useTabBarStore } from '@/stores/tabBarStore';
 import { codeReplyMessageId } from './codeMessageReply';
 import { agentCardContent, visibleCodeAgentMessages } from './agentMessagePresentation';
 import * as codeTaskLinks from './codeTaskLinks';
+import * as codeReferences from './codeReferences';
 import * as chatTranscript from './chat-transcript';
 import * as historyGap from './historyGap';
 import * as turnRecovery from './turnRecovery';
@@ -524,6 +525,7 @@ test('Android Code catches task links even in cached Markdown and leaves other l
     '@/lib/recallSources': { recallMarkdown: (text: string) => text },
     '@/lib/codeTaskLinks': codeTaskLinks,
     '@/lib/theme': { COLORS: { dark: {} } }, '@/lib/androidTheme': { ANDROID_ACCENT: {} },
+    '@/lib/codeReferences': codeReferences,
   };
   const renderer = {} as typeof import('../components/native/MarkdownView.android');
   new Function('exports', 'require', compile('../components/native/MarkdownView.android.tsx'))(

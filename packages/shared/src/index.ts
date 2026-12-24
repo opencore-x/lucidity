@@ -500,6 +500,7 @@ export * from './videos.js';
 export * from './updateControl.js';
 export * from './codingActivity.js';
 export * from './taskSharing.js';
+export * from './codeReferences.js';
 export * from './workspaceIO.js';
 export * from './fileUploads.js';
 export * from './chatAttachments.js';

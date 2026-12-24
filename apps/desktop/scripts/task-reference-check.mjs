@@ -34,8 +34,11 @@ const overview = {title:'Desktop Code conversation search (LUCI-638)',
     {id:'c',title:'LUCI-641 host-read API coverage',summary:'Covered by API tests.',decisions:[]},
     {id:'d',title:'LUCI-629 combined connection validation',summary:'You first requested validation of already-pushed PRs, and the three-head overlay passed scoped tests and API-to-daemon enrollment for LUCI-629. UTF-8 output stayed plain, and LUCI-629.ts, LUCI-629/fix and LUCI-629-fix are not references.',decisions:['Retry the MacBook run for LUCI-629']}]};
 const state = {status:'ready',plan:null,overview};
-window.lucidityCode={platform:'darwin',subscribe(){return()=>{}},async request(method){
+const linked = 'See issue #232 and LUCI-638. Upstream other-org/tools#7 is separate.\\n\\n- \`#9 LUCI-9\` stays code\\n- [#10](https://example.test/ten) keeps its target\\n- https://example.test/page#11 and src/app.ts#L12 stay text';
+const calls = window.referenceCalls = [];
+window.lucidityCode={platform:'darwin',subscribe(){return()=>{}},async request(method,input){
  if(method==='conversationOverview') return structuredClone(state);
+ if(method==='openExternal') { calls.push(['external', input.url]); return; }
  throw Error('Unexpected request: '+method);
 }};
 const { ActivityPanel } = await import('./renderer/ActivityPanel');
@@ -48,6 +51,12 @@ createRoot(document.getElementById('root')).render(<div style={{display:'flex',h
   <main className="messages" style={{flex:1,overflow:'auto',padding:'24px 32px'}}><div className="messages-body" style={{maxWidth:760,margin:'0 auto'}}>
     <article className="message user" data-message-id="u1"><MessageMarkdown text={prompt} humanPrompt workspacePath="/fixture" onOpenFile={noop} onError={noop} /></article>
     <article className="message assistant" data-message-id="a1"><MessageMarkdown text={reply} workspacePath="/fixture" onOpenFile={noop} onError={noop} /></article>
+    <article className="message assistant" data-message-id="a2"><MessageMarkdown text={linked} workspacePath="/fixture" repoHtmlUrl="https://github.com/acme/widgets"
+      onOpenTask={identifier => calls.push(['task', identifier])} onOpenFile={noop} onError={noop} /></article>
+    <article className="message assistant" data-message-id="a3"><MessageMarkdown text="Without metadata #232 and LUCI-638 stay put." workspacePath="/fixture"
+      onOpenTask={identifier => calls.push(['task', identifier])} onOpenFile={noop} onError={noop} /></article>
+    <article className="message assistant" data-message-id="a4"><MessageMarkdown text="Another host keeps #232 as text." workspacePath="/fixture"
+      repoHtmlUrl="https://gitlab.example/acme/widgets" onOpenFile={noop} onError={noop} /></article>
   </div></main>
   <aside style={{width:380,borderLeft:'1px solid var(--line)'}}><ActivityPanel workspace={workspace} notices={notices}/></aside>
 </div>);
@@ -93,13 +102,41 @@ try {
   });
   await evaluate('document.fonts.ready');
 
-  const texts = await evaluate(`[...document.querySelectorAll('.message .task-reference')].map(e => e.textContent)`);
+  const texts = await evaluate(`[...document.querySelectorAll('[data-message-id="u1"] .task-reference, [data-message-id="a1"] .task-reference')].map(e => e.textContent)`);
   assert.deepEqual(texts, ['LUCI-638', 'LUCI-638', 'LUCI-644', 'LUCI-641', 'OPEN-11', 'LUCI-629', 'LUCI-1024'], 'transcript marks only standalone identifiers');
   assert.equal(await evaluate(`document.querySelector('.message.user strong > .task-reference')?.textContent`), 'LUCI-638', 'emphasis keeps its element around the reference');
   assert.equal(await evaluate(`[...document.querySelectorAll('.message a, .message code')].some(e => e.querySelector('.task-reference'))`), false, 'links and code stay unstyled');
   assert.equal(await evaluate(`document.querySelector('.message.user a').getAttribute('href')`), 'https://example.com/LUCI-629');
   assert.equal(await evaluate(`document.querySelector('.message.user').textContent.includes('UTF-8, SHA-256, GPT-5.5, docs/LUCI-1, LUCI-638.ts, LUCI-638/fix and LUCI-638-fix plain')`), true, 'non-task text renders unchanged');
   assert.equal(await evaluate(`document.querySelector('.message.assistant td .task-reference')?.textContent`), 'LUCI-629', 'GFM tables still render');
+  assert.equal(await evaluate(`[...document.querySelectorAll('[data-message-id="u1"] .task-reference, [data-message-id="a1"] .task-reference')].some(e => e.hasAttribute('role') || e.tabIndex >= 0)`), false,
+    'without a task opener chips stay text');
+
+  const a2 = '[data-message-id="a2"]';
+  const anchors = await evaluate(`[...document.querySelectorAll('${a2} a')].map(a => [a.textContent, a.getAttribute('href')])`);
+  assert.deepEqual(anchors, [['#232', 'https://github.com/acme/widgets/issues/232'], ['other-org/tools#7', 'https://github.com/other-org/tools/issues/7'],
+    ['#10', 'https://example.test/ten'], ['https://example.test/page#11', 'https://example.test/page#11']], 'issues link to the trusted repository, explicit links keep their targets');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${a2} .task-reference')].map(e => [e.textContent, e.getAttribute('role'), e.tabIndex])`), [['LUCI-638', 'link', 0]]);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${a2} code')].map(e => e.textContent)`), ['#9 LUCI-9'], 'inline code stays literal');
+  assert.equal(await evaluate(`document.querySelector('${a2}').textContent.includes('src/app.ts#L12 stay text')`), true, 'line anchors stay text');
+  for (const id of ['a3', 'a4']) assert.equal(await evaluate(`document.querySelectorAll('[data-message-id="${id}"] a').length`), 0, `${id}: no issue link without a trusted GitHub page`);
+  assert.equal(await evaluate(`document.querySelector('[data-message-id="a3"] .task-reference')?.getAttribute('role')`), 'link');
+  const copied = await evaluate(`(() => { const p = document.querySelector('${a2} p'); const range = document.createRange(); range.selectNodeContents(p);
+    const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); const text = selection.toString(); selection.removeAllRanges(); return text; })()`);
+  assert.equal(copied, 'See issue #232 and LUCI-638. Upstream other-org/tools#7 is separate.', 'copying keeps the original text');
+  await evaluate(`document.querySelector('${a2} .task-reference').click()`);
+  await evaluate(`document.querySelector('${a2} a').click()`);
+  await evaluate(`document.querySelector('${a2} .task-reference').focus()`);
+  await press('Enter', 'Enter', 13);
+  await press(' ', 'Space', 32);
+  await press('a', 'KeyA', 65);
+  await until(() => evaluate(`window.referenceCalls.length >= 4`));
+  assert.deepEqual(await evaluate(`window.referenceCalls`), [['task', 'LUCI-638'], ['external', 'https://github.com/acme/widgets/issues/232'], ['task', 'LUCI-638'], ['task', 'LUCI-638']],
+    'click, Enter and Space open the task once each and the issue opens externally');
+  assert.equal(await evaluate(`getComputedStyle(document.activeElement).outlineStyle`), 'solid', 'keyboard focus is visible');
+  await evaluate(`document.querySelector('${a2}').scrollIntoView({block: 'center'})`);
+  await shot('code-references.png');
+  await evaluate(`document.querySelector('.messages').scrollTop = 0; document.activeElement.blur()`);
 
   const activity = await evaluate(`[...document.querySelectorAll('.activity-panel .task-reference')].map(e => e.textContent)`);
   assert.ok(activity.length >= 9 && activity.every(text => /^[A-Z][A-Z0-9]+-\d+$/.test(text)), 'Activity marks identifiers in summary, topics and decisions');
@@ -116,7 +153,7 @@ try {
     return {whiteSpace: s.whiteSpace, color: s.color, display: s.display, background: s.backgroundColor, border: s.boxShadow, key: key.color}; })()`);
   assert.deepEqual(style, {whiteSpace: 'nowrap', color: 'rgb(237, 237, 237)', display: 'inline', background: 'rgba(255, 255, 255, 0.06)', border: 'none', key: 'color(srgb 0.929412 0.929412 0.929412 / 0.6)'});
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.task-reference')].every(e => e.firstElementChild?.matches('.task-reference-key') && e.firstElementChild.textContent.endsWith('-') && /^\\d+$/.test(e.lastChild.textContent))`), true, 'every reference draws its key separately from its number');
-  const metrics = await evaluate(`(() => { const p = [...document.querySelectorAll('.message.assistant p')].at(-1);
+  const metrics = await evaluate(`(() => { const p = [...document.querySelectorAll('[data-message-id="a1"] p')].at(-1);
     const span = [...p.querySelectorAll('.task-reference')].at(-1);
     return {rects: span.getClientRects().length}; })()`);
   assert.equal(metrics.rects, 1, 'identifier does not split across lines');
@@ -156,5 +193,5 @@ try {
   assert.deepEqual(await evaluate(`[getComputedStyle(document.querySelector('.task-reference')).boxShadow, getComputedStyle(document.querySelector('.task-reference-key')).color]`),
     ['rgba(255, 255, 255, 0.35) 0px 0px 0px 1px inset', 'rgb(237, 237, 237)'], 'increased contrast adds a rim and brings the key to full strength');
   await shot('task-references-contrast.png');
-  console.log('PASS: transcript Markdown, links, code, tables, non-task text, Activity title/summary/topics/decisions, nowrap, clamp, selection, accessible names, keyboard disclosure, 130% zoom and increased contrast.');
+  console.log('PASS: transcript Markdown, issue and task opening, links, code, tables, non-task text, Activity title/summary/topics/decisions, nowrap, clamp, selection, accessible names, keyboard disclosure, 130% zoom and increased contrast.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

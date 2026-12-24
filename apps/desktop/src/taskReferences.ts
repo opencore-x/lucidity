@@ -1,35 +1,9 @@
-import { PROJECT_KEY_MAX_LENGTH, PROJECT_KEY_MIN_LENGTH } from '@lucidity/shared';
+import { splitCodeReferences, splitTaskReferences as splitTasks, type GitHubRepository } from '@lucidity/shared';
 
 export type TaskReferenceSegment = { text: string; reference: boolean };
 
-// Uppercase hyphenated numbers that are standards, encodings or model names rather than tasks.
-// The project key pattern allows these, so a reply mentioning UTF-8 or SHA-256 would otherwise light up.
-const NOT_TASK_KEYS = new Set([
-  'AES', 'ARM', 'BS', 'CP', 'CVE', 'CWE', 'DDR', 'ECMA', 'ES', 'FIPS', 'GMT', 'GPT', 'HTTP', 'IEC',
-  'IEEE', 'IPV', 'ISO', 'LTE', 'MD', 'PCIE', 'RFC', 'RSA', 'SHA', 'SSL', 'TLS', 'UTC', 'UTF', 'WCAG', 'X86',
-]);
-
-// Mirrors the API's identifier route (`[A-Z][A-Z0-9]{1,5}-\d+`), as a standalone word. A path,
-// filename, branch or version on either side (`docs/LUCI-1`, `LUCI-1.ts`, `LUCI-1/fix`, `LUCI-1-fix`,
-// `GPT-5.5`, `CVE-2024-1234`) means it is part of something else. Sentence punctuation followed by a
-// space or the end of the text (`LUCI-1. Next`, `(LUCI-1)`) still counts.
-const pattern = new RegExp(
-  `(?<![\\w./\\\\#@-])([A-Z][A-Z0-9]{${PROJECT_KEY_MIN_LENGTH - 1},${PROJECT_KEY_MAX_LENGTH - 1}})-([1-9]\\d{0,6})(?![\\w/\\\\]|[-.:]\\w)`,
-  'g',
-);
-
 export function splitTaskReferences(text: string): TaskReferenceSegment[] {
-  const segments: TaskReferenceSegment[] = [];
-  let last = 0;
-  for (const match of text.matchAll(pattern)) {
-    if (NOT_TASK_KEYS.has(match[1]!)) continue;
-    const start = match.index!;
-    if (start > last) segments.push({ text: text.slice(last, start), reference: false });
-    segments.push({ text: match[0], reference: true });
-    last = start + match[0].length;
-  }
-  if (last < text.length) segments.push({ text: text.slice(last), reference: false });
-  return segments;
+  return splitTasks(text).map(segment => ({ text: segment.text, reference: !!segment.reference }));
 }
 
 export const TASK_REFERENCE_CLASS = 'task-reference';
@@ -41,22 +15,23 @@ export function taskReferenceParts(reference: string) {
   return { key: reference.slice(0, at), number: reference.slice(at) };
 }
 
-type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[]; data?: Record<string, unknown> };
+type MarkdownNode = { type: string; value?: string; url?: string; children?: MarkdownNode[]; data?: Record<string, unknown> };
 
-// Links keep their own styling, and code spans and blocks carry `value` rather than text children,
+// Links keep their own targets, and code spans and blocks carry `value` rather than text children,
 // so references inside them stay literal.
 const skipParents = new Set(['link', 'linkReference', 'definition']);
 
-function wrap(node: MarkdownNode) {
+function wrap(node: MarkdownNode, repository?: GitHubRepository) {
   if (!node.children || skipParents.has(node.type)) return;
   node.children = node.children.flatMap(child => {
-    if (child.type !== 'text' || !child.value) { wrap(child); return [child]; }
-    const segments = splitTaskReferences(child.value);
+    if (child.type !== 'text' || !child.value) { wrap(child, repository); return [child]; }
+    const segments = splitCodeReferences(child.value, repository);
     if (!segments.some(segment => segment.reference)) return [child];
-    return segments.map(segment => {
-      if (!segment.reference) return { type: 'text', value: segment.text };
-      const { key, number } = taskReferenceParts(segment.text);
-      return { type: 'taskReference', data: { hName: 'span', hProperties: { className: [TASK_REFERENCE_CLASS] } }, children: [
+    return segments.map(({ text, reference }): MarkdownNode => {
+      if (reference?.kind === 'issue') return { type: 'link', url: reference.url, children: [{ type: 'text', value: text }] };
+      if (reference?.kind !== 'task') return { type: 'text', value: text };
+      const { key, number } = taskReferenceParts(text);
+      return { type: 'taskReference', data: { hName: 'span', hProperties: { className: [TASK_REFERENCE_CLASS], dataTaskIdentifier: reference.identifier } }, children: [
         { type: 'taskReferenceKey', data: { hName: 'span', hProperties: { className: [TASK_REFERENCE_KEY_CLASS] } }, children: [{ type: 'text', value: key }] },
         { type: 'text', value: number },
       ] };
@@ -64,7 +39,25 @@ function wrap(node: MarkdownNode) {
   });
 }
 
+/** Remark plugin that marks task identifiers and, for a GitHub workspace, links issue references. */
+export function remarkCodeReferences(options: { repository?: GitHubRepository } = {}) {
+  return (tree: MarkdownNode) => wrap(tree, options.repository);
+}
+
 /** Remark plugin that wraps task identifiers in transcript Markdown with a styled span. */
 export function remarkTaskReferences() {
   return (tree: MarkdownNode) => wrap(tree);
+}
+
+/** Link semantics for a task chip: it opens on click, Enter or Space, and its text stays selectable. */
+export function taskReferenceProps(identifier: string, open: (identifier: string) => void) {
+  return {
+    role: 'link', tabIndex: 0, title: `Open ${identifier}`,
+    onClick: () => open(identifier),
+    onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      open(identifier);
+    },
+  } as const;
 }

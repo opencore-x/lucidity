@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { remarkTaskReferences, splitTaskReferences } from './taskReferences.js';
+import { remarkCodeReferences, remarkTaskReferences, splitTaskReferences, taskReferenceProps } from './taskReferences.js';
 
 const references = (text: string) => splitTaskReferences(text).filter(segment => segment.reference).map(segment => segment.text);
 
@@ -33,11 +33,11 @@ const render = (text: string) => renderToStaticMarkup(createElement(Markdown, { 
 
 test('Markdown keeps its structure and only text gains the treatment', () => {
   assert.equal(render('Own **LUCI-638** and LUCI-629.'),
-    '<p>Own <strong><span class="task-reference"><span class="task-reference-key">LUCI-</span>638</span></strong> and <span class="task-reference"><span class="task-reference-key">LUCI-</span>629</span>.</p>');
+    '<p>Own <strong><span class="task-reference" data-task-identifier="LUCI-638"><span class="task-reference-key">LUCI-</span>638</span></strong> and <span class="task-reference" data-task-identifier="LUCI-629"><span class="task-reference-key">LUCI-</span>629</span>.</p>');
   assert.equal(render('- LUCI-1 first\n- second'),
-    '<ul>\n<li><span class="task-reference"><span class="task-reference-key">LUCI-</span>1</span> first</li>\n<li>second</li>\n</ul>');
+    '<ul>\n<li><span class="task-reference" data-task-identifier="LUCI-1"><span class="task-reference-key">LUCI-</span>1</span> first</li>\n<li>second</li>\n</ul>');
   assert.equal(render('| Task |\n| --- |\n| LUCI-9 |'),
-    '<table><thead><tr><th>Task</th></tr></thead><tbody><tr><td><span class="task-reference"><span class="task-reference-key">LUCI-</span>9</span></td></tr></tbody></table>');
+    '<table><thead><tr><th>Task</th></tr></thead><tbody><tr><td><span class="task-reference" data-task-identifier="LUCI-9"><span class="task-reference-key">LUCI-</span>9</span></td></tr></tbody></table>');
 });
 
 test('links, code and autolinks keep their own rendering', () => {
@@ -46,4 +46,41 @@ test('links, code and autolinks keep their own rendering', () => {
   assert.equal(render('```\nLUCI-2\n```'), '<pre><code>LUCI-2\n</code></pre>');
   assert.equal(render('https://github.com/x/LUCI-3'), '<p><a href="https://github.com/x/LUCI-3">https://github.com/x/LUCI-3</a></p>');
   assert.equal(render('UTF-8 and SHA-256'), '<p>UTF-8 and SHA-256</p>');
+});
+
+const repository = { owner: 'acme', repo: 'widgets' };
+const renderIn = (text: string, repo = repository) =>
+  renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, [remarkCodeReferences, { repository: repo }]] }, text));
+
+test('issue references link to the trusted workspace repository', () => {
+  assert.equal(renderIn('see issue #232 and LUCI-638'),
+    '<p>see issue <a href="https://github.com/acme/widgets/issues/232">#232</a> and <span class="task-reference" data-task-identifier="LUCI-638"><span class="task-reference-key">LUCI-</span>638</span></p>');
+  assert.equal(renderIn('Fixed in other-org/tools#7.'),
+    '<p>Fixed in <a href="https://github.com/other-org/tools/issues/7">other-org/tools#7</a>.</p>');
+  assert.equal(renderIn('**#3** in a list'), '<p><strong><a href="https://github.com/acme/widgets/issues/3">#3</a></strong> in a list</p>');
+});
+
+test('issue references stay text without trusted repository metadata', () => {
+  assert.equal(render('see issue #232 and acme/widgets#4'), '<p>see issue #232 and acme/widgets#4</p>');
+  assert.equal(renderToStaticMarkup(createElement(Markdown, { remarkPlugins: [remarkGfm, [remarkCodeReferences, {}]] }, 'see #232')), '<p>see #232</p>');
+});
+
+test('code, links, URLs, paths and headings keep issue numbers literal', () => {
+  assert.equal(renderIn('`#232` and\n\n```\n#233 LUCI-1\n```'), '<p><code>#232</code> and</p>\n<pre><code>#233 LUCI-1\n</code></pre>');
+  assert.equal(renderIn('[#232](https://example.com/elsewhere)'), '<p><a href="https://example.com/elsewhere">#232</a></p>');
+  assert.equal(renderIn('https://example.com/page#232'), '<p><a href="https://example.com/page#232">https://example.com/page#232</a></p>');
+  assert.equal(renderIn('src/app.ts#L12 and page.html#3'), '<p>src/app.ts#L12 and page.html#3</p>');
+  assert.equal(renderIn('# Heading'), '<h1>Heading</h1>');
+});
+
+test('a task chip opens its own identifier on click, Enter and Space only', () => {
+  const opened: string[] = [];
+  const props = taskReferenceProps('LUCI-638', identifier => opened.push(identifier));
+  assert.equal(props.role, 'link');
+  assert.equal(props.tabIndex, 0);
+  props.onClick();
+  let prevented = 0;
+  for (const key of ['Enter', ' ', 'Tab', 'a', 'Escape']) props.onKeyDown({ key, preventDefault: () => { prevented++; } });
+  assert.deepEqual(opened, ['LUCI-638', 'LUCI-638', 'LUCI-638']);
+  assert.equal(prevented, 2);
 });

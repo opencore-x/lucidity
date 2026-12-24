@@ -1,5 +1,5 @@
 // markdown-it@10 ships no types and @types/markdown-it isn't installed. We only use the
-// constructor and `parse()`, plus the handful of token fields the MarkdownView walker
+// constructor, `parse()` and `parseInline()`, plus the handful of token fields the MarkdownView walker
 // reads — so this minimal ambient declaration is enough (picked up via tsconfig **/*.ts).
 declare module 'markdown-it' {
   export interface MarkdownItToken {
@@ -29,5 +29,7 @@ declare module 'markdown-it' {
   export default class MarkdownIt {
     constructor(options?: MarkdownItOptions);
     parse(src: string, env: unknown): MarkdownItToken[];
+    /** One `inline` token whose `children` are the parsed span, as `parse()` would produce. */
+    parseInline(src: string, env: unknown): MarkdownItToken[];
   }
 }

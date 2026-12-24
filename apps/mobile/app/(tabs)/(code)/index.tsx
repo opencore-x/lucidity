@@ -2,7 +2,8 @@ import { historyKey, useOlderHistory } from '@/lib/historyPages';
 import { worktreeActivity } from '@/lib/worktree-sync';
 import { desktopWorkspaceRepos, worktreeDisplayName, type WorkspaceMenuProps } from '@/lib/worktree-menu';
 import { apiClient } from '@/api/client';
-import { CodeTaskLinkContext, createCodeTaskLinks } from '@/lib/codeTaskLinks';
+import { CodeTaskLinkContext, createCodeTaskLinks, taskIdentifierResolver } from '@/lib/codeTaskLinks';
+import { CodeReferenceContext } from '@/lib/codeReferences';
 import { useAuth } from '@clerk/clerk-expo';
 import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
 import { activityLinkMatches } from '@/lib/codingActivity/link';
@@ -10,7 +11,7 @@ import { viewCodingConversation } from '@/lib/codingProgressNotification';
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
 import { Alert, Keyboard, Platform, View } from 'react-native';
-import { sessionProvider, type WorkspaceMode } from '@lucidity/shared';
+import { githubRepository, sessionProvider, type WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StandaloneWorkspaceMenu, WorkspaceMenu } from '@/components/native/WorkspaceMenu';
@@ -406,7 +407,9 @@ export default function CodeScreen() {
     (id, signal) => apiClient(`/api/tasks/${id}`, { signal }),
     reason => Alert.alert('Could not open task', reason === 'invalid' ? 'This Lucidity link is invalid.'
       : reason === 'unavailable' ? 'This task was deleted or your account does not have access.'
+      : reason === 'ambiguous' ? 'This identifier matches tasks in more than one project.'
       : 'Check your connection and try again.'),
+    taskIdentifierResolver((path, signal) => apiClient(path, { signal })),
   ), []);
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
@@ -437,6 +440,9 @@ export default function CodeScreen() {
     focused && !wheelVisible && !overviewOpen;
   React.useLayoutEffect(() => taskLinks.cancel,
     [taskLinks, allowTaskLinks, activityAccount, computerId, draftKey, workspaceTarget?.revision]);
+  // Issue numbers belong to the conversation's own repository, and only a trusted GitHub page names it.
+  const repoHtmlUrl = activeRow?.htmlUrl;
+  const codeReferences = React.useMemo(() => ({ repository: githubRepository(repoHtmlUrl) }), [repoHtmlUrl]);
   const shell = useShellCommands({
     enabled: Platform.OS === 'ios' && focused && !!activityAccount && activityAccount === computerAccount,
     target: workspaceTarget,
@@ -616,6 +622,7 @@ export default function CodeScreen() {
         // transparent header; `topInset` clears the first row (see ChatSurface). The scroll view
         // fades its own content out as it passes beneath the bar.
         <CodeTaskLinkContext.Provider value={allowTaskLinks ? taskLinks.open : null}>
+        <CodeReferenceContext.Provider value={codeReferences}>
           <ChatSwitchTransition key={draftKey} scheme={scheme}>
             {(onReady) => <ChatSurface
             onReady={onReady}
@@ -742,6 +749,7 @@ export default function CodeScreen() {
             }
             />}
           </ChatSwitchTransition>
+        </CodeReferenceContext.Provider>
         </CodeTaskLinkContext.Provider>
       ) : null}
       <StatusBanner
