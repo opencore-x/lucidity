@@ -433,8 +433,10 @@ test('offline activation reads pinned Main and worker transcripts without openin
     read = () => new Promise(resolve => { release = resolve; });
     const pending = d.workbench.call('activate', { workspaceId: main });
     assert.ok(release);
+    // The new account asks the daemon for its own list, so keep hold of the earlier read.
+    const held = reads.at(-1)!, finish = release;
     d.setAccount('replacement');
-    release(reply(reads.at(-1)!));
+    finish(reply(held));
     await pending;
     assert.equal(d.workbench.snapshot.workspaces.length, 0);
     assert.equal(f.requests.length, before);

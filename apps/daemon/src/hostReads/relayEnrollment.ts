@@ -59,9 +59,9 @@ export class RelayHostReadEnrollment {
     if (budget.aborted || response.status >= 500 || response.status === 429) return 'unavailable';
     // A newer offer replaced the one being checked. The next poll reads it.
     if (response.status === 409) return 'unavailable';
-    // No offer is waiting. Once the accepted one has lapsed this says nothing about it, for
+    // No offer is waiting. Once the accepted one has lapsed this says nothing about the grant, for
     // example when Desktop is closed. While it is still live, the relay has withdrawn it.
-    if (response.status === 204) return grants.offerPending() ? deny() : 'unavailable';
+    if (response.status === 204) return grants.offerLapsed() ? 'unavailable' : deny();
     if (response.status !== 200) return deny();
     const parsed = HostReadEvidenceSchema.safeParse(await response.json().catch(() => undefined));
     if (signal.aborted) return 'unavailable';
