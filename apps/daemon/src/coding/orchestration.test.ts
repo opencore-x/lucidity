@@ -4,18 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { uuidv7 } from 'uuidv7';
-import type { CodeRequest } from '@lucidity/shared';
+import type { HarnessRequest } from '@lucidity/shared';
 import { conversationKey, RuntimeStore } from '../runtimeStore.js';
 import { CodeOrchestration } from './orchestration.js';
 
 const repoId = 'one/app';
+type CodeRequest = Extract<HarnessRequest, { kind: 'code' }>;
 const key = (workerId?: string, repo = repoId) =>
   conversationKey({ kind: 'code', repoId: repo, workerId, mode: workerId ? 'worktree' : 'in-place' });
 
 /** Two Orchestrator worktrees, one Worker under the first, and the real admission hook. */
 function setup(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'lucidity-takeover-'));
-  let store: RuntimeStore, orchestration: CodeOrchestration;
+  let store!: RuntimeStore, orchestration!: CodeOrchestration;
   const published: string[] = [];
   const open = () => {
     store = new RuntimeStore(join(root, 'runtime.sqlite'));
