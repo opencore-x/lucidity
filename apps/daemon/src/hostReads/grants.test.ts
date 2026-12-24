@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { SAME_HOST_OFFLINE_READ_MS } from '@lucidity/shared';
 import { OFFLINE_READ_LEASE_MS, OfflineReadDenied } from '../scopedReads.js';
 import { HostReadGrants, type HostReadEnrollment } from './grants.js';
 
 const macOnly = { skip: process.platform !== 'darwin' };
 const initial: HostReadEnrollment = {
   peer: { accountId: 'alice', deviceId: 'desktop', computerId: 'mini', protocol: 9 },
-  binding: 'verified-pairing-and-release', validUntil: 1_000 + 2 * OFFLINE_READ_LEASE_MS,
+  binding: 'verified-pairing-and-release', validUntil: 1_000 + 2 * SAME_HOST_OFFLINE_READ_MS,
 };
 
 async function fixture(t: TestContext) {
@@ -29,7 +30,9 @@ test('host grants persist scope and expiry across reopen, with only a digest on 
   const store = await f.open();
   const scope = { history: { repoId: 'fixture/repo', revision: 'r1' } };
   const { token, expiresAt } = await store.issue(initial, scope);
-  assert.equal(expiresAt, 1_000 + OFFLINE_READ_LEASE_MS);
+  assert.equal(expiresAt, 1_000 + SAME_HOST_OFFLINE_READ_MS);
+  assert.equal(SAME_HOST_OFFLINE_READ_MS, 24 * 60 * 60_000);
+  assert.equal(OFFLINE_READ_LEASE_MS, 5 * 60_000, 'the paired LAN limit is unchanged');
   assert.ok(!(await readFile(join(store.directory, 'grant.json'), 'utf8')).includes(token));
   const reopened = await f.open();
   assert.deepEqual(reopened.session(token)?.lease.history, scope.history);
@@ -72,6 +75,16 @@ test('renewal and explicit revocation durably invalidate the preceding bearer', 
   await store.revoke();
   assert.equal(store.session(second.token), undefined);
   assert.equal((await f.open()).session(second.token), undefined);
+});
+
+test('a grant saved in the earlier shape is dropped at startup rather than failing it', macOnly, async t => {
+  const f = await fixture(t);
+  const store = await f.open();
+  const { token } = await store.issue(initial, { settings: true });
+  const path = join(store.directory, 'grant.json');
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), version: 1 }), { mode: 0o600 });
+  assert.equal((await f.open()).session(token), undefined);
+  await assert.rejects(readFile(path), { code: 'ENOENT' });
 });
 
 test('an exposed grant file fails closed at startup', macOnly, async t => {

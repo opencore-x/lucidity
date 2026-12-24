@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, unwatchFile, watchFile } from 'node:fs';
 import { join } from 'node:path';
+import { SAME_HOST_OFFLINE_READ_MS } from '@lucidity/shared';
 import { COMPUTER_INSTALLATION_PROOF_FILE } from '@lucidity/shared/device-proof-file';
 import { OfflineHistoryScopeSchema, ScopedComputerReads } from '../scopedReads.js';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
@@ -58,7 +59,8 @@ export async function startDaemonHostReads(options: {
   const grants = await HostReadGrants.open({ root, currentBinding: () => undefined,
     local: () => installation() ? binding : undefined, allowed: () => scope, now: options.now });
   if (signal.aborted) return;
-  const reads = new ScopedComputerReads({ ...options.sources, authority: () => grants.relayAuthority(), now: options.now });
+  const reads = new ScopedComputerReads({ ...options.sources, authority: () => grants.relayAuthority(), now: options.now,
+    maxLeaseMs: SAME_HOST_OFFLINE_READ_MS });
   const ipc = await startHostReadIpc(grants, reads, signal);
   const enrollment = new RelayHostReadEnrollment({ grants, installation, scope: () => scope, fetch: options.fetch });
 

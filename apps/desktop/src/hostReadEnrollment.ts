@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, DeviceInstallationProofSchema,
-  HOST_READ_CONTROL_MS, HOST_READ_CONTROL_PATH, HostReadOfferSchema, isHostedApiUrl,
+  HOST_READ_CONTROL_PATH, HostReadOfferSchema, isHostedApiUrl, SAME_HOST_OFFLINE_READ_MS,
 } from '@lucidity/shared';
 import { discoverHostReadSocket } from '@lucidity/shared/host-read-discovery';
 import { hostReadPrincipal, type HostReadCredentialFile } from './hostReadCredential.js';
@@ -23,6 +23,9 @@ const installCheckMs = 250;
 // Renew while the current grant still has time for a full offer (15s) and
 // verification window (30s from acceptance), plus margin for a late poll.
 export const HOST_READ_RENEW_LEAD_MS = 75_000;
+// While online, renew this long after the daemon accepted an offer, so the offline period
+// starts from about when the connection was lost.
+export const HOST_READ_RENEW_MS = 225_000;
 // A renewal that failed for a transient reason is retried at this pace, only
 // while the current grant has not expired.
 const renewRetryMs = 15_000;
@@ -179,7 +182,9 @@ export class DesktopHostReadEnrollment {
     if (!usable()) return;
     const held = saved?.release === opts.release && saved.principal === hostReadPrincipal(registration.credential) &&
       matches(saved.credential.peer, peer) ? saved.credential.expiresAt : undefined;
-    if (held !== undefined && held - HOST_READ_RENEW_LEAD_MS > now()) return { renewAt: held - HOST_READ_RENEW_LEAD_MS };
+    const heldRenewal = held === undefined ? 0
+      : Math.min(held - SAME_HOST_OFFLINE_READ_MS + HOST_READ_RENEW_MS, held - HOST_READ_RENEW_LEAD_MS);
+    if (heldRenewal > now()) return { renewAt: heldRenewal };
     // Never past the held grant's own expiry. A lapsed grant waits for the next registration or reconnect.
     const retry = (): Outcome => held !== undefined && now() + renewRetryMs < held ? { renewAt: now() + renewRetryMs } : undefined;
     if (!DeviceInstallationProofSchema.safeParse(registration.installationProof).success ||
@@ -220,13 +225,14 @@ export class DesktopHostReadEnrollment {
       if (result.status === 'forbidden') return final ? 'denied' : 'pending';
       if (result.status === 'denied') return 'denied';
       const verified = result.response;
-      const currentExpiry = () => verified.expiresAt > now() && verified.expiresAt <= now() + HOST_READ_CONTROL_MS;
+      const currentExpiry = () => verified.expiresAt > now() && verified.expiresAt <= now() + SAME_HOST_OFFLINE_READ_MS;
       if (!matches(verified.peer, peer) || !currentExpiry()) return 'denied';
       if (!await linkCurrent() || await discoverHostReadSocket(opts.directory) !== socket) return retry();
       await opts.store.save({ release: opts.release, principal: hostReadPrincipal(registration.credential),
         credential: { ...verified, token } }, () => usable() && currentExpiry());
       // The daemon bounds each grant. Renewal is a new offer, never a local extension.
-      return { renewAt: verified.expiresAt - HOST_READ_RENEW_LEAD_MS };
+      // An older daemon grants minutes rather than hours, so its expiry still bounds the wait.
+      return { renewAt: Math.min(now() + HOST_READ_RENEW_MS, verified.expiresAt - HOST_READ_RENEW_LEAD_MS) };
     };
     // At most one early check, made once the daemon has replaced its grant file.
     // The verdict still comes from the original schedule below.

@@ -12,7 +12,8 @@ import type { WorkbenchConnection } from '../../apps/desktop/src/workbench.js';
 import { CodeReadRoutes } from '../../packages/shared/src/codeReadRoutes.js';
 import { HOSTED_API_URL } from '../../packages/shared/src/constants.js';
 import type { ComputerRuntime } from '../../packages/shared/src/index.js';
-import { account, computerId, devices, leaseMs, repoId } from './fixture.js';
+import { account, computerId, devices, repoId } from './fixture.js';
+import { SAME_HOST_OFFLINE_READ_MS } from '../../packages/shared/src/hostReadControl.js';
 import { allowLocalSocket, attempted } from './no-network.mjs';
 import { daemon } from './transport.js';
 
@@ -167,7 +168,7 @@ test('same-host IPC reads current Settings and history after restart with a pers
         assert.equal(elapsed, 18_250);
         const saved = await store.load();
         assert.ok(saved);
-        assert.equal(saved.credential.expiresAt, leaseMs);
+        assert.equal(saved.credential.expiresAt, SAME_HOST_OFFLINE_READ_MS);
         assert.ok(digests.has(hostReadPrincipal(saved.credential.token)));
         assert.equal(digests.size, 3);
         assert.deepEqual(budgetCalls.mock.calls.slice(enrollmentBudgets).map(call => call.arguments[0]), [

@@ -4,6 +4,7 @@ import {
 } from '@lucidity/shared';
 import { z } from 'zod';
 
+/** The paired LAN limit, and the default for any reader that does not name its own. */
 export const OFFLINE_READ_LEASE_MS = 5 * 60_000;
 
 const repoId = z.string().min(1).max(300);
@@ -44,6 +45,8 @@ export class ScopedComputerReads {
     config(): DaemonConfigView | Promise<DaemonConfigView>;
     history(scope: OfflineHistoryScope): WorkspaceSnapshot | Promise<WorkspaceSnapshot>;
     now?: () => number;
+    /** Only the same-Mac reader raises this. */
+    maxLeaseMs?: number;
   }) {}
 
   async read(raw: unknown, current: () => OfflineReadSession | undefined) {
@@ -60,7 +63,7 @@ export class ScopedComputerReads {
           peer.accountId !== lease.accountId || peer.deviceId !== lease.deviceId ||
           peer.computerId !== lease.computerId || peer.protocol !== lease.protocol || !lease.id ||
           !Number.isFinite(lease.issuedAt) || !Number.isFinite(lease.expiresAt) ||
-          lease.issuedAt > now || lease.expiresAt <= now || lease.expiresAt - lease.issuedAt > OFFLINE_READ_LEASE_MS)
+          lease.issuedAt > now || lease.expiresAt <= now || lease.expiresAt - lease.issuedAt > (this.reads.maxLeaseMs ?? OFFLINE_READ_LEASE_MS))
         throw new OfflineReadDenied();
       if (request.kind === 'getConfig') {
         if (lease.settings !== true) throw new OfflineReadDenied();
