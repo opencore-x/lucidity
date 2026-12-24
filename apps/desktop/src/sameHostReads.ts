@@ -6,3 +6,8 @@ import { join } from 'node:path';
 export function sameHostReadDirectory(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, home: string) {
   return env.LUCIDITY_DESKTOP_HOST_READS === '1' && platform === 'darwin' ? join(home, '.lucidity', 'offline-reads') : undefined;
 }
+
+/** Same-computer sends have their own switch, the Desktop counterpart of LUCIDITY_DAEMON_HOST_WRITES. */
+export function sameHostWriteDirectory(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, home: string) {
+  return env.LUCIDITY_DESKTOP_HOST_WRITES === '1' && platform === 'darwin' ? join(home, '.lucidity', 'offline-writes') : undefined;
+}
