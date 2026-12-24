@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { freezeCodeSend } from '@lucidity/shared';
 import { createStore } from 'zustand/vanilla';
 import { OutboxRunner, type OutboxEdit, type OutboxItem } from './outbox';
 import { fileOutbox, storedOutbox } from './outboxStorage';
@@ -171,4 +173,25 @@ test('a committed withdrawal after an account switch returns only the original s
   assert.deepEqual(store.getState().edits, []);
   assert.deepEqual(disk.get('first'), [recovery]);
   assert.equal(disk.has('second'), false);
+});
+
+test('a verified send keeps its frozen authorization and bytes across outbox updates', async () => {
+  let saved = [draft];
+  const disk = {
+    read: async () => JSON.parse(JSON.stringify(saved)) as OutboxItem[],
+    write: async (_account: string, items: OutboxItem[]) => { saved = items; },
+  };
+  const store = createStore(storedOutbox(disk));
+  await store.getState().activate('account');
+  const wire = makeMobileCodeRequest({ id: draft.id, repoId: 'repo', prompt: draft.text, revision: '0',
+    workerId: '01900000-0000-7000-8000-000000000082' });
+  const frozen = freezeCodeSend({ accountId: 'account', computerId: 'computer', deviceId: 'phone', protocol: 1 },
+    wire, body => createHash('sha256').update(body).digest('hex'));
+  await store.getState().patch(draft.id, { sent: { wire, frozen } });
+  await assert.rejects(store.getState().patch(draft.id, { sent: { wire } }), /cannot change/);
+  await assert.rejects(store.getState().patch(draft.id, { text: 'Changed' }), /cannot change/);
+  await store.getState().patch(draft.id, { note: 'Waiting for a receipt' });
+  const reopened = createStore(storedOutbox(disk));
+  await reopened.getState().activate('account');
+  assert.deepEqual(reopened.getState().items[0]?.sent?.frozen, frozen);
 });
