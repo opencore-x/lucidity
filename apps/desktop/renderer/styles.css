@@ -278,6 +278,7 @@ kbd {
   flex-direction: column;
   overflow: hidden;
 }
+.repository-notice { margin: 4px 12px 8px; font-size: 12px; line-height: 1.4; opacity: 0.65; }
 .workspace-list {
   flex: 1;
   min-height: 0;

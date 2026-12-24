@@ -375,6 +375,8 @@ export class RemoteWorkbench {
     });
     return { version: 1, revision: this.revision, workReady: this.ready, attachmentReconnect: this.attachmentReconnect,
       restoringWorkspaces: this.workspaceRestoreGeneration !== undefined, desktopNavigation: this.desktopNavigationScope,
+      ...(!this.online && !workspaces.length && this.localRefusedFor && this.localRefusedFor === connection.account?.id
+        ? { localAccessRefused: true } : {}),
       usage: this.subscriptionUsage, activeId: this.activeId, workspaces, approvals,
       ...(this.config?.batchInstructions ? { batchInstructions: this.config.batchInstructions } : {}) };
   }
@@ -468,6 +470,8 @@ export class RemoteWorkbench {
     } else if (ready && this.unlisted && !this.listing) this.background(this.refresh());
     else if (!online && view.auth === 'signed-in' && !view.signInRequired && this.unlisted) this.background(this.discoverOffline());
   }
+  /** The account whose offline list this Mac last refused. */
+  private localRefusedFor?: string;
   /** Nothing has come from the computer's own list yet. */
   private get unlisted(): boolean { return [...this.entries.values()].every(entry => entry.local); }
   /** With nothing listed and no computer connection, open what the daemon on this Mac offers. */
@@ -478,9 +482,12 @@ export class RemoteWorkbench {
     this.discovering = true;
     const epoch = this.epoch;
     try {
-      const result = await discoverOfflineWorkspaces(reader, AbortSignal.timeout(10_000));
+      const signal = AbortSignal.timeout(10_000);
+      const result = await discoverOfflineWorkspaces(reader, signal);
       if (this.closed || this.online || epoch !== this.epoch || account !== this.connection.view.account?.id ||
           !this.unlisted || result.status === 'unavailable') return;
+      // A listing that timed out is not a refusal.
+      this.localRefusedFor = result.status === 'denied' && !signal.aborted ? account : undefined;
       if (result.status === 'denied') return this.forgetLocal();
       const identity = JSON.stringify([account, result.computerId]);
       if (this.identity && this.identity !== identity) return;
@@ -505,6 +512,7 @@ export class RemoteWorkbench {
   }
   /** Access through this Mac ended: nothing it listed stays on screen. */
   private forgetLocal(): void {
+    if ([...this.entries.values()].some(entry => entry.local)) this.localRefusedFor = this.connection.view.account?.id;
     for (const [id, entry] of this.entries) if (entry.local) this.entries.delete(id);
     if (this.activeId && !this.entries.has(this.activeId)) this.activeId = undefined;
     this.publish();

@@ -44,6 +44,7 @@ test('an offline Desktop with nothing cached opens this Mac\'s conversations rea
   await workbench.call('activate', { workspaceId: worktree });
   assert.ok(rows().find(row => row.id === worktree)!.messages.some(message => message.text === 'Saved worktree prompt'));
 
+  assert.equal(workbench.snapshot.localAccessRefused, undefined);
   allowed = false;
   // The next read is refused, so everything this Mac listed goes.
   await workbench.call('activate', { workspaceId: rows()[0]!.id });
@@ -51,4 +52,9 @@ test('an offline Desktop with nothing cached opens this Mac\'s conversations rea
   workbench.reconcile();
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(rows().length, 0);
+  assert.equal(workbench.snapshot.localAccessRefused, true);
+  allowed = true;
+  workbench.reconcile();
+  await until(() => rows().length === 2);
+  assert.equal(workbench.snapshot.localAccessRefused, undefined);
 });

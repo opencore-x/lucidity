@@ -28,8 +28,8 @@ function sidebarStatus(workspace: Workspace) {
 
 export type NewRole = 'orchestrator' | 'worker';
 
-export function RepositorySidebar({ workspaces, restoring, offline, unlisted, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, creatingWorkerFor, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
-  workspaces: Workspace[]; restoring?: boolean; unlisted?: boolean; selected?: string; collapsed: Record<string, boolean>;
+export function RepositorySidebar({ workspaces, restoring, offline, unlisted, localAccessRefused, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, creatingWorkerFor, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
+  workspaces: Workspace[]; restoring?: boolean; unlisted?: boolean; localAccessRefused?: boolean; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
   reviewedWorktreeRuns?: Record<string, string>;
   onReorder: (repo: string | undefined, ids: string[]) => void;
@@ -114,6 +114,7 @@ export function RepositorySidebar({ workspaces, restoring, offline, unlisted, se
       {onAnnounce && <IconButton label="Announce to agents" disabled={unlisted} onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
       <IconButton label="Open repository" disabled={offline} onClick={onBrowse}><FolderOpen size={16} /></IconButton>
     </div>
+    {localAccessRefused && <p className="repository-notice" role="status">This Mac refused offline access. Reconnect to Lucidity to restore it.</p>}
     <nav className="workspace-list" aria-label="Repositories and worktrees">
       {groups.map(([id, items]) => {
         const name = repositoryName(items[0]);
