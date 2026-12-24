@@ -13,6 +13,8 @@
       "@lucidity/shared/chat-activity": ["../../packages/shared/src/chatActivity.ts"],
       "@lucidity/shared/device-proof-file": ["../../packages/shared/src/deviceProofFile.ts"],
       "@lucidity/shared/host-read-discovery": ["../../packages/shared/src/hostReadDiscovery.ts"],
+      "@lucidity/shared/code-output": ["../../packages/shared/src/codeOutput.ts"],
+      "@lucidity/shared/code-output-watch": ["../../packages/shared/src/codeOutputWatch.ts"],
       "@lucidity/shared/paired-lan-reads": ["../../packages/shared/src/pairedLanReads.ts"],
       "@lucidity/shared/paired-lan-node": ["../../packages/shared/src/pairedLanNode.ts"]
     },

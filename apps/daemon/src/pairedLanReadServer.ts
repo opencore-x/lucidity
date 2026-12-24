@@ -14,6 +14,7 @@ type ServerOptions = {
   reads: ScopedComputerReads;
   /** Find the current grant by the exact enrolled client certificate fingerprint. */
   session(fingerprint256: string): OfflineReadSession | undefined;
+  requireBinding?: boolean;
   now?: () => number;
 };
 
@@ -25,7 +26,7 @@ function send(response: ServerResponse, status: number, body = '') {
 }
 
 /** The caller owns the listener and must bind it to the intended interface. */
-export function createPairedLanReadServer({ cert, key, clientCa, reads, session, now = Date.now }: ServerOptions) {
+export function createPairedLanReadServer({ cert, key, clientCa, reads, session, requireBinding, now = Date.now }: ServerOptions) {
   if (!clientCa.length) throw new Error('Paired LAN reads require an enrolled client CA.');
   return createServer({
     cert, key, ca: clientCa, requestCert: true, rejectUnauthorized: true,
@@ -63,6 +64,7 @@ export function createPairedLanReadServer({ cert, key, clientCa, reads, session,
         return send(response, 200, JSON.stringify(binding));
       }
       const bound = PairedLanBoundReadSchema.safeParse(input);
+      if (!bound.success && requireBinding) throw new OfflineReadDenied();
       // The binding can narrow a verified session but carries no authority itself.
       const result = bound.success
         ? await reads.read(bound.data.request, () => {

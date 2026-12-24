@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo, type Socket } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 import type { DaemonConfigView } from '@lucidity/shared';
 import { CodeReadRoutes, type CodeReadRequest } from '@lucidity/shared';
 import { nodePairedLanReadClient } from '@lucidity/shared/paired-lan-node';
+import { pairedLanTestCertificates } from './pairedLanReadTestCertificates.js';
+import { startPairedLanReads, type VerifiedPairedLanGrant } from './pairedLanReadLifecycle.js';
 import { createPairedLanReadServer } from './pairedLanReadServer.js';
 import { OFFLINE_READ_LEASE_MS, ScopedComputerReads, type OfflineReadSession } from './scopedReads.js';
 
@@ -28,37 +25,8 @@ const settings = {
   agentMode: 'off', capabilities: { tasks: false, memory: false, connected: false },
 } satisfies DaemonConfigView & { apiKey: string; oauthToken: string };
 
-function certificates(t: TestContext) {
-  const cwd = mkdtempSync(join(tmpdir(), 'lucidity-paired-lan-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const openssl = (...args: string[]) => execFileSync('openssl', args, { cwd, stdio: 'pipe' });
-  const read = (filename: string) => readFileSync(join(cwd, filename));
-  const newKey = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-pkeyopt', 'ec_param_enc:named_curve', '-nodes'];
-  function ca(name: string) {
-    writeFileSync(join(cwd, 'ca.cnf'), '[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n' +
-      '[ca]\nbasicConstraints=critical,CA:true\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n');
-    openssl('req', '-x509', '-sha256', ...newKey, '-days', '2',
-      '-config', 'ca.cnf', '-subj', `/CN=${name}`, '-keyout', `${name}.key`, '-out', `${name}.pem`);
-  }
-  function issue(name: string, purpose: 'serverAuth' | 'clientAuth', issuer = 'paired-ca') {
-    openssl('req', '-new', ...newKey,
-      '-subj', `/CN=${purpose === 'serverAuth' ? hostname : name}`, '-keyout', `${name}.key`, '-out', `${name}.csr`);
-    writeFileSync(join(cwd, 'extensions'), `basicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=${purpose}\n` +
-      (purpose === 'serverAuth' ? `subjectAltName=DNS:${hostname}\n` : ''));
-    openssl('x509', '-req', '-sha256', '-in', `${name}.csr`, '-CA', `${issuer}.pem`, '-CAkey', `${issuer}.key`,
-      '-CAcreateserial', '-days', '2', '-extfile', 'extensions', '-out', `${name}.pem`);
-    const cert = read(`${name}.pem`);
-    return { key: read(`${name}.key`), cert, fingerprint: new X509Certificate(cert).fingerprint256 };
-  }
-  ca('paired-ca');
-  ca('other-ca');
-  return { ca: read('paired-ca.pem'), server: issue('host', 'serverAuth'), wrongServer: issue('wrong-host', 'serverAuth'),
-    client: issue('client', 'clientAuth'), unknownClient: issue('unknown-client', 'clientAuth'),
-    untrustedClient: issue('untrusted-client', 'clientAuth', 'other-ca') };
-}
-
 test('mutually authenticated loopback reads and final denial behavior', async t => {
-  const certs = certificates(t);
+  const certs = pairedLanTestCertificates(t, hostname);
   let now = Date.now();
   const lease: OfflineReadSession['lease'] = {
     ...peer, id: 'fixture-lease', issuedAt: now, expiresAt: now + OFFLINE_READ_LEASE_MS, settings: true, history: scope,
@@ -252,4 +220,57 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
     }
     assert.equal(relayCalls, 2);
   });
+});
+
+test('daemon lifecycle requires verified grants for each device and stops serving on authority change', async t => {
+  const certs = pairedLanTestCertificates(t, hostname);
+  const controller = new AbortController();
+  let release = 'fixture-release';
+  let configReads = 0;
+  const grants = new Map<string, VerifiedPairedLanGrant>();
+  const options = {
+    address: '127.0.0.1', port: 0, identity: { ...certs.server, clientCa: certs.ca }, signal: controller.signal,
+    authority: { runtime: () => ({ ...peer, release }), grant: (fingerprint: string) => grants.get(fingerprint) },
+    sources: {
+      config: () => { configReads++; return settings; },
+      history: () => ({ workers: [], checkout: { ...scope, conversationId: 'fixture-history' } }),
+    },
+  };
+  assert.equal(await startPairedLanReads(options), undefined);
+  assert.equal(await startPairedLanReads({ ...options, enabled: true, authority: undefined }), undefined);
+  await assert.rejects(startPairedLanReads({ ...options, enabled: true, address: '0.0.0.0' }), /explicit private/);
+  const service = await startPairedLanReads({ ...options, enabled: true });
+  assert.ok(service);
+  t.after(service.close);
+  const connect = (identity: typeof certs.client) => nodePairedLanReadClient({
+    hostname, port: service.port, serverCa: certs.ca, serverFingerprint256: certs.server.fingerprint,
+    clientCert: identity.cert, clientKey: identity.key,
+  }, async () => [service.address]);
+  const client = connect(certs.client);
+  const other = connect(certs.unknownClient);
+  const now = Date.now();
+  const grant = (fingerprint256: string, who: typeof peer, id: string): VerifiedPairedLanGrant => ({
+    fingerprint256, peer: who, daemonRelease: release,
+    lease: { ...who, id, issuedAt: now, expiresAt: now + 60_000, settings: true },
+  });
+  grants.set(certs.client.fingerprint, grant(certs.client.fingerprint, peer, 'first'));
+  assert.equal((await other.probe(peer)).state, 'denied', 'a second certificate from the same CA needs independent authorization');
+  const otherPeer = { ...peer, deviceId: 'fixture-other' };
+  grants.set(certs.unknownClient.fingerprint, grant(certs.unknownClient.fingerprint, otherPeer, 'second'));
+  assert.equal((await other.probe(peer)).state, 'denied');
+  assert.equal((await other.probe(otherPeer)).state, 'ready');
+  await assert.rejects(client.read(configRequest, new AbortController().signal), { code: 'denied' });
+  const access = await client.probe(peer);
+  assert.equal(access.state, 'ready');
+  assert.equal((await access.value.read(configRequest)).state, 'ready');
+  assert.equal(configReads, 1);
+  grants.delete(certs.client.fingerprint);
+  assert.equal((await access.value.read(configRequest)).state, 'denied');
+  release = 'different-release';
+  assert.equal((await other.probe(otherPeer)).state, 'denied');
+  release = 'fixture-release';
+  assert.equal((await other.probe(otherPeer)).state, 'denied', 'observing a changed runtime retires this listener');
+  controller.abort();
+  await service.close();
+  assert.equal((await other.probe(otherPeer)).state, 'unavailable');
 });
