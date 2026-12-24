@@ -24,6 +24,7 @@ import { uuidv7 } from 'uuidv7';
 import type {
   WorkerStatus,
 } from '@lucidity/shared';
+import { useReadsOnLanOnly } from './useReadsOnLanOnly';
 import { getSharedRoomClient, makeMobileCodeRequest, type AskCallbacks, type LucidRoomClient } from '@/lib/roomClient';
 import { codeReplyProblem, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import type { Attempt, OutboxItem } from '@/lib/outbox';
@@ -107,6 +108,7 @@ export function useWorktrees() {
   const computerId = computerPresence?.computer?.id;
   const connectionState = roomStatus === 'open' ? 'online' : roomStatus === 'idle' ? 'checking' : 'offline';
   const canReadWorkers = computerAvailability(computerPresence && { ...computerPresence, readOnly: false }, connectionState, 'workspaces').canSend;
+  const readsOnLanOnly = useReadsOnLanOnly();
   const canImportWorkers = computerAvailability(computerPresence, connectionState, 'workspaces').canSend;
   const canRecover = computerAvailability(computerPresence,
     connectionState, 'pull').canSend;
@@ -1001,7 +1003,8 @@ export function useWorktrees() {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
       const repoId = lane?.repoId ?? observedRepo;
-      if (!repoId || lane?.setupState === 'creating' || !client?.availability('workspaces', undefined, true).canSend) return;
+      if (!repoId || lane?.setupState === 'creating' || !client ||
+          !(client.availability('workspaces', undefined, true).canSend || client.readsOnLanOnly())) return;
       const sourceComputer = useComputerStore.getState().presence?.computer?.id;
       if (!sourceComputer || (lane?.computerId && lane.computerId !== sourceComputer)) return;
       const catalogRevision = workspaceRevisions.current.get(sourceComputer);
@@ -1071,7 +1074,7 @@ export function useWorktrees() {
 
   const viewedLane = viewingWorker ? state.workers[viewingWorker] : undefined;
   const historyRefresh = useConversationRefresh(hydrated && viewedLane?.registered && viewedLane.setupState !== 'creating'
-    ? historyKey(accountId, computerId, viewedLane.repoId, viewedLane.workerId) : null, canReadWorkers,
+    ? historyKey(accountId, computerId, viewedLane.repoId, viewedLane.workerId) : null, canReadWorkers || readsOnLanOnly,
   React.useCallback(async () => { if (viewingWorker) await loadWorker(viewingWorker); }, [viewingWorker, loadWorker]));
 
   React.useEffect(() => {

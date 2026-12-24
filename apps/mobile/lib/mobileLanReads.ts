@@ -41,6 +41,16 @@ export class MobileLanReads {
     this.invalidate();
   }
 
+  get bound() {
+    return !!this.scope;
+  }
+
+  /** A computer that drops off the relay reports no runtime. Keep its own binding, which
+   * presence alone never creates or widens. The native lease still limits every read. */
+  retain(computerId?: string) {
+    if (!computerId || this.scope?.computerId !== computerId) this.bind();
+  }
+
   setForeground(foreground: boolean) {
     if (this.foreground === foreground) return;
     this.foreground = foreground;

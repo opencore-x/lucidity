@@ -692,6 +692,11 @@ export class LucidRoomClient {
   }
   private readonly lanReads?: MobileLanReads;
 
+  /** The relay cannot serve this computer now, but a paired LAN binding still can. */
+  readsOnLanOnly() {
+    return !!this.lanReads?.bound && !(this.status === 'open' && this.daemonConnected && !this.isSocketLikelyDead());
+  }
+
   readCode(request: CodeReadRequest, signal?: AbortSignal) {
     if (this.closedByUser) return Promise.resolve({ state: 'denied', reason: 'The connection is closed.' } as const);
     const relay = {
@@ -1913,7 +1918,9 @@ export class LucidRoomClient {
         const protocol = parsed.data.runtime?.protocol;
         const pairing = this.opts.pairedLan;
         if (this.lanReads && pairing) {
-          this.lanReads.bind(computerId && protocol ? { accountId: pairing.accountId, deviceId: pairing.deviceId, computerId, protocol } : undefined);
+          if (computerId && protocol)
+            this.lanReads.bind({ accountId: pairing.accountId, deviceId: pairing.deviceId, computerId, protocol });
+          else this.lanReads.retain(computerId);
         } else this.codeReadRoutes.observePair(computerId, protocol);
         if (computerId && this.lastComputerId && this.lastComputerId !== computerId) {
           this.computerEpoch++;
