@@ -14,6 +14,14 @@ The host's `authorize(pair, read)` callback must match an explicit local policy 
 
 On explicit revocation call `revoke` with the verified pair. The host checks for backend revocations in byte-bounded batches of live grants and persists confirmations against the exact device and generation as each batch returns. An incomplete status check blocks new issuance for that refresh. Existing grants retain their bounded offline deadlines. A host owner must update the current selection and close the listener at sign-out, pairing replacement, compatibility withdrawal or server identity change. A revocation learned during an outage applies immediately. A revocation the host cannot yet learn takes effect at the existing lease deadline. Keep host and client clocks synchronized before issuing credentials.
 
+## Installed host owner
+
+`apps/daemon/src/pairedLan/owner.ts` is off unless `LUCIDITY_DAEMON_PAIRED_LAN=1`, and runs only on macOS in a managed, paired install. The API must also serve enrollment (`LUCIDITY_PAIRED_LAN_ENROLLMENT=1`).
+
+It keeps a CA and server identity in `paired-lan-control` under the daemon directory, using certificates built by `@peculiar/x509` over Node's WebCrypto, because the LibreSSL on stock macOS cannot certify a public key alone. The identity is replaced when it is damaged, within 30 days of expiry, or when the Mac is paired again. Files with loose permissions or links are refused, not repaired.
+
+It starts listening once the relay reports this build ready and the control plane confirms the pairing, on the first private IPv4 address of an `en` interface. It keeps listening while the Mac is offline, and after a restart waits for the relay again. It rebinds when the address changes and closes on relay refusal, a withdrawn or replaced pairing, sign-out and shutdown. This account's paired devices may read Settings and one requested conversation, with Main only where in-place work is allowed. Leases still last five minutes.
+
 ## Discovery contract
 
 Client work is built against this. The daemon publishes one DNS-SD service on the local network with macOS `/usr/bin/dns-sd -P`, after its listener is up.
@@ -38,7 +46,7 @@ Android already browses this type and requires an exact instance name and port (
 
 A denied status check removes the affected enrollment and retires its key as soon as the status arrives. Any later revocation evidence applies to the original device record and pairing generation. A confirmed removal or pairing withdrawal also records a permanent revocation for that device record and pairing generation. After a generic sign-in failure, a fresh enrollment needs online authorization and proof from a new key.
 
-Installed host setup, certificate creation and discovery publication still need their owner integration. The iOS and Android native owners must connect key custody to their enrollment selectors and LAN permission lifecycle. Desktop still needs a platform TLS identity provider for the non-exportable key. The existing Desktop Node adapter takes a JS key and is unsuitable for this provider. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
+The iOS and Android native owners must connect key custody to their enrollment selectors and LAN permission lifecycle. Desktop still needs a platform TLS identity provider for the non-exportable key. The existing Desktop Node adapter takes a JS key and is unsuitable for this provider. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
 
 No write lease is issued by this control plane. A write requires a separate verified authority bound to the current controller generation through `CodeWriteAuthority`. Without that authority the daemon denies the write.
 
