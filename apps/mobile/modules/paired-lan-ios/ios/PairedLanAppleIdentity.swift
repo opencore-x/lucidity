@@ -61,29 +61,44 @@ struct PairedLanAppleIdentity {
     ]
     let status = SecItemAdd(add as CFDictionary, nil)
     guard status == errSecSuccess || status == errSecDuplicateItem else { throw Failure.unavailable }
-    // Locate the paired identity already backed by the Secure Enclave key.
+    guard let persistent = reference(handle, client: client) else {
+      if status == errSecSuccess { SecItemDelete(add as CFDictionary) }
+      throw Failure.unavailable
+    }
+    return persistent
+  }
+
+  /// The identity formed by this handle's key and the issued certificate, if both are still held.
+  func reference(_ handle: UUID, client: Data) -> Data? {
+    guard let held = try? publicKey(handle) else { return nil }
     let identities: [String: Any] = [kSecClass as String: kSecClassIdentity,
       kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnRef as String: true,
       kSecReturnPersistentRef as String: true]
     var result: CFTypeRef?
     guard SecItemCopyMatching(identities as CFDictionary, &result) == errSecSuccess,
-          let items = result as? [[String: Any]] else {
-      if status == errSecSuccess { SecItemDelete(add as CFDictionary) }
-      throw Failure.unavailable
-    }
+          let items = result as? [[String: Any]] else { return nil }
     for item in items {
       guard let ref = item[kSecValueRef as String] as CFTypeRef?, CFGetTypeID(ref) == SecIdentityGetTypeID(),
             let persistent = item[kSecValuePersistentRef as String] as? Data else { continue }
       var certificate: SecCertificate?
+      var key: SecKey?
       guard SecIdentityCopyCertificate(ref as! SecIdentity, &certificate) == errSecSuccess, let certificate,
-            SecCertificateCopyData(certificate) as Data == client else { continue }
+            SecCertificateCopyData(certificate) as Data == client,
+            SecIdentityCopyPrivateKey(ref as! SecIdentity, &key) == errSecSuccess, let key,
+            (try? publicDER(key)) == held else { continue }
       return persistent
     }
-    if status == errSecSuccess { SecItemDelete(add as CFDictionary) }
-    throw Failure.unavailable
+    return nil
   }
 
+  func publicKey(_ handle: UUID) throws -> Data { try publicDER(loadKey(handle)) }
+
   func discard(_ handle: UUID) throws {
+    // The certificate is public, but renewals would otherwise leave one behind each time.
+    if let key = try? loadKey(handle),
+       let label = (SecKeyCopyAttributes(key) as? [String: Any])?[kSecAttrApplicationLabel as String] as? Data {
+      SecItemDelete([kSecClass as String: kSecClassCertificate, kSecAttrPublicKeyHash as String: label] as CFDictionary)
+    }
     let status = SecItemDelete(keyQuery(handle) as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.unavailable }
   }

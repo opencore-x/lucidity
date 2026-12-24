@@ -43,7 +43,9 @@ try {
     run('openssl', ['x509', '-req', '-sha256', '-days', '1', '-in', name + '.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key',
       '-CAcreateserial', '-extfile', 'extensions', '-out', name + '.pem']);
   }
-  for (const name of ['ca', 'host', 'rotated', 'client']) {
+  run('openssl', ['req', '-x509', '-sha256', '-days', '1', ...key, '-subj', '/CN=Other CA',
+    '-config', 'ca.cnf', '-keyout', 'other.key', '-out', 'other.pem']);
+  for (const name of ['ca', 'other', 'host', 'rotated', 'client']) {
     run('openssl', ['x509', '-in', name + '.pem', '-outform', 'DER', '-out', name + '.der']);
   }
   run('openssl', ['pkcs12', '-export', '-inkey', 'client.key', '-in', 'client.pem', '-out', 'client.p12', '-passout', 'pass:fixture']);
@@ -52,6 +54,12 @@ try {
     path('../ios/PairedLanCertificateValidity.swift'),
     path('../ios/PairedLanEnrollmentLookup.swift'),
     path('../ios/PairedLanHTTPS.swift'), path('IOSLoopbackFixture.swift'), '-o', executable]);
+  const enrollments = join(directory, 'enrollments');
+  run('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(directory, 'cache'),
+    ...['CertificateValidity', 'EnrollmentLookup', 'HTTPS', 'AppleIdentity', 'AppleEnrollment']
+      .map(name => path(`../ios/PairedLan${name}.swift`)),
+    path('IOSEnrollmentFixture.swift'), '-o', enrollments]);
+  run(enrollments, [directory]);
   const read = name => readFileSync(join(directory, name));
   const settings = name => ({ key: read(name + '.key'), cert: read(name + '.pem'), ca: read('ca.pem'), minVersion: 'TLSv1.3' });
   let reads = 0;
@@ -106,7 +114,7 @@ try {
   assert.equal(await probe(port, 'cancel'), 'LAN_FAILED');
   assert.ok(Date.now() - cancelling < 5000, 'cancellation must stop the stalled connection before the TLS watchdog');
   assert.equal(accepted, 2);
-  console.log('Apple Network.framework loopback passed: certificate validity during lookup and reply, legacy date extraction, mutual TLS, denial, cancellation, rotation and withdrawal.');
+  console.log('Apple enrollment checks and Network.framework loopback passed: certificate validity during lookup and reply, legacy date extraction, mutual TLS, denial, cancellation, rotation and withdrawal.');
 } finally {
   if (listener) await close();
   rmSync(directory, { recursive: true, force: true });
