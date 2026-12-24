@@ -1,0 +1,345 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import type { TestContext } from 'node:test';
+import { createHostReadControl } from '../../apps/api/src/room/hostReadControl.js';
+import { RelayCodeControllerPublisher } from '../../apps/api/src/room/codeController.js';
+import { RoomRegistry, type PeerSocket } from '../../apps/api/src/room/registry.js';
+import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
+import { startDaemonHostWrites } from '../../apps/daemon/src/hostWrites/host.js';
+import { LaneQueue } from '../../apps/daemon/src/queue.js';
+import { RelayCodeController } from '../../apps/daemon/src/room/relayCodeController.js';
+import { DurableTurnQueue } from '../../apps/daemon/src/room/turnQueue.js';
+import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
+import { WorkAdmission } from '../../apps/daemon/src/updates/admission.js';
+import { FileDeliveryStore } from '../../apps/desktop/src/deliveryStore.js';
+import { DesktopHostWrites } from '../../apps/desktop/src/hostWrites.js';
+import type { ConnectionView } from '../../apps/desktop/src/protocol.js';
+import { RemoteWorkbench, type WorkbenchConnection } from '../../apps/desktop/src/workbench.js';
+import {
+  HOSTED_API_URL, HOST_WRITE_CONTROL_PATH, HostWriteEvidenceSchema, HostWriteOfferSchema, type HostWriteEvidence,
+} from '../../packages/shared/src/index.js';
+import { RoomClient, type ClientSocket } from '../../packages/shared/src/roomClient.js';
+import { allowLocalSocket } from './no-network.mjs';
+
+export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+export const until = async (check: () => boolean, label: string, ms = 4000) => {
+  const end = performance.now() + ms;
+  while (!check()) {
+    assert.ok(performance.now() < end, `Timed out waiting for ${label}`);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+};
+export const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+const version = '0.18.0', protocol = 1, repoId = 'fixture/repo';
+const account = { id: '10000000-0000-4000-8000-000000000001', name: 'Synthetic', email: 'synthetic@example.com' };
+const computerId = 'synthetic-mac';
+const desktop = { installationId: 'synthetic-desktop', group: '20000000-0000-4000-8000-000000000002' };
+export const phone = { installationId: 'synthetic-phone', group: '30000000-0000-4000-8000-000000000003' };
+const desktopCredential = 'luc_pc_' + 'c'.repeat(64), computerKey = 'luc_pc_' + 'd'.repeat(64);
+const desktopProof = 'ab'.repeat(32), computerProof = 'cd'.repeat(32);
+const pairedAt = new Date(0).toISOString();
+const config = {
+  chatProvider: 'claude', codeProvider: 'claude', chatModel: 'sonnet', codeModel: 'opus', chatEffort: 'low', codeEffort: 'high',
+  reflect: false, allowInPlace: false, briefingTime: '08:00', weeklyReview: false, weeklyReviewDay: 0, weeklyReviewTime: '18:00',
+  delivery: 'stdout', machineName: 'Fixture', timezone: null, capabilities: { tasks: false, memory: false, connected: false },
+  agentMode: 'off', apiUrl: 'http://fixture', chatPort: 4849, shellCwd: '/fixture', vaultPath: '/fixture', notesPath: null,
+  workspaceRoot: null, repos: [{ id: repoId, path: '/fixture/repo' }], repoRoots: [], hasOauthToken: false,
+};
+
+type Frame = Record<string, unknown>;
+
+/** One synthetic Mac: the real daemon gate, queue, SQLite and same-Mac socket, the real Desktop
+ * workbench, room client and outbox, the relay's controller arbiter and write-control route,
+ * an in-memory relay and a fake provider. */
+export async function hostWriteFixture(t: TestContext, count = 1) {
+  const root = await mkdtemp('/private/tmp/lucidity-host-write.');
+  // One hook, so Desktop stops using the socket before it is closed and disallowed.
+  const teardown: (() => unknown)[] = [() => rm(root, { recursive: true, force: true })];
+  t.after(async () => { for (const step of teardown.reverse()) await step(); });
+  const repo = join(root, 'repo');
+  mkdirSync(join(repo, '.git'), { recursive: true });
+  const secret = (file: string, value: string) => writeFileSync(join(root, file), value, { mode: 0o600 });
+  secret('config.json', JSON.stringify({ apiUrl: HOSTED_API_URL, apiKey: computerKey }));
+  secret('computer-id', computerId);
+  secret('computer-installation-proof', computerProof);
+  const installed = { apiUrl: HOSTED_API_URL, apiKey: computerKey, computerId, protocol, version, installationProof: computerProof };
+
+  let offset = 0;
+  const now = () => Math.floor(performance.timeOrigin + performance.now()) + offset;
+
+  const logs = new TurnLogStore({ dir: join(root, 'turns') });
+  const workers = Array.from({ length: count }, (_, index) => `01900000-0000-7000-8000-${String(index + 1).padStart(12, '0')}`);
+  for (const [index, workerId] of workers.entries()) {
+    const path = join(root, `worker-${index}`);
+    mkdirSync(path);
+    logs.runtime.set('workers', workerId, { workerId, repoId, path, title: `Fixture ${index}`, state: 'ready',
+      workspaceId: workerId, conversationId: workerId, createdAt: pairedAt, updatedAt: pairedAt });
+  }
+  const workspaces = new WorkspaceRegistry(logs.runtime, () => [{ id: repoId, path: repo }]);
+  const admission = new WorkAdmission(), lanes = new LaneQueue();
+  admission.resume();
+  /** Every entry to the fake provider, and every durable admission. */
+  const starts: string[] = [];
+  const rooms = new RoomRegistry();
+  const publisher = new RelayCodeControllerPublisher(rooms, () => true, now);
+  let daemonOnline = false, desktopOnline = true;
+  /** Code requests that reached the computer through the relay. */
+  const relayed: string[] = [];
+  let socket: (ClientSocket & { deliver(frame: Frame): void }) | undefined;
+  const toDesktop = (frame: Frame) => socket?.deliver(frame);
+  const queue = new DurableTurnQueue({
+    dir: logs.queueDirectory(), logs, admission, lanes,
+    sendRaw: frame => { if (daemonOnline) toDesktop(frame as Frame); },
+    async execute(request) {
+      starts.push(request.id);
+      logs.append(request.id, { type: 'done', requestId: request.id, text: 'Fixture reply', sessionId: 'fixture-session' });
+    },
+  });
+  teardown.push(async () => { queue.stop(); await lanes.drain(); logs.close(); });
+
+  // The hosted write-control route, with synthetic identities behind it.
+  const binding = () => ({ accountId: account.id, deviceId: desktop.installationId, desktop: hash(desktopCredential),
+    desktopProof: hash(desktopProof), computerId, host: hash(computerKey), hostProof: hash(computerProof), pairedAt,
+    version, protocol, controllerDeviceId: desktop.group });
+  const control = createHostReadControl<HostWriteEvidence>({
+    enabled: () => true, now,
+    contract: { offer: HostWriteOfferSchema, evidence: HostWriteEvidenceSchema, maxSize: 24_576 },
+    desktop: async () => binding(),
+    host: async () => ({ accountId: account.id, principal: hash(computerKey) }),
+    current: async () => true,
+  });
+  /** Daemon polls that were handed an offer. */
+  let served = 0;
+  const controlFetch = (async (url: string | URL, init?: RequestInit) => {
+    assert.equal(new URL(url).pathname, HOST_WRITE_CONTROL_PATH);
+    const response = await control.request('/', init);
+    if (!init?.method && response.status === 200) served++;
+    return response;
+  }) as typeof fetch;
+
+  const controller = new RelayCodeController(computerId, protocol, version,
+    { now, workspaces, logs, queue, admission, retainHolder: true, authority: {
+      pairedChannel: (route, id) => host.authority.pairedChannel(route, id),
+      writeGrant: (route, id) => host.authority.writeGrant(route, id),
+    } });
+  /** Test hook around the gate's send and receipt, to lose replies or move the relay mid-request. */
+  const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T> } = {};
+  const attached = {
+    get fence() { return controller.gate.fence; },
+    get relayReachable() { return controller.relayReachable; },
+    holder: () => controller.holder(),
+    route: (kind: 'same-host' | 'lan' | 'relay', sessionId: string) => {
+      const route = controller.gate.route(kind, sessionId);
+      return { ...route, send: (input: Parameters<typeof route.send>[0]) =>
+        hooks.send ? hooks.send(() => route.send(input)) : route.send(input) };
+    },
+  };
+  const calls: string[] = [];
+  const signal = new AbortController();
+  const errors: unknown[] = [];
+  const releases: (() => unknown)[] = [];
+  const startHost = async (next = installed) => {
+    const started = await startDaemonHostWrites({ enabled: true, root, installed: next, accepting: () => admission.accepting,
+      signal: signal.signal, fetch: controlFetch, now, pollMs: 20, onError: error => errors.push(error) });
+    assert.ok(started);
+    started.attach(attached);
+    releases.push(allowLocalSocket(started.socketPath));
+    return started;
+  };
+  let host = await startHost();
+
+  // The relay side of the two clients.
+  const peer = (send: (frame: Frame) => void): PeerSocket => ({ send: data => send(JSON.parse(String(data)) as Frame), close() {} });
+  const phoneSocket = peer(() => {});
+  let desktopSocket: PeerSocket = peer(toDesktop), daemonSocket: PeerSocket | undefined;
+  const presence = () => ({ type: 'presence', readOnly: false, daemonConnected: daemonOnline,
+    computer: { id: computerId, name: 'Fixture Mac', pairedAt, lastSeenAt: pairedAt },
+    runtime: { protocol, appVersion: version, managedUpdates: 1, features: ['code', 'durable-delivery'],
+      permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' },
+      providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } } },
+    ...rooms.controlPresence(account.id, desktopSocket) });
+  const announce = () => { if (desktopOnline) toDesktop(presence()); };
+  const joinClient = (socket: PeerSocket, device: typeof desktop) => {
+    rooms.join(account.id, 'phone', socket, { deviceId: device.installationId, automaticControl: true });
+    publisher.registerAccess(socket, { deviceId: device.group, installationId: device.installationId });
+  };
+  const input = (socket: PeerSocket) => {
+    rooms.activity(account.id, socket, 'input');
+    if (daemonOnline) publisher.publish(account.id);
+    announce();
+  };
+
+  const daemonUp = () => {
+    if (daemonOnline) return;
+    daemonOnline = true;
+    daemonSocket = peer(frame => controller.accept(frame));
+    const nonce = randomUUID();
+    controller.opened();
+    controller.connected(nonce);
+    rooms.join(account.id, 'daemon', daemonSocket);
+    publisher.attach(account.id, daemonSocket, { computerId, protocol, nonce, version });
+    host.setRelayAvailable(true);
+    announce();
+  };
+  const daemonDown = () => {
+    if (!daemonOnline) return;
+    daemonOnline = false;
+    rooms.leave(account.id, 'daemon', daemonSocket!);
+    controller.disconnect();
+    host.setRelayAvailable(false);
+    announce();
+  };
+  const desktopDown = () => {
+    if (!desktopOnline) return;
+    desktopOnline = false;
+    const closing = socket;
+    socket = undefined;
+    rooms.leave(account.id, 'phone', desktopSocket);
+    if (daemonOnline) publisher.publish(account.id);
+    closing?.onclose?.({ code: 1006 });
+  };
+  const desktopUp = () => { desktopOnline = true; };
+
+  const receive = async (envelope: Frame) => {
+    if (envelope.type === 'client_activity') {
+      rooms.activity(account.id, desktopSocket, envelope.state as 'input');
+      if (daemonOnline) publisher.publish(account.id);
+      return announce();
+    }
+    if (envelope.t === 'ka') return toDesktop({ t: 'kb' });
+    if (envelope.type === 'client_hello') return;
+    const request = (envelope.type === 'client_command' ? envelope.request : envelope) as Frame;
+    const reply = (body: Frame) => toDesktop({ requestId: request.id, ...body });
+    if (!daemonOnline) return;
+    if (request.kind === 'repos') return reply({ kind: 'repos', repos: [{ id: repoId, branch: 'main', allowInPlace: false }] });
+    if (request.kind === 'getConfig') return reply({ kind: 'config', config });
+    if (request.kind === 'workspaces') {
+      try {
+        return reply({ kind: 'workspaces', snapshot: await workspaces.command(request.command as never, request.id as string) });
+      } catch (error) { return reply({ type: 'error', message: (error as Error).message }); }
+    }
+    if (request.kind === 'pull') {
+      for (const frame of logs.read(request.targetId as string, request.sinceSeq as number).frames) toDesktop(frame as Frame);
+      return;
+    }
+    if (request.kind === 'code') {
+      relayed.push(request.id as string);
+      return queue.enqueue(request as never);
+    }
+    reply({ type: 'error', message: 'Not part of this fixture.' });
+  };
+  const connect = (): ClientSocket => {
+    let open = desktopOnline;
+    const next: ClientSocket & { deliver(frame: Frame): void } = {
+      readyState: 0, onopen: null, onmessage: null, onclose: null, onerror: null,
+      send: data => { if (socket === next) void receive(JSON.parse(data) as Frame); },
+      close: () => { next.readyState = 3; },
+      deliver: frame => queueMicrotask(() => { if (socket === next) next.onmessage?.({ data: JSON.stringify(frame) }); }),
+    };
+    setTimeout(() => {
+      open &&= desktopOnline;
+      if (!open) return next.onclose?.({ code: 1006 });
+      desktopSocket = peer(toDesktop);
+      next.readyState = 1;
+      next.onopen?.({});
+      joinClient(desktopSocket, desktop);
+      if (daemonOnline) publisher.publish(account.id);
+      next.deliver(presence());
+    }, 5);
+    return socket = next;
+  };
+
+  let request = 0;
+  const client = new RoomClient({ url: 'https://fixture.invalid/api/room', deviceId: desktop.installationId,
+    automaticControl: true, release: 'fixture-release', retryMs: 20, socket: connect,
+    requestId: () => `01900000-0000-7000-9000-${String(++request).padStart(12, '0')}` });
+  let signedIn = true;
+  const view = (): ConnectionView => ({ auth: signedIn ? 'signed-in' : 'signed-out', account: signedIn ? account : undefined,
+    connected: client.connected, presence: client.presence, workReady: true, localComputerId: computerId,
+    device: { id: desktop.installationId, name: 'Synthetic desktop', kind: 'desktop' } } as ConnectionView);
+  const writes = new DesktopHostWrites({ apiUrl: HOSTED_API_URL, release: 'fixture-release',
+    directory: join(root, 'offline-writes'), now,
+    current: () => ({ view: view(), credential: signedIn ? desktopCredential : undefined }),
+    localLink: async () => ({ id: computerId, proof: computerProof }),
+    fetch: (url, init) => { calls.push('offer'); return controlFetch(url, init); } });
+  const registration = { credential: desktopCredential, deviceId: desktop.installationId, installationProof: desktopProof,
+    link: { id: computerId, proof: computerProof } };
+  const encryption = { available: async () => true, encrypt: async (value: string) => Buffer.from(value),
+    decrypt: async (data: Buffer) => data.toString('utf8') };
+  const outbox = new FileDeliveryStore(join(root, 'desktop'), encryption);
+  /** When Desktop saw each message accepted, which is when it drops its saved copy. */
+  const acceptedAt = new Map<string, number>(), ids = new Map<string, string>();
+  const store = {
+    list: (identity: string) => outbox.list(identity),
+    put: (delivery: Parameters<typeof outbox.put>[0]) => {
+      if (delivery.request.kind === 'code') ids.set(delivery.request.prompt, delivery.request.id);
+      return outbox.put(delivery);
+    },
+    remove: (identity: string, id: string) => { acceptedAt.set(id, performance.now()); return outbox.remove(identity, id); },
+  };
+  const connection: WorkbenchConnection & { hostWrites: DesktopHostWrites } = {
+    get view() { return view(); }, client, hostWrites: writes,
+    subscribe: listener => client.subscribe(event => { void writes.update(registration); listener(event); }),
+  };
+  client.subscribe(() => {});
+  const workbench = new RemoteWorkbench(connection, () => {}, () => true, { store, retryMs: 25 });
+  teardown.push(async () => {
+    workbench.close(); client.close();
+    await writes.invalidate(); writes.close();
+    await host.close();
+    releases.forEach(release => release());
+  });
+
+  daemonUp();
+  client.start();
+  await until(() => client.connected && !!client.presence, 'the Desktop to connect');
+  workbench.reconcile();
+  const rows = () => workbench.snapshot.workspaces.filter(row => row.workerId);
+  await until(() => rows().length === count, 'the worktrees to be listed');
+  for (const row of rows()) await workbench.call('activate', { workspaceId: row.id });
+  await until(() => rows().every(row => row.canSend || row.canQueue), 'the worktrees to accept messages');
+
+  /** Desktop takes control, offers, and the daemon's poll claims the offer. */
+  const enrol = async () => {
+    input(desktopSocket);
+    await writes.update(registration);
+    // A second answered poll means the first one has been judged.
+    const seen = served;
+    await until(() => served >= seen + 2, 'the daemon to claim the offer');
+  };
+  await enrol();
+
+  const rowFor = (workerId: string) => rows().find(row => row.workerId === workerId)!;
+  return {
+    root, workers, workbench, writes, client, logs, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
+    rowFor, enrol, daemonUp, daemonDown, desktopUp, desktopDown, installed, repoId, registration,
+    get host() { return host; },
+    /** The whole relay goes: both sockets close. */
+    relayDown: async () => {
+      daemonDown(); desktopDown();
+      await until(() => !client.connected, 'Desktop to notice the drop');
+    },
+    relayUp: async () => {
+      desktopUp(); daemonUp();
+      client.resume();
+      await until(() => client.connected && !!client.presence?.daemonConnected, 'Desktop to reconnect');
+    },
+    takeControlOnPhone: () => { joinClient(phoneSocket, phone); input(phoneSocket); },
+    takeControlOnDesktop: () => input(desktopSocket),
+    async restartHost(next = installed) {
+      await host.close();
+      host = await startHost(next);
+    },
+    signOut: async () => { signedIn = false; await writes.invalidate(); },
+    advance: (ms: number) => { offset += ms; },
+    send: (workerId: string, text = 'Fixture message') => workbench.call('send', { workspaceId: rowFor(workerId).id, text }),
+    /** Messages Desktop still holds for this worktree. */
+    saved: async () => outbox.list(JSON.stringify([account.id, computerId])),
+    accepted: (id: string) => logs.read(id).frames.filter(frame => frame.type === 'accepted').length,
+  };
+}

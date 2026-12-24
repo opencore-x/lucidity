@@ -11,4 +11,5 @@ env HOME="$fixture_home" LUCIDITY_OFFLINE_FIXTURE_ROOT="$fixture_home" \
   ../../scripts/offline-desktop/offline.test.ts ../../scripts/offline-desktop/settingsReconnect.test.ts \
   ../../scripts/offline-desktop/hostRead.test.ts ../../scripts/offline-desktop/hostReadStartup.test.ts \
   ../../scripts/offline-desktop/hostReadRenewal.test.ts \
-  ../../scripts/offline-desktop/discovery.test.ts ../../scripts/offline-desktop/hostReadDrops.test.ts
+  ../../scripts/offline-desktop/discovery.test.ts ../../scripts/offline-desktop/hostReadDrops.test.ts \
+  ../../scripts/offline-desktop/hostWrite.test.ts

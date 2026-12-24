@@ -163,3 +163,11 @@ change between discovery pages or before history ends it rather than
 continuing under another grant (`apps/desktop/src/offlineDiscovery.test.ts`).
 
 While the API cannot judge the host (usually the daemon's relay socket has not come back after a drop) it answers 503, not 403, and keeps the offer. It does the same for an unknown offer in the 5 minutes after it restarts. Desktop retries an offer the daemon never claimed and adopts a late claim over the local socket. `hostReadDrops.test.ts` replays 48 drops by default; `LUCIDITY_REPLAY_DROPS=168` replays a working day.
+
+## Same-Mac sends while the relay is away (LUCI-643)
+
+`hostWrite.test.ts` runs a plain text worktree message from the real Desktop workbench and outbox to the real daemon gate, queue, SQLite and private UNIX socket, with the relay's controller arbiter and write-control route in process, an in-memory relay and a fake provider. It is macOS only. Every switch is off outside the fixture: `LUCIDITY_HOST_WRITE_CONTROL` (API), `LUCIDITY_RELAY_CODE_CONTROLLER` and `LUCIDITY_DAEMON_HOST_WRITES` (daemon), `LUCIDITY_DESKTOP_HOST_WRITES` (Desktop).
+
+The grant lasts 15 minutes (`SAME_HOST_OFFLINE_WRITE_MS`) and Desktop renews it every 5 while it holds control, so losing the relay leaves at least 10 minutes. The daemon keeps it in memory only. While the daemon has a relay socket the local endpoint admits nothing, so there is one writer at a time. While the relay is away, the device the relay named last still holds control.
+
+A message accepted this way is durable on the computer, but its reply reaches Desktop only when the relay returns. With the whole internet down the provider cannot be reached either. Claude (Agent SDK 0.3.357, API pointed at a closed port) retried 10 times over about 193 seconds and then failed the turn. Codex 0.177.4 printed `Reconnecting... waiting for network` and was still waiting after 20 minutes. Lucidity retries neither.
