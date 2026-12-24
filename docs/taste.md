@@ -307,6 +307,13 @@ The owner called the native result “Nearly perfect” and corrected the fan to
 curve toward the right edge like macOS. Keep its bottom item anchored above More,
 with the higher items bending right and the labels upright.
 
+On 24 December 2026 the owner asked for a dim backdrop behind the open fan, on
+every screen it opens over, Code included, because bright Code replies competed
+with the fan. The bar's dismiss backdrop now carries a 45% black scrim that
+follows the fan in (immediately with reduced motion). The fan, its labels and
+the bar draw above it at full strength. The 45% value came from the planning
+discussion and still needs review on a device.
+
 ## Website direction (3 December 2026, confirmed scope)
 
 The owner approved the dark website direction, then requested an actual desktop
