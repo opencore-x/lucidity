@@ -112,6 +112,50 @@ test('enabled fixture routes Settings and revisioned history, while opening a ch
   assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
 });
 
+test('a computer off the relay keeps its LAN binding for history and Settings reads', async t => {
+  for (const after of ['a first read', 'no read yet'] as const) {
+    await t.test(after, async t => {
+      const { client, socket, config, snapshot, history, trace } = await connectLanFixture(t);
+      if (after === 'a first read') assert.deepEqual(await client.workspaces(history), snapshot);
+      socket.message({ ...client.getComputerPresence()!, daemonConnected: false, runtime: null });
+      const sent = socket.sent.length;
+      assert.deepEqual(await client.workspaces(history), snapshot);
+      assert.deepEqual(await new Promise((resolve, reject) => client.getConfig(resolve, reject)), config);
+      assert.equal(trace.filter(kind => kind !== 'probe').length, after === 'a first read' ? 3 : 2);
+      assert.equal(socket.sent.length, sent, 'nothing is asked of the relay');
+      assert.equal(client.readsOnLanOnly(), true);
+    });
+  }
+});
+
+test('a computer off the relay is unbound at once by any change of target', async t => {
+  for (const change of ['no computer', 'another computer', 'another protocol', 'another account or device'] as const) {
+    await t.test(change, async t => {
+      const { client, socket, snapshot, history, trace } = await connectLanFixture(t);
+      const online = client.getComputerPresence()!;
+      const offline = { ...online, daemonConnected: false, runtime: null };
+      assert.equal(client.readsOnLanOnly(), false);
+      socket.message(offline);
+      assert.deepEqual(await client.workspaces(history), snapshot);
+      const reads = trace.length;
+      // The hook replaces the client when the account or device changes.
+      if (change === 'another account or device') client.close();
+      else if (change === 'no computer') socket.message({ ...offline, computer: null });
+      else if (change === 'another computer') socket.message({ ...offline, computer: { ...online.computer, id: 'c2' } });
+      else socket.message({ ...online, runtime: { ...online.runtime, protocol: 2 } });
+      await assert.rejects(client.workspaces(history));
+      assert.equal(trace.length, reads, 'the old binding reads nothing more');
+      // Presence naming the old computer again, without a runtime, does not bring it back.
+      if (change === 'no computer' || change === 'another computer') {
+        socket.message(offline);
+        assert.equal(client.readsOnLanOnly(), false);
+        await assert.rejects(client.workspaces(history));
+        assert.equal(trace.length, reads);
+      }
+    });
+  }
+});
+
 test('Code diagnostics reflect real mobile LAN evidence after relay and pairing changes', async t => {
   for (const scenario of ['socket drop', 'offline presence', 'permission refusal', 'computer change'] as const) {
     await t.test(scenario, async t => {
@@ -143,7 +187,10 @@ test('Code diagnostics reflect real mobile LAN evidence after relay and pairing 
         assert.equal(input.presenceFresh, true);
         assert.equal(input.presence?.computer?.id, scope.computerId);
         assert.equal(input.presence?.runtime, null);
-        assert.equal(codeConnectionDetails(input)[0]?.value, 'Unavailable through relay');
+        // Only the Mac left the relay, so the local check still stands until it goes stale.
+        assert.deepEqual(input.direct, [verified]);
+        assert.equal(codeConnectionDetails(input, until - 1)[0]?.value, 'Verified on local network');
+        assert.equal(codeConnectionDetails(input, until)[0]?.value, 'Last local check is stale');
       } else if (scenario === 'permission refusal') {
         socket.drop(4403);
         assert.equal(connection().identity, 'revoked');
@@ -153,7 +200,7 @@ test('Code diagnostics reflect real mobile LAN evidence after relay and pairing 
         assert.equal(connection().identity, 'unknown');
         assert.equal(codeConnectionDetails(connection())[0]?.value, 'Reachability unknown');
       }
-      if (scenario !== 'socket drop') {
+      if (scenario !== 'socket drop' && scenario !== 'offline presence') {
         assert.deepEqual(client.codeReadRoutes.directEvidence(scope), []);
         assert.equal(connection().direct?.length ?? 0, 0);
       }

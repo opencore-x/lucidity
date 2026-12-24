@@ -54,6 +54,8 @@ The module holds the key in the Secure Enclave and exposes `prepareIdentity`, `s
 
 The app declares `NSLocalNetworkUsageDescription`, and iOS asks at the first lookup, which only happens with the switch on. Apple's [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) lists resolving a `.local` name, including through dns_sd, as needing local network access. It asks for `NSBonjourServices` when an app registers or browses service types, and for the multicast entitlement when an app sends or receives multicast itself or browses arbitrary types. The app only calls `DNSServiceGetAddrInfo` for one hostname, so my reading is that neither is needed. That still has to be confirmed on a device.
 
+A computer that drops off the relay reports no runtime. The phone keeps the route bound to it until the lease ends, so history and Settings still read over LAN. No computer, another computer, protocol, account or device unbinds it at once, and presence alone never binds.
+
 The saved enrollment is not restored when the app is relaunched offline, because the selection needs the pairing from the control plane first.
 
 ### Still to do

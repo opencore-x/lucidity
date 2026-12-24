@@ -42,6 +42,7 @@ import {
 import { getDeviceId } from '@/lib/deviceId';
 import { installedMobileLanOwner } from '../modules/paired-lan';
 import { usePairedLanEnrollment } from './usePairedLanEnrollment';
+import { useReadsOnLanOnly } from './useReadsOnLanOnly';
 import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
 import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
@@ -237,6 +238,7 @@ function useLucidAskState() {
   const { getToken, userId: accountId } = useAuth();
   const canReadConfig = useComputerAvailability('getConfig').canSend;
   const canReadRepos = useComputerAvailability('repos').canSend;
+  const readsOnLanOnly = useReadsOnLanOnly();
   const getTokenRef = React.useRef(getToken);
   getTokenRef.current = getToken;
 
@@ -472,8 +474,8 @@ function useLucidAskState() {
     if (canReadRepos) clientRef.current?.listRepos(setRepos);
   }, [canReadRepos]);
   React.useEffect(() => {
-    if (canReadConfig) useDaemonConfigStore.getState().hydrate();
-  }, [canReadConfig]);
+    if (canReadConfig || readsOnLanOnly) useDaemonConfigStore.getState().hydrate();
+  }, [canReadConfig, readsOnLanOnly]);
 
   // Diagnostics accessors for the dev transparency panel — stable identities that read
   // the live client on demand (the panel polls; we never re-render the screen per event).
@@ -1563,7 +1565,9 @@ function useLucidAskState() {
   const refreshMainHistory = React.useCallback(async (repoId: string, initialCache?: AskMessage[], invalidated = false) => {
     const client = clientRef.current;
     const computerId = useComputerStore.getState().presence?.computer?.id;
-    if (!client?.availability('checkout-history', undefined, true).canSend || !computerId || mainClearing.current.has(repoId)) return;
+    if (!client || !computerId || mainClearing.current.has(repoId)) return;
+    const onLan = client.readsOnLanOnly();
+    if (!onLan && !client.availability('checkout-history', undefined, true).canSend) return;
     const key = historyKey(accountId, computerId, repoId);
     const version = mainVersions.current.get(repoId) ?? 0;
     const inScope = () => {
@@ -1573,7 +1577,8 @@ function useLucidAskState() {
     };
     return mainLoads.current.run(key, async () => {
       if (!inScope()) return;
-      const command = { action: 'history' as const, checkout: true, repoId, open: true };
+      // Opening a checkout goes through the relay. A LAN read takes it as it is.
+      const command = { action: 'history' as const, checkout: true, repoId, ...(onLan ? {} : { open: true }) };
       const cached = initialCache ?? sessionsRef.current[repoId] ?? [];
       const head = await readCheckoutHead({ command, fetch: command => client.workspaces(command), active: inScope,
         canImport: () => client.availability('workspaces').canSend, computerId,
@@ -1625,7 +1630,7 @@ function useLucidAskState() {
     'checkout-history',
   ).canSend);
   const historyRefresh = useConversationRefresh(hydrated && viewing && modeFor(viewing) === 'in-place'
-    ? historyKey(accountId, historyComputer, viewing) : null, canReadHistory,
+    ? historyKey(accountId, historyComputer, viewing) : null, canReadHistory || readsOnLanOnly,
   React.useCallback(async () => { if (viewing) await refreshMainHistory(viewing); }, [viewing, refreshMainHistory]));
 
   React.useEffect(() => clientRef.current?.subscribeCodeHistory(scope => {
