@@ -11,7 +11,7 @@ const networkGuard = Symbol.for('lucidity.offline-desktop.network-guard');
 const { attempted, localSockets } = globalThis[networkGuard] ??= installGuard();
 export { attempted };
 export function allowLocalSocket(path) {
-  assert.match(path, /^\/private\/tmp\/lucidity-host-read\.[^/]+\/offline-reads\/r-[a-f0-9]{8}\.sock$/);
+  assert.match(path, /^\/private\/tmp\/lucidity-host-(read\.[^/]+\/offline-reads|write\.[^/]+\/offline-writes)\/r-[a-f0-9]{8}\.sock$/);
   localSockets.add(path);
   return () => localSockets.delete(path);
 }
