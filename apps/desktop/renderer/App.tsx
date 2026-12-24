@@ -88,6 +88,7 @@ import { ResizeHandle } from './ResizeHandle';
 import { ComposerEditor, type ComposerEditorHandle } from './ComposerEditor';
 import { ChatColumnInput } from './ChatColumnInput';
 import { chatColumnWidth } from '../src/chatColumn';
+import { visibleQueue } from '../src/queueOrder';
 import { ComposerFrame } from './ComposerFrame';
 import { useChatColumn } from './useChatColumn';
 import { ComposerFast, useComposerFast } from './ComposerFast';
@@ -1691,7 +1692,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                     availability: away || cached ? 'offline' : ws.historyLoading || snapshot?.workReady === false ? 'loading'
                       : connection?.presence?.runtime?.features.includes(CONVERSATION_OCCURRENCE_SEARCH) ? 'ready' : 'unavailable' }} />}
                 <div className="chat-dock" ref={chatDock}>
-                  <div className="conversation-controls" hidden={!approval && !ws.queue.length}>
+                  <div className="conversation-controls" hidden={!approval && !visibleQueue(ws).length}>
                     {approval && (
                       <div className="approval">
                         <strong>Permission needed · {approval.toolName}</strong>

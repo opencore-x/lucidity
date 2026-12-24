@@ -1,4 +1,4 @@
-import type { AgentHandoff } from '@lucidity/shared';
+import { isContinuationNotice, type AgentHandoff } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
 export const AGENT_PREVIEW_LINES = 10;
@@ -28,7 +28,6 @@ export function agentMessageMeta(handoff: AgentHandoff, at: number | undefined, 
 }
 
 const outcomes = ['Reply received', 'Cancelled', 'Could not finish'] as const;
-const continuationNotice = /^(?:Another agent replied|A request to another agent was cancelled|Another agent could not finish): ("(?:[^"\\]|\\.)*"), request ([\da-f-]+)(?: \(round \d+ of \d+, first request [\da-f-]+\))?\.$/;
 
 /** Display-only projection. The saved text still backs Copy, exports and message sources. */
 export function agentCardContent(message: Pick<AskMessage, 'linkedAgentReply' | 'linkedAgentHandoffId' | 'text' | 'agentHandoff'>) {
@@ -47,16 +46,7 @@ export function agentCardContent(message: Pick<AskMessage, 'linkedAgentReply' | 
 }
 
 function isGeneratedContinuationPrompt(message: AskMessage): boolean {
-  const handoff = message.agentHandoff;
-  // An authorized next action can also have continuationOf, so check the saved envelope.
-  if (message.role !== 'user' || handoff?.sender !== 'Lucidity' || !handoff.continuationOf || handoff.message !== message.text) return false;
-  const notice = continuationNotice.exec(message.text);
-  if (!notice || notice[2] !== handoff.continuationOf) return false;
-  try {
-    return typeof JSON.parse(notice[1]) === 'string';
-  } catch {
-    return false;
-  }
+  return message.role === 'user' && message.agentHandoff?.message === message.text && isContinuationNotice(message.agentHandoff);
 }
 
 /** Omit generated prompts and replayed reports from the iPhone transcript view. */

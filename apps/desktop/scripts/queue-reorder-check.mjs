@@ -22,12 +22,12 @@ import('./renderer/QueuedMessages').then(({ QueuedMessages }) => {
     'Review the updated onboarding flow at narrow widths.', 'Run the desktop queue tests.'];
   window.moves = [];
   window.queueActions = [];
-  window.renderQueue = (order = [1, 2, 3], mixed = false, linkedReply = false) => {
+  window.renderQueue = (order = [1, 2, 3], mixed = false, linkedReply = false, notice = false) => {
     const queue = order.map((n, queuePosition) => ({ id: '01900000-0000-7000-8000-' + String(n).padStart(12, '0'),
       text: items[n-1] ?? 'Follow-up ' + n, queuePosition, imageCount: n === 2 ? 2 : undefined }));
     if (mixed) {
       const continuationOf = '01900000-0000-7000-8000-000000000099';
-      queue[0].text = 'Another agent replied: "Review", request ' + continuationOf + '.';
+      queue[0].text = notice ? 'Another agent replied: "Review", request ' + continuationOf + '.' : 'Merge the review once it passes.';
       queue[0].agentHandoff = { sender: 'Lucidity', message: queue[0].text, continuationOf };
       queue[1].text = 'Check the release notes first.';
       queue[1].imageCount = 0;
@@ -176,6 +176,19 @@ try {
     assert.deepEqual(await evaluate('moves[0]'), { targetId: '01900000-0000-7000-8000-000000000001',
       expectedOrder: [1, 2].map(n => '01900000-0000-7000-8000-00000000000' + n) });
     await mouse('mouseMoved', 5, 5);
+    // A notice that only delivers a reply is hidden, but the computer still gets the whole order.
+    await evaluate('renderQueue([1,2,3], true, false, true); moves.length = 0; document.activeElement.blur()');
+    await until(() => evaluate('rows().length === 2 && !document.querySelector(".queue [data-linked]")'));
+    assert.match(await evaluate('document.querySelector(".queue-heading-status").textContent'), / · 2$/);
+    await shot(width + '-notice-hidden');
+    await evaluate('rows()[1].querySelector(".queue-grip").focus(); void 0');
+    for (const pressed of [' ', 'ArrowUp', ' ']) await key(pressed);
+    await until(() => evaluate('moves.length === 1'));
+    assert.deepEqual(await evaluate('moves[0]'), { targetId: '01900000-0000-7000-8000-000000000003', beforeId: '01900000-0000-7000-8000-000000000002',
+      expectedOrder: [1, 2, 3].map(n => '01900000-0000-7000-8000-00000000000' + n) });
+    await evaluate('renderQueue([1,2], true, false, true); void 0');
+    await until(() => evaluate('rows().length === 1 && rows()[0].querySelector(".queue-grip").disabled'));
+    await evaluate('renderQueue([1], false, false); void 0');
     await evaluate('renderQueue([1,2], false, true); queueActions.length = 0; void 0');
     await until(() => evaluate('document.querySelector(".queue-steering-notice")?.textContent.includes("linked reply")'));
     assert.ok(await evaluate(`rows().every(row => row.querySelector('[aria-label="Send to current turn"]').disabled &&

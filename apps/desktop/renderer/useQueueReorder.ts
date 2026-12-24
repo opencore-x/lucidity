@@ -1,23 +1,26 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
-import type { QueueMove, Workspace } from '../src/protocol';
+import type { QueuedPrompt, QueueMove, Workspace } from '../src/protocol';
 import { movableOrder, sameOrder } from '../src/queueOrder';
 
 interface Drag {
+  /** The rows on screen. `expected` also holds the hidden ones, which the computer checks. */
   order: string[];
+  expected: string[];
   source: number;
   revision?: string;
   pointer?: { id: number; button: HTMLButtonElement };
 }
 
-export function useQueueReorder(workspace: Workspace, enabled: boolean, submit: (move: QueueMove) => void) {
+export function useQueueReorder(workspace: Workspace, visible: readonly QueuedPrompt[], enabled: boolean, submit: (move: QueueMove) => void) {
   const list = useRef<HTMLDivElement>(null);
   const point = useRef<{ x: number; y: number } | undefined>(undefined);
   const [drag, setDrag] = useState<Drag>();
   const [destination, setDestination] = useState<number>();
-  const order = enabled && workspace.canReorderQueue && workspace.writable &&
+  const expected = enabled && workspace.canReorderQueue && workspace.writable &&
     !workspace.queueChecking && !workspace.queueBlocked && !workspace.reviewRequestId
     ? movableOrder(workspace.queue) : undefined;
-  const active = drag && drag.revision === workspace.conversationRevision && sameOrder(order, drag.order) ? drag : undefined;
+  const order = expected && visible.length > 1 ? visible.map(row => row.id) : undefined;
+  const active = drag && drag.revision === workspace.conversationRevision && sameOrder(order, drag.order) && sameOrder(expected, drag.expected) ? drag : undefined;
 
   // Compare to the other rows' midpoints, so wrapped messages have natural drop zones.
   function position(source: number, x: number, y: number, scroll = false) {
@@ -67,9 +70,9 @@ export function useQueueReorder(workspace: Workspace, enabled: boolean, submit: 
   function drop(index?: number) {
     setDrag(undefined);
     if (!active || index === undefined || index === active.source) return;
-    const { order, source } = active;
+    const { order, expected, source } = active;
     const beforeId = order.filter((_, i) => i !== source)[index];
-    submit({ targetId: order[source], expectedOrder: order, ...(beforeId ? { beforeId } : {}) });
+    submit({ targetId: order[source], expectedOrder: expected, ...(beforeId ? { beforeId } : {}) });
   }
 
   function grip(source: number): ComponentProps<'button'> {
@@ -78,12 +81,12 @@ export function useQueueReorder(workspace: Workspace, enabled: boolean, submit: 
       disabled: !order || (!!active && !picked),
       'aria-pressed': picked,
       onPointerDown(event) {
-        if (!order || drag || event.button !== 0 || !event.isPrimary) return;
+        if (!order || !expected || drag || event.button !== 0 || !event.isPrimary) return;
         const button = event.currentTarget;
         button.setPointerCapture(event.pointerId);
         point.current = undefined;
         setDestination(source);
-        setDrag({ order, source, revision: workspace.conversationRevision, pointer: { id: event.pointerId, button } });
+        setDrag({ order, expected, source, revision: workspace.conversationRevision, pointer: { id: event.pointerId, button } });
       },
       onPointerMove(event) {
         if (active?.pointer?.id === event.pointerId) point.current = { x: event.clientX, y: event.clientY };
@@ -95,7 +98,7 @@ export function useQueueReorder(workspace: Workspace, enabled: boolean, submit: 
       onPointerCancel() { if (picked) setDrag(undefined); },
       onBlur() { if (picked && !active.pointer) setDrag(undefined); },
       onKeyDown(event) {
-        if (!order || active?.pointer) return;
+        if (!order || !expected || active?.pointer) return;
         if (event.key === ' ' || event.key === 'Enter') {
           event.preventDefault();
           event.stopPropagation();
@@ -103,7 +106,7 @@ export function useQueueReorder(workspace: Workspace, enabled: boolean, submit: 
           if (picked) drop(destination);
           else {
             setDestination(source);
-            setDrag({ order, source, revision: workspace.conversationRevision });
+            setDrag({ order, expected, source, revision: workspace.conversationRevision });
           }
           return;
         }

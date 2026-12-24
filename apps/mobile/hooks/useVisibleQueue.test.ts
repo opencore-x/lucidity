@@ -83,6 +83,18 @@ test('restored queues and held idle submissions remain visible without an active
   assert.deepEqual(queue.chatIds(), ['waiting']);
 });
 
+test('a notice that only delivers an agent reply stays hidden until something holds it', async (t) => {
+  const queue = await setup(t);
+  const id = '01900000-0000-7000-8000-000000000001';
+  const message = `Another agent replied: "Review", request ${id}.`;
+  const notice = { ...turn('notice', 'queued'), agentHandoff: { sender: 'Lucidity', message, continuationOf: id } };
+  const nextAction = { ...turn('action', 'queued'), agentHandoff: { ...notice.agentHandoff, message: 'Merge it once it passes.' } };
+  await queue.update(turn('active', 'streaming'), notice, nextAction);
+  assert.deepEqual(queue.ids(), ['action']);
+  await queue.update(turn('active', 'interrupted'), { ...notice, blockedBy: 'active' });
+  assert.deepEqual(queue.ids(), ['notice']);
+});
+
 test('switching conversations never carries queue visibility into an idle submission', async (t) => {
   const queue = await setup(t);
   await queue.update(turn('previous', 'queued'));
