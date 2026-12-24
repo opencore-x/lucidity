@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   CreateTaskSchema, UpdateTaskSchema, TaskSchema, ProjectSchema, MilestoneSchema,
-  CommentSchema, CreateProjectSchema, CreateMilestoneSchema, TaskEventSchema,
+  CommentSchema, CreateProjectSchema, CreateMilestoneSchema, TaskEventSchema, TASK_IDENTIFIER_PATTERN,
   type Task, type Project, type Milestone, type Comment, type CreateTask, type UpdateTask, type TaskActivityPage,
 } from '@lucidity/shared';
 
@@ -14,6 +14,7 @@ export interface TaskRequests {
   taskList: { input: TaskFilter; output: TaskPage };
   taskSearch: { input: { query: string }; output: Task[] };
   taskGet: { input: { id: string }; output: Task };
+  taskResolve: { input: { identifier: string }; output: Task };
   taskCreate: { input: CreateTask; output: Task };
   taskUpdate: { input: { id: string; changes: UpdateTask }; output: Task };
   taskComplete: { input: { id: string; state: 'pending' | 'completed'; occurrenceId?: string }; output: Task };
@@ -34,6 +35,7 @@ const inputs = {
     dueBefore: z.iso.datetime().optional(), offset: z.number().int().min(0).max(1_000_000).optional() }).strict(),
   taskSearch: z.object({ query: z.string().trim().min(1).max(500) }).strict(),
   taskGet: idInput,
+  taskResolve: z.object({ identifier: z.string().regex(TASK_IDENTIFIER_PATTERN) }).strict(),
   taskCreate: CreateTaskSchema.strict(),
   taskUpdate: z.object({ id: identifier, changes: UpdateTaskSchema.strict() }).strict(),
   taskComplete: z.object({ id: identifier, state: z.enum(['pending', 'completed']), occurrenceId: identifier.optional() }).strict(),
@@ -77,6 +79,7 @@ export class TaskService {
       }
       case 'taskSearch': endpoint = `/api/search?${new URLSearchParams({ q: (input as { query: string }).query })}`; break;
       case 'taskGet': endpoint += `/${id}`; break;
+      case 'taskResolve': endpoint += `/by-identifier/${encodeURIComponent((input as { identifier: string }).identifier)}`; break;
       case 'taskCreate': verb = 'POST'; body = input; break;
       case 'taskUpdate': endpoint += `/${id}`; verb = 'PATCH'; body = (input as { changes: UpdateTask }).changes; break;
       case 'taskComplete': endpoint += `/${id}/complete`; verb = 'PATCH'; body = { ...(input as object), id: undefined }; break;
@@ -107,6 +110,8 @@ export class TaskService {
     const current = this.options.session();
     if (current?.accountId !== session.accountId || current?.credential !== session.credential)
       throw Error('Account changed. Reload Tasks before continuing.');
+    if (key === 'taskResolve' && response.status === 404) throw Error('This task was deleted or your account does not have access.');
+    if (key === 'taskResolve' && response.status === 409) throw Error(`${(input as { identifier: string }).identifier} matches tasks in more than one project.`);
     if (!response.ok) throw Error(typeof result?.error === 'string' ? result.error.slice(0, 500) : `Tasks request failed (${response.status}).`);
     switch (key) {
       case 'taskList': return z.object({ tasks: z.array(TaskSchema), total: z.number(), hasMore: z.boolean() }).parse(result);
@@ -118,6 +123,12 @@ export class TaskService {
       case 'taskActivity': return z.object({ events: z.array(TaskEventSchema), nextCursor: z.string().nullable() }).parse(result);
       case 'taskComments': return z.array(CommentSchema).parse(result);
       case 'taskCommentCreate': return CommentSchema.parse(result);
+      case 'taskResolve': {
+        const resolved = z.object({ task: TaskSchema, matchedOn: z.string() }).parse(result);
+        // The identifier may have moved projects, but the answer must be for the one that was asked for.
+        if (resolved.matchedOn !== (input as { identifier: string }).identifier) throw Error('This task could not be opened.');
+        return resolved.task;
+      }
       case 'taskDelete': return;
       default: return TaskSchema.parse(result);
     }
