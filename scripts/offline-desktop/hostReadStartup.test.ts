@@ -5,32 +5,14 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { DesktopConnection } from '../../apps/desktop/src/connection.js';
 import { ComputerSettingsService, type ComputerSettingsState } from '../../apps/desktop/src/computerSettings.js';
-import type { HostReadRequest } from '../../apps/desktop/src/hostReadClient.js';
 import { HostReadCredentialFile } from '../../apps/desktop/src/hostReadCredential.js';
-import { DesktopHostReadEnrollment, HOST_READ_RENEW_LEAD_MS } from '../../apps/desktop/src/hostReadEnrollment.js';
-import type { ConnectionView } from '../../apps/desktop/src/protocol.js';
-import { SupervisedHostReads } from '../../apps/desktop/src/supervisedHostReads.js';
-import { CodeReadRoutes } from '../../packages/shared/src/codeReadRoutes.js';
+import { DesktopHostReadEnrollment } from '../../apps/desktop/src/hostReadEnrollment.js';
 import { HOSTED_API_URL } from '../../packages/shared/src/constants.js';
 import type { ComputerRuntime } from '../../packages/shared/src/index.js';
-import { account, computerId, devices, leaseMs, repoId } from './fixture.js';
-import { allowLocalSocket, attempted } from './no-network.mjs';
-import { daemon } from './transport.js';
-
-const release = 'fixture-release';
-const key = 'luc_pc_' + 'b'.repeat(64);
-const link = { id: computerId, proof: 'cd'.repeat(32) };
-const signal = new AbortController().signal;
-let serial = 0;
-const history = (): HostReadRequest => ({ id: `01900000-0000-7000-8000-${String(++serial).padStart(12, '0')}`, kind: 'workspaces',
-  command: { action: 'history', checkout: true, repoId, revision: '1' } });
-// The fixture replaces Keychain with a sentinel. Reads fail while it reports itself locked.
-let locked = false;
-const encryption = {
-  available: async () => !locked,
-  encrypt: async (value: string) => Buffer.from(value, 'utf8').reverse(),
-  decrypt: async (data: Buffer) => Buffer.from(data).reverse().toString('utf8'),
-};
+import { account, computerId, devices } from './fixture.js';
+import { encryption, history, key, link, lockProtectedStore, readyView, release, signal, startDaemon } from './hostReadDesktop.js';
+import { attempted } from './no-network.mjs';
+import type { daemon } from './transport.js';
 
 /** A Desktop profile that signed in and paired earlier: saved sign-in, device identity and the daemon's
  * local endpoint files. It has no preview cache and nothing from the hosted service. */
@@ -44,12 +26,6 @@ async function pairedProfile(home: string, savedKey = key) {
   })), { mode: 0o600 });
   return directory;
 }
-
-const readyView = (runtime: ComputerRuntime): ConnectionView => ({ auth: 'signed-in', account, connected: true, workReady: true,
-  localComputerId: computerId, device: { id: devices.host, name: 'Synthetic desktop', kind: 'desktop' },
-  presence: { type: 'presence', daemonConnected: true, readOnly: true,
-    computer: { id: computerId, name: 'Fixture', pairedAt: new Date(0).toISOString(), lastSeenAt: new Date(0).toISOString() },
-    runtime: { ...runtime, appVersion: '0.18.0', managedUpdates: 1 } } });
 
 async function enroll(host: ReturnType<typeof daemon>, profile: string, directory: string, runtime: ComputerRuntime) {
   const view = readyView(runtime);
@@ -74,22 +50,6 @@ async function enroll(host: ReturnType<typeof daemon>, profile: string, director
     await enrollment.update({ credential: key, deviceId: devices.host, link, installationProof: 'bc'.repeat(32) });
   } finally { enrollment.close(); }
   assert.equal(polls, 1);
-}
-
-async function startDaemon(t: TestContext, home: string, grantRoot: string, generation: number, wallClock = true) {
-  const root = await mkdtemp(join(home, 'host-read-'));
-  await writeFile(join(root, 'seed.json'), JSON.stringify({ generation, revision: '1', grants: {}, wallClock }), { mode: 0o600 });
-  const host = daemon(root);
-  const response = await host.call<{ socketPath: string; runtime: ComputerRuntime }>({ kind: 'host-read-start', grantRoot });
-  const stopAllowing = allowLocalSocket(response.socketPath);
-  let closed = false;
-  const close = async () => {
-    if (closed) return;
-    closed = true;
-    try { await host.close(); } finally { stopAllowing(); }
-  };
-  t.after(close);
-  return { host, runtime: response.runtime, close };
 }
 
 function startDesktop(t: TestContext, profile: string, directory: string, options: { release?: string } = {}) {
@@ -187,7 +147,7 @@ test('a paired Desktop reads current Settings and history from the daemon after 
     await readPair(cold, 2);
 
     // Locked protected storage: neither the sign-in nor the grant can be read, and nothing falls back.
-    locked = true;
+    lockProtectedStore(true);
     try {
       const lockedDesktop = startDesktop(t, profile, directory);
       await lockedDesktop.desktop.start();
@@ -196,7 +156,7 @@ test('a paired Desktop reads current Settings and history from the daemon after 
       await assert.rejects(lockedDesktop.settings.call('computerSettings'), /sign/i);
       assert.equal(lockedDesktop.relayReads.count, 0);
       lockedDesktop.desktop.close();
-    } finally { locked = false; }
+    } finally { lockProtectedStore(false); }
     await stat(join(profile, 'host-read.enc'));
 
     // A different saved sign-in and a different Desktop release are each refused for this grant.
@@ -243,98 +203,4 @@ test('a paired Desktop reads current Settings and history from the daemon after 
       .filter(([, count]) => count > 0));
     t.diagnostic(JSON.stringify({ startupMs: +startupMs.toFixed(2), coldMs: +coldMs.toFixed(2), warmPairs: warm.length,
       p50Ms: percentile(warm, 0.5), p95Ms: percentile(warm, 0.95), refusedHostedAttempts: hosted }));
-  });
-
-test('a renewal hands same-computer reads to the new grant after early and late daemon polls, sign-out and revocation',
-  { skip: process.platform !== 'darwin' }, async t => {
-    const home = process.env.LUCIDITY_OFFLINE_FIXTURE_ROOT!;
-    const grantRoot = await mkdtemp('/private/tmp/lucidity-host-read.');
-    t.after(() => rm(grantRoot, { recursive: true, force: true }));
-    const directory = join(grantRoot, 'offline-reads');
-    // The daemon and Desktop share this clock, so a renewal window is reached without waiting minutes.
-    const { host, runtime } = await startDaemon(t, home, grantRoot, 1, false);
-    let clock = 0;
-    const setClock = async (at: number) => { clock = at; await host.call({ kind: 'clock', at }); };
-    const store = new HostReadCredentialFile(await mkdtemp(join(home, 'renewal-')), encryption);
-    const view = readyView(runtime);
-    const routes = new CodeReadRoutes(() => clock);
-    let relayReads = 0;
-    const reader = new SupervisedHostReads({ directory, store, routes, release, view: () => view, credential: () => key, now: () => clock,
-      route: (request, abort) => routes.read(request, { pair: () => undefined, read: async () => {
-        relayReads++;
-        return { state: 'unavailable' };
-      } }, abort) });
-    // A real scoped history read through the private socket with whatever grant Desktop holds.
-    const read = async () => (await reader.read(history(), signal)).status;
-    const handovers: Record<string, number> = {};
-
-    /** One offer. The daemon polls (or revokes) once `pollAfter` ms of Desktop's verification wait have passed,
-     * and a scoped read runs after every wait. */
-    async function renew(pollAfter: number, options: { revoke?: boolean; afterPoll?: (enrolling: DesktopHostReadEnrollment) => Promise<void> } = {}) {
-      const before = await store.load();
-      const reads: { at: number; status: string }[] = [];
-      let elapsed = 0, polledAt: number | undefined, polledMs = 0;
-      const enrolling = new DesktopHostReadEnrollment({ store, release, directory, apiUrl: HOSTED_API_URL,
-        current: () => ({ view, credential: key }), localLink: async () => link, now: () => clock,
-        wait: async ms => {
-          elapsed += ms;
-          if (polledAt === undefined && elapsed >= pollAfter) {
-            if (options.revoke) assert.equal(await host.call({ kind: 'host-read-revoke' }), true);
-            else assert.equal(await host.call({ kind: 'host-read-poll' }), 'ready');
-            polledAt = elapsed;
-            polledMs = performance.now();
-            await options.afterPoll?.(enrolling);
-          }
-          reads.push({ at: elapsed, status: await read() });
-        },
-        fetch: async (_url, init) => {
-          const headers = { ...init?.headers as Record<string, string>, Authorization: 'fixture-desktop' };
-          return new Response(null, { status: await host.call<number>({ kind: 'host-read-offer', headers, body: String(init?.body) }) });
-        },
-      });
-      try { await enrolling.update({ credential: key, deviceId: devices.host, link, installationProof: 'bc'.repeat(32) }); }
-      finally { enrolling.close(); }
-      return { before, after: await store.load(), reads, elapsed, polledAt, realMs: performance.now() - polledMs };
-    }
-    const failedAt = (reads: { at: number; status: string }[]) => reads.filter(read => read.status !== 'ready').map(read => read.at);
-
-    // First grant, then a late and an early poll for each renewal. The old bearer stops working at the poll.
-    const first = await renew(18_000);
-    assert.equal(first.after?.credential.expiresAt, leaseMs);
-    assert.equal(await read(), 'ready');
-    for (const [poll, pollAfter] of [['late', 18_000], ['early', 250]] as const) {
-      const held = (await store.load())!.credential;
-      await setClock(held.expiresAt - HOST_READ_RENEW_LEAD_MS);
-      assert.equal(await read(), 'ready');
-      const renewed = await renew(pollAfter);
-      assert.equal(renewed.polledAt, pollAfter);
-      assert.notEqual(renewed.after?.credential.token, held.token);
-      assert.equal(renewed.after?.credential.expiresAt, clock + leaseMs);
-      // Desktop verifies one 250 ms install check after the poll; the sample at each end of it is the only failure.
-      assert.equal(renewed.elapsed, pollAfter + 250);
-      assert.deepEqual(failedAt(renewed.reads), [pollAfter, pollAfter + 250]);
-      assert.equal(await read(), 'ready');
-      handovers[poll] = +renewed.realMs.toFixed(2);
-    }
-
-    // Sign-out after the daemon installed the new grant: nothing is saved and reads stop.
-    let held = (await store.load())!.credential;
-    await setClock(held.expiresAt - HOST_READ_RENEW_LEAD_MS);
-    const signedOut = await renew(250, { afterPoll: enrolling => enrolling.invalidate() });
-    assert.equal(signedOut.after, undefined);
-    assert.ok(signedOut.reads.filter(read => read.at >= 250).every(read => read.status !== 'ready'));
-    assert.notEqual(await read(), 'ready');
-
-    // Revocation during a renewal: refused at the scheduled check, the held grant keeps its deadline and reads stop.
-    await renew(18_000);
-    held = (await store.load())!.credential;
-    await setClock(held.expiresAt - HOST_READ_RENEW_LEAD_MS);
-    assert.equal(await read(), 'ready');
-    const refused = await renew(250, { revoke: true });
-    assert.deepEqual(refused.after, refused.before);
-    assert.equal(refused.elapsed, 20_000);
-    assert.equal(failedAt(refused.reads)[0], 250);
-    assert.equal(await read(), 'denied');
-    assert.equal(relayReads, 0);
-    t.diagnostic(JSON.stringify({ handoverMs: handovers }));
   });
