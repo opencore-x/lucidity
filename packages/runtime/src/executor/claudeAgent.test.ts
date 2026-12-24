@@ -320,6 +320,34 @@ test('Claude keeps the turn open while sub-agents run and reports what they brin
   }
 });
 
+test('a notice about work an earlier turn left behind does not end the new Claude turn', async () => {
+  const notice = (text: string) => ({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 's',
+    total_cost_usd: 0, origin: { kind: 'task-notification' } }) as unknown as SDKMessage;
+  const answer = { type: 'result', subtype: 'success', is_error: false, result: 'The answer.', session_id: 's', total_cost_usd: 0 } as SDKMessage;
+  const run = async (events: (echo: SDKMessage) => SDKMessage[]) => {
+    const fakeQuery = ((args: Parameters<typeof query>[0]) => {
+      const generator = (async function* (): AsyncGenerator<SDKMessage> {
+        const iterator = (args.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+        const sent = (await iterator.next()).value as SDKUserMessage;
+        yield* events({ ...sent, isReplay: true } as SDKMessage);
+        await iterator.next();
+      })();
+      return Object.assign(generator, { close() {}, async accountInfo() { return { apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }; } });
+    }) as typeof query;
+    const done = [];
+    for await (const event of new ClaudeAgentExecutor({ query: fakeQuery, backgroundGraceMs: 10 }).runStream({ userPrompt: 'hi', resume: 's', requestId: 'turn' }))
+      if (event.type === 'done') done.push(event.text);
+    return done;
+  };
+  assert.deepEqual(await run(echo => [notice(''), echo, answer]), ['The answer.']);
+  assert.deepEqual(await run(echo => [echo, notice(''), answer]), ['The answer.']);
+  assert.deepEqual(await run(echo => [notice('The command was stopped.'), echo, answer]), ['The command was stopped.\n\nThe answer.']);
+  // Claude can read the notice and the message together, and then this is the only result.
+  assert.deepEqual(await run(echo => [echo, notice('Both answered.')]), ['Both answered.']);
+  // No answer at all is a failure, not a blank reply.
+  await assert.rejects(run(echo => [echo, notice('')]), /disconnected before completing/);
+});
+
 test('a task that is only ambient does not hold a Claude turn open', async () => {
   const fakeQuery = ((args: Parameters<typeof query>[0]) => {
     const generator = (async function* (): AsyncGenerator<SDKMessage> {

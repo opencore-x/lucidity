@@ -474,6 +474,11 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const carried: string[] = [];
     let carriedSession = '';
     let grace: ReturnType<typeof setTimeout> | undefined;
+    const endAfterGrace = () => {
+      grace ??= setTimeout(() => session!.incoming.end(), this.options.backgroundGraceMs ?? 90_000);
+    };
+    let acknowledged = false;
+    let answered = false;
     const owner = this.turns.open(input, async (text, images) => {
       if (command)
         throw new Error(
@@ -555,8 +560,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           background = event.tasks.filter((task) => !task.ambient).length;
           // Finished work normally starts another loop. If none follows (a task was stopped,
           // say), close the input so the query ends and the turn settles with what it has.
-          if (!background && carried.length && !grace)
-            grace = setTimeout(() => session!.incoming.end(), this.options.backgroundGraceMs ?? 90_000);
+          if (!background && carried.length) endAfterGrace();
           continue;
         }
         if (grace) { clearTimeout(grace); grace = undefined; }
@@ -597,7 +601,10 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           }
         }
         if (event.type === 'conversation_reset') cleared = true;
-        if (event.type === 'user' && event.uuid) pending.delete(event.uuid);
+        if (event.type === 'user' && event.uuid) {
+          pending.delete(event.uuid);
+          acknowledged ||= event.uuid === initial.uuid;
+        }
         if (event.type === 'assistant' && event.error) assistantError = event.error;
         if (event.type === 'stream_event') {
           const e = event.event;
@@ -650,6 +657,16 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           // A late priority message may become a subsequent loop in this same SDK
           // query. Keep consuming until its echoed user message and result arrive.
           if (pending.size) continue;
+          // A resumed session first reports background work that an earlier stopped turn left
+          // behind. That loop has its own result, which is not the answer to this message.
+          if (event.origin?.kind === 'task-notification' && !answered && !command && !input.outputSchema &&
+              (!acknowledged || !event.result.trim())) {
+            if (event.result.trim()) carried.push(event.result.trim());
+            carriedSession = event.session_id;
+            endAfterGrace();
+            continue;
+          }
+          answered = true;
           // Closing the query now would kill the work still running, and its report would
           // never reach the phone. Claude continues in a later loop of this same query.
           if (background > 0 && !input.outputSchema && !command) {
