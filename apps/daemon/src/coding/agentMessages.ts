@@ -597,8 +597,9 @@ export class AgentMessages {
     if (!assign) return receipt;
     const assigned = !!target.workerId && source.repoId === target.repoId &&
       this.deps.workspaces.orchestration.ownsWorker(source, target.workerId);
-    return { ...receipt, assigned, ...(assigned ? {} : { notice: `${receipt.notice} The message was delivered, but this agent did not move under you. ` +
-      'Only an idle worker in your repository moves, from another current Orchestrator that has nothing left to receive or review from it.' }) };
+    const stayed = 'The message was delivered, but this agent did not move under you. ' +
+      'Only an idle worker in your repository moves, from another current Orchestrator that has nothing left to receive or review from it.';
+    return { ...receipt, assigned, ...(assigned ? {} : { notice: [receipt.notice, stayed].filter(Boolean).join(' ') }) };
   }
 
   /** A steered message is answered by the turn it joined, so its result is that turn's. */
