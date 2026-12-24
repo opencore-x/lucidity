@@ -18,7 +18,7 @@ import {
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
-import { codeConnectionDetails, CodeRequestSchema, type WorkspaceCommand } from '@lucidity/shared';
+import { codeConnectionDetails, CodeRequestSchema, HistoryPages, type WorkspaceCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { recoverOrSendCode } from './savedCodeDelivery';
 import type { OutboxItem } from './outbox';
@@ -346,6 +346,28 @@ test('a withdrawal during a slow lookup stays final', async t => {
   release();
   await rejected;
   assert.equal(f.socket.sent.length, sent);
+});
+
+test('a LAN history reply keeps the older-turns cursor, and older pages wait for the relay', async t => {
+  const f = await connectLanFixture(t);
+  Object.assign(f.snapshot, { nextBefore: 'older-run' });
+  const head = await f.client.workspaces(f.history);
+  assert.equal(head.nextBefore, 'older-run');
+  assert.deepEqual(f.trace, ['probe', 'workspaces']);
+  const sent = f.socket.sent.length;
+  const older = { ...f.history, before: 'older-run' };
+  const page = f.client.workspaces(older);
+  await tick();
+  assert.deepEqual(answer(f.socket, sent, mainReply()).command, older);
+  await page;
+
+  // Offline, the older page fails and the conversation is never shown as complete.
+  goOffline(f);
+  const pages = new HistoryPages();
+  pages.update('main', head, command => f.client.workspaces(command), f.history, () => {}, () => true);
+  assert.equal(pages.status('main'), 'ready');
+  await pages.loadOlder('main');
+  assert.equal(pages.status('main'), 'error');
 });
 
 test('enabled fixture routes Settings and revisioned history, while opening a checkout stays on relay', async t => {

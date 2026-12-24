@@ -32,6 +32,13 @@ test('valid offline reads return only the current scoped history projection', as
   await assert.rejects(f.reads.read(request, () => f.session), OfflineReadDenied);
 });
 
+test('a history reply says that older turns exist, for a leased and a same-Mac read', async () => {
+  const f = fixture();
+  Object.assign(f.snapshot, { nextBefore: 'older-run' });
+  const reply = await f.reads.read(request, () => f.session) as { snapshot: { nextBefore?: string } };
+  assert.equal(reply.snapshot.nextBefore, 'older-run');
+});
+
 test('invalid or incompatible authority is refused before accessing history', async () => {
   const cases: Array<(f: ReturnType<typeof fixture>) => void> = [
     f => { f.session.peer = { ...f.session.peer, accountId: 'wrong' }; },

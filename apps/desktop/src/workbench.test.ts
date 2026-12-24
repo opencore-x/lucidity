@@ -411,7 +411,8 @@ test('offline activation reads pinned Main and worker transcripts without openin
         snapshot: { workers: isolated ? [worker] : [],
           ...(isolated ? {} : { checkout: { repoId, revision: '0', conversationId: 'checkout:repo' } }),
           runs: [{ requestId: uuidv7(), prompt: isolated ? 'Offline worker read' : 'Offline Main read',
-            frames: [], terminated: true }] } } };
+            frames: [], terminated: true }],
+          ...(isolated ? {} : { nextBefore: 'older-run' }) } } };
     };
     let read = async (request: HostReadRequest) => reply(request);
     Object.assign(d.connection, { hostReads: { read: (request: HostReadRequest) => {
@@ -422,6 +423,13 @@ test('offline activation reads pinned Main and worker transcripts without openin
       await d.workbench.call('activate', { workspaceId });
       assert.ok(d.workbench.snapshot.workspaces.find(row => row.id === workspaceId)?.messages.some(message => message.text === prompt));
     }
+    const shown = (id: string) => d.workbench.snapshot.workspaces.find(row => row.id === id)!;
+    // Older turns are on the computer: the saved page is not the start of the conversation.
+    assert.deepEqual([shown(main).nextBefore, shown(main).olderHistoryStatus], ['older-run', 'ready']);
+    assert.equal(shown(worktree).nextBefore, undefined);
+    await d.workbench.call('olderHistory', { workspaceId: main });
+    assert.equal(f.requests.length, before);
+    assert.equal(shown(main).olderHistoryStatus, 'ready');
     assert.deepEqual(reads.map(input => input.kind === 'workspaces' && input.command), [
       { action: 'history', repoId, revision: '0', checkout: true },
       { action: 'history', repoId, revision: '0', workerId },

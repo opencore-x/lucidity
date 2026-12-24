@@ -19,7 +19,7 @@ const input = z.discriminatedUnion('kind', [
   ]) }),
   requestBase.extend({ kind: z.literal('discoverWorkspaces'), page: WorkspaceDiscoveryPageSchema.optional() }),
 ]);
-const historyReply = WorkspaceSnapshotSchema.pick({ workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true });
+const historyReply = WorkspaceSnapshotSchema.pick({ workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true, nextBefore: true });
 
 export type OfflineReadPeer = { accountId: string; deviceId: string; computerId: string; protocol: number };
 export const OfflineHistoryScopeSchema = z.strictObject({ repoId, revision, workerId: z.uuidv7().optional() });

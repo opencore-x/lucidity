@@ -34,7 +34,7 @@ export type PairedLanReadRequest = { id: string; senderKind?: 'human' } & (
 );
 
 const historyReply = WorkspaceSnapshotSchema.pick({
-  workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true,
+  workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true, nextBefore: true,
 }).strict();
 export type PairedLanReadReply =
   | ReturnType<typeof ConfigResponseSchema.parse>
