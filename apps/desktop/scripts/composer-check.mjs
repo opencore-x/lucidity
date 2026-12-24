@@ -2016,18 +2016,25 @@ try {
   handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
   await workbench.refresh();
   await until(() => evaluate(`document.querySelector('${handoffMessage} .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
-  handoffRun.agentHandoff.owner = { id: 'fixture-owner', name: 'Ankit Sejwal' };
+  assert.ok(await evaluate(`(() => {
+    const label = document.querySelector('${handoffMessage} .agent-handoff-label');
+    const sender = label.querySelector('[title="Source worktree unavailable"]').getBoundingClientRect();
+    const time = label.querySelector('time').getBoundingClientRect();
+    return Math.abs(sender.top - time.top) < 2 && time.left - sender.right < 20;
+  })()`), 'time sits immediately after the sender');
+  const ordinaryHandoff = handoffRun.agentHandoff;
+  handoffRun.agentHandoff = { ...ordinaryHandoff, kind: 'team-request',
+    owner: { id: '01900000-0000-7000-8000-000000000141', name: 'Fixture Owner', handle: null, avatarUrl: null },
+    approvedBy: { id: '01900000-0000-7000-8000-000000000142', name: 'Fixture Approver', handle: null, avatarUrl: null } };
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('${handoffMessage} .person-button')?.textContent.includes('Ankit Sejwal')`));
-  assert.equal(await evaluate(`document.querySelector('${handoffMessage} .agent-handoff-origin').textContent`), 'Agent · Desktop Distribution Implementation · 1 hr ago');
+  await until(() => evaluate(`document.querySelector('${handoffMessage} .person-button')?.textContent.includes('Fixture Owner')`));
+  assert.equal(await evaluate(`document.querySelector('${handoffMessage} .agent-handoff-origin').textContent`), 'Approved by Fixture Approver · 1 hr ago');
   assert.ok(await evaluate(`(() => {
     const label = document.querySelector('${handoffMessage} .agent-handoff-label');
     const owner = label.querySelector('.person-button').getBoundingClientRect();
     const origin = label.querySelector('.agent-handoff-origin').getBoundingClientRect();
-    const sender = label.querySelector('[title="Source worktree unavailable"]').getBoundingClientRect();
-    const time = label.querySelector('time').getBoundingClientRect();
-    return owner.bottom <= origin.top && Math.abs(sender.top - time.top) < 2 && time.left - sender.right < 20;
-  })()`), 'owner sits above the agent details, with time immediately after the sender');
+    return owner.bottom <= origin.top;
+  })()`), 'team request owner sits above the approval details');
   assert.ok(await evaluate(`(() => {
     const label = document.querySelector('${handoffMessage} .agent-handoff-label');
     label.style.width = '220px';
@@ -2039,6 +2046,7 @@ try {
   })()`), 'long sender details wrap without a detached or overflowing timestamp');
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
+  handoffRun.agentHandoff = ordinaryHandoff;
   const longHandoff = Array.from({ length: 30 }, (_, i) => `Handoff line ${i + 1}`).join('\n');
   handoffRun.agentHandoff.message = longHandoff;
   await workbench.refresh();
