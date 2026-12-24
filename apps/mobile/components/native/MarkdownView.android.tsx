@@ -2,6 +2,7 @@ import { CodeTaskLinkContext } from '@/lib/codeTaskLinks';
 import * as React from 'react';
 import Constants from 'expo-constants';
 import { recallMarkdown } from '@/lib/recallSources';
+import { CodeReferenceContext, linkTokenReferences } from '@/lib/codeReferences';
 import { Linking, ScrollView, StyleSheet, Text, View, type TextStyle } from 'react-native';
 import { markdownTableRows, TABLE_COLUMN_WIDTH, type TableAlignment } from './markdownTable';
 import MarkdownIt, { type MarkdownItToken } from 'markdown-it';
@@ -81,7 +82,8 @@ function hrefOf(tok: MarkdownItToken): string | null {
 function MarkdownLink({ href, children, style }: { href: string; children: string; style: TextStyle }) {
   const openTask = React.useContext(CodeTaskLinkContext);
   return <Text style={style} onPress={() => {
-    if (!openTask?.(href)) void Linking.openURL(href);
+    // A transcript task reference is a relative `/task/...` link with nothing for the system to open.
+    if (!openTask?.(href) && /^[a-z][a-z0-9+.-]*:/i.test(href)) void Linking.openURL(href);
   }}>{children}</Text>;
 }
 
@@ -443,11 +445,21 @@ export function MarkdownView({
     themeRef.current = theme;
     cacheRef.current.clear(); // colors are baked into the cached nodes
   }
+  // Code transcripts link task and issue references. The repository is part of each block's output.
+  const references = React.useContext(CodeReferenceContext);
+  const referencesRef = React.useRef(references);
+  if (referencesRef.current !== references) {
+    referencesRef.current = references;
+    cacheRef.current.clear();
+  }
 
   const blocks = React.useMemo(() => {
     const cache = cacheRef.current;
     const rendered = recallMarkdown(content, Constants.expoConfig?.scheme);
-    const parsed = splitTopLevel(md.parse(rendered, {}), rendered.split('\n'));
+    const tokens = md.parse(rendered, {});
+    if (references) linkTokenReferences(tokens, { repository: references.repository, tasks: true },
+      inline => md.parseInline(inline, {}));
+    const parsed = splitTopLevel(tokens, rendered.split('\n'));
     const live = new Set<string>();
     const out: React.ReactNode[] = [];
     for (const b of parsed) {
@@ -463,7 +475,7 @@ export function MarkdownView({
     }
     for (const k of cache.keys()) if (!live.has(k)) cache.delete(k); // drop superseded tail states
     return out;
-  }, [content, theme, breaks]);
+  }, [content, theme, breaks, references]);
 
   return <View style={styles.root}>{blocks}</View>;
 }
