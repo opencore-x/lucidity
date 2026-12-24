@@ -70,10 +70,14 @@ try {
     [false, 'Agent · Worktree50']);
   // The queue row and its full-message dialog still name the owner.
   const queueOwner = scope => evaluate(`(() => { const l = document.querySelector(${JSON.stringify(scope)} + ' .agent-handoff-label'); return [l.querySelector('.person-button')?.textContent, !!l.querySelector('.person-avatar'), l.querySelector('.agent-handoff-origin').textContent]; })()`);
+  // Each avatar falls back to initials only after its own image fails, so wait for that in the scope being checked.
+  const ownerFallback = scope => until(() => evaluate(`document.querySelector(${JSON.stringify(scope)} + ' .agent-handoff-label .person-avatar')?.textContent === 'AM'`));
+  await ownerFallback('.queue-message');
   assert.deepEqual(await queueOwner('.queue-message'), ['AMAlice Morgan', true, 'Agent · Worktree51']);
   // The row's actions appear on hover, so press the button directly.
   await evaluate(`document.querySelector('[aria-label="View full agent message"]').click()`);
   await until(() => evaluate(`!!document.querySelector('.queued-agent-message .agent-handoff-label')`));
+  await ownerFallback('.queued-agent-message');
   assert.deepEqual(await queueOwner('.queued-agent-message'), ['AMAlice Morgan', true, 'Agent · Worktree51']);
   await writeFile(path.join(output, 'queue-owner-desktop.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await click('[aria-label="Close dialog"]');
