@@ -135,7 +135,8 @@ export class SupervisedHostReads {
         return { status: 'denied' };
       }
       const reply = result.value;
-      if (('error' in reply && reply.error) || (reply.kind !== 'config' && reply.kind !== 'workspaces')) return { status: 'denied' };
+      const expected = request.kind === 'getConfig' ? 'config' : request.kind === 'workspaces' ? 'workspaces' : 'workspaceDiscovery';
+      if (('error' in reply && reply.error) || reply.kind !== expected) return { status: 'denied' };
       if (request.kind === 'workspaces' && reply.kind === 'workspaces') {
         const { command } = request;
         const { checkout, workers } = reply.snapshot;

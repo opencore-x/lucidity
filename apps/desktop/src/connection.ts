@@ -18,6 +18,7 @@ import { loadDeviceProfile, saveDeviceProfile } from './deviceProfile.js';
 import { DesktopHostReadEnrollment, type HostReadRegistration } from './hostReadEnrollment.js';
 import { HostReadCredentialFile } from './hostReadCredential.js';
 import { SupervisedHostReads } from './supervisedHostReads.js';
+import { selectOfflineConversation, type OfflineStartup } from './offlineDiscovery.js';
 import { CodeReadRoutes, ControlDeviceProfileSchema, DEVICE_INSTALLATION_PROOF_HEADER, type ControlDeviceProfile,
   type CodeReadRequest } from '@lucidity/shared';
 
@@ -256,6 +257,30 @@ export class DesktopConnection {
     return this.attachments.source(computerId, command);
   }
   resume(): void { if (!this.closed) this.client?.resume(); }
+
+  /** Same-computer startup with no saved repository, Worker or revision. Exists only behind the host read gate. */
+  selectOfflineConversation(preferred?: { repoId: string; workerId?: string },
+    signal: AbortSignal = AbortSignal.timeout(10_000)): Promise<OfflineStartup> {
+    const reads = this.hostReads, enrollment = this.hostEnrollment;
+    if (!reads || !enrollment || this.closed) return Promise.resolve({ status: 'unavailable' });
+    // Each read checks its own enrollment and sign-in. Selection spans several reads, so it keeps
+    // the ones it started with: a sign-out, a replaced sign-in or a new enrollment ends all of it.
+    const subject = () => JSON.stringify([this.auth.credential, this.view.account?.id, this.view.device?.id]);
+    const started = subject();
+    const ended = new AbortController();
+    const current = () => {
+      if (this.closed || subject() !== started) ended.abort();
+      return !ended.signal.aborted;
+    };
+    const scoped = AbortSignal.any([signal, enrollment.signal, ended.signal]);
+    return selectOfflineConversation({
+      read: async (request, abort) => {
+        if (!current()) return { status: 'denied' };
+        const result = await reads.read(request, abort);
+        return current() ? result : { status: 'denied' };
+      },
+    }, { preferred, signal: scoped });
+  }
 
   readCode(request: CodeReadRequest, signal?: AbortSignal) {
     if (this.closed || this.auth.view.status !== 'signed-in')

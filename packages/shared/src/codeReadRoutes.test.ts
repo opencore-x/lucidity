@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CodeReadRoutes, type CodeReadRequest, type CodeReadResult, type VerifiedReadSession } from './codeReadRoutes.js';
+import { CodeReadRoutes, type CodeReadReply, type CodeReadRequest, type RelayCodeReadRequest, type CodeReadResult, type VerifiedReadSession } from './codeReadRoutes.js';
 
 const scope = { accountId: 'account', computerId: 'host', deviceId: 'device', protocol: 1 };
 const request: CodeReadRequest = {
@@ -123,4 +123,67 @@ test('late verification cannot publish display evidence into a new identity', as
   assert.equal((await probe).state, 'denied');
   assert.deepEqual(routes.directEvidence(scope), []);
   assert.deepEqual(routes.directEvidence(next), []);
+});
+
+test('workspace discovery uses only a verified direct session and checks the reply against its page', async () => {
+  let now = 100;
+  const routes = new CodeReadRoutes(() => now);
+  routes.bind(scope);
+  const id = '01900000-0000-7000-8000-000000000005';
+  const main = { repoId: 'repo', label: 'Main', revision: '1' };
+  const worker = { repoId: 'repo', workerId: '01900000-0000-7000-8000-0000000000aa', label: 'Worktree 1', revision: '0' };
+  const relayReads: RelayCodeReadRequest[] = [];
+  const relay = { pair: () => scope, read: async (read: RelayCodeReadRequest) => { relayReads.push(read); return ready; } };
+  // No direct session: the relay has only the general listing, so discovery is unavailable.
+  assert.deepEqual(await routes.discover(id), unavailable);
+  assert.deepEqual(await routes.read({ id, kind: 'discoverWorkspaces' }, relay), unavailable);
+  assert.deepEqual(relayReads, []);
+
+  let reply: unknown = { kind: 'workspaceDiscovery', requestId: id, workspaces: [main, worker] };
+  const seen: CodeReadRequest[] = [];
+  await routes.probe('same-host', async () => ({ state: 'ready', value: { scope, expiresAt: 200,
+    read: async request => { seen.push(request); return { state: 'ready', value: reply as CodeReadReply }; } } }));
+  assert.deepEqual(await routes.discover(id), { state: 'ready', value: reply });
+  assert.deepEqual(seen, [{ id, kind: 'discoverWorkspaces' }]);
+
+  const refused = async (value: unknown, page?: { limit?: number; after?: string }) => {
+    reply = value;
+    assert.equal((await routes.discover(id, page)).state, 'denied');
+  };
+  const base = { kind: 'workspaceDiscovery', requestId: id };
+  await refused({ ...base, workspaces: [worker, main] });
+  await refused({ ...base, workspaces: [main, main] });
+  await refused({ ...base, workspaces: [main, worker] }, { limit: 1 });
+  await refused({ ...base, workspaces: [main] }, { after: JSON.stringify(['repo', '']) });
+  await refused({ ...base, workspaces: [main], next: 'unrelated' }, { limit: 1 });
+  await refused({ ...base, workspaces: [{ ...worker, revision: '3' }] });
+  await refused({ ...base, workspaces: [{ ...main, path: '/Users/someone/repo' }] });
+  await refused({ ...base, workspaces: [{ ...main, label: '' }] });
+  await refused({ ...base, requestId: '01900000-0000-7000-8000-000000000006', workspaces: [] });
+  await refused({ kind: 'workspaces', requestId: id, snapshot: { workers: [] } });
+  await refused({ ...base, workspaces: Array.from({ length: 21 }, (_, i) => ({ ...main, repoId: `repo-${String(i).padStart(2, '0')}` })) });
+
+  reply = { ...base, workspaces: [main], next: JSON.stringify(['repo', '']) };
+  assert.equal((await routes.discover(id, { limit: 1 })).state, 'ready');
+  reply = { ...base, workspaces: [worker] };
+  assert.equal((await routes.discover(id, { limit: 1, after: JSON.stringify(['repo', '']) })).state, 'ready');
+  for (const page of [{ limit: 0 }, { limit: 21 }, { after: '' }, { limit: 1.5 }])
+    assert.equal((await routes.discover(id, page)).state, 'denied');
+  assert.equal((await routes.read({ id, kind: 'discoverWorkspaces', page: { path: '/' } } as unknown as CodeReadRequest, relay)).state, 'denied');
+
+  now = 200;
+  assert.equal((await routes.discover(id)).state, 'denied');
+  assert.deepEqual(relayReads, []);
+});
+
+test('a direct denial of discovery is final and cancellation stops it', async () => {
+  const routes = new CodeReadRoutes(() => 100);
+  routes.bind(scope);
+  const id = '01900000-0000-7000-8000-000000000007';
+  const denied = { state: 'denied', reason: 'Lease does not cover discovery.' } as const;
+  await routes.probe('lan', async () => ({ state: 'ready', value: { scope, expiresAt: 200, read: async () => denied } }));
+  assert.deepEqual(await routes.discover(id), denied);
+  const abort = new AbortController();
+  abort.abort(new Error('cancelled'));
+  await assert.rejects(routes.discover(id, undefined, abort.signal), /cancelled/);
 });

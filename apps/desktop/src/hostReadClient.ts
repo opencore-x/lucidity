@@ -1,17 +1,21 @@
 import { request } from 'node:http';
 import { isAbsolute } from 'node:path';
-import { ConfigResponseSchema, WorkspaceSnapshotSchema, type ConfigResponse } from '@lucidity/shared';
+import {
+  ConfigResponseSchema, WorkspaceSnapshotSchema, parseDiscoveryReply,
+  type ConfigResponse, type WorkspaceDiscoveryPage, type WorkspaceDiscoveryReply,
+} from '@lucidity/shared';
 import { z } from 'zod';
 
 export type HostReadRequest = { id: string } & (
   { kind: 'getConfig' } |
   { kind: 'workspaces'; command: { action: 'history'; repoId: string; revision: string } &
-    ({ checkout: true } | { workerId: string }) }
+    ({ checkout: true } | { workerId: string }) } |
+  { kind: 'discoverWorkspaces'; page?: WorkspaceDiscoveryPage }
 );
 const historyResponse = z.strictObject({ kind: z.literal('workspaces'), requestId: z.uuidv7(),
   snapshot: WorkspaceSnapshotSchema.pick({ workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true }).strict(),
 });
-type Response = ConfigResponse | z.infer<typeof historyResponse>;
+type Response = ConfigResponse | z.infer<typeof historyResponse> | WorkspaceDiscoveryReply;
 type Result<T> = { status: 'ready'; computerId: string; response: T } |
   { status: 'unavailable' } | { status: 'denied' };
 export type HostReadResult = Result<Response>;
@@ -27,9 +31,9 @@ export type HostReadCredential = z.infer<typeof hostReadCredentialSchema>;
 type Target = { socketPath: string; credential: HostReadCredential };
 
 const verification = hostReadCredentialSchema.omit({ token: true });
-function exchange<T>(target: { socketPath: string; token: string; computerId: string },
+function exchange<T, F = never>(target: { socketPath: string; token: string; computerId: string },
   path: '/read' | '/verify', body: HostReadRequest | undefined, signal: AbortSignal,
-  parse: (payload: unknown) => T): Promise<Result<T>> {
+  parse: (payload: unknown) => T, forbidden?: F): Promise<Result<T> | F> {
   return new Promise(resolve => {
     const json = body === undefined ? '' : JSON.stringify(body);
     let received = false;
@@ -40,7 +44,7 @@ function exchange<T>(target: { socketPath: string; token: string; computerId: st
     }, res => {
       received = true;
       if (res.statusCode !== 200) {
-        resolve({ status: 'denied' });
+        resolve(res.statusCode === 403 && forbidden !== undefined ? forbidden : { status: 'denied' });
         res.destroy();
         return;
       }
@@ -70,10 +74,13 @@ function exchange<T>(target: { socketPath: string; token: string; computerId: st
   });
 }
 
+/** Enrollment only. A 403 is reported apart from other refusals because the daemon also answers
+ * 403 for a bearer it has not activated yet. Every other failure is a plain denial. */
 export async function verifyOfferedHostRead(socketPath: string, token: string, computerId: string, signal: AbortSignal) {
   if (!isAbsolute(socketPath) || Buffer.byteLength(socketPath) >= 104 || !hostReadCredentialSchema.shape.token.safeParse(token).success)
     return { status: 'denied' } as const;
-  return exchange({ socketPath, token, computerId }, '/verify', undefined, signal, payload => verification.parse(payload));
+  return exchange({ socketPath, token, computerId }, '/verify', undefined, signal, payload => verification.parse(payload),
+    { status: 'forbidden' } as const);
 }
 
 function socketTarget({ socketPath, credential }: Target) {
@@ -93,8 +100,9 @@ export class HostReadClient {
 
   read(body: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> {
     return this.send(signal, (target, budget) => exchange(socketTarget(target), '/read', body, budget, payload => {
-      const response = body.kind === 'getConfig' ? ConfigResponseSchema.parse(payload) : historyResponse.parse(payload);
-      if (response.requestId !== body.id) throw Error('Unexpected host read response.');
+      const response = body.kind === 'getConfig' ? ConfigResponseSchema.parse(payload) :
+        body.kind === 'workspaces' ? historyResponse.parse(payload) : parseDiscoveryReply(payload, body.id, body.page);
+      if (response?.requestId !== body.id) throw Error('Unexpected host read response.');
       return response;
     }));
   }

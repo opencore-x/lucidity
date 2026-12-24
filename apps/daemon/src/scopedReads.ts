@@ -1,4 +1,7 @@
-import { ConfigResponseSchema, WorkspaceSnapshotSchema, type DaemonConfigView, type WorkspaceSnapshot } from '@lucidity/shared';
+import {
+  ConfigResponseSchema, WorkspaceDiscoveryPageSchema, WorkspaceDiscoveryReplySchema, WorkspaceSnapshotSchema, pageDiscovery,
+  type DaemonConfigView, type DiscoveredWorkspace, type WorkspaceSnapshot,
+} from '@lucidity/shared';
 import { z } from 'zod';
 
 export const OFFLINE_READ_LEASE_MS = 5 * 60_000;
@@ -13,6 +16,7 @@ const input = z.discriminatedUnion('kind', [
     scope.extend({ checkout: z.literal(true) }).strict(),
     scope.extend({ workerId: z.uuidv7() }).strict(),
   ]) }),
+  requestBase.extend({ kind: z.literal('discoverWorkspaces'), page: WorkspaceDiscoveryPageSchema.optional() }),
 ]);
 const historyReply = WorkspaceSnapshotSchema.pick({ workers: true, checkout: true, runs: true, legacyMessages: true, continuationProvider: true });
 
@@ -60,7 +64,7 @@ export class ScopedComputerReads {
         throw new OfflineReadDenied();
       if (request.kind === 'getConfig') {
         if (lease.settings !== true) throw new OfflineReadDenied();
-      } else {
+      } else if (request.kind === 'workspaces') {
         const { command } = request;
         if (!lease.history || !revision.safeParse(lease.history.revision).success || command.repoId !== lease.history.repoId ||
             ('workerId' in command ? command.workerId : undefined) !== lease.history.workerId ||
@@ -72,13 +76,17 @@ export class ScopedComputerReads {
     const lease = { ...authorized, history: authorized.history && { ...authorized.history } };
     const result = request.kind === 'getConfig'
       ? ConfigResponseSchema.parse({ kind: 'config', requestId: request.id, config: await this.reads.config() })
-      : { kind: 'workspaces' as const, requestId: request.id,
-        snapshot: historyReply.parse(await this.reads.history(lease.history!)) };
+      : request.kind === 'workspaces'
+        ? { kind: 'workspaces' as const, requestId: request.id,
+          snapshot: historyReply.parse(await this.reads.history(lease.history!)) }
+        : await this.discover(request.id, lease.history, request.page);
     const after = authorize();
     if (after.id !== lease.id || after.accountId !== lease.accountId || after.deviceId !== lease.deviceId ||
         after.computerId !== lease.computerId || after.protocol !== lease.protocol ||
         after.issuedAt !== lease.issuedAt || after.expiresAt !== lease.expiresAt ||
-        (request.kind === 'workspaces' && after.history?.revision !== lease.history?.revision)) throw new OfflineReadDenied();
+        (request.kind !== 'getConfig' && (after.history?.repoId !== lease.history?.repoId ||
+          after.history?.workerId !== lease.history?.workerId || after.history?.revision !== lease.history?.revision)))
+      throw new OfflineReadDenied();
     if (result.kind === 'workspaces') {
       const { snapshot } = result;
       const target = lease.history!;
@@ -91,4 +99,33 @@ export class ScopedComputerReads {
     }
     return result;
   }
+
+  /** Report the lease's own history scope while it still names the current conversation.
+   * The history source applies the daemon's Main checkout policy and never opens a workspace. */
+  private async discover(requestId: string, target: OfflineHistoryScope | undefined, page?: z.infer<typeof WorkspaceDiscoveryPageSchema>) {
+    if (!pageDiscovery([], page)) throw new OfflineReadDenied();
+    const entries: DiscoveredWorkspace[] = [];
+    if (target) {
+      let snapshot: WorkspaceSnapshot | undefined;
+      try { snapshot = await this.reads.history({ ...target }); }
+      catch { /* A refused, removed or unreadable scope is not discoverable. */ }
+      const worker = snapshot?.workers[0];
+      if (snapshot && target.workerId) {
+        if (!snapshot.checkout && snapshot.workers.length === 1 && worker?.workerId === target.workerId &&
+            worker.repoId === target.repoId && worker.state !== 'archived' && target.revision === '0')
+          entries.push({ repoId: target.repoId, workerId: target.workerId, label: workspaceLabel(worker.title), revision: '0' });
+      } else if (snapshot && !snapshot.workers.length && snapshot.checkout?.repoId === target.repoId &&
+          snapshot.checkout.revision === target.revision) {
+        entries.push({ repoId: target.repoId, label: 'Main', revision: target.revision });
+      }
+    }
+    const listed = pageDiscovery(entries, page);
+    if (!listed) throw new OfflineReadDenied();
+    return WorkspaceDiscoveryReplySchema.parse({ kind: 'workspaceDiscovery', requestId, ...listed });
+  }
+}
+
+function workspaceLabel(title: unknown) {
+  const label = typeof title === 'string' ? title.trim().slice(0, 200).trim() : '';
+  return label || 'Worktree';
 }
