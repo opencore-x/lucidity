@@ -133,21 +133,22 @@ The network guard refuses every hosted request the Desktop attempts (room and up
 enrollment, then starts three daemon generations. Each generation gets a new
 `SupervisedHostReads` and `CodeReadRoutes` with no saved repository, Worker or
 revision. `selectOfflineConversation` asks the daemon over the private socket
-which conversation the grant covers (`discoverWorkspaces`), then reads that
+which conversations the grant covers (`discoverWorkspaces`), then reads that
 history at the discovered revision. Generations 1 and 2 return each
 generation's own saved reply. In generation 3 the Main conversation has been
-cleared to revision 2, so the grant no longer covers it: discovery lists
-nothing and both revisions are refused. Cancellation, a replaced sign-in,
+cleared to revision 2: discovery lists the new revision and the old one is
+refused. Cancellation, a replaced sign-in,
 another device, expiry and revocation are refused, and no read reaches the
 relay adapter, writes to the daemon's SQLite store or makes a hosted request.
 
-Discovery returns only the lease's own history scope: repository ID, the
-Worker ID for a Worker, a label (`Main` or the Worker's title) and the current
-revision. It reads through the daemon's existing history source, so the Main
-checkout policy applies and nothing opens a workspace. The relay is never asked
-for discovery. The same read works over paired LAN reads
-(`apps/daemon/src/pairedLanReadServer.test.ts`). The Desktop workbench and
-the phone don't call it yet.
+The same-Mac grant names no conversation. Discovery lists every non-archived
+worktree, plus Main for each repository where the daemon allows in-place work,
+20 to a page: repository ID, the Worker ID for a Worker, a label (`Main` or the
+Worker's title) and the current revision. Each history read looks the
+conversation and revision up again, so archived, removed, unknown and stale
+ones are refused. It reads through the daemon's existing history source, so
+nothing opens a workspace. The relay is never asked for discovery. A paired LAN
+grant still names one conversation revision and lasts five minutes.
 
 A second test selects through a real `DesktopConnection` with `hostReadDirectory`
 set and no saved workspace, then signs out while the history read is held; that

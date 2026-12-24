@@ -87,12 +87,15 @@ async function fixture(t: TestContext) {
     openBoots.add(close);
     service = await startDaemonHostReads({
       enabled: options.enabled ?? true, installed: { ...installed, version: options.version ?? installed.version },
-      root, history: JSON.stringify(history), signal: controller.signal, now: () => clock,
+      root, signal: controller.signal, now: () => clock,
       onError: error => errors.push(error),
       sources: { config: () => configView(config), async history(scope) {
         const snapshot = await registry.readScopedHistory(scope);
         await beforeReply?.();
         return snapshot;
+      }, conversations: {
+        list: () => registry.offlineConversations(true),
+        find: target => registry.offlineConversation(target, true),
       } },
       fetch: async (url, init) => {
         calls++;

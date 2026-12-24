@@ -24,12 +24,24 @@ const historyReply = WorkspaceSnapshotSchema.pick({ workers: true, checkout: tru
 export type OfflineReadPeer = { accountId: string; deviceId: string; computerId: string; protocol: number };
 export const OfflineHistoryScopeSchema = z.strictObject({ repoId, revision, workerId: z.uuidv7().optional() });
 export type OfflineHistoryScope = z.infer<typeof OfflineHistoryScopeSchema>;
+/** What the same-Mac grant covers. It names no conversation: each read checks what is current. */
+export type SameHostReadScope = { settings?: true; conversations?: true };
+/** A conversation this Mac currently shows, at its current revision. */
+export type OfflineConversation = OfflineHistoryScope & { label: string };
+export type OfflineConversationSource = {
+  list(): OfflineConversation[] | Promise<OfflineConversation[]>;
+  /** Nothing for an archived, removed or unknown conversation. */
+  find(target: Pick<OfflineHistoryScope, 'repoId' | 'workerId'>): OfflineHistoryScope | undefined;
+};
 export type OfflineReadLease = OfflineReadPeer & {
   id: string;
   issuedAt: number;
   expiresAt: number;
   settings?: true;
+  /** Paired LAN: the one conversation revision that was granted. */
   history?: OfflineHistoryScope;
+  /** Same Mac only, and honoured only by a reader that was given a conversation source. */
+  conversations?: true;
 };
 export type OfflineReadSession = { peer: OfflineReadPeer; lease: OfflineReadLease; compatible: boolean };
 
@@ -47,6 +59,7 @@ export class ScopedComputerReads {
     now?: () => number;
     /** Only the same-Mac reader raises this. */
     maxLeaseMs?: number;
+    conversations?: OfflineConversationSource;
   }) {}
 
   async read(raw: unknown, current: () => OfflineReadSession | undefined) {
@@ -67,32 +80,42 @@ export class ScopedComputerReads {
         throw new OfflineReadDenied();
       if (request.kind === 'getConfig') {
         if (lease.settings !== true) throw new OfflineReadDenied();
-      } else if (request.kind === 'workspaces') {
-        const { command } = request;
-        if (!lease.history || !revision.safeParse(lease.history.revision).success || command.repoId !== lease.history.repoId ||
-            ('workerId' in command ? command.workerId : undefined) !== lease.history.workerId ||
-            (command.revision !== undefined && command.revision !== lease.history.revision)) throw new OfflineReadDenied();
       }
       return lease;
     };
     const authorized = authorize();
     const lease = { ...authorized, history: authorized.history && { ...authorized.history } };
+    const conversations = lease.conversations === true ? this.reads.conversations : undefined;
+    // The conversation and revision this read may release, resolved again after the data is read.
+    const granted = () => {
+      if (request.kind !== 'workspaces') return;
+      const { command } = request;
+      const workerId = 'workerId' in command ? command.workerId : undefined;
+      const scope = conversations ? conversations.find({ repoId: command.repoId, workerId }) : lease.history;
+      if (!scope || !revision.safeParse(scope.revision).success || command.repoId !== scope.repoId ||
+          workerId !== scope.workerId || (command.revision !== undefined && command.revision !== scope.revision))
+        throw new OfflineReadDenied();
+      return { repoId: scope.repoId, revision: scope.revision, ...(scope.workerId ? { workerId: scope.workerId } : {}) };
+    };
+    const target = granted();
     const result = request.kind === 'getConfig'
       ? ConfigResponseSchema.parse({ kind: 'config', requestId: request.id, config: await this.reads.config() })
       : request.kind === 'workspaces'
         ? { kind: 'workspaces' as const, requestId: request.id,
-          snapshot: historyReply.parse(await this.reads.history(lease.history!)) }
-        : await this.discover(request.id, lease.history, request.page);
+          snapshot: historyReply.parse(await this.reads.history({ ...target! })) }
+        : await this.discover(request.id, lease.history, conversations, request.page);
     const after = authorize();
     if (after.id !== lease.id || after.accountId !== lease.accountId || after.deviceId !== lease.deviceId ||
         after.computerId !== lease.computerId || after.protocol !== lease.protocol ||
         after.issuedAt !== lease.issuedAt || after.expiresAt !== lease.expiresAt ||
-        (request.kind !== 'getConfig' && (after.history?.repoId !== lease.history?.repoId ||
-          after.history?.workerId !== lease.history?.workerId || after.history?.revision !== lease.history?.revision)))
+        (request.kind !== 'getConfig' && (after.conversations !== lease.conversations ||
+          after.history?.repoId !== lease.history?.repoId ||
+          after.history?.workerId !== lease.history?.workerId || after.history?.revision !== lease.history?.revision)) ||
+        granted()?.revision !== target?.revision)
       throw new OfflineReadDenied();
     if (result.kind === 'workspaces') {
       const { snapshot } = result;
-      const target = lease.history!;
+      if (!target) throw new OfflineReadDenied();
       const worker = snapshot.workers[0];
       if (target.workerId
         ? snapshot.checkout || snapshot.workers.length !== 1 || worker?.workerId !== target.workerId ||
@@ -103,12 +126,16 @@ export class ScopedComputerReads {
     return result;
   }
 
-  /** Report the lease's own history scope while it still names the current conversation.
-   * The history source applies the daemon's Main checkout policy and never opens a workspace. */
-  private async discover(requestId: string, target: OfflineHistoryScope | undefined, page?: z.infer<typeof WorkspaceDiscoveryPageSchema>) {
+  /** List every current conversation for the same Mac, or report the lease's own history scope
+   * while it still names the current conversation. Neither opens a workspace. */
+  private async discover(requestId: string, target: OfflineHistoryScope | undefined,
+    conversations: OfflineConversationSource | undefined, page?: z.infer<typeof WorkspaceDiscoveryPageSchema>) {
     if (!pageDiscovery([], page)) throw new OfflineReadDenied();
     const entries: DiscoveredWorkspace[] = [];
-    if (target) {
+    if (conversations) {
+      for (const { repoId, workerId, revision, label } of await conversations.list())
+        entries.push({ repoId, ...(workerId ? { workerId } : {}), revision, label: workspaceLabel(label) });
+    } else if (target) {
       let snapshot: WorkspaceSnapshot | undefined;
       try { snapshot = await this.reads.history({ ...target }); }
       catch { /* A refused, removed or unreadable scope is not discoverable. */ }

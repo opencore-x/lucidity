@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, unwatchFile, w
 import { join } from 'node:path';
 import { SAME_HOST_OFFLINE_READ_MS } from '@lucidity/shared';
 import { COMPUTER_INSTALLATION_PROOF_FILE } from '@lucidity/shared/device-proof-file';
-import { OfflineHistoryScopeSchema, ScopedComputerReads } from '../scopedReads.js';
+import { ScopedComputerReads } from '../scopedReads.js';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
 import { HostReadGrants, type HostReadScope } from './grants.js';
 import { startHostReadIpc } from './ipc.js';
@@ -24,8 +24,7 @@ export async function startDaemonHostReads(options: {
   enabled: boolean;
   root: string;
   installed?: HostReadInstallation;
-  history?: string;
-  sources: Pick<ConstructorParameters<typeof ScopedComputerReads>[0], 'config' | 'history'>;
+  sources: Pick<ConstructorParameters<typeof ScopedComputerReads>[0], 'config' | 'history' | 'conversations'>;
   signal: AbortSignal;
   fetch?: typeof fetch;
   now?: () => number;
@@ -37,8 +36,7 @@ export async function startDaemonHostReads(options: {
       !/^[a-f0-9]{64}$/.test(installed.installationProof ?? '')) return;
   const binding = hostReadLocalBinding(installed);
   if (!binding) return;
-  const scope: HostReadScope = { settings: true };
-  if (options.history !== undefined) scope.history = OfflineHistoryScopeSchema.parse(JSON.parse(options.history));
+  const scope: HostReadScope = { settings: true, conversations: true };
   const config = join(root, 'config.json'), computer = join(root, 'computer-id');
   const proof = join(root, COMPUTER_INSTALLATION_PROOF_FILE);
   const files = [config, computer, proof];

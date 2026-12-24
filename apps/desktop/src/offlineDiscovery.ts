@@ -2,8 +2,8 @@ import { uuidv7 } from 'uuidv7';
 import type { DiscoveredWorkspace } from '@lucidity/shared';
 import type { HostReadRequest, HostReadResult } from './hostReadClient.js';
 
-/** A grant names one conversation today; stop well before an unbounded listing. */
-export const OFFLINE_DISCOVERY_PAGES = 5;
+/** Room for a thousand conversations; stop before an unbounded listing. */
+export const OFFLINE_DISCOVERY_PAGES = 50;
 
 type Reader = { read(request: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> };
 type History = Extract<Extract<HostReadResult, { status: 'ready' }>['response'], { kind: 'workspaces' }>['snapshot'];

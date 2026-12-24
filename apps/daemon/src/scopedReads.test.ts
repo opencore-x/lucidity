@@ -196,3 +196,59 @@ test('discovery pages are bounded and carry no other input', async () => {
     { kind: 'workspaceDiscovery', requestId: id, workspaces: [] });
   assert.deepEqual((await f.reads.read(discover({ limit: 1 }), () => f.session) as { workspaces: unknown[] }).workspaces.length, 1);
 });
+
+const workerId = '01900000-0000-7000-8000-0000000000aa';
+
+function sameHost(overrides: Partial<OfflineReadSession['lease']> = {}) {
+  const day = 24 * 60 * 60_000;
+  const f = fixture();
+  delete f.session.lease.history;
+  Object.assign(f.session.lease, { conversations: true, expiresAt: 1000 + day }, overrides);
+  const current = new Map<string, string>([['', 'revision-1'], [workerId, '0']]);
+  const source = {
+    list: () => [...current].map(([worker, revision]) =>
+      ({ repoId: scope.repoId, ...(worker ? { workerId: worker } : {}), revision, label: worker ? 'Fixture worktree' : 'Main' })),
+    find: (target: { repoId: string; workerId?: string }) => {
+      const revision = target.repoId === scope.repoId ? current.get(target.workerId ?? '') : undefined;
+      return revision === undefined ? undefined : { ...target, revision };
+    },
+  };
+  let during: (() => void) | undefined;
+  const reads = new ScopedComputerReads({ authority, now: () => 1000, maxLeaseMs: day, conversations: source,
+    config: () => assert.fail('Unexpected Settings read'), history: target => {
+      during?.();
+      return target.workerId
+        ? { workers: [{ workerId, repoId: target.repoId, title: 'Fixture worktree', state: 'ready' as const, conversationId: 'worker',
+          brief: 'Fixture', workspaceId: 'worker', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }] }
+        : { workers: [], checkout: { repoId: target.repoId, revision: target.revision, conversationId: 'checkout' } };
+    } });
+  return { f, current, reads, hold: (change: () => void) => { during = change; } };
+}
+
+const workerRequest = { id, kind: 'workspaces', command: { action: 'history', repoId: scope.repoId, workerId, revision: '0' } };
+
+test('the same-Mac grant lists and reads every current conversation and checks each one again', async () => {
+  const h = sameHost();
+  const listed = await h.reads.read(discover(), () => h.f.session) as { workspaces: unknown[] };
+  assert.equal(listed.workspaces.length, 2);
+  await h.reads.read(request, () => h.f.session);
+  await h.reads.read(workerRequest, () => h.f.session);
+  h.current.set('', 'revision-2');
+  await assert.rejects(h.reads.read(request, () => h.f.session), OfflineReadDenied);
+  h.current.delete(workerId);
+  await assert.rejects(h.reads.read(workerRequest, () => h.f.session), OfflineReadDenied);
+  h.current.set(workerId, '0');
+  h.hold(() => h.current.delete(workerId));
+  await assert.rejects(h.reads.read(workerRequest, () => h.f.session), OfflineReadDenied);
+});
+
+test('a reader without the same-Mac source or limit, as paired LAN is, honours neither', async () => {
+  const f = fixture();
+  delete f.session.lease.history;
+  f.session.lease.conversations = true;
+  await assert.rejects(f.reads.read(request, () => f.session), OfflineReadDenied);
+  assert.deepEqual((await f.reads.read(discover(), () => f.session) as { workspaces: unknown[] }).workspaces, []);
+  f.session.lease.expiresAt = 1000 + OFFLINE_READ_LEASE_MS + 1;
+  await assert.rejects(f.reads.read(discover(), () => f.session), OfflineReadDenied);
+  assert.equal(f.calls(), 0);
+});
