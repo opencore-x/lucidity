@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { configView, type DaemonConfig } from '../../apps/daemon/src/config.js';
 import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
 import { ScopedComputerReads, type OfflineReadSession } from '../../apps/daemon/src/scopedReads.js';
-import { SAME_HOST_OFFLINE_READ_MS } from '../../packages/shared/src/hostReadControl.js';
+import { HOST_READ_CONTROL_MS, SAME_HOST_OFFLINE_READ_MS } from '../../packages/shared/src/hostReadControl.js';
 import { HostReadGrants } from '../../apps/daemon/src/hostReads/grants.js';
 import { HOSTED_API_URL } from '../../packages/shared/src/constants.js';
 import { startHostReadIpc } from '../../apps/daemon/src/hostReads/ipc.js';
@@ -106,14 +106,17 @@ async function handle(request: Request): Promise<unknown> {
     const hash = (text: string) => createHash('sha256').update(text).digest('hex');
     const binding = { ...peer, ...hostBinding, desktop: '1'.repeat(64),
       desktopProof: hash(desktopProof), hostProof: hash(hostProof), pairedAt: new Date(0).toISOString() };
+    // This relay is rebuilt with every fixture daemon, but stands for an API that has long been running.
+    let running = false;
     const relay = createHostReadControl({
       enabled: () => true,
       desktop: async (c, release) => release === 'fixture-release' && c.req.header('authorization') === 'fixture-desktop' ? binding : undefined,
       host: async c => c.req.header('authorization') === `Bearer ${apiKey}`
         ? { accountId: peer.accountId, principal: binding.host } : undefined,
       current: async () => !revoked && !incompatible,
-      now: () => now,
+      now: () => running ? now : now - HOST_READ_CONTROL_MS,
     });
+    running = true;
     offerHostRead = async (headers, body) => (await relay.request('/', { method: 'POST', headers, body })).status;
     hostGrants = await HostReadGrants.open({ root: request.grantRoot, now: () => now, currentBinding: () => undefined, local });
     hostEnrollment = new RelayHostReadEnrollment({ grants: hostGrants, installation: () => installation,
