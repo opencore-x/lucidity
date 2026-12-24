@@ -1,11 +1,13 @@
 import { z } from 'zod';
+import { X509Certificate } from 'node:crypto';
 import {
   LanEndpoint, LanEnrollment, LanRequest, LanPeer, LanPair as LanPairSchema, PAIRED_LAN_CONTROL_REQUEST_BYTES,
   PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
   sameLanRead, type LanPair,
 } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
-import { OFFLINE_READ_LEASE_MS, type OfflineReadSession } from '../scopedReads.js';
+import { startPairedLanReads, type VerifiedPairedLanGrant } from '../pairedLanReadLifecycle.js';
+import { OFFLINE_READ_LEASE_MS } from '../scopedReads.js';
 import { lanClientKey, opensslPairedLanIssuer } from './certificates.js';
 import { PairedLanLeaseStore } from './leaseStore.js';
 
@@ -45,6 +47,14 @@ function matches(runtime: HostRuntime, pair: LanPair) {
     peer.protocol === runtime.protocol && pair.generation === runtime.generation && pair.daemonRelease === runtime.daemonRelease;
 }
 
+function sameHostRuntime(live: HostRuntime, expected: HostRuntime) {
+  return live.revision === expected.revision && live.generation === expected.generation &&
+    live.accountId === expected.accountId && live.computerId === expected.computerId &&
+    live.daemonRelease === expected.daemonRelease && live.protocol === expected.protocol &&
+    live.serverCertificate === expected.serverCertificate && live.endpoint.hostname === expected.endpoint.hostname &&
+    live.endpoint.port === expected.endpoint.port && live.endpoint.serviceName === expected.endpoint.serviceName;
+}
+
 const revocationStatus = z.strictObject({
   revoked: z.array(LanPairSchema.pick({ deviceRecord: true, generation: true })).max(100),
 });
@@ -66,15 +76,14 @@ function* statusBatches(pairs: readonly LanPair[]) {
   if (batch.length) yield batch;
 }
 
-/** Supply session() to the TLS server and schedule refresh() from the managed host.
- * Transport failure retains only the original, bounded offline lease. */
+/** Transport failure retains only the original, bounded offline lease. */
 export function pairedLanEnrollment(options: Options) {
   const call = pairedLanControlClient(options.apiUrl, options.fetch);
   const now = options.now ?? Date.now;
   let running: Promise<void> | undefined;
   const current = () => options.enabled && !options.signal.aborted ? options.current() : undefined;
 
-  function session(fingerprint256: string): OfflineReadSession | undefined {
+  function grant(fingerprint256: string): VerifiedPairedLanGrant | undefined {
     const runtime = current();
     if (!runtime) return;
     const entry = options.store.records().find(value => value.fingerprint256 === fingerprint256);
@@ -83,9 +92,33 @@ export function pairedLanEnrollment(options: Options) {
     if (!matches(runtime, pair) || server !== runtime.serverCertificate || endpoint.hostname !== runtime.endpoint.hostname || endpoint.port !== runtime.endpoint.port ||
         endpoint.serviceName !== runtime.endpoint.serviceName ||
         lease.issuedAt > now() || lease.expiresAt <= now() || lease.expiresAt - lease.issuedAt > OFFLINE_READ_LEASE_MS ||
-        (options.authorize(pair, lease.read) ?? 0) < lease.expiresAt) return;
-    return { compatible: true, peer: { ...pair.peer }, lease: { ...pair.peer, settings: lease.read.settings,
+        !((options.authorize(pair, lease.read) ?? 0) >= lease.expiresAt)) return;
+    return { fingerprint256: entry.fingerprint256, daemonRelease: pair.daemonRelease,
+      peer: { ...pair.peer }, lease: { ...pair.peer, settings: lease.read.settings,
       history: lease.read.history && { ...lease.read.history }, id: lease.id, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt } };
+  }
+
+  async function startReads(reads: Omit<Parameters<typeof startPairedLanReads>[0], 'authority' | 'signal' | 'now'>) {
+    const live = current();
+    if (!reads.enabled || !reads.identity || !live) return;
+    if (new X509Certificate(reads.identity.cert).raw.toString('base64') !== live.serverCertificate ||
+        (reads.port !== 0 && reads.port !== live.endpoint.port)) return;
+    const expected = { ...live, endpoint: { ...live.endpoint } };
+    let bound = false;
+    const runtime = () => {
+      const selected = current();
+      if (selected && sameHostRuntime(selected, expected)) {
+        const { accountId, computerId, protocol, daemonRelease: release } = selected;
+        return { accountId, computerId, protocol, release };
+      }
+    };
+    const listener = await startPairedLanReads({ ...reads, signal: options.signal, now,
+      authority: { runtime, grant: fingerprint => bound ? grant(fingerprint) : undefined } });
+    if (listener) {
+      expected.endpoint.port = listener.port;
+      bound = true;
+    }
+    return listener;
   }
 
   function refresh() {
@@ -99,10 +132,7 @@ export function pairedLanEnrollment(options: Options) {
     const latest = () => {
       const live = current();
       const active = options.identity();
-      return !signal.aborted && live?.revision === runtime.revision && live.generation === runtime.generation &&
-        live.accountId === runtime.accountId && live.computerId === runtime.computerId &&
-        live.daemonRelease === runtime.daemonRelease && live.protocol === runtime.protocol &&
-        live.serverCertificate === runtime.serverCertificate && live.endpoint.hostname === runtime.endpoint.hostname && live.endpoint.port === runtime.endpoint.port && live.endpoint.serviceName === runtime.endpoint.serviceName &&
+      return !signal.aborted && live && sameHostRuntime(live, runtime) &&
         active?.credential === identity.credential && active.installationProof === identity.installationProof;
     };
     const task = (async () => {
@@ -141,7 +171,7 @@ export function pairedLanEnrollment(options: Options) {
       }
       const saved = options.store.records().find(entry => entry.enrollment.lease.id === id);
       if (saved) {
-        if (session(saved.fingerprint256) && sameLanRead(saved.enrollment.lease.read, offer.read))
+        if (grant(saved.fingerprint256) && sameLanRead(saved.enrollment.lease.read, offer.read))
           await call(identity, resultPath + '/result', 'PUT', signal, saved.enrollment);
         return;
       }
@@ -159,7 +189,7 @@ export function pairedLanEnrollment(options: Options) {
     return running;
   }
 
-  return { session, refresh, revoke: (pairs: readonly LanPair[]) => options.store.revoke(pairs) };
+  return { startReads, refresh, revoke: (pairs: readonly LanPair[]) => options.store.revoke(pairs) };
 }
 
 /** The managed host owns this opt-in service, its protected CA and its read policy. */
@@ -188,7 +218,7 @@ export async function startPairedLanEnrollment(options: Omit<Options, 'store' | 
   signal.addEventListener('abort', stop, { once: true });
   tick();
   return {
-    session: service.session,
+    startReads: service.startReads,
     revoke: service.revoke,
     async close() {
       controller.abort();

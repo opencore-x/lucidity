@@ -1,19 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, randomUUID, sign, X509Certificate, type KeyObject } from 'node:crypto';
-import { once } from 'node:events';
 import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import type { AddressInfo } from 'node:net';
 import { createPairedLanEnrollmentControl } from '../../apps/api/src/routes/pairedLanEnrollmentControl.js';
 import { type LanEnrollment, PAIRED_LAN_LEASE_MS } from '../../packages/shared/dist/pairedLanEnrollment.js';
 import { pairedLanClientEnrollment, type InstalledLanEnrollment, type LanClientSelection } from '../../packages/shared/dist/pairedLanClientEnrollment.js';
 import { pairedLanClientStore } from '../../packages/shared/dist/pairedLanClientStore.js';
 import { nodePairedLanReadClient } from '../../packages/shared/dist/pairedLanNode.js';
-import { createPairedLanReadServer } from '../../apps/daemon/src/pairedLanReadServer.js';
-import { ScopedComputerReads } from '../../apps/daemon/src/scopedReads.js';
+import { CodeReadRoutes } from '../../packages/shared/src/codeReadRoutes.js';
+import { startDesktopPairedLanReads } from '../../apps/desktop/src/pairedLanReadRoute.js';
 import { opensslPairedLanIssuer } from '../../apps/daemon/src/pairedLan/certificates.js';
 import { pairedLanEnrollment } from '../../apps/daemon/src/pairedLan/enrollment.js';
 import { PairedLanLeaseStore } from '../../apps/daemon/src/pairedLan/leaseStore.js';
@@ -145,27 +143,55 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
     },
   });
   let enrollment = createClient();
-  const reads = new ScopedComputerReads({ authority: () => runtime, now: () => now,
-    config: () => { throw Error('This was a history-only lease.'); },
-    history: () => ({ workers: [], checkout: { repoId: 'fixture', revision: '1', conversationId: 'history' } }),
-  });
-  async function startServer() {
-    const server = createPairedLanReadServer({ cert: certs.server, key: certs.serverKey, clientCa: certs.ca,
-      reads, session: fingerprint => service.session(fingerprint), now: () => now });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
-    runtime.endpoint.port = (server.address() as AddressInfo).port;
+  let historyGate: { entered(): void; pending: Promise<void> } | undefined;
+  const listenerOptions = {
+    enabled: true, address: '127.0.0.1', port: 0,
+    identity: { cert: certs.server, key: certs.serverKey, clientCa: certs.ca },
+    sources: {
+      config: () => { throw Error('This was a history-only lease.'); },
+      async history() {
+        historyGate?.entered();
+        await historyGate?.pending;
+        return { workers: [], checkout: { repoId: 'fixture', revision: '1', conversationId: 'history' } };
+      },
+    },
+  } satisfies Parameters<typeof service.startReads>[0];
+  async function startServer(listenPort = 0) {
+    const listener = await service.startReads({ ...listenerOptions, port: listenPort });
+    assert.ok(listener);
+    t.after(listener.close);
+    runtime.endpoint.port = listener.port;
+    return listener;
+  }
+  function credentials(record: InstalledLanEnrollment, key?: KeyObject, pin?: string) {
+    const issued = record.enrollment;
+    return { ...issued.endpoint, serverCa: certificate(issued.anchor).toString(),
+      serverFingerprint256: pin ?? certificate(issued.server).fingerprint256, clientCert: certificate(issued.client).toString(),
+      clientKey: (key ?? keys.get(record.handle)!.privateKey).export({ type: 'pkcs8', format: 'pem' }).toString() };
   }
   function transport(record: InstalledLanEnrollment, key?: KeyObject, pin?: string) {
-    const issued = record.enrollment;
-    return nodePairedLanReadClient({ ...issued.endpoint, serverCa: certificate(issued.anchor).toString(),
-      serverFingerprint256: pin ?? certificate(issued.server).fingerprint256, clientCert: certificate(issued.client).toString(),
-      clientKey: (key ?? keys.get(record.handle)!.privateKey).export({ type: 'pkcs8', format: 'pem' }).toString() },
-    async () => ['127.0.0.1']);
+    return nodePairedLanReadClient(credentials(record, key, pin), async () => ['127.0.0.1']);
+  }
+  function desktop(record: InstalledLanEnrollment, leaseId = record.enrollment.lease.id) {
+    const routes = new CodeReadRoutes();
+    routes.bind(peer);
+    const route = startDesktopPairedLanReads({
+      enabled: true, current: () => true, signal, routes,
+      enrollment: { scope: peer, leaseId, expiresAt: record.enrollment.lease.expiresAt, transport: credentials(record) },
+      resolveLocal: async name => { assert.equal(name, hostname); return ['127.0.0.1']; },
+      route: (request, abort) => routes.read(request, {
+        pair: () => peer,
+        async read() { assert.fail('The LAN fixture must not use the relay.'); },
+      }, abort),
+    });
+    assert.ok(route);
+    t.after(route.close);
+    return route;
   }
 
-  await startServer();
+  assert.equal(await service.startReads({ ...listenerOptions, enabled: undefined }), undefined);
+  assert.equal(await service.startReads({ ...listenerOptions, identity: { ...listenerOptions.identity, cert: certs.ca } }), undefined);
+  let listener = await startServer();
   badProof = true;
   await enrollment.refresh();
   assert.equal(installs, 0);
@@ -186,6 +212,28 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   assert.equal(result.value.kind, 'workspaces');
   assert.equal((await scoped.value.read({ kind: 'getConfig', id: history.id }, signal)).state, 'denied');
   assert.equal((await transport(first, undefined, '00:'.repeat(31) + '00').probe(peer, signal)).state, 'denied');
+  const panel = desktop(first);
+  assert.equal((await panel.read(history, signal)).state, 'ready');
+  assert.equal((await desktop(first, randomUUID()).read(history, signal)).state, 'denied');
+  for (const withdrawPermission of [false, true]) {
+    let entered!: () => void, release!: () => void;
+    const reading = new Promise<void>(resolve => { entered = resolve; });
+    historyGate = { entered, pending: new Promise<void>(resolve => { release = resolve; }) };
+    const cancellation = new AbortController();
+    const pending = panel.read(history, cancellation.signal);
+    const deadline = permissionUntil;
+    try {
+      await Promise.race([reading, pending.then(() => assert.fail('The held history read did not reach the daemon.'))]);
+      if (withdrawPermission) {
+        permissionUntil = now;
+        release();
+        assert.equal((await pending).state, 'denied');
+      } else {
+        cancellation.abort();
+        await assert.rejects(pending, error => error === cancellation.signal.reason);
+      }
+    } finally { release(); historyGate = undefined; permissionUntil = deadline; }
+  }
 
   available = false;
   now += 250_000;
@@ -193,8 +241,10 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   const offline = await issued.probe(peer, signal);
   assert.equal(offline.state, 'ready');
   assert.equal(offline.value.expiresAt, first.enrollment.lease.expiresAt);
+  await listener.close();
   store = await PairedLanLeaseStore.open(certs.directory);
   service = host();
+  listener = await startServer(listener.port);
   assert.equal((await issued.probe(peer, signal)).state, 'ready');
   available = true;
   compatible = false;
@@ -217,17 +267,24 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   assert.ok(third);
   assert.equal(third.enrollment.lease.expiresAt, permissionUntil);
   const revoked = transport(third);
+  assert.equal((await revoked.probe(peer, signal)).state, 'ready');
+  runtime.revision = 'runtime-replaced';
+  assert.equal((await revoked.probe(peer, signal)).state, 'denied');
+  await listener.close();
+  listener = await startServer(listener.port);
+  assert.equal((await revoked.probe(peer, signal)).state, 'ready');
   registered = false;
   await service.refresh();
   await enrollment.refresh();
   enrollment = createClient();
   assert.equal(await enrollment.active(), undefined);
   assert.ok(storedClient && JSON.stringify(storedClient).includes(third.enrollment.pair.deviceRecord));
+  await listener.close();
   store = await PairedLanLeaseStore.open(certs.directory);
   service = host();
+  await startServer(listener.port);
   registered = true;
   assert.equal(store.allowed(third.enrollment.pair), false);
-  assert.equal(service.session(certificate(third.enrollment.client).fingerprint256), undefined);
   assert.equal((await revoked.probe(peer, signal)).state, 'denied');
 
   generation = 'b'.repeat(64);
