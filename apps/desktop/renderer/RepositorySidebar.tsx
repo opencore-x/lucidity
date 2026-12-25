@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
@@ -28,7 +28,8 @@ function sidebarStatus(workspace: Workspace) {
 
 export type NewRole = 'orchestrator' | 'worker';
 
-export function RepositorySidebar({ workspaces, restoring, offline, unlisted, localAccessRefused, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, creatingWorkerFor, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
+/** Memoised: typing in the composer re-renders App, and a long list of worktrees is slow to rebuild. */
+export const RepositorySidebar = memo(function RepositorySidebar({ workspaces, restoring, offline, unlisted, localAccessRefused, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, creatingWorkerFor, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
   workspaces: Workspace[]; restoring?: boolean; unlisted?: boolean; localAccessRefused?: boolean; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
   reviewedWorktreeRuns?: Record<string, string>;
@@ -271,7 +272,7 @@ export function RepositorySidebar({ workspaces, restoring, offline, unlisted, lo
     {renaming && <RenameWorktree key={renaming.id} workspace={renaming} onClose={() => setRenaming(undefined)} />}
     {nameError && <Modal title="Couldn’t refresh the name" onClose={() => setNameError('')}><p role="alert">{nameError}</p></Modal>}
   </>;
-}
+});
 
 function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onRefresh, onNewWorker, canAddWorker, canOpenSettings, isolated, canRename, refreshing }: {
   x: number; y: number; opener: HTMLElement; onClose: () => void; onRename: () => void; onRefresh: () => void;
