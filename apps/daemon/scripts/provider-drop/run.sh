@@ -5,4 +5,11 @@ set -e
 cd "$(dirname "$0")/../.."
 home=$(mktemp -d "${TMPDIR:-/tmp}/provider-drop-home.XXXXXX")
 trap 'rm -rf "$home"' EXIT
-env -i HOME="$home" TMPDIR="$home" PATH="$PATH" "$(command -v node)" --import tsx scripts/provider-drop/scenarios.mts "$@"
+node=$(command -v node)
+run() { env -i HOME="$home" TMPDIR="$home" PATH="$PATH" DROP_ROOT="$home/fixture" DROP_PHASE="$phase" "$node" --import tsx scripts/provider-drop/scenarios.mts "$@"; }
+phase=1
+if [ "$2" = restart ]; then
+  run "$@" || true
+  phase=2
+fi
+run "$@"
