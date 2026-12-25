@@ -28,7 +28,7 @@ import {
 import { isAbortError } from '../streamDeadline.js';
 import { handoffPrompt } from '../handoff.js';
 import { decodeSession, ProviderError, providerErrorFields, RECALL_GUIDANCE, unstartedConnectionFailure, withCurrentContext } from '@lucidity/runtime';
-import type { TurnHold } from '../room/offlineHold.js';
+import { CONNECTION_LOST, type TurnHold } from '../room/offlineHold.js';
 import { createHash } from 'node:crypto';
 import { delegationGuidance } from './delegationGuidance.js';
 import { openWorkerNamingTurn } from './workerNamingTurn.js';
@@ -489,7 +489,8 @@ export async function runCodeTurn(
     // It had started, so it is never run a second time. Say that where the answer would be.
     const interrupted = hold && progressed && err instanceof ProviderError && err.kind === 'connection' ? err : undefined;
     send({ type: 'error', requestId: req.id, ...(interrupted
-      ? { message: `Lost the connection to ${interrupted.provider === 'codex' ? 'Codex' : 'Claude'} partway through this turn, so it was not run again. Check the changes, then send it again.`,
+      ? { message: `Lost the connection to ${interrupted.provider === 'codex' ? 'Codex' : 'Claude'} partway through this turn, so it was not run again. Check what it changed before you continue.`,
+        code: CONNECTION_LOST,
         // No `kind`: apps add their own "try again" line for it, which would contradict this.
         provider: interrupted.provider, detail: interrupted.detail ?? interrupted.message }
       : isAbortError(err)
