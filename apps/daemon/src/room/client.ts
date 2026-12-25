@@ -18,6 +18,8 @@ import { publishDurably } from './durablePublish.js';
 import { CodingActivityTracker } from './codingActivity.js';
 import { computerId, computerRuntime } from './computer.js';
 import { DurableTurnQueue, QueuedSteeringUnavailable } from './turnQueue.js';
+import type { TurnHold } from './offlineHold.js';
+import { providerReachable } from './providerReachable.js';
 import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { WorkPausedError, type WorkAdmission } from '../updates/admission.js';
 import { STEER_UNAVAILABLE, type AgentControls } from '../agentControls.js';
@@ -142,7 +144,7 @@ export type CodeHandler = (
     mode?: WorkspaceMode;
     expectedBranch?: string;
   },
-  ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
+  ctx: { send: (obj: unknown) => void; signal?: AbortSignal; hold?: TurnHold },
 ) => Promise<void>;
 
 /** Desktop clone into the person's repository folders: preview, or clone and reply once. */
@@ -180,6 +182,8 @@ export interface DispatchDeps {
   workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
+  /** Set for queued turns: keeps a message that could not reach its provider. */
+  hold?: TurnHold;
   turnQueue?: DurableTurnQueue;
   recordAcceptance?: boolean;
   runtime?: () => ComputerRuntime;
@@ -762,7 +766,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         actor: deps.recordAcceptance && req.senderKind === 'human' ? 'owner' : 'unknown',
       });
       // Dispatch publishes cancellation after the provider and workspace are released.
-    } else {
+    } else if (!await deps.turnQueue?.cancelWaiting(req.targetId)) {
       await deps.controls?.interrupt(req.targetId);
       // Completion can beat Stop while its terminal frame is lost in transit. Replay
       // the actual outcome so the phone settles without rewriting finished work.
@@ -1159,7 +1163,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             workerId: req.workerId,
             ...(req.recoveryOf ? { recoveryOf: req.recoveryOf } : {}),
           },
-          { send, signal },
+          { send, signal, ...(deps.hold ? { hold: deps.hold } : {}) },
         ),
       );
     } else {
@@ -1198,6 +1202,7 @@ export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready
   | 'authentication' | 'compatibility' | 'registration_failed' | 'network' | 'stopped';
 
 export interface RoomClientOptions {
+  providerReachable?: (provider: import('@lucidity/shared').ComputerProvider) => Promise<boolean>;
   skipStoppedCode?: (request: import('@lucidity/shared').CodeRequest) => boolean;
   /** Experimental controller observation. Without a trusted issuer, writes and receipts remain denied. */
   verifiedCodeController?: Pick<ConstructorParameters<typeof VerifiedCodeAdmission>[0], 'authority'> & {
@@ -1648,7 +1653,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     dir: turnLogs.queueDirectory(),
     logs: turnLogs,
     lanes: executionLanes,
-    sendRaw,
+    sendRaw: (frame) => {
+      sendRaw(frame);
+      if ((frame as { waiting?: unknown }).waiting) codingActivity.receive(frame);
+    },
     ready: (request) => {
       if (request.kind === 'code' && request.scheduledTaskId && config.scheduledWork === false) return false;
       if (!opts.models || !opts.providerHealth || !opts.onProviderHealth) return true;
@@ -1666,10 +1674,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         return true; // Dispatch reports an invalid saved session with its normal receipt.
       }
     },
-    execute: (request) =>
+    offline: { reachable: opts.providerReachable ?? providerReachable },
+    execute: (request, hold) =>
       dispatch(JSON.stringify(request), {
         recordAcceptance: false,
         queue: undefined,
+        hold,
       }),
     steer: opts.controls
       ? (targetId, prompt, images) => opts.controls!.steer(targetId, prompt, images)
@@ -1771,6 +1781,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
     ws.on('open', () => {
+      durableQueue?.nudge();
       if (stopped || socket !== ws) { ws.terminate(); return; }
       relayCodeController?.opened();
       if (!readiness) attempt = 0;

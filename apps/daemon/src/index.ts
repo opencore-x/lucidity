@@ -911,6 +911,7 @@ async function main(): Promise<void> {
           },
           send,
           signal: execution.signal,
+          hold: ctx.hold,
           // ProviderRouter resolves live coding defaults and records their provenance.
           modelPreferences: workspaces.modelPreferences(request, effectiveModelLoadouts(config).code[0]!.provider),
           allowInPlace: config.allowInPlace,
