@@ -355,6 +355,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   announcementTargets: { input: { workspaceIds: string[] }; output: { workspaces: Workspace[]; errors: Record<string, string> } };
   sendAnnouncement: { input: { workspaceId: string; text: string }; output: { requestId: string } };
   snapshot: { input: void; output: Snapshot };
+  resendSnapshot: { input: void; output: void };
   chooseRepository: { input: void; output: Snapshot | null };
   activate: { input: { workspaceId: string }; output: Snapshot };
   olderHistory: { input: { workspaceId: string }; output: Snapshot };
@@ -460,7 +461,9 @@ export type HostEvent =
   | { type: 'connection'; connection: ConnectionView }
   | { type: 'repositoryFolderScan'; scan: RepositoryFolderScan }
   | { type: 'prepareClose' }
-  | { type: 'snapshot'; snapshot: Snapshot }
+  | { type: 'snapshot'; snapshot: Snapshot; sequence?: number }
+  /** `snapshot.workspaces` holds only the changed worktrees; `order` names all of them. */
+  | { type: 'snapshotChanges'; snapshot: Snapshot; sequence: number; order: string[] }
   | {
       type: 'terminal';
       workspaceId: string;
