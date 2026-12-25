@@ -1,5 +1,6 @@
 import type { DesktopBridge } from '../src/protocol';
 import { sharedSubscription } from '../src/sharedSubscription';
+import { wholeSnapshots } from '../src/snapshotPush';
 declare global {
   interface Window {
     lucidityCode: DesktopBridge;
@@ -11,6 +12,7 @@ const bridge = window.lucidityCode;
 export const api: DesktopBridge = bridge && {
   platform: bridge.platform,
   request: bridge.request,
-  subscribe: sharedSubscription(bridge.subscribe, error => window.reportError(error)),
+  subscribe: sharedSubscription(wholeSnapshots(bridge.subscribe, () => bridge.request('resendSnapshot', undefined)),
+    error => window.reportError(error)),
 };
 export { errorText } from '../src/errorText';

@@ -30,6 +30,7 @@ import { DesktopConnection } from './connection.js';
 import { readWebhookRows } from './automations.js';
 import { AutomationChatTransport } from './automationChat.js';
 import { RemoteWorkbench } from './workbench.js';
+import { snapshotPushes } from './snapshotPush.js';
 import { TaskService, taskMethods } from './taskService.js';
 import { ChatService, chatMethods } from './chatService.js';
 import { PeopleService } from './peopleService.js';
@@ -194,6 +195,7 @@ const rendererMethods = new Set([
 ]);
 let attachmentWorkspace: string | undefined;
 let attachmentWorkspaceRevision = 0;
+const pushes = snapshotPushes();
 function broadcast(event: HostEvent) {
   if (event.type === 'snapshot') {
     if (attachmentWorkspace !== event.snapshot.activeId) {
@@ -203,7 +205,7 @@ function broadcast(event: HostEvent) {
     quickLook?.invalidate(true);
   }
   if (window && !window.isDestroyed())
-    window.webContents.send('code:event', event);
+    window.webContents.send('code:event', event.type === 'snapshot' ? pushes.next(event.snapshot) : event);
 }
 function appUpdateState(status: AppUpdateStatus = desktopUpdates?.status ?? { kind: 'unavailable' }): AppUpdateState {
   return { version: app.getVersion(), status };
@@ -373,6 +375,11 @@ app.whenReady().then(async () => {
       if (method === 'applicationMenu') {
         if (process.platform !== 'win32') throw Error('Use the system menu on this platform.');
         return popupApplicationMenu(window, Menu.getApplicationMenu(), input);
+      }
+      if (method === 'resendSnapshot') {
+        pushes.reset();
+        broadcast({ type: 'snapshot', snapshot: workbench.snapshot });
+        return;
       }
       if (method === 'connection') {
         devRendererReady = true;
