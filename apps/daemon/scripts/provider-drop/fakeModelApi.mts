@@ -13,11 +13,15 @@ export async function fakeModelApi() {
   const requests: string[] = [];
   const api = {
     requests,
+    /** The whole conversation each of those requests carried. */
+    history: [] as string[],
     paths: [] as string[],
     /** Stop mid-answer after the first words, until the next `down`. */
     stall: false,
     /** Take the request and send nothing back, until the next `down`. */
     silent: false,
+    /** Cut every answer after its first words while staying reachable. */
+    cut: false,
     url: '',
     async down() {
       if (!server.listening) return;
@@ -50,6 +54,7 @@ export async function fakeModelApi() {
         const claude = path === '/v1/messages';
         const text = lastUserText(claude ? body.messages : body.input);
         requests.push(text);
+        api.history.push(JSON.stringify(claude ? body.messages : body.input));
         if (api.silent) return;
         const answer = 'Fixture reply';
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
@@ -60,6 +65,7 @@ export async function fakeModelApi() {
             { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
             { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: answer } },
           ]);
+          if (api.cut) return void setTimeout(() => res.destroy(), 100);
           if (api.stall) return;
           events(res, [
             { type: 'content_block_stop', index: 0 },
@@ -73,6 +79,7 @@ export async function fakeModelApi() {
             { type: 'response.output_item.added', output_index: 0, item: { type: 'message', role: 'assistant', id: item, content: [] } },
             { type: 'response.output_text.delta', item_id: item, output_index: 0, content_index: 0, delta: answer },
           ]);
+          if (api.cut) return void setTimeout(() => res.destroy(), 100);
           if (api.stall) return;
           events(res, [
             { type: 'response.output_item.done', output_index: 0, item: { type: 'message', role: 'assistant', id: item,
