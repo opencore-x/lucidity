@@ -31,6 +31,7 @@ import { InlineNotice } from './InlineNotice';
 import { useSoftwareUpdates } from './SoftwareUpdates';
 import { GitStatusFooter } from './GitStatusFooter';
 import { useChatScroll } from './useChatScroll';
+import { useStableHandlers } from './useStableHandlers';
 import { MessageReference, type MessageTag } from './MessageTag';
 import { MessageImages } from './MessageImages';
 import { ImagePreview, isImage } from './ImagePreview';
@@ -1120,6 +1121,19 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
         }
       : undefined;
 
+  const sidebar = useStableHandlers({
+    onReorder: (repo: string | undefined, ids: string[]) => setUI(current => repo === undefined
+      ? { ...current, repositoryOrder: [...ids, ...current.repositoryOrder.filter(id => !ids.includes(id))] }
+      : { ...current, worktreeOrder: { ...current.worktreeOrder, [repo]: [...ids, ...(current.worktreeOrder[repo] || []).filter(id => !ids.includes(id))] } }),
+    onToggle: (repo: string) => setUI(current => ({ ...current, collapsedRepos: { ...current.collapsedRepos, [repo]: !current.collapsedRepos[repo] } })),
+    onSelect: (item: Workspace) => void activateWorkspace(item),
+    onClose: (item: Workspace) => void closeRepository(item),
+    onArchive: (item: Workspace) => void archiveWorkspace(item),
+    onSettings: (item: Workspace) => setModal({ workspaceId: item.id, refresh: item.id !== wsId }),
+    onNew: (item: Workspace, role: NewRole) => void createWorktree(item, false, role),
+    onBrowse: () => void openRepo(),
+    onAnnounce: () => setAnnouncing(true),
+  });
   const sidebarControls = <>
     <IconButton label="Toggle worktrees · ⌘B" onClick={() => updateUI({ left: !ui.left })}>
       {ui.left ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
@@ -1169,20 +1183,18 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
               selected={wsId} collapsed={ui.collapsedRepos}
               reviewedWorktreeRuns={ui.reviewedWorktreeRuns}
               repositoryOrder={ui.repositoryOrder} worktreeOrder={ui.worktreeOrder}
-              onReorder={(repo, ids) => setUI(current => repo === undefined
-                ? { ...current, repositoryOrder: [...ids, ...current.repositoryOrder.filter(id => !ids.includes(id))] }
-                : { ...current, worktreeOrder: { ...current.worktreeOrder, [repo]: [...ids, ...(current.worktreeOrder[repo] || []).filter(id => !ids.includes(id))] } })}
-              onToggle={repo => setUI(current => ({ ...current, collapsedRepos: { ...current.collapsedRepos, [repo]: !current.collapsedRepos[repo] } }))}
-              onSelect={item => void activateWorkspace(item)}
+              onReorder={sidebar.onReorder}
+              onToggle={sidebar.onToggle}
+              onSelect={sidebar.onSelect}
               creatingRepository={creatingRepository}
               creatingWorkerFor={creatingWorkerFor}
               archiving={archiving}
-              onClose={item => void closeRepository(item)}
-              onArchive={item => void archiveWorkspace(item)}
-              onSettings={item => setModal({ workspaceId: item.id, refresh: item.id !== wsId })}
-              onNew={(item, role) => void createWorktree(item, false, role)}
-              onBrowse={() => void openRepo()}
-              onAnnounce={() => setAnnouncing(true)}
+              onClose={sidebar.onClose}
+              onArchive={sidebar.onArchive}
+              onSettings={sidebar.onSettings}
+              onNew={sidebar.onNew}
+              onBrowse={sidebar.onBrowse}
+              onAnnounce={sidebar.onAnnounce}
               onRequests={setRequestRepository}
               requestCounts={requestCounts}
             />

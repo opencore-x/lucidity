@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { GitBranch, House, TriangleAlert, Workflow } from 'lucide-react';
 import { ThinkingOrb } from './ThinkingOrb';
 import { WorktreeTitle } from './WorktreeTitle';
@@ -6,7 +6,7 @@ import { observeVisibility } from './visibility';
 import { useWorktreeActivity } from './WorktreeActivityPreferences';
 
 /** Activity lasts for the whole running turn, including tool execution and gaps between events. */
-export function WorkspaceLabel({ name, isolated, branch, working, failed, readyForReview, orchestrator }: {
+export const WorkspaceLabel = memo(function WorkspaceLabel({ name, isolated, branch, working, failed, readyForReview, orchestrator }: {
   name: string; isolated: boolean; branch?: string; working: boolean; failed?: boolean; readyForReview?: boolean; orchestrator?: boolean;
 }) {
   const { style } = useWorktreeActivity();
@@ -28,4 +28,4 @@ export function WorkspaceLabel({ name, isolated, branch, working, failed, readyF
       {branch && <><span className="main-branch-separator">·</span><span className="main-branch"><GitBranch size={13} /><span>{branch}</span></span></>}
     </span>}
   </span>;
-}
+});
