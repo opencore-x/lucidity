@@ -966,6 +966,20 @@ test('ordinary drafts survive repeated reconnect checks and only dispatch after 
   }
 });
 
+test('a stream of changes is pushed a few times a second, not once per change', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current() && !d.current().historyLoading);
+    const pushes = () => d.events.filter(event => event.type === 'snapshot').length;
+    const publish = () => (d.workbench as unknown as { publish(): void }).publish();
+    const before = pushes(), started = performance.now();
+    for (let change = 0; change < 100; change++) { publish(); await new Promise(resolve => fixtureTimeout(resolve, 10)); }
+    const elapsed = performance.now() - started, sent = pushes() - before;
+    assert.ok(sent > 0 && sent <= elapsed / 150 + 2, `${sent} pushes in ${Math.round(elapsed)} ms`);
+  } finally { await f.close(); }
+});
+
 test('Desktop snapshots hide a generated notice before and after its linked report arrives', async () => {
   const f = await fixture(true);
   try {

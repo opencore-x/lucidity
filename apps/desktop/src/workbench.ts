@@ -199,6 +199,7 @@ export class RemoteWorkbench {
   private poll: ReturnType<typeof setInterval>;
   private shellPoll: ReturnType<typeof setInterval>;
   private painting?: ReturnType<typeof setTimeout>;
+  private pushedAt = -Infinity;
   constructor(private readonly connection: WorkbenchConnection, private readonly emit: (event: HostEvent) => void,
     visible: () => boolean = () => true,
     private readonly deliveryOptions: { store?: DeliveryStore; retryMs?: number; trace?: typeof desktopCodeTrace } = {}) {
@@ -541,10 +542,13 @@ export class RemoteWorkbench {
     this.olderHistory.select(this.ready && !this.closed ? this.activeId : undefined, this.historyGeneration);
     this.revision++;
     if (this.painting) return;
+    // A stream changes the transcript many times a second, and each push costs both processes tens of
+    // milliseconds. A change after a quiet spell still goes out at once.
     this.painting = setTimeout(() => {
       this.painting = undefined;
       this.emit({ type: 'snapshot', snapshot: this.snapshot });
-    }, 32);
+      this.pushedAt = performance.now();
+    }, Math.max(32, this.pushedAt + 150 - performance.now()));
   }
   private get usageAvailability() {
     return computerAvailability(this.connection.view.presence, this.online ? 'online' : 'offline', 'usage');
