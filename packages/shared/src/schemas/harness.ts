@@ -1008,6 +1008,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     paused: z.boolean().optional(),
     blockedBy: z.uuidv7().optional(),
     message: z.string().optional(),
+    /** The provider could not be reached and nothing has run. `message` says what happens next. */
+    waiting: z.literal('connection').optional(),
   }),
   z.object({
     // Durable receipt written before execution; recovery only pulls saved output.

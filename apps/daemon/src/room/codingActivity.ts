@@ -34,6 +34,12 @@ export class CodingActivityTracker {
     if (typeof event.requestId !== 'string') return;
     const row = this.sessions.get(event.requestId);
     if (!row || !codingActivityIsRunning(row.phase)) return;
+    // Held until a connection returns: nothing is working on it.
+    if (event.type === 'queue_state' && event.waiting) {
+      this.sessions.delete(row.id); this.approvals.delete(row.id);
+      this.publish();
+      return;
+    }
     let phase = row.phase;
     if (event.type === 'approval_request' && typeof event.id === 'string') {
       const pending = this.approvals.get(row.id) ?? new Set<string>();

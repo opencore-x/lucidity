@@ -27,7 +27,8 @@ import {
 } from './worktree.js';
 import { isAbortError } from '../streamDeadline.js';
 import { handoffPrompt } from '../handoff.js';
-import { decodeSession, providerErrorFields, RECALL_GUIDANCE, withCurrentContext } from '@lucidity/runtime';
+import { decodeSession, ProviderError, providerErrorFields, RECALL_GUIDANCE, unstartedConnectionFailure, withCurrentContext } from '@lucidity/runtime';
+import type { TurnHold } from '../room/offlineHold.js';
 import { createHash } from 'node:crypto';
 import { delegationGuidance } from './delegationGuidance.js';
 import { openWorkerNamingTurn } from './workerNamingTurn.js';
@@ -147,6 +148,9 @@ export interface RunCodeTurnDeps {
   /** Recheck the exchange after asynchronous workspace and provider preparation. */
   stopBeforeProvider?: () => { type: 'cancelled'; requestId: string; queueAction: 'cancel' } | undefined;
   signal?: AbortSignal;
+  /** Keeps a message that never reached its provider, instead of failing it. */
+  hold?: TurnHold;
+  releaseOfflineAfterMs?: number;
   model?: string;
   modelPreferences?: import('@lucidity/shared').WorkspaceModelPreferences;
   /** Reasoning-effort (`--effort`) for the coding turn. Falls back to the executor default. */
@@ -292,9 +296,15 @@ export async function runCodeTurn(
     if (stage === 'provider_setup_start') providerAttempt = daemonCodeTrace.next(req.id, stage);
     else if (providerAttempt !== undefined) daemonCodeTrace.emit(req.id, stage, undefined, providerAttempt);
   } : undefined;
+  // Only plain messages wait for a connection. Commands, reviews, scheduled runs and
+  // agent exchanges have budgets or side effects of their own, so they fail as before.
+  const hold = !command && !req.scheduledTaskId && !('teamRequest' in req && req.teamRequest) && !req.agentMessage && !req.agentContinuationOf
+    ? deps.hold : undefined;
+  let progressed = false;
   const execute = async () => {
   const runStream = executor.runStream!.bind(executor);
   const handle = async (ev: ExecutorStreamEvent): Promise<void> => {
+    progressed ||= ev.type === 'delta' || ev.type === 'tool_call' || ev.type === 'attachment' || ev.type === 'decisions' || ev.type === 'compaction';
     if ((ev.type === 'session' || ev.type === 'done') && ev.sessionId) turnSessions.add(workflowSessionKey(ev.sessionId));
     if (ev.type === 'compaction') compacted = true;
     if (ev.type === 'session') {
@@ -405,6 +415,7 @@ export async function runCodeTurn(
       onExecutionSettings: deps.onExecutionSettings,
       onProviderTiming,
       onApproval: review || !deps.onApproval ? undefined : async (approval) => {
+        progressed = true;
         observation?.approval(true);
         try { return await deps.onApproval!(approval); }
         finally { observation?.approval(false); }
@@ -424,6 +435,8 @@ export async function runCodeTurn(
       signal,
       // Coding can run for days. Silence is not evidence that the provider failed.
       timeoutMs: null,
+      // As long as Claude keeps trying on its own.
+      ...(hold ? { releaseWhenOffline: { afterMs: deps.releaseOfflineAfterMs ?? 180_000 } } : {}),
     });
 
   try {
@@ -470,7 +483,16 @@ export async function runCodeTurn(
       if (req.workerId) send({ type: 'cancelled', requestId: req.id });
       return;
     }
-    send({ type: 'error', requestId: req.id, ...(isAbortError(err)
+    const offline = hold && !progressed && !isAbortError(err) ? unstartedConnectionFailure(err) : undefined;
+    if (offline && await hold!({ provider: (err instanceof ProviderError && err.provider) || (offline === 'possible' ? 'codex' : 'claude'),
+      certain: offline === 'certain' })) return;
+    // It had started, so it is never run a second time. Say that where the answer would be.
+    const interrupted = hold && progressed && err instanceof ProviderError && err.kind === 'connection' ? err : undefined;
+    send({ type: 'error', requestId: req.id, ...(interrupted
+      ? { message: `Lost the connection to ${interrupted.provider === 'codex' ? 'Codex' : 'Claude'} partway through this turn, so it was not run again. Check the changes, then send it again.`,
+        // No `kind`: apps add their own "try again" line for it, which would contradict this.
+        provider: interrupted.provider, detail: interrupted.detail ?? interrupted.message }
+      : isAbortError(err)
       ? { message: 'The agent was interrupted without a final result. Review its work before continuing.',
         ...(req.agentMessage || req.agentContinuationOf ? { code: 'agent_exchange_interrupted' } : {}) }
       : { message: msg(err), ...providerErrorFields(err) }) });
