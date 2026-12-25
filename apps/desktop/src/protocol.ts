@@ -91,6 +91,7 @@ export interface QueuedPrompt {
   at?: number;
   delivery?: Message['delivery'];
   replyTo?: ConversationSource;
+  waitingForInternet?: boolean;
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   fileNames?: string[];
   imageCount?: number;

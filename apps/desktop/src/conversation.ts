@@ -173,6 +173,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
   const ranks = new Map(historyOrder.map((id, index) => [id, index]));
   const comparePosition = (a: string, b: string) => (ranks.get(a) ?? Infinity) - (ranks.get(b) ?? Infinity) || a.localeCompare(b);
   let status: TurnStatus = 'idle', error: string | undefined, activity: string | undefined;
+  // What the computer says about a message waiting for a connection outlasts the queue behind it.
+  let waitingForInternet: string | undefined;
   let providerTurnFailed = false;
   let completedTurnId: string | undefined, hasWaitingTurn = false;
   let resume: string | undefined, activeId: string | undefined, reviewRequestId: string | undefined, queuePaused = false, queueManuallyPaused = false, queueBlocked = false;
@@ -203,6 +205,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     if (anchored.has(run.requestId)) continue;
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false, paused = false, runBatch: BatchView | undefined;
+    let offline: string | undefined;
     let failureInfo: Message['failure'];
     let providerError = false;
     let timing: import('@lucidity/shared').TurnTiming = {};
@@ -271,6 +274,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
           Number.isSafeInteger(frame.queuePosition) && frame.queuePosition >= 0 ? frame.queuePosition : undefined;
         blocked = typeof frame.blockedBy === 'string';
         paused = frame.paused === true;
+        offline = frame.waiting === 'connection' && typeof frame.message === 'string' ? frame.message : undefined;
         runBatch = batchView(frame.batch) ?? runBatch;
         if (typeof frame.message === 'string') progress = frame.message;
       }
@@ -311,13 +315,15 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     const waiting = state === 'queued' && !run.terminated;
     hasWaitingTurn ||= waiting;
     if (waiting) activity = progress ?? 'Waiting for computer…';
+    if (waiting && offline) waitingForInternet ??= offline;
     // A turn waiting in the queue wasn't visible in the transcript at admission.
     const steeredAt = queueAction === 'steer' ? queuedSteeringReceipt(run)?.at : undefined;
     const turnAt = typeof steeredAt === 'number' && Number.isSafeInteger(steeredAt) ? steeredAt : firstStartedAt ?? at;
     const turnMessages: Message[] = [];
     if (run.handoff) turnMessages.push({ id: `${run.requestId}:handoff`, role: 'notice', text: `Continuing with ${run.handoff.to === 'claude' ? 'Claude' : 'Codex'}.`, at: turnAt });
-    if (waiting && (!run.submittedWhileIdle || blocked || paused)) {
-      if (run.prompt) queue.push({ id: run.requestId, at, replyTo: run.replyTo,
+    // A message the computer is holding belongs with the queue, where it can be edited or removed.
+    if (waiting && (!run.submittedWhileIdle || blocked || paused || offline)) {
+      if (run.prompt) queue.push({ id: run.requestId, at, replyTo: run.replyTo, ...(offline ? { waitingForInternet: true } : {}),
         ...(queuePosition === undefined ? {} : { queuePosition }),
         text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked || paused;
@@ -351,7 +357,8 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     }
   }
   sortWaitingQueue(queue);
-  if (queue.length && !activeId && !queuePaused) status = 'running';
+  if (queue.length && !activeId && !queuePaused && !waitingForInternet) status = 'running';
+  if (waitingForInternet && !activeId) activity = waitingForInternet;
   const pendingMessages: Message[] = [];
   for (const turn of transcript.sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || comparePosition(a.id, b.id))) {
     if (isGeneratedNotice(runsById.get(turn.id)!)) hiddenMessageIds.add(`${turn.id}:user`);

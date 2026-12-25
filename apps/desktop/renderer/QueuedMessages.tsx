@@ -104,7 +104,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   const failedDelivery = queue.some(prompt => prompt.delivery?.retryable);
   const sending = queue.find(prompt => prompt.delivery?.transient)?.delivery;
   const idle = workspace.queueChecking ? 'Updating queue…' : workspace.checkingRepositoryPermissions ? 'Checking repository permissions…'
-    : workspace.queuePaused ? 'Paused queue' : 'Up next';
+    : workspace.queuePaused ? 'Paused queue' : queue.some(prompt => prompt.waitingForInternet) ? 'Waiting for internet' : 'Up next';
 
   const heading = (label: string) => `${label} · ${queue.length}`;
   return <>{queue.length > 0 && <div className="queue" data-collapsed={!expanded || undefined} aria-busy={workspace.queueChecking || !!pending || changingBatch || changingPause}>

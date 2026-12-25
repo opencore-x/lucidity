@@ -681,3 +681,25 @@ test('only the current terminal provider failure marks a conversation', () => {
     assert.equal(conversationView('workspace', [runWithoutProviderFailure]).providerTurnFailed, false);
   }
 });
+
+test('a message waiting for a connection sits in the queue with the reason, then answers once', () => {
+  const waiting = { type: 'queue_state', state: 'queued', queuePosition: 0, paused: false, waiting: 'connection',
+    message: 'Waiting for internet. This will run when you’re back online.' };
+  const run = (frames: Record<string, unknown>[], terminated = false) => ({ requestId: 'a', prompt: 'Change the header', submittedWhileIdle: true,
+    frames: frames.map((frame, index) => ({ ...frame, requestId: 'a', seq: index + 1 })), terminated });
+  const frames = [{ type: 'accepted' }, { type: 'queue_state', state: 'running' },
+    { type: 'retry', attempt: 10, maxRetries: 10, retryInMs: 1, kind: 'connection', provider: 'claude' }, waiting];
+  const behind = { requestId: 'b', prompt: 'Then the footer', frames: [{ type: 'queue_state', state: 'queued', queuePosition: 1,
+    message: waiting.message, requestId: 'b', seq: 1 }], terminated: false };
+  const held = conversationView('source', [run(frames), behind]);
+  assert.deepEqual(held.queue.map(prompt => [prompt.text, !!prompt.waitingForInternet]), [['Change the header', true], ['Then the footer', false]]);
+  assert.equal(held.activity, waiting.message);
+  assert.equal(held.status, 'idle');
+  assert.equal(held.queuePaused, false);
+  assert.deepEqual(held.messages, []);
+
+  const done = conversationView('source', [run([...frames, { type: 'queue_state', state: 'queued', queuePosition: 0 },
+    { type: 'queue_state', state: 'running' }, { type: 'delta', text: 'Done' }, { type: 'done', text: 'Done' }], true)]);
+  assert.deepEqual(done.messages.map(message => [message.role, message.text]), [['user', 'Change the header'], ['assistant', 'Done']]);
+  assert.deepEqual(done.queue, []);
+});
