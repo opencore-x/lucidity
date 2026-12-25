@@ -24,8 +24,13 @@ export function codexErrorText(message: string): string {
   return `${parsed!.prefix ? `${parsed!.prefix}: ` : ''}${inner.trim()}`;
 }
 
+/** Codex calls a dropped answer "other". Only its transport wording means the network:
+ * the same prefix also carries errors the server sent. */
+const TRANSPORT_LOST = /^stream disconnected before completion: (?:Transport error|error sending request)\b/i;
+
 export function codexErrorKind(info: CodexErrorInfo | null | undefined, message = ''): ProviderErrorKind | undefined {
   const body = parseBody(message)?.body;
+  if ((info ?? 'other') === 'other' && TRANSPORT_LOST.test(message)) return 'connection';
   if ((body?.error?.code ?? body?.code) === 'model_not_found') return 'model_unavailable';
   if (typeof info === 'string') {
     switch (info) {

@@ -4,6 +4,7 @@ import type { query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 import { AsyncQueue } from './asyncQueue.js';
 import { ClaudeAgentExecutor } from './claudeAgent.js';
 import { CodexExecutor } from './codex.js';
+import { codexErrorKind } from './codexErrors.js';
 import { CodexAccountLookupError, CodexRpcError, unstartedConnectionFailure, type CodexConnection, type RpcMessage } from './codexRpc.js';
 import { ProviderError } from './providerError.js';
 import { ProviderRouter } from './providerRouter.js';
@@ -126,4 +127,9 @@ test('a loadout that could not reach any provider keeps the turn holdable', asyn
   const { error } = await drain(router.runStream({ userPrompt: 'hi' }));
   assert.equal(error?.unstarted, true);
   assert.match(error!.message, /No model in this loadout could start/);
+});
+
+test('a Codex answer cut by the network is a connection error, a server message with the same prefix is not', () => {
+  assert.equal(codexErrorKind('other', 'stream disconnected before completion: Transport error: network error: error decoding response body'), 'connection');
+  assert.equal(codexErrorKind('other', 'stream disconnected before completion: Rate limit reached for this model.'), undefined);
 });
