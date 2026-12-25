@@ -45,7 +45,8 @@ import type { GetAccountRateLimitsResponse } from './codexProtocol/v2/GetAccount
 import type { SkillsListResponse } from './codexProtocol/v2/SkillsListResponse.js';
 import type { ThreadReadResponse } from './codexProtocol/v2/ThreadReadResponse.js';
 import type { ThreadReadParams } from './codexProtocol/v2/ThreadReadParams.js';
-import { codexTurnError } from './codexErrors.js';
+import { codexTurnError, codexErrorKind } from './codexErrors.js';
+import { ProviderError } from './providerError.js';
 import type { TurnError } from './codexProtocol/v2/TurnError.js';
 
 // App-server does not persist an empty thread until its first turn. Keep a durable
@@ -482,6 +483,9 @@ export class CodexExecutor implements AgentExecutor {
     let thread: CodexThread | undefined;
     let fingerprint = '';
     let reusable = false;
+    let started = false;
+    let releasing = false;
+    let release: ReturnType<typeof setTimeout> | undefined;
     const owner = this.turns.open(input, async (text, images) => {
       if (command)
         throw new Error(
@@ -497,6 +501,7 @@ export class CodexExecutor implements AgentExecutor {
       if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity, accountCheck);
       owner.check();
       if (ended) throw new Error('Codex has no active turn to steer.');
+      started = true;
       await rpc.request('turn/steer', params);
     }, { waitForReady: !command });
     const accountCheck = { signal: owner.controller.signal, assertRoute: input.assertRoute,
@@ -766,6 +771,32 @@ export class CodexExecutor implements AgentExecutor {
           continue;
         }
         if (p.turnId && p.turnId !== turnId) continue;
+        const item = p.item as { type?: string } | undefined;
+        if (event.method?.startsWith('item/') && item?.type !== 'userMessage') {
+          started = true;
+          clearTimeout(release);
+          release = undefined;
+        }
+        if (event.method === 'error' && p.willRetry === true) {
+          const failure = p.error as Pick<TurnError, 'message' | 'codexErrorInfo'>;
+          const kind = codexErrorKind(failure.codexErrorInfo);
+          // "Reconnecting... 2/5", then "Reconnecting... waiting for network" for as long as it takes.
+          const counted = /(\d+)\/(\d+)/.exec(failure.message);
+          const attempt = Number(counted?.[1] ?? counted?.[2] ?? 5);
+          yield { type: 'retry', attempt, maxRetries: Math.max(attempt, Number(counted?.[2] ?? 5)), retryInMs: 0,
+            ...(kind ? { kind } : {}), provider: 'codex' };
+          const after = input.releaseWhenOffline?.afterMs;
+          if (kind === 'connection' && after !== undefined && !started && !command && !release) {
+            const active = rpc;
+            release = setTimeout(() => {
+              releasing = true;
+              // Interrupt and keep reading, so anything that did run is still reported.
+              void active.request('turn/interrupt', { threadId, turnId }).catch(() => {});
+              release = setTimeout(() => void active.close(), 10_000);
+            }, after);
+          }
+          continue;
+        }
         if (
           event.method === 'item/agentMessage/delta' &&
           typeof p.delta === 'string'
@@ -842,9 +873,11 @@ export class CodexExecutor implements AgentExecutor {
           };
           if (completed.id !== turnId) continue;
           ended = true;
+          if (releasing && completed.status !== 'completed')
+            throw new ProviderError('Couldn’t reach Codex.', { kind: 'connection', provider: 'codex', unstarted: !started });
           if (completed.status === 'interrupted') throw abortError();
           if (completed.status !== 'completed')
-            throw codexTurnError(completed.error, `Codex turn ${completed.status}.`);
+            throw codexTurnError(completed.error, `Codex turn ${completed.status}.`, !started && !command);
           reusable = true;
           if (command)
             yield {
@@ -872,6 +905,7 @@ export class CodexExecutor implements AgentExecutor {
       throw error;
     } finally {
       ended = true;
+      clearTimeout(release);
       owner.controller.signal.removeEventListener('abort', abort);
       try {
         if (rpc && reusable && thread && !input.isolateContext && !owner.controller.signal.aborted)

@@ -5,7 +5,9 @@ export class ProviderError extends Error {
   readonly kind?: ProviderErrorKind;
   readonly detail?: string;
   readonly provider?: ComputerProvider;
-  constructor(message: string, options: { kind?: ProviderErrorKind; detail?: string; provider?: ComputerProvider } = {}) {
+  /** True only when the provider knows the model never answered, so no tool can have run. */
+  readonly unstarted?: boolean;
+  constructor(message: string, options: { kind?: ProviderErrorKind; detail?: string; provider?: ComputerProvider; unstarted?: boolean } = {}) {
     const detail = options.detail?.trim() && options.detail.trim() !== message.trim()
       ? options.detail.trim().slice(0, PROVIDER_ERROR_DETAIL_MAX)
       : undefined;
@@ -13,6 +15,7 @@ export class ProviderError extends Error {
     if (options.kind) this.kind = options.kind;
     if (detail) this.detail = detail;
     if (options.provider) this.provider = options.provider;
+    if (options.unstarted) this.unstarted = true;
   }
 }
 

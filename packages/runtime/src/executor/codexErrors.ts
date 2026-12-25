@@ -48,8 +48,9 @@ export function codexErrorKind(info: CodexErrorInfo | null | undefined, message 
   return kindForHttpStatus(body?.status);
 }
 
-export function codexTurnError(error: { message?: string; codexErrorInfo?: CodexErrorInfo | null; additionalDetails?: string | null } | undefined, fallback: string): ProviderError {
+export function codexTurnError(error: { message?: string; codexErrorInfo?: CodexErrorInfo | null; additionalDetails?: string | null } | undefined, fallback: string, unanswered = false): ProviderError {
   const raw = error?.message || fallback;
   const detail = [raw, error?.additionalDetails].filter(Boolean).join('\n\n');
-  return new ProviderError(codexErrorText(raw), { kind: codexErrorKind(error?.codexErrorInfo, raw), detail, provider: 'codex' });
+  const kind = codexErrorKind(error?.codexErrorInfo, raw);
+  return new ProviderError(codexErrorText(raw), { kind, detail, provider: 'codex', unstarted: unanswered && kind === 'connection' });
 }

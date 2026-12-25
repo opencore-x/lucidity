@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
 import { AsyncQueue } from './asyncQueue.js';
 import { stripUnsafeEnv } from './claudeCode.js';
+import { ProviderError } from './providerError.js';
 
 const require = createRequire(import.meta.url);
 const { version: lucidityVersion } = require('../../package.json') as {
@@ -217,7 +218,22 @@ type AccountRead = {
 };
 
 export class CodexAccountLookupError extends Error {
-  constructor(readonly transient = false) { super('Could not read the Codex account. Retry verification in AI providers.'); }
+  constructor(readonly transient = false, readonly routing = false) { super('Could not read the Codex account. Retry verification in AI providers.'); }
+}
+
+const SETUP_METHODS = ['initialize', 'account/read', 'model/list', 'config/read', 'thread/start', 'thread/resume'];
+const ROUTING_FAILURE = /^workspace routing discovery (failed|timed out)\.?$/i;
+
+/**
+ * A failure that happened before the model could act. `certain` is a connection
+ * error. `possible` is what Codex says when it cannot look up the workspace, which
+ * a dead connection and a broken account share, so the caller checks reachability.
+ */
+export function unstartedConnectionFailure(error: unknown): 'certain' | 'possible' | undefined {
+  if (error instanceof ProviderError) return error.kind === 'connection' && error.unstarted ? 'certain' : undefined;
+  if (error instanceof CodexAccountLookupError) return error.routing ? 'possible' : undefined;
+  return error instanceof CodexRpcError && error.failure === 'rejected' && SETUP_METHODS.includes(error.method) &&
+    ROUTING_FAILURE.test(error.message.trim()) ? 'possible' : undefined;
 }
 
 type AccountCheck = { signal?: AbortSignal; retry?: () => boolean; assertRoute?: () => void };
@@ -242,7 +258,8 @@ export async function readCodexAccount(rpc: CodexConnection, { signal, retry, as
       // Transport failures may recover on a later account check, but cannot
       // authorize another in-turn request on this connection.
       throw new CodexAccountLookupError(routingTimeout || budget.aborted ||
-        readFailure?.failure === 'disconnected' || readFailure?.failure === 'timeout');
+        readFailure?.failure === 'disconnected' || readFailure?.failure === 'timeout',
+        readFailure?.failure === 'rejected' && ROUTING_FAILURE.test(readFailure.message.trim()));
     }
     signal?.throwIfAborted();
     assertRoute?.();
