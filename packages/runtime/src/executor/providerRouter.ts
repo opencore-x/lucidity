@@ -12,6 +12,8 @@ import { CodexRpcError } from './codexRpc.js';
 import { fallbackGuard, type ProviderMove } from './fallback.js';
 
 const PREFIX = 'lucidity-session:';
+/** Codex announcing that it is reconnecting is not progress, so it never rules out a fallback. */
+const codexReconnecting = (event: ExecutorStreamEvent) => event.type === 'retry' && event.provider === 'codex';
 const ROUTING_RETRY_MS = [1_000, 3_000];
 
 // Only an explicit routing rejection during setup is safe. A timeout awaiting
@@ -256,7 +258,7 @@ export class ProviderRouter implements AgentExecutor {
           return input.onApproval!(approval);
         } : undefined,
       })) {
-        if (event.type !== 'session') progressed = true;
+        if (event.type !== 'session' && !codexReconnecting(event)) progressed = true;
         yield event;
       }
     } catch (error) {
@@ -282,6 +284,7 @@ export class ProviderRouter implements AgentExecutor {
     const canCross = slots.some(slot => slot.provider !== first.provider) && this.allowsAutomaticFallback(source);
     input = { ...input, accountId: this.resolve(input, first).input.accountId };
     const failures: string[] = [];
+    let offline = 0;
     const unavailableProviders = new Map<AgentProvider, 'login' | 'allowance' | 'connection'>();
     for (const slot of slots) {
       input.signal?.throwIfAborted();
@@ -306,6 +309,7 @@ export class ProviderRouter implements AgentExecutor {
         const events = stream && adapter.runStream ? this.streamOn(attempt, slot) : this.singleResult(attempt, slot);
         for await (const event of events) {
           if (event.type === 'session' && !progressed) { session = event; continue; }
+          if (codexReconnecting(event) && !progressed) { yield event; continue; }
           progressed = true;
           if (session) { yield session; session = undefined; }
           if (event.type === 'done') {
@@ -332,9 +336,13 @@ export class ProviderRouter implements AgentExecutor {
         const reason = accountUnavailable ? (unavailable === 'login' ? 'sign in required' : 'usage limit reached')
           : retired ? 'model unavailable' : 'provider unavailable';
         failures.push(`${provider} · ${slot.model}: ${reason}`);
+        if (connection && error instanceof ProviderError && error.unstarted) offline++;
       }
     }
-    throw new Error(`No model in this loadout could start. Open Settings → Default models or AI accounts, then retry. ${failures.join('; ')}.`);
+    const message = `No model in this loadout could start. Open Settings → Default models or AI accounts, then retry. ${failures.join('; ')}.`;
+    if (offline && offline === failures.length)
+      throw new ProviderError(message, { kind: 'connection', provider: first.provider, unstarted: true });
+    throw new Error(message);
   }
 
   private async *singleResult(input: ExecutorRunInput, slot: ModelSlot) {
@@ -394,7 +402,7 @@ export class ProviderRouter implements AgentExecutor {
         const retryInMs = ROUTING_RETRY_MS[attempt];
         if (retryInMs === undefined) {
           throw new ProviderError('Couldn’t connect to Codex. Your message wasn’t sent. Try again.', {
-            provider: 'codex', kind: 'connection', detail: error.message,
+            provider: 'codex', kind: 'connection', detail: error.message, unstarted: true,
           });
         }
         yield { type: 'retry', kind: 'connection', provider: 'codex', attempt: attempt + 1,

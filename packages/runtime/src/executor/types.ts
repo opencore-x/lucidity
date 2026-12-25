@@ -95,6 +95,9 @@ export interface ExecutorRunInput extends ExecutionGuards {
     allowedTools?: string[];
   };
   /** Cooperative cancellation (e.g. daemon shutdown). */
+  /** The caller can hold this turn and run it again, so give it back when the
+   * provider has been unreachable this long and nothing has run. */
+  releaseWhenOffline?: { afterMs: number };
   signal?: AbortSignal;
   /** Assign a specific session id (interactive chat, turn 1). */
   sessionId?: string;
