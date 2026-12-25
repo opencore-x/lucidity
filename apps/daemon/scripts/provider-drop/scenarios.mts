@@ -7,7 +7,7 @@
  * `before` is the queue without the offline hold. Run from apps/daemon with a throwaway HOME.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -22,13 +22,18 @@ import { TurnLogStore } from '../../src/turnLog.js';
 import { fakeModelApi } from './fakeModelApi.mjs';
 
 const [provider, scenario, variant] = process.argv.slice(2) as ['claude' | 'codex', string, 'before' | 'after'];
-const root = mkdtempSync(join(tmpdir(), 'provider-drop-'));
+/** Set for the restart scenario, whose second process picks up the files the first one left. */
+const second = process.env.DROP_PHASE === '2';
+const root = process.env.DROP_ROOT ?? mkdtempSync(join(tmpdir(), 'provider-drop-'));
+mkdirSync(root, { recursive: true });
 const api = await fakeModelApi();
 const repo = join(root, 'repo');
-mkdirSync(repo);
-for (const args of [['init', '-q'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'init', '--allow-empty']])
+mkdirSync(repo, { recursive: true });
+if (!second) for (const args of [['init', '-q'], ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'init', '--allow-empty']])
   execFileSync('git', args, { cwd: repo });
-const began = Date.now();
+const namesFile = join(root, 'names.json');
+const saved = second ? JSON.parse(readFileSync(namesFile, 'utf8')) as { began: number; names: [string, string][]; waits: string[] } : undefined;
+const began = saved?.began ?? Date.now();
 const seconds = () => Math.round((Date.now() - began) / 100) / 10;
 const note = (text: string) => console.log(`${seconds()}s ${text}`);
 
@@ -74,8 +79,8 @@ function executor(): { executor: AgentExecutor; env?: Record<string, string> } {
 }
 
 const logs = new TurnLogStore({ dir: join(root, 'turns') });
-const waits: string[] = [];
-let agent = executor();
+const waits: string[] = saved?.waits ?? [];
+const agent = executor();
 function start() {
   const queue = new DurableTurnQueue({
     dir: logs.queueDirectory(), logs, lanes: new LaneQueue(),
@@ -93,8 +98,8 @@ function start() {
       send: (frame) => {
         const event = frame as Record<string, unknown>;
         logs.append(request.id, event);
-        if (event.type === 'delta') note(`${names.get(request.id)} output`);
-        if (event.type === 'done' || event.type === 'error') note(`${names.get(request.id)} ${event.type} ${String(event.message ?? '')}`);
+        if (event.type === 'delta') note(`${names.get(request.id) ?? 'batch check'} output`);
+        if (event.type === 'done' || event.type === 'error') note(`${names.get(request.id) ?? 'batch check'} ${event.type} ${String(event.message ?? '')}`);
       },
     }),
   });
@@ -102,9 +107,9 @@ function start() {
   return queue;
 }
 
-const names = new Map<string, string>();
+const names = new Map<string, string>(saved?.names);
 let previous: string | undefined;
-let queue = start();
+const queue = start();
 function send(name: string) {
   const id = uuidv7();
   names.set(id, name);
@@ -123,6 +128,13 @@ async function until(check: () => boolean, limit: number) {
 }
 const down = async () => { note('network down'); await api.down(); };
 const up = async () => { offlineStart = false; note('network up'); await api.up(); };
+async function dropAfterOutput(ms: number) {
+  api.stall = true; send('A'); send('B');
+  await until(() => logs.read([...names.keys()][0]!).frames.some(frame => frame.type === 'delta'), 60);
+  await down(); api.stall = false;
+  await sleep(ms); await up();
+  await finish(ms / 1000 + 370);
+}
 
 const scenarios: Record<string, () => Promise<void>> = {
   async outage10() {
@@ -153,22 +165,21 @@ const scenarios: Record<string, () => Promise<void>> = {
     await sleep(30_000); await up();
     await finish(400);
   },
-  async afterOutput() {
-    api.stall = true; send('A'); send('B');
-    await until(() => logs.read([...names.keys()][0]!).frames.some(frame => frame.type === 'delta'), 60);
-    await down(); api.stall = false;
-    await sleep(30_000); await up();
-    await finish(400);
-  },
-  /** The daemon restarts while the message is waiting (or, before, while the provider retries). */
+  async afterOutput() { await dropAfterOutput(30_000); },
+  /** Longer than Claude's own retries, so the turn has to give up partway. */
+  async afterOutputLong() { await dropAfterOutput(300_000); },
+  /** The daemon is killed while the message is waiting (or, before, while the provider retries). */
   async restart() {
-    await down(); send('A'); send('B');
-    if (variant === 'after') await until(() => waits.length > 0, 300);
-    else await sleep(30_000);
-    note('daemon restart');
-    queue.stop();
-    agent = executor();
-    queue = start();
+    if (!second) {
+      await down(); send('A'); send('B');
+      if (variant === 'after') await until(() => waits.length > 0, 300);
+      else await sleep(30_000);
+      note('daemon killed');
+      writeFileSync(namesFile, JSON.stringify({ began, names: [...names], waits }));
+      process.kill(process.pid, 'SIGKILL');
+    }
+    await api.down();
+    note('daemon started');
     await sleep(5_000); await up();
     await finish(540);
   },
