@@ -23,6 +23,11 @@ export const OFFLINE_EXPIRY_MS = 24 * 60 * 60_000;
 export const WAITING_MESSAGE = 'Waiting for internet. This will run when you’re back online.';
 export const EXPIRED_MESSAGE = 'Not sent. This waited 24 hours for a connection. Resume the queue to send it, or remove it.';
 
+/** The error code of a turn whose provider connection was lost after it had started.
+ * It is never run again, and the messages behind it wait for the person. */
+export const CONNECTION_LOST = 'connection_lost';
+export const LOST_MESSAGE = 'Paused: the connection was lost partway through the previous turn. Check what it changed, then resume the queue from your computer or remove the message.';
+
 /** Seconds before the first check after each failed attempt. */
 const FIRST_CHECK = [5, 15, 60, 300];
 

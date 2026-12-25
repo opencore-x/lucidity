@@ -40,6 +40,7 @@ test('a turn is offered for holding only when nothing ran, and never for command
   const afterTool = await run(dropped, [tool]);
   assert.deepEqual(afterTool.held, []);
   assert.match(afterTool.errors[0].message, /partway through this turn, so it was not run again/);
+  assert.equal(afterTool.errors[0].code, 'connection_lost');
   assert.equal(afterTool.errors[0].detail, 'API Error: Connection reset');
 
   // Even a provider that claims nothing started is not believed once output was seen.

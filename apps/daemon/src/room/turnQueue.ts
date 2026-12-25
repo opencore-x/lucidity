@@ -15,7 +15,7 @@ import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { conversationKey } from '../runtimeStore.js';
 import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
-import { EXPIRED_MESSAGE, OFFLINE_EXPIRY_MS, WAITING_MESSAGE, retryPlan, type OfflineOptions, type TurnHold, type Waiting } from './offlineHold.js';
+import { EXPIRED_MESSAGE, OFFLINE_EXPIRY_MS, CONNECTION_LOST, LOST_MESSAGE, WAITING_MESSAGE, retryPlan, type OfflineOptions, type TurnHold, type Waiting } from './offlineHold.js';
 
 type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
 type Code = Extract<Request, { kind: 'code' }>;
@@ -51,7 +51,7 @@ type Entry = {
   failure?: { message: string; code?: string };
   waiting?: Waiting;
 };
-function link(entry: Entry) {
+function link(entry: Pick<Entry, 'request' | 'link'>) {
   return entry.link ?? entry.request;
 }
 /** A conversation's batch: on by itself at two queued messages, or when an agent asks for it, until
@@ -234,6 +234,8 @@ export class DurableTurnQueue {
     this.save({ ...entry, state: 'failed', failure });
     if (!this.deps.logs.read(entry.request.id).terminated)
       this.publish(entry.request.id, { type: 'error', ...failure });
+    else if (this.terminal(entry.request.id)?.code === CONNECTION_LOST)
+      this.keepFollowers(this.entries.get(entry.request.id)!);
     this.settleBatch(turnLane(entry.request));
     this.wake();
   }
@@ -249,6 +251,43 @@ export class DurableTurnQueue {
   }
   private waitingCode(request: Code) {
     return [...this.activeEntries()].filter(item => waitingSlot(item) && sameConversation(item.request, request));
+  }
+  /** Whether this message was written to follow a turn that then lost its connection. */
+  private lostBefore(entry: Pick<Entry, 'request' | 'link'>): string | undefined {
+    let id = link(entry).afterRequestId;
+    while (id && this.entries.get(id)?.state === 'skipped') id = link(this.entries.get(id)!).afterRequestId;
+    return id && this.terminal(id)?.code === CONNECTION_LOST ? id : undefined;
+  }
+  /** Point a follower at the lost turn's session instead of at the failed turn, so that
+   * resuming the queue runs it and nothing depends on that turn's log any more. */
+  private afterLoss(entry: Entry, lost: string): Entry {
+    const source = this.entries.get(lost);
+    return { ...entry, link: { resume: this.session(lost) ?? (source && link(source).resume) } };
+  }
+  /** Nothing behind a half-finished turn runs until the person has looked. It is the
+   * ordinary queue pause, so Resume, edit, reorder and remove all work as usual. */
+  private pauseForLoss(lane: string): void {
+    if (this.deps.logs.runtime.get<boolean>('queue-pauses', lane)) return;
+    this.deps.logs.runtime.set('queue-pauses', lane, true);
+    this.deps.logs.runtime.set('queue-lost', lane, true);
+  }
+  private keepFollowers(lost: Entry): void {
+    const lane = turnLane(lost.request);
+    const followers = [...this.activeEntries()].filter(entry => entry !== lost && waitingSlot(entry) && turnLane(entry.request) === lane);
+    // Only a person's message stops the queue. Agent exchanges and scheduled runs alone do not.
+    if (!followers.some(({ request }) => request.kind === 'code' && !request.scheduledTaskId && !request.agentMessage &&
+        !request.agentContinuationOf && !request.teamRequest && request.prompt !== QUEUE_EMPTY_MARKER)) return;
+    this.pauseForLoss(lane);
+    for (const entry of followers)
+      if (this.lostBefore(entry) === lost.request.id) this.save(this.afterLoss(entry, lost.request.id));
+    this.confirmLane(lane);
+  }
+  /** Removing the last message that was waiting for a look lifts the pause with it. */
+  private endLossPause(lane: string): void {
+    if (!this.deps.logs.runtime.get<boolean>('queue-lost', lane)) return;
+    if ([...this.activeEntries()].some(entry => turnLane(entry.request) === lane && waitingSlot(entry))) return;
+    this.deps.logs.runtime.delete('queue-lost', lane);
+    this.deps.logs.runtime.delete('queue-pauses', lane);
   }
   /** Waiting for a connection and not yet allowed another attempt. */
   private holding(entry: Entry): boolean {
@@ -273,6 +312,8 @@ export class DurableTurnQueue {
       ...(this.holding(entry) ? { waiting: 'connection' as const } : {}),
       // Followers carry the sentence too, so apps that only show the newest message still say why.
       ...(holder ? { message: holder.waiting!.expired ? EXPIRED_MESSAGE : WAITING_MESSAGE } : {}),
+      ...(!holder && entry.state === 'queued' && this.deps.logs.runtime.get<boolean>('queue-lost', turnLane(entry.request))
+        ? { message: LOST_MESSAGE } : {}),
     };
   }
   private batch(lane: string): BatchState {
@@ -370,11 +411,15 @@ export class DurableTurnQueue {
         );
     }
     const origin = request.kind === 'code' ? this.deps.codeOrigin?.(request, 'enqueue') : undefined;
-    const entry: Entry = { request, state: 'queued', origin };
+    const queued: Entry = { request, state: 'queued', origin };
+    // Written while that turn was still running, and delivered after it was lost.
+    const lost = request.kind === 'code' ? this.lostBefore(queued) : undefined;
+    const entry = lost ? this.afterLoss(queued, lost) : queued;
     const position = request.kind === 'code' ? this.waitingCode(request).length : undefined;
     const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments, position);
     this.remember(entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
+    if (lost) this.pauseForLoss(turnLane(request));
     if (this.paused(request) || this.heldAhead(entry)) this.confirm(request.id);
     this.noteBatch(turnLane(request));
     this.wake();
@@ -620,7 +665,8 @@ export class DurableTurnQueue {
   /** Stop, for a waiting message that has no running turn to abort. */
   async cancelWaiting(id: string): Promise<boolean> {
     const entry = this.entries.get(id);
-    return !!entry?.waiting && this.cancelUnstarted(id);
+    if (!entry || (!entry.waiting && !this.deps.logs.runtime.get<boolean>('queue-lost', turnLane(entry.request)))) return false;
+    return this.cancelUnstarted(id);
   }
   /** Messages still waiting in a Code conversation, in execution order, with its batch state. */
   waitingIn(scope: CodeScope): { requests: { request: Request; state: 'queued' | 'held' }[]; withheldCount?: number; batch: { on: boolean; mode: BatchMode } } {
@@ -777,6 +823,7 @@ export class DurableTurnQueue {
       // The target identifies the lane even if it started while the click was in flight.
       const lane = turnLane(entry.request);
       this.deps.logs.runtime.set('queue-pauses', lane, action === 'pause');
+      this.deps.logs.runtime.delete('queue-lost', lane);
       if (action === 'resume') {
         // Resuming is asking for the send, however long it has waited.
         for (const item of this.activeEntries())
@@ -852,6 +899,7 @@ export class DurableTurnQueue {
    * completed turn, queue the marker that tells the agent to run its full checks and push. */
   private settleBatch(lane: string, after?: string): void {
     if (this.stopped || !this.deps.logs.runtime.writable) return;
+    this.endLossPause(lane);
     const ended = this.endBatch(lane);
     while (after && this.entries.get(after)?.state === 'skipped') after = link(this.entries.get(after)!).afterRequestId;
     const last = after ? this.entries.get(after)?.request : undefined;
