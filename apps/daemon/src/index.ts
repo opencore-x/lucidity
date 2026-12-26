@@ -76,6 +76,7 @@ import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
 import { createGrantCollector } from './automations/approval.js';
 import { createComputerReader } from './automations/measure.js';
+import { computerSignals } from './automations/triggers.js';
 import { ConnectionHistory } from './connectionHistory.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
@@ -398,8 +399,14 @@ async function main(): Promise<void> {
     store: automationStore,
     providers,
   });
+  const automationZone = config.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const automations = new AutomationService({
     admission,
+    signals: computerSignals({
+      history: connectionHistory,
+      api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+      timezone: automationZone,
+    }),
     collectGrant: createGrantCollector(config),
     computerName: config.machineName,
     supportedSources: agentAutomation.supportedSources,

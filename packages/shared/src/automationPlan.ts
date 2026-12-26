@@ -17,25 +17,44 @@ export const AUTOMATION_DATA_LABELS: Record<(typeof AUTOMATION_DATA)[number], st
   disk: 'Disk space',
   daemon: 'Lucidity daemon and worker status',
 };
+const cooldown = (minutes: number) => z.number().int().min(5).max(10080).default(minutes);
+export const AutomationTriggerSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('disk-below'), gigabytes: z.number().positive().max(100000), cooldownMinutes: cooldown(360) }).strict(),
+  z.object({ kind: z.literal('connection-down'), minutes: z.number().int().min(1).max(1440), cooldownMinutes: cooldown(60) }).strict(),
+  /** A GitHub release published in this repository. */
+  z.object({ kind: z.literal('release'), repository: z.string().max(140).regex(/^[\w-][\w.-]*\/[\w-][\w.-]*$/), cooldownMinutes: cooldown(15) }).strict(),
+  z.object({ kind: z.literal('task-overdue'), projectId: z.string().uuid().optional(), cooldownMinutes: cooldown(60) }).strict(),
+]);
 export const AutomationPlanInputSchema = z
   .object({
     data: z.array(z.enum(AUTOMATION_DATA)).max(AUTOMATION_DATA.length).default([]),
-    script: AutomationScriptSchema.optional(),
+    script: AutomationScriptSchema.strict().optional(),
     /** The series ends at this time, or after this many scheduled runs, with a verdict on the last. */
     until: z.string().datetime({ offset: true }).optional(),
     maxRuns: z.number().int().min(1).max(366).optional(),
+    triggers: z.array(AutomationTriggerSchema).max(4).optional(),
   })
   .strict()
-  .refine((plan) => !!plan.script || !!plan.data.length || !!plan.until || !!plan.maxRuns,
+  .refine((plan) => !!plan.script || !!plan.data.length || !!plan.until || !!plan.maxRuns ||
+      !!plan.triggers?.length,
     'Add something for this automation to do');
-/** Read side. Kinds added later must not make an older app reject the snapshot. */
-export const AutomationPlanSchema = z.object({
+/**
+ * Read side. Kinds added later must not make an older app reject the snapshot, and unknown
+ * fields are kept so a computer that does not understand them can refuse to run.
+ */
+export const AutomationPlanSchema = z.looseObject({
   data: z.array(z.string()).default([]),
   script: z
-    .object({ runtime: z.string(), source: z.string(), timeoutSeconds: z.number() })
+    .looseObject({ runtime: z.string(), source: z.string(), timeoutSeconds: z.number() })
     .optional(),
   until: z.string().datetime({ offset: true }).optional(),
   maxRuns: z.number().optional(),
+  triggers: z.array(z.looseObject({ kind: z.string() })).optional(),
+});
+export const AutomationRunEventSchema = z.object({
+  kind: z.string(),
+  summary: z.string(),
+  keys: z.array(z.string()),
 });
 export const AutomationSeriesSchema = z.object({
   since: z.string().datetime(),
@@ -48,6 +67,8 @@ export const AutomationRunSeriesSchema = z.object({
 });
 export const AutomationPlanStateSchema = z.object({
   hash: z.string(),
+  /** Why a trigger could not be checked, so silence is not read as nothing having happened. */
+  problem: z.string().optional(),
   needsApproval: z.boolean(),
   approvedAt: z.string().datetime().optional(),
 });
@@ -95,30 +116,55 @@ export type AutomationPlan = z.infer<typeof AutomationPlanSchema>;
 export type AutomationPlanInput = z.infer<typeof AutomationPlanInputSchema>;
 export type AutomationPlanState = z.infer<typeof AutomationPlanStateSchema>;
 export type AutomationRunData = z.infer<typeof AutomationRunDataSchema>;
+export type AutomationTrigger = z.infer<typeof AutomationTriggerSchema>;
+export type AutomationRunEvent = z.infer<typeof AutomationRunEventSchema>;
 
 export const planNeedsApproval = (plan: AutomationPlan | undefined) =>
-  !!plan?.script || !!plan?.data?.length;
+  !!plan && (!!plan.script || !!plan.data?.length || !!plan.triggers?.length);
+
+/** False when a plan holds anything this version does not understand. Such a plan must not run. */
+export const isSupportedPlan = (plan: AutomationPlan) => AutomationPlanInputSchema.safeParse(plan).success;
+
+const sorted = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(sorted)
+    : value && typeof value === 'object'
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, item]) => [key, sorted(item)]))
+      : value;
 
 /**
  * The exact text whose SHA-256 a person approves. The app hashes what it showed and the computer
  * hashes what it is about to run, so both must build it the same way.
+ *
+ * Version 1 must stay byte for byte what it was, or approvals already given would lapse. Anything
+ * else in a plan moves it to version 2, which covers every remaining field.
  */
 export function automationApprovalContent(
   input: { brief: string; sources?: readonly string[]; repoId?: string },
   plan: AutomationPlan,
 ): string {
-  return JSON.stringify({
+  const { data, script, until, maxRuns, triggers, ...unknown } = plan;
+  const { runtime, source, timeoutSeconds, ...unknownScript } = script ?? {};
+  const content = {
     version: 1,
     brief: input.brief,
     sources: [...(input.sources ?? [])].sort(),
     repoId: input.repoId ?? null,
-    data: [...(plan.data ?? [])].sort(),
-    script: plan.script
-      ? {
-          runtime: plan.script.runtime,
-          source: plan.script.source,
-          timeoutSeconds: plan.script.timeoutSeconds,
-        }
-      : null,
+    data: [...(data ?? [])].sort(),
+    script: script ? { runtime, source, timeoutSeconds } : null,
+  };
+  if (!triggers?.length && !Object.keys(unknown).length &&
+      !Object.keys(unknownScript).length)
+    return JSON.stringify(content);
+  return JSON.stringify({
+    ...content,
+    version: 2,
+    ...(sorted({
+      until: until ?? null,
+      maxRuns: maxRuns ?? null,
+      triggers: triggers ?? [],
+      unknown,
+      unknownScript,
+    }) as object),
   });
 }
