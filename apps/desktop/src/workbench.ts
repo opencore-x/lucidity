@@ -7,7 +7,7 @@ import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOr
 import { settleLostReply } from './lostReply.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
-import { CONVERSATION_OCCURRENCE_SEARCH, ConversationSearchRequestSchema, ConversationSearchResultSchema, AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand } from '@lucidity/shared';
+import { CONVERSATION_OCCURRENCE_SEARCH, ConversationSearchRequestSchema, ConversationSearchResultSchema, AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand, AutomationPlanInputSchema } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { computerAvailability, sessionProvider, sessionPreferences, CodeRequestSchema, ControlResponseSchema, WorkspaceModelPreferencesSchema, WorkspaceSnapshotSchema, WorkspaceIOCommandSchema, WORKSPACE_IO_READ_ACTIONS, ShellCommandSchema, ShellReceiptSchema, DOCTOR_SHELL_FEATURES, type DoctorRequest, type DoctorProgress,
   type HarnessRequestInput, type HarnessResponse, type WorkspaceCommand,
@@ -2297,6 +2297,30 @@ export class RemoteWorkbench {
       const runs = [...snapshot.runs];
       if (latest >= 0) runs[latest] = (await read({ runId: runs[latest]!.id })).runs[0] ?? runs[latest]!;
       return { job, runs };
+    }
+    if (method === 'automationChats') {
+      return [...this.entries.values()].flatMap(({ workspace }) => {
+        const repo = this.repos.find(entry => entry.id === workspace.repoId);
+        if (!repo) return [];
+        return [{ repoId: repo.id, ...(workspace.workerId ? { workerId: workspace.workerId } : {}),
+          name: `${repo.id.split(/[\\/]/).filter(Boolean).at(-1) ?? repo.id}: ${workspace.name}` }];
+      });
+    }
+    if (method === 'automationSetChat') {
+      const { jobId, chat } = input as Requests['automationSetChat']['input'];
+      const current = await this.request({ id: uuidv7(), kind: 'getAutomations', jobId, limit: 1 });
+      const job = current.kind === 'automations' ? current.snapshot.jobs.find(entry => entry.id === jobId) : undefined;
+      if (!job) throw new Error('This automation no longer exists.');
+      const { chat: _previous, ...rest } = job.plan ?? { data: [] };
+      const plan = AutomationPlanInputSchema.safeParse({ ...rest, ...(chat ? { chat } : {}) });
+      // A plan with nothing left in it is removed. Anything unreadable is left alone.
+      const empty = !chat && !rest.script && !rest.data.length && !rest.until && !rest.maxRuns &&
+        !rest.triggers?.length && !rest.actions?.length;
+      if (!plan.success && !empty) throw new Error('Update Lucidity to change this automation.');
+      const response = await this.request({ id: uuidv7(), kind: 'automation',
+        command: { action: 'plan', jobId, plan: plan.success ? plan.data : null } });
+      if (response.kind !== 'automations') throw new Error('Your computer did not save the chat.');
+      return;
     }
     if (method === 'automationApprove') {
       const { jobId, hash, enable } = input as { jobId: string; hash: string; enable: boolean };

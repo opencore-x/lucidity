@@ -257,6 +257,8 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   publishDesktopNavigation: { input: NonNullable<Snapshot['desktopNavigation']> & { openRepos: string[] }; output: void };
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
   automationPlan: { input: { jobId: string }; output: import('./automations.js').AutomationPlanView };
+  automationChats: { input: void; output: import('./automations.js').AutomationChatOption[] };
+  automationSetChat: { input: { jobId: string; chat: { repoId: string; workerId?: string } | null }; output: void };
   automationApprove: { input: import('zod').input<typeof import('./automationApproval.js').ApproveAutomationSchema>; output: void };
   webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
   automationChatSend: { input: { scope: string; id: string; text: string; resume?: string; model?: import('@lucidity/shared').WorkspaceModelPreferences; webhook?: import('./automations.js').WebhookChatContext }; output: void };

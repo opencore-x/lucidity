@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Clock, Eraser, LoaderCircle, Square, Webhook, Zap } from 'lucide-react';
+import { ArrowUp, Clock, Eraser, LoaderCircle, MessageSquare, Square, Webhook, Zap } from 'lucide-react';
 import { computerAvailability } from '@lucidity/shared';
 import type { ConnectionView } from '../src/protocol';
 import { automationRowPrompt, automationScope, webhookRowPrompt } from '../src/automationChat';
@@ -137,10 +137,14 @@ function AutomationOverlay({ chat, rows, online, choosesModel, canSend, unavaila
       {loading && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">Loading automations</span></span>}
     </div>
     <div className="automation-overlay-rows" aria-label="Saved automations">
-      {computerRows.map(job => <button type="button" className="automation-overlay-row" key={job.id} title={date(job.latestRun)}
-        onClick={() => job.plan ? setReviewing(job.id) : ask(automationRowPrompt(job.name, job.status))}>
-        <Clock size={14} aria-hidden="true" /><span title={job.name}>{job.name}</span><small>{job.status}</small>
-      </button>)}
+      {computerRows.map(job => <div className="automation-overlay-row-group" key={job.id}>
+        <button type="button" className="automation-overlay-row" title={date(job.latestRun)}
+          onClick={() => job.plan ? setReviewing(job.id) : ask(automationRowPrompt(job.name, job.status))}>
+          <Clock size={14} aria-hidden="true" /><span title={job.name}>{job.name}</span><small>{job.status}</small>
+        </button>
+        {job.custom && !job.plan && <button type="button" className="automation-overlay-tool" aria-label={`Choose where ${job.name} posts results`}
+          title="Post results in a chat" onClick={() => setReviewing(job.id)}><MessageSquare size={14} aria-hidden="true" /></button>}
+      </div>)}
       {webhookRows.map(rule => {
         return <button type="button" className="automation-overlay-row" key={rule.id} title={date(rule.lastDeliveryAt)}
           onClick={() => ask(webhookRowPrompt(rule), rule.id)}>

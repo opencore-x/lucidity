@@ -8,6 +8,14 @@ export interface AutomationJobRow {
   latestRun?: string;
   /** It has a script, computer readings or an end, which open a review instead of a question. */
   plan?: boolean;
+  /** A custom automation, so a chat can be chosen for its results. */
+  custom?: boolean;
+}
+
+export interface AutomationChatOption {
+  repoId: string;
+  workerId?: string;
+  name: string;
 }
 
 export interface AutomationPlanView {
@@ -26,10 +34,12 @@ export function automationJobRows(snapshot: AutomationSnapshot, now = Date.now()
       : pending.some(run => run.status === 'failed') ? 'Failed'
       : pending.some(run => run.status === 'interrupted') ? 'Interrupted'
       : job.series?.endedAt ? 'Finished'
-      : job.schedule.frequency === 'manual' ? 'Manual'
+      : job.enabled && job.planState?.problem ? 'Check failed'
+      : job.schedule.frequency === 'manual' && !job.plan?.triggers?.length ? 'Manual'
       : !job.enabled || (job.pausedUntil && Date.parse(job.pausedUntil) > now) ? 'Paused'
-      : !snapshot.scheduledWork ? 'Schedule off' : 'Scheduled';
-    return { id: job.id, name: job.name, status, latestRun: latest?.startedAt, ...(job.plan ? { plan: true } : {}) };
+      : !snapshot.scheduledWork ? 'Schedule off' : job.schedule.frequency === 'manual' ? 'Watching' : 'Scheduled';
+    return { id: job.id, name: job.name, status, latestRun: latest?.startedAt, ...(job.plan ? { plan: true } : {}),
+      ...(job.input?.workflow === 'agent' ? { custom: true } : {}) };
   });
 }
 

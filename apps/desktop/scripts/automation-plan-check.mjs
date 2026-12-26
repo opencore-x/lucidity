@@ -42,13 +42,33 @@ const summary=['The connection dropped most on the first evening and was steady 
 '| 27 Dec, 22:00 | 4 | 6m 10s | 3m 2s | 0s | 1 |','| 28 Dec, 22:00 | 1 | 40s | 40s | 3m 0s | 0 |','| 29 Dec, 22:00 | 0 | 0s | 0s | 0s | 0 |','',
 '**Verdict over 3 runs**','- 5 connection drops, 6m 50s down in total.','- Worst: 27 Dec, 22:00 (4 drops). Best: 29 Dec, 22:00 (0 drops).','- 3m 0s could not be judged, so treat this as incomplete.'].join('\\n');
 const run=(index,day,final)=>({id:'run'+index,jobId:'net',jobName:job.name,stage:'agent',trigger:'scheduled',status:'completed',startedAt:'2026-12-'+day+'T16:30:00.000Z',summary:final?summary:'A quiet day.',series:{since:at,index,final},directions:[],feedback:[]});
-window.approvals=[];
+window.approvals=[];window.chosen=[];
+const repo='/Users/me/Projects/lucidity';
+const chats=[{repoId:repo,name:'lucidity: Main'},{repoId:repo,workerId:'01a2b23a-f62c-72b3-82d8-4dc00f6b3ae4',name:'lucidity: Watch the internet'}];
+const watch={id:'disk',kind:'agent',name:'Low disk',enabled:false,catchUp:'skip',nextRunAt:null,createdAt:at,updatedAt:at,
+schedule:{frequency:'manual',time:'09:00',dayOfWeek:1,everyHours:4,timezone:'Asia/Kolkata'},
+input:{workflow:'agent',name:'Low disk',brief:'Tell me what is taking the space and make a task to clear it.',sources:[]},
+plan:{data:['disk'],triggers:[{kind:'disk-below',gigabytes:20,cooldownMinutes:360},{kind:'release',repository:'opencore-x/lucidity',cooldownMinutes:15}],
+actions:[{kind:'create-task',projectId:null,limit:1},{kind:'add-note',folder:'Reports/Disk',limit:1},{kind:'draft-email',folder:'Drafts',to:['team@example.com'],limit:1},{kind:'draft-pr',repoId:repo,folder:'docs/reports',limit:1}],chat:{repoId:repo}},
+planState:{hash:'b'.repeat(64),needsApproval:true}};
+const done={id:'disk1',jobId:'disk',jobName:watch.name,stage:'agent',trigger:'scheduled',status:'completed',startedAt:'2026-12-27T04:10:00.000Z',
+summary:['Build caches are using most of the space.','','**Actions**','','- Created the task “Clear old build caches”.'].join('\\n'),
+event:{kind:'disk-below',summary:'Free disk space fell to 18.2 GB, below 20 GB.',keys:['disk:1']},
+actions:[{kind:'create-task',status:'done',title:'Clear old build caches'}],chatPost:{status:'posted'},directions:[],feedback:[]};
+let plain={id:'brief',kind:'agent',name:'Morning notes',enabled:true,catchUp:'skip',nextRunAt:at,createdAt:at,updatedAt:at,
+schedule:{frequency:'daily',time:'09:00',dayOfWeek:1,everyHours:4,timezone:'Asia/Kolkata'},
+input:{workflow:'agent',name:'Morning notes',brief:'Summarise my notes.',sources:['notes']}};
 let view={job,runs:[]};
+const views={net:()=>view,disk:()=>({job:watch,runs:[done]}),brief:()=>({job:plain,runs:[]})};
+const rows=()=>[{id:'net',name:view.job.name,status:view.job.planState.needsApproval?'Needs approval':'Finished',plan:true,custom:true},
+{id:'disk',name:watch.name,status:'Needs approval',plan:true,custom:true},{id:'brief',name:plain.name,status:'Scheduled',custom:true,...(plain.plan?{plan:true}:{})}];
 window.lucidityCode={platform:'darwin',subscribe:()=>()=>{},request:async(method,input)=>{
 if(method==='connection')return {auth:'signed-in',account:{id:'fixture'},connected:true,presence:{daemonConnected:true,computer:{id:'mac',name:'Mac mini'},runtime:{protocol:1,features:['ask'],permissions:[],defaults:{chat:'claude',code:'claude'},providers:{claude:{auth:'authenticated'},codex:{auth:'authenticated'}}}}};
-if(method==='automationJobs')return [{id:'net',name:view.job.name,status:view.job.planState.needsApproval?'Needs approval':'Finished',plan:true}];
+if(method==='automationJobs')return rows();
+if(method==='automationChats')return chats;
+if(method==='automationSetChat'){window.chosen.push(input);plain={...plain,plan:{data:[],chat:input.chat},planState:{hash:'c'.repeat(64),needsApproval:true}};return;}
 if(method==='webhookAutomations')return [];
-if(method==='automationPlan')return view;
+if(method==='automationPlan')return views[input.jobId]();
 if(method==='automationApprove'){window.approvals.push(input);view={job:{...view.job,enabled:true,planState:{hash:'a'.repeat(64),needsApproval:false,approvedAt:at}},runs:[]};return;}
 throw Error('Unexpected request '+method);}};
 window.finish=()=>{view={job:{...view.job,enabled:false,series:{since:at,endedAt:'2026-12-29T16:31:00.000Z'}},runs:[run(3,29,true),run(2,28,false),run(1,27,false)]};};`;
@@ -163,6 +183,30 @@ try {
   await call('Emulation.setDeviceMetricsOverride', { width: 900, height: 820, deviceScaleFactor: 1, mobile: false });
   await evaluate(`document.querySelector('dialog details table').scrollIntoView({block:'center'})`);
   await capture('results.png');
+  await click('dialog header button');
+  await until(() => evaluate(`!document.querySelector('dialog')`));
+  await evaluate(`document.querySelectorAll('.automation-overlay-row')[1].click()`);
+  await until(async () => (await dialogText()).includes('Starts when'));
+  const watching = await dialogText();
+  for (const text of ['No set time', 'below 20 GB', 'opencore-x/lucidity', 'Create one task a run in the Inbox', 'Reports/Disk', 'Nothing is sent',
+    'Nothing is merged', 'Post each result in lucidity: Main', 'Running it yourself performs these too', 'Started because', 'Posted in the chat'])
+    assert.ok(watching.includes(text), `the review shows ${text}`);
+  await capture('triggers-actions.png');
+  await evaluate(`document.querySelector('dialog details').scrollIntoView({block:'end'})`);
+  await capture('triggers-results.png');
+  await click('dialog header button');
+  await until(() => evaluate(`!document.querySelector('dialog')`));
+  await capture('rows.png');
+  await click('[aria-label="Choose where Morning notes posts results"]');
+  await until(async () => (await dialogText()).includes('Post results in'));
+  await until(() => evaluate(`document.querySelectorAll('dialog select option').length === 3`));
+  await evaluate(`(()=>{const select=document.querySelector('dialog select');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,select.options[2].value);
+    select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await until(async () => (await dialogText()).includes('Post each result in'));
+  const [chosen] = await evaluate('window.chosen');
+  assert.deepEqual(chosen, { jobId: 'brief', chat: { repoId: '/Users/me/Projects/lucidity', workerId: '01a2b23a-f62c-72b3-82d8-4dc00f6b3ae4' } });
+  await capture('chat.png');
   assert.deepEqual(errors, []);
   console.log(`Automation review checks passed. Screenshots in ${output.pathname}`);
 } finally {

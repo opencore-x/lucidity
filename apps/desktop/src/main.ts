@@ -160,6 +160,8 @@ const rendererMethods = new Set([
   'notificationHealth',
   'automationJobs',
   'automationPlan',
+  'automationChats',
+  'automationSetChat',
   'automationApprove',
   'overviewSource',
   'files',
