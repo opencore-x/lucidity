@@ -47,7 +47,13 @@ Save the `agent` job first, then call `manage_automation` with `action=plan`. `d
 
 “Check my internet for 3 days, then give me a verdict” is one job: daily at the chosen time, no sources, then `{"data": ["connection"], "maxRuns": 3}`.
 
-Readings and scripts do not run until the user approves them in Lucidity Build under Automations. No tool can approve them, and any change to the script, readings, sources or brief asks again. Save the job, say what needs approval, and stop there.
+`triggers` start a run when something happens, for a job that need not have a schedule (use `manual`): `disk-below` (`gigabytes`), `connection-down` (`minutes`; it runs once the computer is back online), `release` (`repository` as `owner/name`, a published GitHub release) and `task-overdue` (optional `projectId`; what was already overdue at approval is ignored). Each has `cooldownMinutes`, and one event starts one run.
+
+`actions` are the only changes a run may make, each listed once with its target and a per-run `limit`: `create-task` (`projectId`, null for Inbox), `add-note` (`folder` in Notes), `draft-email` (`folder`, `to`; saves a note with a mail link and never sends) and `draft-pr` (`repoId`, `folder`; opens a draft and never merges). The run's model only proposes; Lucidity checks and carries it out. Merging, publishing and sending are not automation actions.
+
+`chat` posts each result into a Code conversation (`repoId`, optional `workerId`) without starting a turn there. Leave it for the user to choose in the app unless they named the chat.
+
+A `plan` call replaces the whole plan. Readings, scripts, triggers, actions and chat do not run until the user approves them in Lucidity Build under Automations. No tool can approve them, and any change to them, the sources or the brief asks again. Save the job, say what needs approval, and stop there.
 
 ## Trial, review, and schedule
 
