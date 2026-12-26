@@ -833,6 +833,9 @@ async function main(): Promise<void> {
     // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
     skipStoppedCode: request => !!agents.skipStoppedExecution(request),
+    // Only Claude keeps a turn open for background jobs.
+    turnSettings: request => JSON.stringify([workspaces.modelPreferences({ ...request, resume: undefined, provider: 'claude' }, 'claude'),
+      effectiveModelLoadouts(config).code]),
     codeOrigin: (request, phase) => {
       agents.checkRouting(request);
       return codeOrigin(request, phase);
@@ -925,6 +928,7 @@ async function main(): Promise<void> {
           send,
           signal: execution.signal,
           hold: ctx.hold,
+          onBackgroundWait: ctx.backgroundWait,
           // ProviderRouter resolves live coding defaults and records their provenance.
           modelPreferences: workspaces.modelPreferences(request, effectiveModelLoadouts(config).code[0]!.provider),
           allowInPlace: config.allowInPlace,
