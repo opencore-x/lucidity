@@ -46,7 +46,8 @@ that release. Mobile EAS builds only run when asked for in that message.
    and [daemon updates](../../../docs/daemon-updates.md#assemble-the-desktop-setup-payload).
    - Build the managed daemon archive from the promoted commit (`npm run pack:npm -- --managed`),
      then prepare the runtime on each target OS and build the setup payload with the
-     Node that will ship. The Mac payload is signed on the Mac. Follow the
+     Node that will ship. Take each runtime `archiveUrl` from
+     `node scripts/daemon-archives/plan.mjs VERSION`. The Mac payload is signed on the Mac. Follow the
      [fresh Mac setup checks](../../../docs/desktop-distribution.md#test-a-fresh-mac-setup-before-publishing)
      for each architecture before packing and again on the packaged app.
      The managed archive is
@@ -56,13 +57,20 @@ that release. Mobile EAS builds only run when asked for in that message.
      refuses without it). Check the release ID ends in `-setup-<digest>`. The payload's
      `apiUrl` must equal the desktop default (`https://api.lucidity.build` from
      0.5.2) or the app rejects it. Keep the bootstrap `feedUrl` on `api.lucidity.my`;
-     new archive URLs may use `api.lucidity.build`, but the payload and catalog must
+     new archive URLs are on `downloads.lucidity.build`, the payload and catalog must
      carry the same ones, and older catalog entries keep theirs. Mac installers are signed and notarized; Windows is the unsigned tester.
-   - Upload the runtime archives to the update host, fetch each back with redirects
-     off and compare the SHA-512. Then sign the next catalog sequence with
+   - Upload the runtime archives with `scripts/daemon-archives/publish.mjs DIR --publish`,
+     then run the `verify-daemon-archives.yml` command it prints and wait for green.
+     Don't download the full files to the Mac. Never activate a catalog before that run passes.
+   - Run `scripts/daemon-archives/retire.mjs CANDIDATE.json` on the next catalog
+     sequence. Retiring a Desktop build blocks its new work until it is updated, so
+     name the listed builds to Ankit before `--write`. Then sign with
      `scripts/sign-update-catalog.mjs` (previous catalog, keys, artifact map), keeping
      existing entries and adding the daemon and every new release ID, and replace
-     `catalogs/internal.json` last. See [direct downloads](../../../infra/daemon-updates/README.md).
+     `catalogs/internal.json` last.
+   - Once it is live, run `scripts/daemon-archives/cleanup.mjs PUBLIC_KEYS`, check the
+     list, then add `--delete`. It keeps the newest four agent versions. Stop if the
+     bucket is over 8 GB. See [direct downloads](../../../infra/daemon-updates/README.md#runtime-archives-on-r2).
    - Only then publish. Create the GitHub release as a draft, upload the big files one
      at a time (a 500 MB asset can time out with a 408, retry it alone), verify size and
      digest, publish as Latest. Windows: versioned installer first, then replace

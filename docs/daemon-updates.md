@@ -1360,7 +1360,8 @@ with different source bytes.
 Build the daemon, then run `node apps/daemon/scripts/pack-runtime.mjs CONFIG.json
 ABSOLUTE_OUTPUT.tgz` on each target OS/CPU. The JSON input contains `bundle`
 (`directory` and `manifestSha256` from a verified desktop setup payload), `release`
-(the exact payload release), and `archiveUrl` (the planned direct download URL).
+(the exact payload release), and `archiveUrl` (the planned direct download URL,
+printed by `node scripts/daemon-archives/plan.mjs VERSION`).
 The command verifies and copies the payload's daemon/dependencies, excludes the
 bootstrap Node/npm, and creates an exclusive archive plus its platform, byte
 count and integrity on stdout. It neither downloads nor publishes anything.
@@ -1387,7 +1388,9 @@ published declarations cannot be changed in place.
 
 The catalog signer's artifact-path map accepts the original `VERSION` entry and
 requires `VERSION:PLATFORM` for each newly declared complete runtime archive.
-It streams and verifies every file before signing. Old supervisors that reject
+It streams and verifies every file before signing. For a new agent hosted on
+`downloads.lucidity.build` it also requires a passed "Verify daemon archives" run
+for those exact files. Old supervisors that reject
 the added catalog field need the new installer/bootstrap before using this feed;
 do not replace an active legacy feed without a migration release.
 
@@ -1404,6 +1407,28 @@ archive response with an unavailable npm CLI. Both provider executables were
 present afterward; no service was started. This proves packaging/extraction of
 those retained inputs, not a new signed installer, public download, corporate
 proxy traversal, Windows execution or real-account upgrade.
+
+### Archive hosting and retention
+
+Agent versions released after Desktop 0.7.0 are hosted on Cloudflare R2 and only
+the newest four versions keep their files. Catalogs stay on the API server. The
+publishing, verification, retirement and cleanup commands are in the
+[direct download runbook](../infra/daemon-updates/README.md#runtime-archives-on-r2).
+
+What this means for installed copies:
+
+- A Desktop entry with `supported: false` gets `update_app`. The app shows
+  "Update Lucidity Build on this device to continue." and the relay refuses new
+  work to a managed computer until it is updated. Stopping, approving and
+  steering work already running still go through. Setting the entry back to
+  `supported: true` undoes it.
+- Setup from an old installer whose agent file is gone uses the bundled copy, as
+  long as the catalog still lists the version (`bootstrap.integration.ts`).
+- Rollback starts the previous install kept on the computer and downloads nothing.
+- Updaters from 0.10.0 on accept the R2 address. Versions 0.10.0 to 0.17.0 make
+  one attempt with a 10 minute limit and cannot resume. From 0.17.1 they resume by
+  Range and refuse a content encoding (`downloadHosting.test.ts` covers the
+  current downloader against a local server that answers like R2).
 
 ### Mac payload signing before release assembly
 
