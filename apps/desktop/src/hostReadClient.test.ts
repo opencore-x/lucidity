@@ -11,7 +11,8 @@ const request: HostReadRequest = { id, kind: 'workspaces', command: { action: 'h
 const credential = { peer: { accountId: 'account', deviceId: 'device', computerId: 'computer', protocol: 1 },
   token: 'a'.repeat(64), expiresAt: 10_000 };
 
-test('a history reply is read with and without older turns, and nothing else is accepted', async t => {
+// Same-computer reads are Mac only, and Windows cannot listen on a socket file.
+test('a history reply is read with and without older turns, and nothing else is accepted', { skip: process.platform === 'win32' }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'hr-'));
   const socketPath = join(directory, 's');
   let snapshot: Record<string, unknown> = { workers: [] };
