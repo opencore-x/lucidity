@@ -4,6 +4,8 @@ import {
   AutomationPlanSchema,
   AutomationPlanStateSchema,
   AutomationRunDataSchema,
+  AutomationRunSeriesSchema,
+  AutomationSeriesSchema,
 } from './automationPlan.js';
 
 const id = z.string().min(1).max(120);
@@ -152,6 +154,7 @@ export const AutomationJobSchema = z.object({
   configSignature: z.string().optional(),
   plan: AutomationPlanSchema.optional(),
   planState: AutomationPlanStateSchema.optional(),
+  series: AutomationSeriesSchema.optional(),
 });
 export const DesignDirectionSchema = z.object({
   id: z.string().min(1).max(40),
@@ -265,6 +268,7 @@ export const AutomationRunSchema = z.object({
   input: AutomationInputSchema.optional(),
   plan: AutomationPlanSchema.optional(),
   data: AutomationRunDataSchema.optional(),
+  series: AutomationRunSeriesSchema.optional(),
   acknowledgedAt: z.string().datetime().optional(),
   directions: z.array(DesignDirectionSchema).default([]),
   tasteDraft: z.string().optional(),

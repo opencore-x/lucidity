@@ -12,6 +12,7 @@ import {
   planNeedsApproval,
 } from '@lucidity/shared';
 import { clearApproval, isApproved, planHash, readApproval, saveApproval } from './approval.js';
+import { countedRuns } from './series.js';
 import { AutomationStore } from './store.js';
 import { WorkflowInterrupted } from './workflow.js';
 import type { WorkAdmission } from '../updates/admission.js';
@@ -202,6 +203,7 @@ export class AutomationService {
   }
   private saveJob(job: AutomationJob, bindRepository = false) {
     const store = this.deps.store;
+    if (job.enabled && job.series?.endedAt) job = { ...job, series: { since: this.now().toISOString() } };
     const origin = bindRepository && job.input ? this.deps.repositoryOrigin?.(job.input) : undefined;
     store.runtime.transaction(() => {
       store.saveJob({ ...job, updatedAt: this.now().toISOString() });
@@ -215,6 +217,18 @@ export class AutomationService {
       }
     });
     this.deps.changed?.();
+  }
+  private assertNotPast(job: AutomationJob) {
+    if (job.plan?.until && Date.parse(job.plan.until) <= this.now().getTime())
+      throw new Error('The end date has passed. Choose a new one before turning this on.');
+  }
+  /** Whether a scheduled run starting now is the one that closes the series. */
+  private closesSeries(job: AutomationJob, done: number) {
+    const { maxRuns, until } = job.plan!;
+    if (maxRuns && done + 1 >= maxRuns) return true;
+    if (!until) return false;
+    const next = nextOccurrence(job.schedule, this.now());
+    return Date.parse(until) <= this.now().getTime() || !next || next > until;
   }
   private awaitingApproval(job: AutomationJob) {
     return !!job.input && planNeedsApproval(job.plan) && !isApproved(this.deps.store, job.id, job.input, job.plan!);
@@ -245,7 +259,11 @@ export class AutomationService {
     // It may have been edited while the grant was being collected.
     const job = current();
     saveApproval(this.deps.store, jobId, { hash, approvedAt: this.now().toISOString() });
+    // "For three days" starts counting from the approval, unless the series is already under way.
+    if (job.series && !countedRuns(this.deps.store, jobId, job.series.since).length)
+      job.series = { since: this.now().toISOString() };
     if (enable && job.schedule.frequency !== 'manual') {
+      this.assertNotPast(job);
       this.deps.validateInput?.(job.input);
       job.enabled = job.input.enabled = true;
       job.pausedUntil = undefined;
@@ -292,7 +310,7 @@ export class AutomationService {
         kind: isDesignerInput(command.input) ? 'deck-designer' : 'agent',
         name: command.input.name,
         input: command.input,
-        ...(previous?.plan ? { plan: previous.plan } : {}),
+        ...(previous?.plan ? { plan: previous.plan, series: previous.series } : {}),
         enabled: command.input.enabled,
         pausedUntil: command.input.enabled ? previous?.pausedUntil : undefined,
         catchUp: command.input.catchUp,
@@ -326,6 +344,7 @@ export class AutomationService {
             'Choose a schedule before turning this automation on. Run now is available anytime.',
           );
         if (command.enabled && job.input) this.deps.validateInput?.(job.input);
+        if (command.enabled) this.assertNotPast(job);
         if (command.pausedUntil && new Date(command.pausedUntil) <= this.now())
           throw new Error('Choose a pause end in the future');
         job.enabled = command.enabled;
@@ -347,7 +366,13 @@ export class AutomationService {
       if (job.input?.workflow !== 'agent')
         throw new Error('Scripts can be added to custom automations only.');
       jobId = job.id;
-      this.saveJob({ ...job, plan: command.plan ?? undefined });
+      if (command.plan?.until && Date.parse(command.plan.until) <= this.now().getTime())
+        throw new Error('Choose an end date in the future.');
+      this.saveJob({
+        ...job,
+        plan: command.plan ?? undefined,
+        series: command.plan ? { since: this.now().toISOString() } : undefined,
+      });
     } else if (command.action === 'approve-plan') {
       jobId = command.jobId;
       await this.approve(command.jobId, command.hash, command.enable);
@@ -486,6 +511,18 @@ export class AutomationService {
       if (!job.enabled || (job.pausedUntil && new Date(job.pausedUntil) > now))
         continue;
       if (job.schedule.frequency === 'manual') continue;
+      // The computer can be off for the last scheduled time; the verdict is still owed.
+      const overdue = job.plan?.until;
+      if (overdue && Date.parse(overdue) <= now.getTime() && !job.series?.endedAt &&
+          !this.hasAccepted(job.id) && !this.awaitingApproval(job) &&
+          !this.deps.store.runs().some((run) => run.jobId === job.id && run.startedAt >= overdue)) {
+        // Claim an occurrence that is also due, so it is not recorded again as skipped.
+        const due = !!job.nextRunAt && new Date(job.nextRunAt) <= now;
+        this.launch(job, 'agent', 'catch-up', undefined, due
+          ? { occurrence: job.nextRunAt!, job: { ...job, pausedUntil: undefined, nextRunAt: nextOccurrence(job.schedule, now) } }
+          : undefined);
+        continue;
+      }
       if (!job.nextRunAt) {
         this.saveJob({ ...job, nextRunAt: nextOccurrence(job.schedule, now) });
         continue;
@@ -556,6 +593,7 @@ export class AutomationService {
       ...(this.deps.resumable?.(job) ? { workflow: { version: 1, attempts: 1, possibleAdditionalCost: false, steps: [] } } : {}),
       input: job.input,
       plan: job.plan,
+      ...this.seriesPosition(job, trigger),
       parentRunId: parent?.id,
       feedback: parent?.feedback ?? [],
       directions: stage === 'implementation' ? (parent?.directions ?? []) : [],
@@ -565,6 +603,17 @@ export class AutomationService {
     if (!this.deps.store.admit(run, claim)) return run.id;
     this.executeAccepted(job, run);
     return run.id;
+  }
+  private seriesPosition(job: AutomationJob, trigger: AutomationRun['trigger']) {
+    if (!job.series || !(job.plan?.maxRuns || job.plan?.until)) return {};
+    const done = countedRuns(this.deps.store, job.id, job.series.since).length;
+    return {
+      series: {
+        since: job.series.since,
+        index: done + 1,
+        final: trigger !== 'manual' && this.closesSeries(job, done),
+      },
+    };
   }
   private hasAccepted(jobId: string) {
     return this.active.has(jobId) || this.deps.store.runs().some((run) => run.jobId === jobId && run.status === 'running');
@@ -623,6 +672,20 @@ export class AutomationService {
       jobId: run.jobId,
       finishedAt,
       durationMs: Date.parse(finishedAt) - Date.parse(run.startedAt),
+    });
+    this.endSeries(run.id, finishedAt);
+  }
+  /** A successful last run turns the automation off. A failed one is tried again next time. */
+  private endSeries(runId: string, at: string) {
+    const run = this.deps.store.run(runId);
+    if (!run.series?.final || !['completed', 'needs_review'].includes(run.status)) return;
+    const job = this.deps.store.jobs().find((entry) => entry.id === run.jobId);
+    if (job?.series?.since !== run.series.since) return;
+    this.saveJob({
+      ...job,
+      enabled: false,
+      ...(job.input ? { input: { ...job.input, enabled: false } } : {}),
+      series: { ...job.series, endedAt: at },
     });
   }
 }
