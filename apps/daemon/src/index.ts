@@ -77,6 +77,7 @@ import { AutomationService } from './automations/service.js';
 import { createGrantCollector } from './automations/approval.js';
 import { createComputerReader } from './automations/measure.js';
 import { computerSignals } from './automations/triggers.js';
+import { createDraftPr } from './automations/draftPr.js';
 import { ConnectionHistory } from './connectionHistory.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
@@ -393,6 +394,15 @@ async function main(): Promise<void> {
       openRuns: () => turnLogs.runtime.openRuns(),
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
     }),
+    actions: {
+      api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+      notesPath: config.notesPath,
+      draftPr: createDraftPr((id) => {
+        const repo = resolveRepo(id, listAllowlist(config));
+        if (!repo) throw new Error('That repository is not available on this computer.');
+        return repo.root;
+      }),
+    },
     policy: repositoryPolicy,
     config,
     directory: CONFIG_DIR,
@@ -407,6 +417,14 @@ async function main(): Promise<void> {
       api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
       timezone: automationZone,
     }),
+    validatePlan: (plan) => {
+      for (const action of plan.actions ?? []) {
+        if (action.kind === 'draft-pr' && !resolveRepo(String(action.repoId), listAllowlist(config)))
+          throw new Error('Choose a repository on this computer for the draft PR.');
+        if ((action.kind === 'add-note' || action.kind === 'draft-email') && !config.notesPath)
+          throw new Error('Set a notes folder on this computer before adding notes or email drafts.');
+      }
+    },
     collectGrant: createGrantCollector(config),
     computerName: config.machineName,
     supportedSources: agentAutomation.supportedSources,

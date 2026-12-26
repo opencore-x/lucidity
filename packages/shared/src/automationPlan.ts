@@ -18,12 +18,25 @@ export const AUTOMATION_DATA_LABELS: Record<(typeof AUTOMATION_DATA)[number], st
   daemon: 'Lucidity daemon and worker status',
 };
 const cooldown = (minutes: number) => z.number().int().min(5).max(10080).default(minutes);
+/** A folder below an approved root. No hidden segments, so never `.git` or `.github`. */
+const Folder = z.string().trim().min(1).max(200).refine(
+  (value) => value.split(/[\\/]/).every((part) => !!part && !part.startsWith('.')),
+  'Use a folder inside it, like Reports/Internet',
+);
 export const AutomationTriggerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('disk-below'), gigabytes: z.number().positive().max(100000), cooldownMinutes: cooldown(360) }).strict(),
   z.object({ kind: z.literal('connection-down'), minutes: z.number().int().min(1).max(1440), cooldownMinutes: cooldown(60) }).strict(),
   /** A GitHub release published in this repository. */
   z.object({ kind: z.literal('release'), repository: z.string().max(140).regex(/^[\w-][\w.-]*\/[\w-][\w.-]*$/), cooldownMinutes: cooldown(15) }).strict(),
   z.object({ kind: z.literal('task-overdue'), projectId: z.string().uuid().optional(), cooldownMinutes: cooldown(60) }).strict(),
+]);
+const limit = z.number().int().min(1).max(5).default(1);
+/** Everything an automation may change. Merging, publishing and sending are deliberately absent. */
+export const AutomationActionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('create-task'), projectId: z.string().uuid().nullable().default(null), limit }).strict(),
+  z.object({ kind: z.literal('add-note'), folder: Folder, limit }).strict(),
+  z.object({ kind: z.literal('draft-email'), folder: Folder, to: z.array(z.string().email()).max(5).default([]), limit }).strict(),
+  z.object({ kind: z.literal('draft-pr'), repoId: z.string().min(1).max(120), folder: Folder, limit }).strict(),
 ]);
 export const AutomationPlanInputSchema = z
   .object({
@@ -33,10 +46,13 @@ export const AutomationPlanInputSchema = z
     until: z.string().datetime({ offset: true }).optional(),
     maxRuns: z.number().int().min(1).max(366).optional(),
     triggers: z.array(AutomationTriggerSchema).max(4).optional(),
+    actions: z.array(AutomationActionSchema).max(4)
+      .refine((list) => new Set(list.map((action) => action.kind)).size === list.length, 'List each action once')
+      .optional(),
   })
   .strict()
   .refine((plan) => !!plan.script || !!plan.data.length || !!plan.until || !!plan.maxRuns ||
-      !!plan.triggers?.length,
+      !!plan.triggers?.length || !!plan.actions?.length,
     'Add something for this automation to do');
 /**
  * Read side. Kinds added later must not make an older app reject the snapshot, and unknown
@@ -50,11 +66,19 @@ export const AutomationPlanSchema = z.looseObject({
   until: z.string().datetime({ offset: true }).optional(),
   maxRuns: z.number().optional(),
   triggers: z.array(z.looseObject({ kind: z.string() })).optional(),
+  actions: z.array(z.looseObject({ kind: z.string() })).optional(),
 });
 export const AutomationRunEventSchema = z.object({
   kind: z.string(),
   summary: z.string(),
   keys: z.array(z.string()),
+});
+export const AutomationRunActionSchema = z.object({
+  kind: z.string(),
+  status: z.string(),
+  title: z.string(),
+  url: z.string().optional(),
+  detail: z.string().optional(),
 });
 export const AutomationSeriesSchema = z.object({
   since: z.string().datetime(),
@@ -117,10 +141,12 @@ export type AutomationPlanInput = z.infer<typeof AutomationPlanInputSchema>;
 export type AutomationPlanState = z.infer<typeof AutomationPlanStateSchema>;
 export type AutomationRunData = z.infer<typeof AutomationRunDataSchema>;
 export type AutomationTrigger = z.infer<typeof AutomationTriggerSchema>;
+export type AutomationAction = z.infer<typeof AutomationActionSchema>;
 export type AutomationRunEvent = z.infer<typeof AutomationRunEventSchema>;
+export type AutomationRunAction = z.infer<typeof AutomationRunActionSchema>;
 
 export const planNeedsApproval = (plan: AutomationPlan | undefined) =>
-  !!plan && (!!plan.script || !!plan.data?.length || !!plan.triggers?.length);
+  !!plan && (!!plan.script || !!plan.data?.length || !!plan.triggers?.length || !!plan.actions?.length);
 
 /** False when a plan holds anything this version does not understand. Such a plan must not run. */
 export const isSupportedPlan = (plan: AutomationPlan) => AutomationPlanInputSchema.safeParse(plan).success;
@@ -143,7 +169,7 @@ export function automationApprovalContent(
   input: { brief: string; sources?: readonly string[]; repoId?: string },
   plan: AutomationPlan,
 ): string {
-  const { data, script, until, maxRuns, triggers, ...unknown } = plan;
+  const { data, script, until, maxRuns, triggers, actions, ...unknown } = plan;
   const { runtime, source, timeoutSeconds, ...unknownScript } = script ?? {};
   const content = {
     version: 1,
@@ -153,7 +179,7 @@ export function automationApprovalContent(
     data: [...(data ?? [])].sort(),
     script: script ? { runtime, source, timeoutSeconds } : null,
   };
-  if (!triggers?.length && !Object.keys(unknown).length &&
+  if (!triggers?.length && !actions?.length && !Object.keys(unknown).length &&
       !Object.keys(unknownScript).length)
     return JSON.stringify(content);
   return JSON.stringify({
@@ -163,6 +189,7 @@ export function automationApprovalContent(
       until: until ?? null,
       maxRuns: maxRuns ?? null,
       triggers: triggers ?? [],
+      actions: actions ?? [],
       unknown,
       unknownScript,
     }) as object),

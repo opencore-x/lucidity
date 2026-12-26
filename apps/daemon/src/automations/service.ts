@@ -73,6 +73,8 @@ export interface AutomationServiceDeps {
   now?: () => Date;
   collectGrant?: (jobId: string, hash: string) => Promise<boolean>;
   signals?: TriggerSignals;
+  /** Refuses a plan this computer cannot carry out, before it is saved. */
+  validatePlan?: (plan: NonNullable<AutomationJob['plan']>) => void;
   changed?: () => void;
   logger?: (message: string) => void;
 }
@@ -444,6 +446,7 @@ export class AutomationService {
       jobId = job.id;
       if (command.plan?.until && Date.parse(command.plan.until) <= this.now().getTime())
         throw new Error('Choose an end date in the future.');
+      if (command.plan) this.deps.validatePlan?.(command.plan);
       this.saveJob({
         ...job,
         plan: command.plan ?? undefined,
