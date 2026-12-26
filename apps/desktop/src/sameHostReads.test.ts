@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import test from 'node:test';
 import { sameHostReadDirectory } from './sameHostReads.js';
 
@@ -10,5 +11,5 @@ test('same-computer reads are off unless explicitly enabled on macOS', () => {
   assert.equal(sameHostReadDirectory({ LUCIDITY_DAEMON_HOST_READS: '1' }, 'darwin', home), undefined);
   for (const platform of ['linux', 'win32'] as const)
     assert.equal(sameHostReadDirectory({ LUCIDITY_DESKTOP_HOST_READS: '1' }, platform, home), undefined);
-  assert.equal(sameHostReadDirectory({ LUCIDITY_DESKTOP_HOST_READS: '1' }, 'darwin', home), '/Users/synthetic/.lucidity/offline-reads');
+  assert.equal(sameHostReadDirectory({ LUCIDITY_DESKTOP_HOST_READS: '1' }, 'darwin', home), join(home, '.lucidity', 'offline-reads'));
 });
