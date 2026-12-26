@@ -61,6 +61,8 @@ export interface Message {
   compacting?: boolean;
   /** The provider is retrying a failed request; shown under the orb until the turn moves on. */
   retrying?: ProviderRetry;
+  /** The reply is finished and only a background job holds the turn open. */
+  waitingOnJob?: string;
   startedAt?: number;
   finishedAt?: number;
   stopped?: boolean;
@@ -92,6 +94,8 @@ export interface QueuedPrompt {
   delivery?: Message['delivery'];
   replyTo?: ConversationSource;
   waitingForInternet?: boolean;
+  /** Why this message still waits although the agent only waits on a background job. */
+  note?: string;
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   fileNames?: string[];
   imageCount?: number;

@@ -4,8 +4,8 @@ import { ThinkingOrb } from './ThinkingOrb';
 import { observeVisibility } from './visibility';
 import { providerRetrySecondsLeft, providerRetryText, turnElapsedSeconds, type ProviderRetry } from '@lucidity/shared';
 
-export function ChatActivity({ tools, hasText, paused = false, compacting = false, retrying, startedAt }: {
-  tools: ToolMark[]; hasText: boolean; paused?: boolean; compacting?: boolean; retrying?: ProviderRetry; startedAt?: number;
+export function ChatActivity({ tools, hasText, paused = false, compacting = false, retrying, startedAt, waitingOnJob }: {
+  tools: ToolMark[]; hasText: boolean; paused?: boolean; compacting?: boolean; retrying?: ProviderRetry; startedAt?: number; waitingOnJob?: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -32,10 +32,10 @@ export function ChatActivity({ tools, hasText, paused = false, compacting = fals
     return () => clearInterval(timer);
   }, [visible, paused, hasText]);
   const retryLabel = retrying ? providerRetryText(retrying, providerRetrySecondsLeft(retrying, attemptShownAt, Date.now())) : undefined;
-  const label = paused ? 'Needs you' : compacting ? 'Compacting context…' : retryLabel ?? (!hasText ? `${word}…` : tools.length ? toolLineLabel(tools, true) : '');
-  return <div ref={root} className="chat-activity" role="status" aria-label={paused ? 'Needs you' : compacting ? 'Compacting context' : retryLabel ?? 'Lucid is working'}>
+  const label = paused ? 'Needs you' : compacting ? 'Compacting context…' : retryLabel ?? waitingOnJob ?? (!hasText ? `${word}…` : tools.length ? toolLineLabel(tools, true) : '');
+  return <div ref={root} className="chat-activity" role="status" aria-label={paused ? 'Needs you' : compacting ? 'Compacting context' : retryLabel ?? waitingOnJob ?? 'Lucid is working'}>
     <ThinkingOrb state={orbStateForTurn(tools, hasText)} paused={paused} />
-    <span className={hasText && tools.length ? 'tool-label' : undefined} aria-hidden="true">{label}</span>
+    <span className={hasText && tools.length && !waitingOnJob ? 'tool-label' : undefined} aria-hidden="true">{label}</span>
     {seconds !== undefined && <span className="activity-elapsed" aria-hidden="true">{formatElapsed(seconds)}</span>}
   </div>;
 }

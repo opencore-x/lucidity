@@ -509,7 +509,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
   const inlineLiveActivity = liveActivity?.inline && !worktreeActivity && !ws?.preparationError;
   const liveStatus = liveActivity && <ChatActivity key={`${wsId}:${liveActivity.message.id}`}
     startedAt={liveActivity.message.startedAt} compacting={liveActivity.message.compacting}
-    retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []}
+    retrying={liveActivity.message.retrying} tools={liveActivity.message.tools || []} waitingOnJob={liveActivity.message.waitingOnJob}
     hasText={!!liveActivity.message.text} paused={ws?.status === 'needs-approval'} />;
   const olderRequest = useRef<{ scope: string } | undefined>(undefined);
   const loadEarlier = (): boolean => {
