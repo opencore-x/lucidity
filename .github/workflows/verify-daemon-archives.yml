@@ -1,0 +1,38 @@
+name: Verify daemon archives
+# The run name is what scripts/daemon-archives/gate.mjs looks for before signing a catalog.
+run-name: Verify daemon archives ${{ inputs.version }} ${{ inputs.digest }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Agent version
+        required: true
+        type: string
+      digest:
+        description: Digest printed by publish.mjs
+        required: true
+        type: string
+      archives:
+        description: runtimeArchives JSON printed by publish.mjs
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: SHA-512 of the public files
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/daemon-archives/verify.mjs
+        env:
+          VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
+          ARCHIVES: ${{ inputs.archives }}
