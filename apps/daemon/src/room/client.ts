@@ -1220,7 +1220,7 @@ export interface RoomClientOptions {
     /** Development refreshes probe readiness without managed client admission. */
     managed: boolean;
     version: string;
-    changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }) => void;
+    changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }, closeCode?: number) => void;
   };
   admission?: WorkAdmission;
   videos?: VideoStore;
@@ -1869,7 +1869,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       socket = null;
       if (code === 4400 || code === 4401 || code === 4403) relayCodeController?.revoke();
       else relayCodeController?.disconnect();
-      opts.updateReadiness?.changed(false);
+      opts.updateReadiness?.changed(false, undefined, code);
       readiness?.status?.(code === 4401 || code === 4403 ? 'authentication' :
         code === 4400 ? 'compatibility' : code === 1011 || registrationTimedOut ? 'registration_failed' : 'network');
       const why = reason?.length
