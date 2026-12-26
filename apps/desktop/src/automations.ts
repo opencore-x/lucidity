@@ -1,4 +1,4 @@
-import { CreateWebhookAutomationSchema, isSystemAutomation, type AutomationSnapshot } from '@lucidity/shared';
+import { CreateWebhookAutomationSchema, isSystemAutomation, type AutomationJob, type AutomationRun, type AutomationSnapshot } from '@lucidity/shared';
 import { z } from 'zod';
 
 export interface AutomationJobRow {
@@ -6,6 +6,14 @@ export interface AutomationJobRow {
   name: string;
   status: string;
   latestRun?: string;
+  /** It has a script, computer readings or an end, which open a review instead of a question. */
+  plan?: boolean;
+}
+
+export interface AutomationPlanView {
+  job: AutomationJob;
+  /** Newest first. Only the latest result is complete; older ones can be shortened. */
+  runs: AutomationRun[];
 }
 
 export function automationJobRows(snapshot: AutomationSnapshot, now = Date.now()): AutomationJobRow[] {
@@ -13,13 +21,15 @@ export function automationJobRows(snapshot: AutomationSnapshot, now = Date.now()
     const pending = snapshot.pendingRuns.filter(run => run.jobId === job.id);
     const latest = snapshot.runs.find(run => run.jobId === job.id);
     const status = pending.some(run => run.status === 'running') ? 'Running'
+      : job.planState?.needsApproval ? 'Needs approval'
       : pending.some(run => run.status === 'needs_review') ? 'Needs review'
       : pending.some(run => run.status === 'failed') ? 'Failed'
       : pending.some(run => run.status === 'interrupted') ? 'Interrupted'
+      : job.series?.endedAt ? 'Finished'
       : job.schedule.frequency === 'manual' ? 'Manual'
       : !job.enabled || (job.pausedUntil && Date.parse(job.pausedUntil) > now) ? 'Paused'
       : !snapshot.scheduledWork ? 'Schedule off' : 'Scheduled';
-    return { id: job.id, name: job.name, status, latestRun: latest?.startedAt };
+    return { id: job.id, name: job.name, status, latestRun: latest?.startedAt, ...(job.plan ? { plan: true } : {}) };
   });
 }
 

@@ -106,7 +106,7 @@ export function createAgentAutomation(deps: {
       validateInput(input);
       // Checked again here, against the exact copy this run is about to use.
       if (planNeedsApproval(run.plan) && !isApproved(deps.store, run.jobId, input, run.plan!))
-        throw new Error('Approve this automation in the Lucidity app before running it.');
+        throw new Error('Approve this automation in Lucidity Build, under Automations, before running it.');
       const directory = join(deps.directory, 'automations', 'connections');
       const scratch = join(deps.directory, 'automations', 'workspace');
       mkdirSync(directory, { recursive: true, mode: 0o700 });
