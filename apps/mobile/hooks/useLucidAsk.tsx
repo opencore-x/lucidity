@@ -139,6 +139,9 @@ export interface AskMessage {
   failure?: ProviderFailure;
   /** An uncertain predecessor keeps this queued instruction held for review. */
   blockedBy?: string;
+  /** The computer's queue is paused, or this message is waiting there for internet. */
+  paused?: boolean;
+  waiting?: boolean;
   /** Keep an idle submission in chat while delivery and startup are pending. */
   submittedWhileIdle?: boolean;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
@@ -695,6 +698,8 @@ function useLucidAskState() {
             state: state === 'running' ? 'streaming' : 'queued',
             note: held?.message,
             blockedBy: held?.blockedBy,
+            paused: held?.paused,
+            waiting: held?.waiting,
             lastSeq: seq ?? m.lastSeq,
           }));
         },
@@ -1629,6 +1634,15 @@ function useLucidAskState() {
     s.status === 'open' ? 'online' : s.status === 'idle' ? 'checking' : 'offline',
     'checkout-history',
   ).canSend);
+  const resumeQueued = React.useCallback(async (session: string, lucidId: string): Promise<void> => {
+    const message = sessionsRef.current[session]?.find((m) => m.id === lucidId && m.state === 'queued');
+    const client = clientRef.current;
+    if (!client || !message?.requestId)
+      throw new Error('This message is no longer queued or your computer is disconnected.');
+    await client.controlQueued(message.requestId, 'resume');
+    await refreshMainHistory(session).catch(() => {});
+  }, [refreshMainHistory]);
+
   const historyRefresh = useConversationRefresh(hydrated && viewing && modeFor(viewing) === 'in-place'
     ? historyKey(accountId, historyComputer, viewing) : null, canReadHistory || readsOnLanOnly,
   React.useCallback(async () => { if (viewing) await refreshMainHistory(viewing); }, [viewing, refreshMainHistory]));
@@ -1736,6 +1750,7 @@ function useLucidAskState() {
       stop,
       steer,
       steerQueued,
+      resumeQueued,
       dropQueued,
       queuedTurns,
       closeSession,
@@ -1787,6 +1802,7 @@ function useLucidAskState() {
       stop,
       steer,
       steerQueued,
+      resumeQueued,
       dropQueued,
       queuedTurns,
       closeSession,

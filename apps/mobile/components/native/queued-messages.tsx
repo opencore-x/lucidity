@@ -34,6 +34,7 @@ import {
 } from '@/lib/ui/modifiers';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { useVisibleQueue } from '@/hooks/useVisibleQueue';
+import { queueSummary } from '@/lib/chat-transcript';
 import { streamingTurnOf, promptFor, attachmentCountFor, canSteerQueued, useQueuedActions } from './lucidChatShared';
 
 /** Pending messages only. The current run already has its place in the transcript. */
@@ -44,6 +45,7 @@ export function QueueStrip({
   onEdit,
   onSteer,
   onRetry,
+  onResume,
   maxHeight = 180,
 }: {
   messages: AskMessage[];
@@ -53,14 +55,15 @@ export function QueueStrip({
   onSteer?: (lucidId: string) => Promise<void>;
   /** Try a message saved on this phone again. */
   onRetry?: (lucidId: string) => Promise<void>;
+  onResume?: (lucidId: string) => Promise<void>;
   /** Keep the queue scrollable within the space left above the composer/keyboard. */
   maxHeight?: number;
 }) {
   const [open, setOpen] = React.useState(true);
   const [contentHeight, setContentHeight] = React.useState(maxHeight);
-  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer, retry: onRetry });
+  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer, retry: onRetry, resume: onResume });
   const queued = useVisibleQueue(messages);
-  const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
+  const { title, reason, resumeId } = queueSummary(queued);
   const running = streamingTurnOf(messages);
   const muted = scheme === 'dark' ? '#AEAEB2' : '#48484A';
   React.useEffect(() => {
@@ -99,6 +102,31 @@ export function QueueStrip({
           <Image systemName={open ? 'chevron.down' : 'chevron.up'} size={12} color={muted} />
         </HStack>
       </Button>
+      {reason ? (
+        <Text modifiers={[font({ size: 12 }), foregroundStyle(muted), frame({ maxWidth: Infinity, alignment: 'leading' }),
+          padding({ horizontal: 14, bottom: 4 }), accessibilityIdentifier('queue-reason')]}>
+          {reason}
+        </Text>
+      ) : null}
+      {resumeId && onResume ? (
+        <Button
+          onPress={() => void run('resume', resumeId)}
+          modifiers={[
+            buttonStyle('plain'),
+            disabled(pending !== null),
+            accessibilityLabel('Resume queue'),
+            accessibilityIdentifier('queue-resume'),
+          ]}>
+          <HStack spacing={6} modifiers={[
+            frame({ maxWidth: Infinity, minHeight: 44, alignment: 'leading' }),
+            padding({ horizontal: 14 }),
+            contentShape(shapes.rectangle()),
+          ]}>
+            {pending?.action === 'resume' ? <ProgressView /> : <Image systemName="play.fill" size={12} />}
+            <Text modifiers={[font({ size: 14, weight: 'medium' })]}>Resume queue</Text>
+          </HStack>
+        </Button>
+      ) : null}
       {open ? (
         <ScrollView modifiers={[frame({ height: Math.min(contentHeight, maxHeight) })]}>
         <VStack spacing={2} modifiers={[

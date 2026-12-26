@@ -256,6 +256,8 @@ export function useWorktrees() {
             state: state === 'running' ? 'streaming' : 'queued',
             note: held?.message,
             blockedBy: held?.blockedBy,
+            paused: held?.paused,
+            waiting: held?.waiting,
             lastSeq: seq ?? m.lastSeq,
           }));
         },
@@ -1072,6 +1074,16 @@ export function useWorktrees() {
     [accountId, historyPages, patchWorker],
   );
 
+  const resumeQueued = React.useCallback(async (workerId: string, id: string) => {
+    const message = stateRef.current.workers[workerId]?.messages.find((m) => m.id === id && m.state === 'queued');
+    const client = getSharedRoomClient();
+    if (!client || !message?.requestId)
+      throw new Error('This message is no longer queued or your computer is disconnected.');
+    await client.controlQueued(message.requestId, 'resume');
+    // Messages sent from another device only change when their history is read again.
+    await loadWorker(workerId).catch(() => {});
+  }, [loadWorker]);
+
   const viewedLane = viewingWorker ? state.workers[viewingWorker] : undefined;
   const historyRefresh = useConversationRefresh(hydrated && viewedLane?.registered && viewedLane.setupState !== 'creating'
     ? historyKey(accountId, computerId, viewedLane.repoId, viewedLane.workerId) : null, canReadWorkers || readsOnLanOnly,
@@ -1131,6 +1143,7 @@ export function useWorktrees() {
     sendToWorker,
     continueWith,
     steer,
+    resumeQueued,
     steerQueued,
     removeWorker,
     archivingWorkers,

@@ -89,6 +89,7 @@ const MAP: Record<string, LucideIcon> = {
 
   // playback and voice
   'play.circle.fill': Lucide.CirclePlay,
+  'play.fill': Lucide.Play,
   'forward.end': Lucide.SkipForward,
   'stop.fill': Lucide.Square,
   'stop.circle.fill': Lucide.CircleStop,
