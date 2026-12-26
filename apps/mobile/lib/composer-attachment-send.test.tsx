@@ -120,7 +120,10 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
     '@/lib/theme': { COLORS: { dark: { foreground: '#fff' } } },
     '@/lib/androidTheme': { ANDROID_ACCENT: { dark: '#0a84ff' }, SURFACES: { dark: {} } },
     '@/lib/icons/sfToLucide': hosts, '@/lib/shellCommands': { shellDraftCommand: noop },
-    '../../modules/composer-keyboard': { composerKeyboard: noop }, 'expo-router': { useRouter: () => ({}) },
+    '../../modules/composer-keyboard': {
+      composerKeyboard: (_: unknown, sendOrSteer: () => void) => ({ name: 'composerKeyboard', sendOrSteer }),
+    },
+    'expo-router': { useRouter: () => ({}) },
     '@lucidity/shared': { parseAgentCommand: noop },
     'react-native-svg': { default: 'Svg', Circle: 'Circle', Path: 'Path' },
     './CodeSendButton': { CodeSendButton: ({ label, ...props }: { label: string }) =>
@@ -159,6 +162,11 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
   });
   return {
     sent, calls, draft: () => drafts[key], press, buttons,
+    keyboardSteer: () => act(async () => {
+      const field = view.root.find(node => String(node.type) === 'TextField' &&
+        node.props.modifiers?.some((modifier: { name: string }) => modifier.name === 'composerKeyboard'));
+      field.props.modifiers.find((modifier: { name: string }) => modifier.name === 'composerKeyboard').sendOrSteer();
+    }),
     steer: (expectedTurnId?: string) => act(async () => {
       const [button] = buttons('Send message');
       assert.ok(button);
@@ -375,3 +383,18 @@ for (const platform of ['ios', 'android'] as const) {
     assert.equal(box.draft()?.text, '');
   });
 }
+
+test('ios: the hardware steer shortcut sends on an idle chat and steers during a turn', async t => {
+  const box = await fixture(t, 'ios', 'code', 'Start normally', true);
+  await box.keyboardSteer();
+  assert.deepEqual(box.sent.map(message => message.text), ['Start normally']);
+  assert.equal(box.draft()?.text, '');
+
+  await box.edit('Change direction');
+  const steered: [string, string | undefined][] = [];
+  await box.turn('running', async (text, target) => { steered.push([text, target]); });
+  await box.keyboardSteer();
+  assert.deepEqual(steered, [['Change direction', 'running']]);
+  assert.equal(box.sent.length, 1);
+  assert.equal(box.draft()?.text, '');
+});
