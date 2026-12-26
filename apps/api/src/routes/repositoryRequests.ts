@@ -8,6 +8,7 @@ import { repositoryDestinations as destinations, repositoryRequests as requests,
 import { db, withDatabaseTransaction } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { devicePrincipal } from '../lib/devicePrincipal.js';
+import { isComputerKey } from '../lib/computerHostAuth.js';
 import { accessibleProjectIds, assertProjectMembership } from '../lib/authz.js';
 import { socialMutation, assertSocialContact } from '../lib/messagingSafety.js';
 import { badRequestError, createError, notFoundError } from '../lib/errors.js';
@@ -19,7 +20,7 @@ const conflict = (message: string) => createError('CONFLICT', message, 409);
 async function appUser(c: Parameters<typeof getCurrentUser>[0]) {
   const user = await getCurrentUser(c);
   const auth = devicePrincipal(c);
-  if (!auth || auth.authKind === 'api-key') throw createError('FORBIDDEN', 'Use an app sign-in to approve or share a repository.', 403);
+  if (!auth || auth.authKind === 'api-key' || (auth.authKind === 'credential' && await isComputerKey(user.id, auth.principal))) throw createError('FORBIDDEN', 'Use an app sign-in to approve or share a repository.', 403);
   return user;
 }
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {

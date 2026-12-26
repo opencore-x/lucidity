@@ -60,6 +60,20 @@ export async function retireComputerCredential(record: ComputerRecord | undefine
     eq(accountDevices.authKind, 'api-key'), isNull(accountDevices.revokedAt)));
 }
 
+/**
+ * A computer's own key is not an app sign-in. A Desktop key usually says so, but one
+ * issued before the marker is told apart by never having been used as a computer.
+ */
+export async function isComputerKey(userId: string, hash: string) {
+  const [key] = await db.select({ desktop: computerCredentials.desktop }).from(computerCredentials)
+    .where(and(eq(computerCredentials.userId, userId), eq(computerCredentials.keyHash, hash)));
+  if (key?.desktop) return false;
+  if ((await readComputerRecord(userId))?.keyHash === hash) return true;
+  const [hosted] = await db.select({ id: accountDevices.id }).from(accountDevices).where(and(
+    eq(accountDevices.userId, userId), eq(accountDevices.principal, hash), eq(accountDevices.role, 'computer')));
+  return !!hosted;
+}
+
 /** Call under the account lock when updating the observed host. */
 export async function assertComputerHost(userId: string, computerId: string, auth: HostPrincipal) {
   const current = await readComputerRecord(userId);

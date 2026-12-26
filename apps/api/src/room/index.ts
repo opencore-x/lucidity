@@ -79,6 +79,10 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
     const { devicePrincipal } = await import('../lib/devicePrincipal.js');
     const auth = devicePrincipal(c);
     if (c.req.query('role') === 'phone' && auth?.authKind === 'api-key') return null;
+    if (c.req.query('role') !== 'daemon' && auth?.authKind === 'credential') {
+      const { isComputerKey } = await import('../lib/computerHostAuth.js');
+      if (await isComputerKey(user.id, auth.principal)) return null;
+    }
     let verifiedCodeDevice: string | undefined, verifiedCodeHost: string | undefined;
     if (auth && c.req.query('role') !== 'daemon') {
       const { registerDevice, deviceRegistrationProofs } = await import('../lib/accountDevices.js');
