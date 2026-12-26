@@ -49,6 +49,10 @@ export interface ExecutorRunInput extends ExecutionGuards {
   /** Durable execution receipt. Report only observed provider fields as runtime-confirmed. */
   onExecutionSettings?: (report: ExecutionSettingsReport) => void;
   /** Local adapter boundaries for opt-in turn timing. Dispatch is the provider handoff. */
+  /** Claude has answered and only background jobs keep the turn open. `release` ends the
+   * turn now and leaves the jobs running for this conversation's next turn, which reports
+   * them. It returns false once Claude is working again. Called with nothing at that point. */
+  onBackgroundWait?: (release: (() => boolean) | undefined) => void;
   onProviderTiming?: (stage: 'provider_setup_start' | 'provider_ready' | 'inference_dispatch') => void;
   /** A caller coordinating its own fallback disables the router's additional attempt. */
   automaticFallback?: boolean;
