@@ -97,6 +97,8 @@ export function QueueStrip({
         <View style={{ paddingLeft: 14, paddingRight: 6, paddingBottom: 4, gap: 2 }}>
           {queued.map((message, index) => {
             const canSend = !!running && !running.observed && canSteerQueued(messages, message.id) && pending === null;
+            const sending = message.state === 'sending';
+            const busy = pending?.id === message.id || sending;
             const attachments = attachmentCountFor(messages, message.id);
             const attachmentLabel = `${attachments} ${attachments === 1 ? 'attachment' : 'attachments'}`;
             const canChange = pending === null && message.state === 'queued';
@@ -169,9 +171,6 @@ export function QueueStrip({
                     {message.jobWait && !message.outbox ? (
                       <Text style={{ fontSize: 12, color: muted }}>{message.jobWait}</Text>
                     ) : null}
-                    {message.state === 'sending' ? (
-                      <Text style={{ fontSize: 12, color: muted }}>Sending…</Text>
-                    ) : null}
                     {message.outbox ? (
                       <Text testID={`queue-status-${message.id}`} numberOfLines={3}
                         style={{ fontSize: 12, color: message.outbox.failed ? '#D93025' : muted }}>
@@ -192,12 +191,10 @@ export function QueueStrip({
                       <View
                         accessible
                         accessibilityRole="button"
-                        accessibilityLabel="Queued message actions"
-                        accessibilityState={{
-                          busy: pending?.id === message.id || message.state === 'sending',
-                        }}
+                        accessibilityLabel={sending ? 'Sending' : 'Queued message actions'}
+                        accessibilityState={{ busy }}
                         style={actionStyle}>
-                        {pending?.id === message.id || message.state === 'sending' ? (
+                        {busy ? (
                           <ActivityIndicator size="small" color={accent} />
                         ) : (
                           <View style={{ transform: [{ rotate: '90deg' }] }}>
@@ -206,7 +203,11 @@ export function QueueStrip({
                         )}
                       </View>
                     </MenuView>
-                  ) : null}
+                  ) : (
+                    <View style={actionStyle} accessible={sending} accessibilityLabel={sending ? 'Sending' : undefined}>
+                      {sending ? <ActivityIndicator size="small" color={accent} /> : null}
+                    </View>
+                  )}
                 </View>
               </View>
             );
