@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Cron } from 'croner';
 import { uuidv7 } from 'uuidv7';
 import {
@@ -11,6 +12,7 @@ import {
   isDesignerInput,
   planNeedsApproval,
   isSupportedPlan,
+  type AutomationChatPost,
   type AutomationRunEvent,
   type AutomationTrigger,
 } from '@lucidity/shared';
@@ -73,6 +75,7 @@ export interface AutomationServiceDeps {
   now?: () => Date;
   collectGrant?: (jobId: string, hash: string) => Promise<boolean>;
   signals?: TriggerSignals;
+  postChat?: (chat: { repoId: string; workerId?: string }, post: { runId: string; name: string; text: string }) => AutomationChatPost;
   /** Refuses a plan this computer cannot carry out, before it is saved. */
   validatePlan?: (plan: NonNullable<AutomationJob['plan']>) => void;
   changed?: () => void;
@@ -447,10 +450,13 @@ export class AutomationService {
       if (command.plan?.until && Date.parse(command.plan.until) <= this.now().getTime())
         throw new Error('Choose an end date in the future.');
       if (command.plan) this.deps.validatePlan?.(command.plan);
+      // Choosing another chat is not new work, so a series under way carries on.
+      const sameWork = !!job.plan && !!command.plan &&
+        isDeepStrictEqual({ ...job.plan, chat: undefined }, { ...command.plan, chat: undefined });
       this.saveJob({
         ...job,
         plan: command.plan ?? undefined,
-        series: command.plan ? { since: this.now().toISOString() } : undefined,
+        series: !command.plan ? undefined : sameWork ? job.series : { since: this.now().toISOString() },
       });
     } else if (command.action === 'approve-plan') {
       jobId = command.jobId;
@@ -760,7 +766,23 @@ export class AutomationService {
       finishedAt,
       durationMs: Date.parse(finishedAt) - Date.parse(run.startedAt),
     });
+    this.postResult(run.id);
     this.endSeries(run.id, finishedAt);
+  }
+  /** Puts a finished result in the chat the approved plan names. It stays in Automations either way. */
+  private postResult(runId: string) {
+    const run = this.deps.store.run(runId);
+    const chat = run.plan?.chat;
+    const job = this.deps.store.jobs().find((entry) => entry.id === run.jobId);
+    if (!chat || run.chatPost || !this.deps.postChat || !['completed', 'needs_review'].includes(run.status)) return;
+    // Only while the approval for exactly this plan still stands.
+    if (!job || this.awaitingApproval(job) || JSON.stringify(job.plan?.chat) !== JSON.stringify(chat)) return;
+    try {
+      run.chatPost = this.deps.postChat(chat, { runId: run.id, name: run.jobName, text: run.summary });
+    } catch (error) {
+      run.chatPost = { status: 'failed', detail: (error instanceof Error ? error.message : String(error)).slice(0, 200) };
+    }
+    this.deps.store.saveRun(run);
   }
   /** A successful last run turns the automation off. A failed one is tried again next time. */
   private endSeries(runId: string, at: string) {

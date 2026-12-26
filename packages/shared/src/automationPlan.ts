@@ -38,6 +38,10 @@ export const AutomationActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('draft-email'), folder: Folder, to: z.array(z.string().email()).max(5).default([]), limit }).strict(),
   z.object({ kind: z.literal('draft-pr'), repoId: z.string().min(1).max(120), folder: Folder, limit }).strict(),
 ]);
+/** A Code conversation the result is posted to. It never starts a turn there. */
+export const AutomationChatSchema = z
+  .object({ repoId: z.string().min(1).max(120), workerId: z.string().uuid().optional() })
+  .strict();
 export const AutomationPlanInputSchema = z
   .object({
     data: z.array(z.enum(AUTOMATION_DATA)).max(AUTOMATION_DATA.length).default([]),
@@ -49,10 +53,11 @@ export const AutomationPlanInputSchema = z
     actions: z.array(AutomationActionSchema).max(4)
       .refine((list) => new Set(list.map((action) => action.kind)).size === list.length, 'List each action once')
       .optional(),
+    chat: AutomationChatSchema.optional(),
   })
   .strict()
   .refine((plan) => !!plan.script || !!plan.data.length || !!plan.until || !!plan.maxRuns ||
-      !!plan.triggers?.length || !!plan.actions?.length,
+      !!plan.triggers?.length || !!plan.actions?.length || !!plan.chat,
     'Add something for this automation to do');
 /**
  * Read side. Kinds added later must not make an older app reject the snapshot, and unknown
@@ -67,6 +72,7 @@ export const AutomationPlanSchema = z.looseObject({
   maxRuns: z.number().optional(),
   triggers: z.array(z.looseObject({ kind: z.string() })).optional(),
   actions: z.array(z.looseObject({ kind: z.string() })).optional(),
+  chat: z.looseObject({ repoId: z.string(), workerId: z.string().optional() }).optional(),
 });
 export const AutomationRunEventSchema = z.object({
   kind: z.string(),
@@ -80,6 +86,7 @@ export const AutomationRunActionSchema = z.object({
   url: z.string().optional(),
   detail: z.string().optional(),
 });
+export const AutomationChatPostSchema = z.object({ status: z.string(), detail: z.string().optional() });
 export const AutomationSeriesSchema = z.object({
   since: z.string().datetime(),
   endedAt: z.string().datetime().optional(),
@@ -142,11 +149,14 @@ export type AutomationPlanState = z.infer<typeof AutomationPlanStateSchema>;
 export type AutomationRunData = z.infer<typeof AutomationRunDataSchema>;
 export type AutomationTrigger = z.infer<typeof AutomationTriggerSchema>;
 export type AutomationAction = z.infer<typeof AutomationActionSchema>;
+export type AutomationChat = z.infer<typeof AutomationChatSchema>;
 export type AutomationRunEvent = z.infer<typeof AutomationRunEventSchema>;
 export type AutomationRunAction = z.infer<typeof AutomationRunActionSchema>;
+export type AutomationChatPost = z.infer<typeof AutomationChatPostSchema>;
 
 export const planNeedsApproval = (plan: AutomationPlan | undefined) =>
-  !!plan && (!!plan.script || !!plan.data?.length || !!plan.triggers?.length || !!plan.actions?.length);
+  !!plan && (!!plan.script || !!plan.data?.length || !!plan.triggers?.length || !!plan.actions?.length ||
+    !!plan.chat);
 
 /** False when a plan holds anything this version does not understand. Such a plan must not run. */
 export const isSupportedPlan = (plan: AutomationPlan) => AutomationPlanInputSchema.safeParse(plan).success;
@@ -169,7 +179,7 @@ export function automationApprovalContent(
   input: { brief: string; sources?: readonly string[]; repoId?: string },
   plan: AutomationPlan,
 ): string {
-  const { data, script, until, maxRuns, triggers, actions, ...unknown } = plan;
+  const { data, script, until, maxRuns, triggers, actions, chat, ...unknown } = plan;
   const { runtime, source, timeoutSeconds, ...unknownScript } = script ?? {};
   const content = {
     version: 1,
@@ -179,7 +189,7 @@ export function automationApprovalContent(
     data: [...(data ?? [])].sort(),
     script: script ? { runtime, source, timeoutSeconds } : null,
   };
-  if (!triggers?.length && !actions?.length && !Object.keys(unknown).length &&
+  if (!triggers?.length && !actions?.length && !chat && !Object.keys(unknown).length &&
       !Object.keys(unknownScript).length)
     return JSON.stringify(content);
   return JSON.stringify({
@@ -190,6 +200,7 @@ export function automationApprovalContent(
       maxRuns: maxRuns ?? null,
       triggers: triggers ?? [],
       actions: actions ?? [],
+      chat: chat ?? null,
       unknown,
       unknownScript,
     }) as object),

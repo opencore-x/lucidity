@@ -424,7 +424,10 @@ async function main(): Promise<void> {
         if ((action.kind === 'add-note' || action.kind === 'draft-email') && !config.notesPath)
           throw new Error('Set a notes folder on this computer before adding notes or email drafts.');
       }
+      if (plan.chat && !resolveRepo(plan.chat.repoId, listAllowlist(config)))
+        throw new Error('Choose a chat from a repository on this computer.');
     },
+    postChat: (chat, post) => workspaces.postAutomation(chat, post),
     collectGrant: createGrantCollector(config),
     computerName: config.machineName,
     supportedSources: agentAutomation.supportedSources,
