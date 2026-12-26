@@ -66,3 +66,11 @@ test('incoming Ask attachments appear on observers without generating a new prom
   messages = observeChatTurn(messages, event, 3, { kind: 'ask' });
   assert.equal(messages[0].attachments?.[0].deleted, true);
 });
+
+test('a turn waiting on a background job says so until the agent works again', () => {
+  const waiting = 'Waiting for a background job. You can keep chatting.';
+  const held = observeTurn([], { type: 'queue_state', requestId: 'remote', state: 'running', backgroundWait: true, message: waiting }, 1);
+  assert.equal(held[0]!.jobWait, waiting);
+  const resumed = observeTurn(held, { type: 'queue_state', requestId: 'remote', state: 'running', message: 'Working…' }, 2);
+  assert.equal(resumed[0]!.jobWait, undefined);
+});

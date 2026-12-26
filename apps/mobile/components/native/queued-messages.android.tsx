@@ -166,6 +166,9 @@ export function QueueStrip({
                         Held for review of the interrupted turn
                       </Text>
                     ) : null}
+                    {message.jobWait && !message.outbox ? (
+                      <Text style={{ fontSize: 12, color: muted }}>{message.jobWait}</Text>
+                    ) : null}
                     {message.state === 'sending' ? (
                       <Text style={{ fontSize: 12, color: muted }}>Sending…</Text>
                     ) : null}
