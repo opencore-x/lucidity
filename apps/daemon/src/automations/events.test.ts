@@ -28,6 +28,7 @@ function fixture(t: TestContext) {
   const notes = mkdtempSync(join(tmpdir(), 'lucid-events-notes-'));
   let now = START;
   const tasks = new Map<string, Record<string, unknown>>();
+  const posts: { chat: { repoId: string }; post: { runId: string; text: string } }[] = [];
   const prompts: string[] = [];
   const signal = {
     free: 100 * GB,
@@ -80,6 +81,10 @@ function fixture(t: TestContext) {
       now: () => new Date(now),
       signals,
       collectGrant: async (jobId, hash) => grants.delete(`${jobId}:${hash}`),
+      postChat: (chat, post) => {
+        posts.push({ chat, post });
+        return { status: 'posted' };
+      },
       connections: () => ({ figma: false, pinterest: false }),
       validateRepo: () => {},
       validateInput: agent.validateInput,
@@ -104,6 +109,7 @@ function fixture(t: TestContext) {
   return {
     notes,
     tasks,
+    posts,
     prompts,
     signal,
     reply,
@@ -286,6 +292,19 @@ test('actions outside the approval are refused and retries make no duplicates', 
   assert.match(stableId('k', START), /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
 });
 
+test('the result goes to the approved chat and never without approval', async (t) => {
+  const f = fixture(t);
+  const jobId = await f.approved({ chat: { repoId: 'fixture/repo' } });
+  await f.service.command({ action: 'run', jobId });
+  await f.settle();
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.posts[0]!.post.text, f.runs()[0]!.summary);
+  assert.deepEqual(f.runs()[0]!.chatPost, { status: 'posted' });
+  await f.service.command({ action: 'plan', jobId, plan: { data: [], chat: { repoId: 'fixture/other' } } });
+  await assert.rejects(f.service.command({ action: 'run', jobId }), /Approve this automation/);
+  assert.equal(f.posts.length, 1);
+});
+
 test('a plan this version does not understand is refused, whatever was approved', async (t) => {
   const f = fixture(t);
   const jobId = await f.approved({ triggers: [{ kind: 'disk-below', gigabytes: 10, cooldownMinutes: 60 }] });
@@ -322,6 +341,8 @@ test('approvals from before triggers and actions still match, and anything new d
     { actions: [{ ...task, limit: 2 }] },
     { actions: [task], maxRuns: 3 },
     { actions: [{ ...task, projectId: '019c3705-bee7-7d39-aed8-18bfd0344ae1' }] },
+    { chat: { repoId: 'a/b' } },
+    { chat: { repoId: 'a/b', workerId: '019c3705-bee7-7d39-aed8-18bfd0344ae1' } },
     { later: 'field' },
   ];
   assert.equal(new Set([released, ...changes.map(hash)]).size, changes.length + 1);
