@@ -173,6 +173,7 @@ export class WorkspaceRegistry {
     if (this.store.unfinished(conversation)) return { status: 'skipped', detail: 'That chat was busy.' };
     const revision = worker ? '0' : this.store.get<SavedCheckout>('checkout-conversations', conversation)?.revision ?? '0';
     saveAutomationPost(this.store, conversation, revision, post);
+    this.store.set('automation-latest-post', conversation, post.runId);
     this.changed();
     return { status: 'posted' };
   }
@@ -214,7 +215,14 @@ export class WorkspaceRegistry {
       return { repoId, key, revision: this.store.checkoutBoundary(key)?.revision };
     });
     const checkoutRevisions = checkouts.flatMap(({ repoId, revision }) => revision && revision !== '0' ? [{ repoId, revision }] : []);
-    return { planRevisions, checkoutRevisions, workers, scope: { repoIds, revision: this.revision() },
+    const automationPosts = scopes.flatMap(scope => {
+      const conversation = scope.workerId
+        ? this.store.get<SavedWorker>('workers', scope.workerId)?.conversationId
+        : conversationKey({ kind: 'code', repoId: scope.repoId, mode: 'in-place' });
+      const runId = conversation && this.store.get<string>('automation-latest-post', conversation);
+      return runId ? [{ ...scope, runId }] : [];
+    });
+    return { automationPosts, planRevisions, checkoutRevisions, workers, scope: { repoIds, revision: this.revision() },
       orchestration: scopes.map(scope => this.orchestration.view(scope)),
       desktopOpenRepos: desktopOpenRepos?.filter(id => repoIds.includes(id)),
       openedCheckouts: checkouts.filter(({ key, revision }) =>

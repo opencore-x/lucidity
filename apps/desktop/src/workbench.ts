@@ -68,6 +68,8 @@ interface Conversation {
   /** Listed by the daemon on this Mac while offline. Read-only until the computer lists it. */
   local?: true;
   workspace: Workspace;
+  /** The newest automation result this chat has been told about. */
+  automationPost?: string;
   orchestration?: import('@lucidity/shared').WorkspaceOrchestration;
   changingMode?: boolean;
   runs: Map<string, ConversationRun>;
@@ -1625,6 +1627,12 @@ export class RemoteWorkbench {
     for (const worker of saved.workers) {
       const repo = this.repos.find((r) => r.id === worker.repoId);
       if (repo && worker.state !== 'archived') add(repo, worker);
+    }
+    for (const post of saved.automationPosts ?? []) {
+      const entry = this.entries.get(this.workspaceId(post.repoId, post.workerId));
+      if (!entry || entry.automationPost === post.runId) continue;
+      entry.automationPost = post.runId;
+      if (entry.loaded && this.activeId === entry.workspace.id) this.scheduleHistory(entry);
     }
     // Scoped replies are authoritative only for the repositories they name.
     // Legacy replies without a scope can only remove explicitly archived worktrees.
