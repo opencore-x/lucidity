@@ -258,6 +258,7 @@ export function useWorktrees() {
             blockedBy: held?.blockedBy,
             paused: held?.paused,
             waiting: held?.waiting,
+            jobWait: held?.jobWait,
             lastSeq: seq ?? m.lastSeq,
           }));
         },

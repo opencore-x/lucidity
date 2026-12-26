@@ -245,7 +245,7 @@ export interface AskCallbacks {
   onCompaction?: (phase: 'start' | 'end', seq?: number) => void;
   /** The provider is retrying a failed request by itself. Never sent by an older computer. */
   onRetry?: (retry: ProviderRetry, seq?: number) => void;
-  onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string; paused?: boolean; waiting?: boolean }) => void;
+  onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string; paused?: boolean; waiting?: boolean; jobWait?: string }) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
   onUsage?: (usage: AiUsage) => void;
@@ -2125,7 +2125,7 @@ export class LucidRoomClient {
       if (retry) cb.onRetry?.(retry, seq);
     } else if (ev.type === 'queue_state') {
       this.clearTimeout(ev.requestId);
-      cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message, paused: ev.paused, waiting: ev.waiting === 'connection' });
+      cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message, paused: ev.paused, waiting: ev.waiting === 'connection', ...(ev.backgroundWait ? { jobWait: ev.message } : {}) });
       // Not for a turn the watchdog asked about: its `running` is the answer to a question,
       // and a first-token clock on a turn that is quietly mid-build would mark it interrupted.
       const ask = this.probed.get(ev.requestId);

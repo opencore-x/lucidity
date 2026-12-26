@@ -822,7 +822,7 @@ const LucidBubble = React.memo(function LucidBubble({
     return (
       <View style={styles.inlineRow}>
         <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
-        <Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</Text>
+        <Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait ?? `${thinkingWord}…`}</Text>
         <View style={styles.grow} />
         <ElapsedLabel secs={elapsed} />
       </View>
@@ -873,7 +873,7 @@ const LucidBubble = React.memo(function LucidBubble({
             <WorkingGlyph size={20} state="shaping" />
           </View>
         ) : null}
-        {working ? msg.compacting || retrying ? <View style={styles.inlineRow}><Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying}</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {working ? msg.compacting || retrying || msg.jobWait ? <View style={styles.inlineRow}><Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait}</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? connectionStatus : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}

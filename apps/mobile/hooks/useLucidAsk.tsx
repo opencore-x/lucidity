@@ -142,6 +142,8 @@ export interface AskMessage {
   /** The computer's queue is paused, or this message is waiting there for internet. */
   paused?: boolean;
   waiting?: boolean;
+  /** The turn only waits on a background job: what that means for this reply or queued message. */
+  jobWait?: string;
   /** Keep an idle submission in chat while delivery and startup are pending. */
   submittedWhileIdle?: boolean;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
@@ -700,6 +702,7 @@ function useLucidAskState() {
             blockedBy: held?.blockedBy,
             paused: held?.paused,
             waiting: held?.waiting,
+            jobWait: held?.jobWait,
             lastSeq: seq ?? m.lastSeq,
           }));
         },

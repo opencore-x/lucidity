@@ -866,14 +866,14 @@ const LucidBubble = React.memo(function LucidBubble({
   const liveStatus = !hasBody ? (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
       <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
-      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</UIText>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait ?? `${thinkingWord}…`}</UIText>
       <Spacer />
       <ElapsedLabel secs={elapsed} />
     </HStack>
   ) : <>
     {!hasTools ? <HStack modifiers={[fullWidthLeading]}><WorkingGlyph size={20} state="shaping" /></HStack> : null}
-    {msg.compacting || retrying ? <HStack spacing={7} modifiers={[fullWidthLeading]}>
-      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying}</UIText>
+    {msg.compacting || retrying || msg.jobWait ? <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait}</UIText>
       <Spacer /><ElapsedLabel secs={elapsed} />
     </HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} />}
   </>;
