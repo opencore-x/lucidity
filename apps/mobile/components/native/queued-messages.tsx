@@ -137,6 +137,8 @@ export function QueueStrip({
         ]}>
           {queued.map((message, index) => {
             const canSend = !!running && !running.observed && canSteerQueued(messages, message.id) && pending === null;
+            const sending = message.state === 'sending';
+            const busy = pending?.id === message.id || sending;
             const attachments = attachmentCountFor(messages, message.id);
             const attachmentLabel = `${attachments} ${attachments === 1 ? 'attachment' : 'attachments'}`;
             return (
@@ -169,9 +171,6 @@ export function QueueStrip({
                     {message.jobWait && !message.outbox ? (
                       <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>{message.jobWait}</Text>
                     ) : null}
-                    {message.state === 'sending' ? (
-                      <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>Sending…</Text>
-                    ) : null}
                     {message.outbox ? (
                       <Text modifiers={[font({ size: 12 }), lineLimit(3), foregroundStyle(message.outbox.failed ? '#FF453A' : muted),
                         accessibilityIdentifier(`queue-status-${message.id}`)]}>
@@ -184,7 +183,7 @@ export function QueueStrip({
                       modifiers={[
                         buttonStyle('plain'),
                         accessibilityIdentifier(`queue-actions-${message.id}`),
-                        accessibilityLabel('Queued message actions'),
+                        accessibilityLabel(sending ? 'Sending' : 'Queued message actions'),
                       ]}
                       label={
                         <HStack
@@ -192,7 +191,7 @@ export function QueueStrip({
                             frame({ width: 44, height: 44 }),
                             contentShape(shapes.rectangle()),
                           ]}>
-                          {pending?.id === message.id || message.state === 'sending' ? (
+                          {busy ? (
                             <ProgressView />
                           ) : (
                             <Image
@@ -254,7 +253,11 @@ export function QueueStrip({
                         />
                       ) : null}
                     </Menu>
-                  ) : null}
+                  ) : (
+                    <HStack modifiers={[frame({ width: 44, height: 44 }), accessibilityLabel(sending ? 'Sending' : '')]}>
+                      {sending ? <ProgressView /> : null}
+                    </HStack>
+                  )}
                 </HStack>
               </VStack>
             );
