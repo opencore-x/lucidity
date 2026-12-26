@@ -228,7 +228,7 @@ export class AutomationService {
     if (maxRuns && done + 1 >= maxRuns) return true;
     if (!until) return false;
     const next = nextOccurrence(job.schedule, this.now());
-    return Date.parse(until) <= this.now().getTime() || !next || next > until;
+    return Date.parse(until) <= this.now().getTime() || !next || Date.parse(next) > Date.parse(until);
   }
   private awaitingApproval(job: AutomationJob) {
     return !!job.input && planNeedsApproval(job.plan) && !isApproved(this.deps.store, job.id, job.input, job.plan!);
@@ -380,7 +380,7 @@ export class AutomationService {
     } else if (command.action === 'run') {
       const job = this.job(command.jobId);
       if (this.awaitingApproval(job))
-        throw new Error('Approve this automation in the Lucidity app before running it.');
+        throw new Error('Approve this automation in Lucidity Build, under Automations, before running it.');
       runId = this.launch(
         job,
         job.kind === 'builtin'
@@ -515,7 +515,8 @@ export class AutomationService {
       const overdue = job.plan?.until;
       if (overdue && Date.parse(overdue) <= now.getTime() && !job.series?.endedAt &&
           !this.hasAccepted(job.id) && !this.awaitingApproval(job) &&
-          !this.deps.store.runs().some((run) => run.jobId === job.id && run.startedAt >= overdue)) {
+          !this.deps.store.runs().some((run) =>
+            run.jobId === job.id && Date.parse(run.startedAt) >= Date.parse(overdue))) {
         // Claim an occurrence that is also due, so it is not recorded again as skipped.
         const due = !!job.nextRunAt && new Date(job.nextRunAt) <= now;
         this.launch(job, 'agent', 'catch-up', undefined, due
@@ -553,7 +554,7 @@ export class AutomationService {
           startedAt: at,
           finishedAt: at,
           summary: unapproved
-            ? 'Waiting for your approval. Open it in the Lucidity app to review what it can do.'
+            ? 'Waiting for your approval. Open it in Lucidity Build, under Automations, to review what it can do.'
             : this.hasAccepted(job.id)
             ? 'Previous run is still active.'
             : 'Scheduled time was missed while the computer was unavailable. Catch-up is disabled.',

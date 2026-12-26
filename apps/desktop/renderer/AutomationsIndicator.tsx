@@ -7,6 +7,7 @@ import { webhookStatus } from '../src/automations';
 import { acceleratorLabel, desktopCommands } from '../src/commands';
 import { api } from './api';
 import { AutomationModelPicker } from './AutomationModelPicker';
+import { AutomationPlanDialog } from './AutomationPlanDialog';
 import { MessageMarkdown } from './MessageMarkdown';
 import { Popover } from './Popover';
 import { ThinkingOrb } from './ThinkingOrb';
@@ -126,7 +127,10 @@ function AutomationOverlay({ chat, rows, online, choosesModel, canSend, unavaila
   const shortcut = acceleratorLabel(desktopCommands.toggleAutomations.accelerator,
     api?.platform ?? (navigator.platform.includes('Mac') ? 'darwin' : 'linux'));
   const date = (value?: string | null) => value ? new Date(value).toLocaleString() : undefined;
+  const [reviewing, setReviewing] = useState<string>();
   return <div className="automation-overlay-layout" data-wide={showTranscript || undefined}>
+    {reviewing && <AutomationPlanDialog key={reviewing} jobId={reviewing} online={online}
+      onChanged={refresh} onClose={() => setReviewing(undefined)} />}
     <div className="automation-overlay-list">
     <div className="automation-overlay-heading">
       <strong className="automation-overlay-title"><Zap size={14} aria-hidden="true" />Automations</strong>
@@ -134,7 +138,7 @@ function AutomationOverlay({ chat, rows, online, choosesModel, canSend, unavaila
     </div>
     <div className="automation-overlay-rows" aria-label="Saved automations">
       {computerRows.map(job => <button type="button" className="automation-overlay-row" key={job.id} title={date(job.latestRun)}
-        onClick={() => ask(automationRowPrompt(job.name, job.status))}>
+        onClick={() => job.plan ? setReviewing(job.id) : ask(automationRowPrompt(job.name, job.status))}>
         <Clock size={14} aria-hidden="true" /><span title={job.name}>{job.name}</span><small>{job.status}</small>
       </button>)}
       {webhookRows.map(rule => {

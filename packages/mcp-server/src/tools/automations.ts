@@ -77,6 +77,20 @@ const command = z.discriminatedUnion('action', [
     jobId: z.string(),
     stage: z.enum(['taste', 'design', 'agent']).default('design'),
   }),
+  z.object({
+    action: z.literal('plan'),
+    jobId: z.string(),
+    plan: z.object({
+      data: z.array(z.enum(['connection', 'disk', 'daemon'])).max(3).default([]),
+      script: z.object({
+        runtime: z.enum(['node', 'shell', 'python']),
+        source: z.string(),
+        timeoutSeconds: z.number().int().min(1).max(300).default(60),
+      }).optional(),
+      until: z.string().optional(),
+      maxRuns: z.number().int().min(1).max(366).optional(),
+    }).nullable(),
+  }),
   z.object({ action: z.literal('acknowledge'), runId: z.string() }),
   z.object({ action: z.literal('cancel'), runId: z.string() }),
   z.object({
@@ -139,7 +153,7 @@ export function registerAutomationTools(server: McpServer) {
   );
   server.tool(
     'manage_automation',
-    'Create or edit an automation shared with the app: workflow=agent reads selected sources and saves a report, workflow=ui-designer creates proposals in a chosen Figma file. Agent templates: custom, daily-briefing, weekly-plan, notes-review. Sources: tasks, journal, notes (requires Notes connection), repository (requires repoId), github (open issues of repoId, requires repoId), web. No external writes in the general agent workflow. Use a plain-language brief for the goal and output. Change schedules, pause/resume, run, cancel, review, revise or acknowledge a result. Acknowledge clears attention without changing success/failure status. Run returns immediately with a durable runId; inspect get_automation_run for progress. Read existing jobs first to avoid duplicates. Save drafts paused (enabled=false), trial with run, then enable when the user requests recurring runs. Monthly schedules take dayOfMonth 1-28. A manual schedule never runs automatically; all schedules require an IANA timezone. Runs execute on the paired computer; missed runs skip by default or catchUp=once. For UI designer, Pinterest and repository are optional: collect the product brief and Figma file; study taste when useful, then save-guidance when the user accepts the draft. Guidance stays with the automation unless a repository is selected. Approval of a design requires its directionId; implement creates a dedicated coding branch and requests a draft PR. Never merge or deploy from an automation. User approval to enable a schedule authorizes its future runs. A pausedUntil with enabled=true pauses until that date. Do not retry an uncertain mutation blindly; inspect saved jobs/runs first.',
+    'Create or edit an automation shared with the app: workflow=agent reads selected sources and saves a report, workflow=ui-designer creates proposals in a chosen Figma file. Agent templates: custom, daily-briefing, weekly-plan, notes-review. Sources: tasks, journal, notes (requires Notes connection), repository (requires repoId), github (open issues of repoId, requires repoId), web. No external writes in the general agent workflow. Use a plain-language brief for the goal and output. Change schedules, pause/resume, run, cancel, review, revise or acknowledge a result. Acknowledge clears attention without changing success/failure status. Run returns immediately with a durable runId; inspect get_automation_run for progress. Read existing jobs first to avoid duplicates. Save drafts paused (enabled=false), trial with run, then enable when the user requests recurring runs. Monthly schedules take dayOfMonth 1-28. A manual schedule never runs automatically; all schedules require an IANA timezone. Runs execute on the paired computer; missed runs skip by default or catchUp=once. For UI designer, Pinterest and repository are optional: collect the product brief and Figma file; study taste when useful, then save-guidance when the user accepts the draft. Guidance stays with the automation unless a repository is selected. Approval of a design requires its directionId; implement creates a dedicated coding branch and requests a draft PR. Never merge or deploy from an automation. User approval to enable a schedule authorizes its future runs. action=plan adds what a saved agent automation may do on this computer: data=connection (internet drop history), disk, daemon (daemon and worker status); an optional script; and an end (maxRuns scheduled runs, or until an ISO time) after which the last run gives a verdict and the automation turns off. Lucidity counts the readings itself, so use a script only for something they do not cover, and prefer a flat JSON object on its last output line so runs can be compared. Data and scripts stay off until the person approves them in the Lucidity Build app under Automations; you cannot approve them, so save the draft, say what needs approval and stop. For example, to check the internet for three days: save a daily job with no sources, then plan data=[connection] with maxRuns=3. A pausedUntil with enabled=true pauses until that date. Do not retry an uncertain mutation blindly; inspect saved jobs/runs first.',
     { command },
     {
       readOnlyHint: false,

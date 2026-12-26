@@ -2282,6 +2282,28 @@ export class RemoteWorkbench {
       if (response.kind !== 'automations') throw new Error('Could not load automations from your computer.');
       return automationJobRows(response.snapshot);
     }
+    if (method === 'automationPlan') {
+      const { jobId } = input as Requests['automationPlan']['input'];
+      const read = async (query: { jobId?: string; runId?: string; limit?: number }) => {
+        const response = await this.request({ id: uuidv7(), kind: 'getAutomations', ...query });
+        if (response.kind !== 'automations') throw new Error('Could not load this automation from your computer.');
+        return response.snapshot;
+      };
+      const snapshot = await read({ jobId, limit: 10 });
+      const job = snapshot.jobs.find(entry => entry.id === jobId);
+      if (!job) throw new Error('This automation no longer exists.');
+      // A list shortens results, and the verdict sits at the end of the latest one.
+      const latest = snapshot.runs.findIndex(run => run.status !== 'skipped');
+      const runs = [...snapshot.runs];
+      if (latest >= 0) runs[latest] = (await read({ runId: runs[latest]!.id })).runs[0] ?? runs[latest]!;
+      return { job, runs };
+    }
+    if (method === 'automationApprove') {
+      const { jobId, hash, enable } = input as { jobId: string; hash: string; enable: boolean };
+      const response = await this.request({ id: uuidv7(), kind: 'automation', command: { action: 'approve-plan', jobId, hash, enable } });
+      if (response.kind !== 'automations') throw new Error('Your computer did not confirm the approval.');
+      return;
+    }
     if (method === 'notificationHealth') {
       if (!this.ready) return { available: false };
       // Repos passes the daemon's work-admission gate; presence/socket liveness does not.

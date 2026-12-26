@@ -14,6 +14,16 @@ Scheduled and manual jobs use a paired computer. Their settings, history and cre
 
 Schedules support daily, weekdays, weekly, monthly (day 1 to 28) and 1/2/3/4/6/8/12-hour intervals, with an IANA timezone. Missed runs skip by default; optional catch-up runs once. A job never overlaps itself. Provider/time/tool limits are saved per automation; these limits are not dollar budgets.
 
+## Computer readings, scripts and end dates
+
+A custom automation can also carry a plan: readings the computer takes about itself (internet connection history, disk space, daemon and worker status), a script, and an end. Agents draft the plan with `manage_automation` `action=plan`. Lucidity counts the readings, stores them with each run and compares runs, and the model only explains them. With `maxRuns` or `until`, the last run adds a verdict and turns the automation off. Trials and failed runs do not count towards the series.
+
+Readings and scripts run only after the owner approves them in Lucidity Build: open Automations, select the row, check what it will read and run, and approve. The approval is a hash of the script, readings, sources, repository and instructions, so changing any of them asks again. The app posts it to `/api/automation-approvals`, which accepts only a signed-in app, and the computer collects it from there. Approving therefore needs an API that has that route.
+
+Scripts (`node`, `shell` or `python`; no shell on Windows) get a minimal environment with no Lucidity key or provider token, a fixed folder, a time limit and a 64 KB output limit. This is not a sandbox: a script runs as the owner and can read their files, use the network and run installed tools. A process with that access could also edit the daemon's local database.
+
+The daemon keeps up to 35 days of connection events. Time it did not record, or cannot explain, is reported as unknown rather than counted as a drop or as healthy.
+
 ## Chat, MCP and the optional skill
 
 Lucid chat has a separate **Automations** capability, independent of Tasks and Memory. Enable it in the hub's **Create from chat** section or computer settings. Changing chat capabilities restarts Lucid. Code chat supplies the automation tools directly.

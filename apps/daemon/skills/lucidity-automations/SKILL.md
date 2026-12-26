@@ -41,6 +41,14 @@ Minimal general input (inside `command: {action: "save", input: ...}`):
 
 Use the user's timezone rather than copying the example. Save provider/model and sensible `timeoutMinutes` / `maxToolCalls` limits. These bounds are not guaranteed spending caps.
 
+## Computer readings, scripts and end dates
+
+Save the `agent` job first, then call `manage_automation` with `action=plan`. `data` takes `connection` (internet drop history, with daemon restarts, server restarts and sleep kept apart), `disk` and `daemon` (daemon and worker status). `script` takes `runtime` (`node`, `shell` or `python`), `source` and `timeoutSeconds`; use one only for what the readings do not cover, and print a flat JSON object on the last line so runs can be compared. `maxRuns` or `until` ends the series with a verdict.
+
+“Check my internet for 3 days, then give me a verdict” is one job: daily at the chosen time, no sources, then `{"data": ["connection"], "maxRuns": 3}`.
+
+Readings and scripts do not run until the user approves them in Lucidity Build under Automations. No tool can approve them, and any change to the script, readings, sources or brief asks again. Save the job, say what needs approval, and stop there.
+
 ## Trial, review, and schedule
 
 - `run` starts asynchronously and returns a durable run ID. Inspect `get_automation_run` until it finishes, using bounded polling. Report **started** while it is running; report success only from the completed record.
