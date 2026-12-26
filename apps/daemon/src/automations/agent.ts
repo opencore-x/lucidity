@@ -15,6 +15,7 @@ import {
 import {
   DesignResultSchema,
   planNeedsApproval,
+  isSupportedPlan,
   usesRepository,
   type AutomationInput,
   type AutomationRun,
@@ -104,6 +105,8 @@ export function createAgentAutomation(deps: {
       if (input?.workflow !== 'agent')
         throw new Error('Automation instructions are missing');
       validateInput(input);
+      if (run.plan && !isSupportedPlan(run.plan))
+        throw new Error('This automation needs a newer version of Lucidity on this computer.');
       // Checked again here, against the exact copy this run is about to use.
       if (planNeedsApproval(run.plan) && !isApproved(deps.store, run.jobId, input, run.plan!))
         throw new Error('Approve this automation in Lucidity Build, under Automations, before running it.');
@@ -168,9 +171,10 @@ export function createAgentAutomation(deps: {
             run.series.final,
           )
         : '';
-      const report = [run.data ? reportReadings(run.data, input.schedule.timezone) : '', comparison]
+      const report = [run.event?.summary, run.data ? reportReadings(run.data, input.schedule.timezone) : '', comparison]
         .filter(Boolean)
         .join('\n\n');
+      if (run.event) context['What started this run'] = run.event.summary;
       if (comparison) context['Comparison across this series, counted by code'] = comparison;
       if (run.series?.final)
         context['This is the last run of the series'] =

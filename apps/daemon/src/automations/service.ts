@@ -10,7 +10,11 @@ import {
   type AutomationInput,
   isDesignerInput,
   planNeedsApproval,
+  isSupportedPlan,
+  type AutomationRunEvent,
+  type AutomationTrigger,
 } from '@lucidity/shared';
+import { checkTriggers, type TriggerSignals, type TriggerState } from './triggers.js';
 import { clearApproval, isApproved, planHash, readApproval, saveApproval } from './approval.js';
 import { countedRuns } from './series.js';
 import { AutomationStore } from './store.js';
@@ -42,6 +46,13 @@ export function nextOccurrence(
   }
 }
 
+const TRIGGERS = 'automation-triggers';
+interface SavedTriggers {
+  key?: string;
+  since?: string;
+  states?: TriggerState[];
+}
+
 export interface AutomationServiceDeps {
   store: AutomationStore;
   admission?: WorkAdmission;
@@ -61,6 +72,7 @@ export interface AutomationServiceDeps {
   scheduledWork: () => boolean;
   now?: () => Date;
   collectGrant?: (jobId: string, hash: string) => Promise<boolean>;
+  signals?: TriggerSignals;
   changed?: () => void;
   logger?: (message: string) => void;
 }
@@ -206,6 +218,9 @@ export class AutomationService {
     if (job.enabled && job.series?.endedAt) job = { ...job, series: { since: this.now().toISOString() } };
     const origin = bindRepository && job.input ? this.deps.repositoryOrigin?.(job.input) : undefined;
     store.runtime.transaction(() => {
+      // Turning a watching automation on starts from now; what happened while it was off is not news.
+      if (job.enabled && this.watches(job) && !store.jobs().find((entry) => entry.id === job.id)?.enabled)
+        store.runtime.set(TRIGGERS, job.id, { since: this.now().toISOString() });
       store.saveJob({ ...job, updatedAt: this.now().toISOString() });
       // An approval is for exact content. Any change drops it, including a change back.
       const approval = readApproval(store, job.id);
@@ -218,6 +233,53 @@ export class AutomationService {
     });
     this.deps.changed?.();
   }
+  /** Kept while the triggers are unchanged, so approving another edit does not replay an event. */
+  private triggerStates(job: AutomationJob): TriggerState[] {
+    const saved = this.deps.store.runtime.get<SavedTriggers>(TRIGGERS, job.id);
+    return saved?.key === JSON.stringify(job.plan?.triggers) ? saved?.states ?? [] : [];
+  }
+  /** The approval and starting point of a job that is waiting for an event right now. */
+  private readyToWatch(job: AutomationJob) {
+    if (!job.enabled || !job.input || !this.watches(job) || this.awaitingApproval(job) || this.hasAccepted(job.id)) return;
+    if (job.pausedUntil && new Date(job.pausedUntil) > this.now()) return;
+    if (job.plan!.until && Date.parse(job.plan!.until) <= this.now().getTime()) return;
+    const approval = readApproval(this.deps.store, job.id);
+    if (!approval) return;
+    const since = this.deps.store.runtime.get<SavedTriggers>(TRIGGERS, job.id)?.since;
+    return { hash: approval.hash, since: Math.max(Date.parse(approval.approvedAt), since ? Date.parse(since) : 0) };
+  }
+  private checking = false;
+  /** Looks for the events approved automations wait for. Separate from the tick, which must not wait. */
+  async checkTriggers(): Promise<void> {
+    const signals = this.deps.signals;
+    if (!signals || this.checking || !this.deps.scheduledWork() || this.deps.admission?.accepting === false) return;
+    this.checking = true;
+    try {
+      for (const job of this.deps.store.jobs()) {
+        const ready = this.readyToWatch(job);
+        if (!ready) continue;
+        const check = await checkTriggers(
+          job.plan!.triggers as AutomationTrigger[],
+          this.triggerStates(job),
+          signals,
+          { approvedAt: ready.since, now: this.now().getTime(), timezone: job.schedule.timezone },
+        );
+        // It may have changed while the signals were read.
+        const current = this.deps.store.jobs().find((entry) => entry.id === job.id);
+        if (!current || this.readyToWatch(current)?.hash !== ready.hash) continue;
+        const save = (states: TriggerState[]) => this.deps.store.runtime.set(TRIGGERS, job.id,
+          { ...this.deps.store.runtime.get<SavedTriggers>(TRIGGERS, job.id), key: JSON.stringify(current.plan!.triggers), states });
+        if (check.event)
+          this.launch(current, 'agent', 'scheduled', undefined, undefined,
+            { event: check.event, commit: () => save(check.fired) });
+        else save(check.idle);
+      }
+    } catch (error) {
+      this.deps.logger?.(`Could not check automation triggers: ${String(error)}`);
+    } finally {
+      this.checking = false;
+    }
+  }
   private assertNotPast(job: AutomationJob) {
     if (job.plan?.until && Date.parse(job.plan.until) <= this.now().getTime())
       throw new Error('The end date has passed. Choose a new one before turning this on.');
@@ -227,19 +289,33 @@ export class AutomationService {
     const { maxRuns, until } = job.plan!;
     if (maxRuns && done + 1 >= maxRuns) return true;
     if (!until) return false;
+    if (job.schedule.frequency === 'manual') return Date.parse(until) <= this.now().getTime();
     const next = nextOccurrence(job.schedule, this.now());
     return Date.parse(until) <= this.now().getTime() || !next || Date.parse(next) > Date.parse(until);
   }
   private awaitingApproval(job: AutomationJob) {
-    return !!job.input && planNeedsApproval(job.plan) && !isApproved(this.deps.store, job.id, job.input, job.plan!);
+    // A plan holding anything unknown never runs, whatever was approved.
+    return !!job.input && !!job.plan && (!isSupportedPlan(job.plan) ||
+      (planNeedsApproval(job.plan) && !isApproved(this.deps.store, job.id, job.input, job.plan)));
+  }
+  private waitingReason(job: AutomationJob) {
+    return job.plan && !isSupportedPlan(job.plan)
+      ? 'This automation needs a newer version of Lucidity on this computer.'
+      : 'Approve this automation in Lucidity Build, under Automations, before running it.';
+  }
+  private watches(job: AutomationJob) {
+    return !!job.plan?.triggers?.length;
   }
   private withPlanState(job: AutomationJob): AutomationJob {
     if (!job.plan || !job.input) return job;
     const hash = planHash(job.input, job.plan);
     const approval = readApproval(this.deps.store, job.id);
+    const problem = this.triggerStates(job)
+      .flatMap((state) => (state.problem ? [state.problem] : [])).join(' ');
     return {
       ...job,
       planState: {
+        ...(problem ? { problem } : {}),
         hash,
         needsApproval: this.awaitingApproval(job),
         ...(approval?.hash === hash ? { approvedAt: approval.approvedAt } : {}),
@@ -262,7 +338,7 @@ export class AutomationService {
     // "For three days" starts counting from the approval, unless the series is already under way.
     if (job.series && !countedRuns(this.deps.store, jobId, job.series.since).length)
       job.series = { since: this.now().toISOString() };
-    if (enable && job.schedule.frequency !== 'manual') {
+    if (enable && (job.schedule.frequency !== 'manual' || this.watches(job))) {
       this.assertNotPast(job);
       this.deps.validateInput?.(job.input);
       job.enabled = job.input.enabled = true;
@@ -299,7 +375,7 @@ export class AutomationService {
           'Create a separate automation to change workflow type.',
         );
       if (command.input.enabled) {
-        if (command.input.schedule.frequency === 'manual')
+        if (command.input.schedule.frequency === 'manual' && !previous?.plan?.triggers?.length)
           throw new Error('Choose a schedule before enabling recurring runs.');
         this.deps.validateInput?.(command.input);
       }
@@ -333,13 +409,13 @@ export class AutomationService {
       const job = this.job(command.jobId);
       if (command.action === 'schedule') {
         job.schedule = command.schedule;
-        if (command.schedule.frequency === 'manual') {
+        if (command.schedule.frequency === 'manual' && !this.watches(job)) {
           job.enabled = false;
           if (job.input) job.input.enabled = false;
         }
         if (job.input) job.input.schedule = command.schedule;
       } else {
-        if (command.enabled && job.schedule.frequency === 'manual')
+        if (command.enabled && job.schedule.frequency === 'manual' && !this.watches(job))
           throw new Error(
             'Choose a schedule before turning this automation on. Run now is available anytime.',
           );
@@ -379,8 +455,7 @@ export class AutomationService {
       message = 'Approved.';
     } else if (command.action === 'run') {
       const job = this.job(command.jobId);
-      if (this.awaitingApproval(job))
-        throw new Error('Approve this automation in Lucidity Build, under Automations, before running it.');
+      if (this.awaitingApproval(job)) throw new Error(this.waitingReason(job));
       runId = this.launch(
         job,
         job.kind === 'builtin'
@@ -506,11 +581,17 @@ export class AutomationService {
     if (this.deps.admission?.accepting === false) return;
     const now = this.now();
     this.resumeAccepted(now);
+    void this.checkTriggers();
     for (const job of this.deps.store.jobs()) {
       if (!this.deps.scheduledWork() && job.id !== 'builtin:prune') continue;
       if (!job.enabled || (job.pausedUntil && new Date(job.pausedUntil) > now))
         continue;
-      if (job.schedule.frequency === 'manual') continue;
+      if (job.schedule.frequency === 'manual') {
+        if (this.watches(job) && job.plan!.until && Date.parse(job.plan!.until) <= now.getTime() && !this.hasAccepted(job.id))
+          this.saveJob({ ...job, enabled: false, ...(job.input ? { input: { ...job.input, enabled: false } } : {}),
+            series: { since: job.series?.since ?? job.plan!.until, endedAt: now.toISOString() } });
+        continue;
+      }
       // The computer can be off for the last scheduled time; the verdict is still owed.
       const overdue = job.plan?.until;
       if (overdue && Date.parse(overdue) <= now.getTime() && !job.series?.endedAt &&
@@ -580,6 +661,7 @@ export class AutomationService {
     trigger: AutomationRun['trigger'],
     parent?: AutomationRun,
     claim?: { job: AutomationJob; occurrence: string },
+    extra?: { event: AutomationRunEvent; commit: () => void },
   ): string {
     this.assertIdle(job.id);
     const run: AutomationRun = {
@@ -594,6 +676,7 @@ export class AutomationService {
       ...(this.deps.resumable?.(job) ? { workflow: { version: 1, attempts: 1, possibleAdditionalCost: false, steps: [] } } : {}),
       input: job.input,
       plan: job.plan,
+      event: extra?.event,
       ...this.seriesPosition(job, trigger),
       parentRunId: parent?.id,
       feedback: parent?.feedback ?? [],
@@ -601,7 +684,7 @@ export class AutomationService {
       selectedDirectionId:
         stage === 'implementation' ? parent?.selectedDirectionId : undefined,
     };
-    if (!this.deps.store.admit(run, claim)) return run.id;
+    if (!this.deps.store.admit(run, claim, extra?.commit)) return run.id;
     this.executeAccepted(job, run);
     return run.id;
   }
