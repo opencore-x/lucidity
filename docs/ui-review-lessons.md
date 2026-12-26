@@ -1061,3 +1061,14 @@ a 402 pt chat grew to 434 pt. Let the transcript accept the width inside its
 padding and align shorter rows to the leading edge. At 320 and 402 pt, check
 both sides of the composer, the floating controls and the text gutters.
 Repeat in the full app to check native tab transitions and actual row sizes.
+
+## Keep the Code reading position when history grows
+
+The 26 December iPhone Code fixture measured a 1,398-point displacement when
+18 older rows were inserted above the reader. The eager SwiftUI stack kept
+the same content offset, even with stable row IDs. The lazy stack with stable
+scroll targets kept the measured row in place. Measure the same visible row
+before and after a delayed page fetch. Exercise latest-message following and a
+reconnect while reading up separately. Anchor the start of the viewport so a
+reply expanding near its end leaves the reading position alone. Fade newly
+loaded rows after their full text has taken its place in the layout.
