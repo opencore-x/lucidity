@@ -17,6 +17,9 @@ export class ClaudeSession {
   pid?: number;
   sessionId?: string;
   totalCostUsd = 0;
+  /** Live background tasks. The SDK reports changes only, so a turn that takes over starts here. */
+  background = 0;
+  ambient = false;
   private connected = true;
   private closing?: Promise<void>;
   private iterator?: AsyncIterator<SDKMessage, void>;
@@ -125,12 +128,15 @@ export class ClaudeSession {
     return this.iterator.next();
   }
 
-  /** Breaking a turn's iterator must not call return() on the SDK's conversation. */
-  async *events(): AsyncGenerator<SDKMessage> {
+  /** Breaking a turn's iterator must not call return() on the SDK's conversation.
+   * `until` ends this turn's reading early; the unread event goes to the next turn. */
+  async *events(until?: () => Promise<void> | undefined): AsyncGenerator<SDKMessage> {
     for (;;) {
-      const next = this.ahead ?? this.next();
+      const next = (this.ahead ??= this.next());
+      const release = until?.();
+      const event = await (release ? Promise.race([next, release.then(() => undefined)]) : next);
+      if (!event) return;
       this.ahead = undefined;
-      const event = await next;
       if (event.done) {
         this.connected = false;
         return;

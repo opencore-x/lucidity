@@ -247,6 +247,8 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     return { status: 'unsupported', reason: 'Claude SDK 0.3.337 history contains messages, not a durable run-completion receipt. Partial text cannot establish completion.' };
   }
   private readonly turns = new LiveTurns();
+  /** Sessions whose turn was released while background jobs ran, until the next turn takes over. */
+  private readonly parked = new Map<string, { session: ClaudeSession; cwd?: string; permissionMode?: string }>();
   private readonly sessions: RetainedSessions<ClaudeSession>;
   constructor(
     private readonly options: {
@@ -271,6 +273,8 @@ export class ClaudeAgentExecutor implements AgentExecutor {
   }
   async dispose() {
     await Promise.all([this.turns.dispose(), this.sessions.dispose()]);
+    await Promise.all([...this.parked.values()].map(({ session }) => session.close()));
+    this.parked.clear();
   }
 
   async account() {
@@ -471,6 +475,26 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     // Sub-agents and background commands outlive the loop that started them. The turn stays
     // open while any are live, and `carried` holds what Claude said before they reported back.
     let background = 0;
+    let release: (() => void) | undefined;
+    let releasing: Promise<void> | undefined;
+    let released = false;
+    let handedOff = false;
+    let carriedCost: number | undefined;
+    /** Set while Claude is idle and only background jobs keep the turn open. */
+    const setWaiting = (waiting: boolean) => {
+      if (waiting === !!release) return;
+      if (waiting) {
+        let resolve!: () => void;
+        releasing = new Promise<void>((done) => { resolve = done; });
+        release = resolve;
+      } else release = releasing = undefined;
+      input.onBackgroundWait?.(waiting ? () => {
+        if (!release || ended || owner.controller.signal.aborted) return false;
+        released = true;
+        release();
+        return true;
+      } : undefined);
+    };
     const carried: string[] = [];
     let carriedSession = '';
     let grace: ReturnType<typeof setTimeout> | undefined;
@@ -493,6 +517,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       const update = message({ userPrompt: text, images }, 'now');
       input.assertRoute?.();
       started = true;
+      setWaiting(false);
       pending.add(update.uuid!);
       session!.send(update);
     }, { waitForReady: !command });
@@ -505,8 +530,14 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       const options = claudeAgentOptions(input, this.options.oauthToken, this.options.configDirectory);
       const { resume: _resume, sessionId: _id, canUseTool: _approve, ...binding } = options;
       const fingerprint = sessionBindingFingerprint(binding);
-      session = await this.sessions.take(input.resume);
-      if (session && session.fingerprint !== fingerprint) {
+      // A released turn's jobs live in this process, so its next turn keeps it even if
+      // per-turn options differ. Closing it would kill the jobs and lose their report.
+      const waiting = input.resume ? this.parked.get(input.resume) : undefined;
+      const takeover = waiting && waiting.session.isConnected && !command && !fast && !input.outputSchema &&
+        !input.isolateContext && waiting.cwd === input.cwd && waiting.permissionMode === input.permissionMode;
+      if (takeover) this.parked.delete(input.resume!);
+      session = takeover ? waiting.session : await this.sessions.take(input.resume);
+      if (!takeover && session && session.fingerprint !== fingerprint) {
         await session.close();
         reportSession(this.options.onSessionEvent, { action: 'closed', sessionId: input.resume, reason: 'configuration' });
         session = undefined;
@@ -517,6 +548,8 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       if (session) session.bind(input, owner.controller.signal, options.canUseTool);
       else session = new ClaudeSession(this.options.query ?? query, options, fingerprint, input, owner.controller.signal);
       active = session.query;
+      background = session.background;
+      hadAmbientTasks = session.ambient;
       requireClaudeSubscription(await active.accountInfo());
       if (fast) {
         const status = await active.initializationResult();
@@ -558,17 +591,22 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       session.send(initial);
       ready = true;
       owner.ready();
-      for await (const event of session.events()) {
+      for await (const event of session.events(() => releasing)) {
         owner.check();
         if (event.type === 'system' && event.subtype === 'background_tasks_changed') {
-          hadAmbientTasks ||= event.tasks.some((task) => task.ambient);
-          background = event.tasks.filter((task) => !task.ambient).length;
+          session.ambient = hadAmbientTasks ||= event.tasks.some((task) => task.ambient);
+          session.background = background = event.tasks.filter((task) => !task.ambient).length;
+          if (!background) setWaiting(false);
           // Finished work normally starts another loop. If none follows (a task was stopped,
           // say), close the input so the query ends and the turn settles with what it has.
           if (!background && carried.length) endAfterGrace();
           continue;
         }
         if (grace) { clearTimeout(grace); grace = undefined; }
+        // A background subagent's own messages carry its tool use id; Claude's do not.
+        if ((event.type === 'system' && event.subtype === 'init') ||
+            ((event.type === 'assistant' || event.type === 'stream_event' || event.type === 'user') && !event.parent_tool_use_id))
+          setWaiting(false);
         if (event.type === 'system' && event.subtype === 'init') {
           session.sessionId = event.session_id;
           input.onExecutionSettings?.({ stage: 'runtime-confirmed', sessionId: event.session_id, evidence: 'system-init',
@@ -680,6 +718,8 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           if (background > 0 && !input.outputSchema && !command) {
             if (event.result.trim()) carried.push(event.result.trim());
             carriedSession = event.session_id;
+            carriedCost = event.total_cost_usd;
+            setWaiting(true);
             continue;
           }
           if (input.outputSchema && event.structured_output === undefined)
@@ -714,6 +754,18 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         }
       }
       owner.check();
+      if (released) {
+        ended = true;
+        setWaiting(false);
+        const costUsd = carriedCost === undefined ? undefined : Math.max(0, carriedCost - session.totalCostUsd);
+        session.totalCostUsd = carriedCost ?? session.totalCostUsd;
+        session.sessionId = carriedSession;
+        session.detach();
+        this.parked.set(carriedSession, { session, cwd: input.cwd, permissionMode: input.permissionMode });
+        handedOff = true;
+        yield { type: 'done', text: carried.join('\n\n'), sessionId: carriedSession, costUsd };
+        return;
+      }
       if (carried.length) {
         ended = true;
         yield { type: 'done', text: carried.join('\n\n'), sessionId: carriedSession };
@@ -731,12 +783,21 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       throw error;
     } finally {
       ended = true;
+      setWaiting(false);
       clearTimeout(grace);
       try {
-        if (session && reusable && session.sessionId && !owner.controller.signal.aborted) {
-          session.idle();
-          await this.sessions.keep(session.sessionId, session);
-        } else await session?.close();
+        // Stop before this turn took over still stops the jobs it was about to inherit.
+        const orphan = owner.controller.signal.aborted && input.resume ? this.parked.get(input.resume) : undefined;
+        if (orphan) {
+          this.parked.delete(input.resume!);
+          await orphan.session.close();
+        }
+        if (!handedOff) {
+          if (session && reusable && session.sessionId && !owner.controller.signal.aborted) {
+            session.idle();
+            await this.sessions.keep(session.sessionId, session);
+          } else await session?.close();
+        }
       } finally { owner.close(); }
     }
   }
