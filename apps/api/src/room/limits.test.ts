@@ -41,7 +41,7 @@ async function relay(t: TestContext, limits: RelayLimits = createRelayLimits()) 
     { async receive() {} }, { async receive() {} }, limits));
   app.get('/api/computer-updates', createUpdateHandler(upgradeWebSocket, authenticate, computers, limits));
   const accepted: Socket[] = [];
-  wss.on('connection', (ws) => accepted.push((ws as unknown as { _socket: Socket })._socket));
+  wss.on('connection', (ws: unknown) => accepted.push((ws as { _socket: Socket })._socket));
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
   injectWebSocket(server);
   await once(server, 'listening');
