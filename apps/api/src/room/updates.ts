@@ -4,7 +4,7 @@ import type { WebSocket } from 'ws';
 import { DoctorRequestSchema, UpdateClientHelloSchema, UpdatePublishSchema, type UpdatePublish } from '@lucidity/shared';
 import type { RoomAuthenticator } from './index.js';
 import { computerStore, type ComputerStore } from './computers.js';
-import { credentialEpoch, trackCredential } from './credentialSockets.js';
+import { credentialEpoch, trackCredential, appEpoch, trackAppSocket } from './credentialSockets.js';
 import { refuseSocket, relayLimits, type RelayLimits } from './limits.js';
 import { computerSetupChanging, computerSetupEpoch } from './computerSetupGate.js';
 
@@ -54,7 +54,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
   return upgrade(async (context) => {
     const deviceGeneration = deviceEpoch();
     const key = context.req.header('Authorization')?.replace(/^Bearer /, '');
-    const epoch = credentialEpoch(key), deletionEpoch = accountEpoch;
+    const epoch = credentialEpoch(key), appKeyEpoch = appEpoch(key), deletionEpoch = accountEpoch;
     limits.admitNetwork(context);
     const user = await authenticate(context);
     const setupEpoch = user ? computerSetupEpoch(user.id) : 0;
@@ -84,7 +84,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
     return {
       onOpen(_event, socket) {
         if (deviceGeneration !== deviceEpoch() || !valid || (role === 'supervisor' &&
-            (!paired || computerSetupChanging(user.id) || setupEpoch !== computerSetupEpoch(user.id))) || epoch !== credentialEpoch(key) || deletionEpoch !== accountEpoch) {
+            (!paired || computerSetupChanging(user.id) || setupEpoch !== computerSetupEpoch(user.id))) || epoch !== credentialEpoch(key) || (role === 'phone' && appKeyEpoch !== appEpoch(key)) || deletionEpoch !== accountEpoch) {
           refuseSocket(socket, 4401, 'Update connection not authorized'); return;
         }
         room = rooms.get(user.id) ?? { phones: new Set() };
@@ -92,6 +92,7 @@ export function createUpdateHandler(upgrade: UpgradeWebSocket<WebSocket>, authen
         rooms.set(user.id, room);
         joined = socket;
         trackCredential(key, socket.raw);
+        if (role === 'phone') trackAppSocket(key, socket.raw);
         trackDevice(user.principal, socket.raw);
         if (socket.raw) {
           const raw = socket.raw;

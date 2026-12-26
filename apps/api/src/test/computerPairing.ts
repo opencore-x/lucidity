@@ -550,6 +550,19 @@ export function registerComputerPairingTests() {
         assert.deepEqual(await appRoutes(first), { devices: 401, share: 403 });
       });
 
+      it('loses the app sockets it already holds when it becomes the computer', async t => {
+        const key = await standalone();
+        const receive = await listen(t);
+        const phone = receive(room('phone', 'early-program'), key);
+        const update = receive(updates('phone', 'early-program'), key);
+        await joined(phone, 'presence');
+        await joined(update, 'update_state');
+        assert.deepEqual([phone.closed, update.closed], [[], []]);
+        const daemon = receive(room('daemon', 'late-host'), key);
+        await until(() => phone.closed.length > 0 && update.closed.length > 0);
+        assert.deepEqual([phone.closed, update.closed, daemon.closed], [[4401], [4401], []]);
+      });
+
       for (const [name, intent] of [
         ['a marked Desktop sign-in', { desktop: true }],
         ['a Desktop sign-in from before the marker', undefined],
