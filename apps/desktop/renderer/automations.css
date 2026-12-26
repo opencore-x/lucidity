@@ -78,7 +78,9 @@
 }
 .automation-overlay-row:hover:not(:disabled) { background: #ffffff0a; }
 .automation-overlay-row:focus-visible { outline-offset: -2px; }
-.automation-overlay-row:last-child { border-bottom: 0; }
+.automation-overlay-row:last-child:not(.automation-overlay-row-group > *), .automation-overlay-row-group:last-child > .automation-overlay-row { border-bottom: 0; }
+.automation-overlay-row-group { display: flex; align-items: center; }
+.automation-overlay-row-group > .automation-overlay-row { flex: 1; min-width: 0; }
 .automation-overlay-row svg { color: var(--accent); }
 .automation-overlay-row span, .automation-overlay-form p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .automation-overlay-row small, .automation-overlay-rows p, .automation-overlay-form p { color: var(--muted); font-size: 11px; }
@@ -191,5 +193,7 @@
 .automation-plan .automation-plan-error { color: #ffaaa4; }
 .automation-plan details { padding: 6px 0; border-top: 1px solid var(--overlay-border); }
 .automation-plan summary { cursor: pointer; }
+.automation-plan .automation-plan-chat { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 16px 0 6px; font-size: 12px; font-weight: 600; text-align: left; }
+.automation-plan-chat select { min-width: 0; font-weight: 400; }
 .automation-plan .markdown-table table { font-size: 12px; }
 .automation-plan .markdown-table :is(th, td) { min-width: 0; padding: 6px 8px; }
