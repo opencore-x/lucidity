@@ -25,6 +25,65 @@
       </div>
 
       <!-- Add new dated articles above previous entries. Keep published IDs stable for shared links. -->
+      <article class="release-entry" id="2026-12-26" aria-labelledby="queued-messages-release">
+        <header class="release-heading">
+          <div class="release-meta">
+            <a class="release-date" href="#2026-12-26" aria-label="Link to the December 26, 2026 release notes">
+              <time datetime="2026-12-26">December 26, 2026</time> <span aria-hidden="true">#</span>
+            </a>
+            <span>Desktop 0.7.0 release notes</span>
+          </div>
+          <h2 id="queued-messages-release">Your messages wait for the connection</h2>
+          <p>
+            When your computer loses internet, Code messages stay in the queue instead of failing.
+            Desktop is also quicker to type in when many worktrees are open.
+          </p>
+        </header>
+
+        <aside id="update" class="release-updates" aria-labelledby="update-heading">
+          <h3 id="update-heading">Get the update</h3>
+          <section aria-labelledby="current-desktop-installers">
+            <h4 id="current-desktop-installers">Current Desktop installers</h4>
+            {{desktopInstallers}}
+          </section>
+          <section aria-labelledby="npm-version">
+            <h4 id="npm-version">CLI &amp; daemon <span>0.19.0</span></h4>
+            <p>Available on npm</p>
+            <code>npm install -g @opencorelabs/lucidity@0.19.0</code>
+          </section>
+          <section aria-labelledby="mobile-version">
+            <h4 id="mobile-version">Mobile <span>0.25.0</span></h4>
+            <p>TestFlight and Google Play internal testing only</p>
+            <a href="/early-access">Join the mobile preview <span aria-hidden="true">↗</span></a>
+          </section>
+        </aside>
+
+        <div class="release-notes">
+          <section>
+            <h3>Unreliable connections</h3>
+            <ul>
+              <li>
+                If your computer can’t reach Claude or Codex, a new message waits for the internet and runs once when it returns.
+                A message still waiting after 24 hours pauses, and you choose whether to send it.
+              </li>
+              <li>
+                If the connection drops partway through a reply, the messages behind it stay in the queue. Resume runs them in order.
+              </li>
+              <li>Desktop reopens your last worktree even when the first load fails.</li>
+            </ul>
+          </section>
+          <section>
+            <h3>Desktop workspace</h3>
+            <ul>
+              <li>Typing stays responsive with many worktrees open and agents working.</li>
+              <li>Start an Orchestrator or a Worker from the sidebar. Workers appear under the Orchestrator that created them.</li>
+              <li>Find searches the older messages in a conversation, not only the ones on screen.</li>
+              <li>Issue and task references in Code messages open when you click them.</li>
+            </ul>
+          </section>
+        </div>
+      </article>
+
       <article class="release-entry" id="2026-12-22" aria-labelledby="december-release">
         <header class="release-heading">
           <div class="release-meta">
@@ -39,24 +98,6 @@
             conversations, and do more with image attachments.
           </p>
         </header>
-
-        <aside id="update" class="release-updates" aria-labelledby="update-heading">
-          <h3 id="update-heading">Get the update</h3>
-          <section aria-labelledby="current-desktop-installers">
-            <h4 id="current-desktop-installers">Current Desktop installers</h4>
-            {{desktopInstallers}}
-          </section>
-          <section aria-labelledby="npm-version">
-            <h4 id="npm-version">CLI &amp; daemon <span>0.18.0</span></h4>
-            <p>Available on npm</p>
-            <code>npm install -g @opencorelabs/lucidity@0.18.0</code>
-          </section>
-          <section aria-labelledby="mobile-version">
-            <h4 id="mobile-version">Mobile <span>0.25.0</span></h4>
-            <p>TestFlight and Google Play internal testing only</p>
-            <a href="/early-access">Join the mobile preview <span aria-hidden="true">↗</span></a>
-          </section>
-        </aside>
 
         <div class="release-notes">
           <section>
