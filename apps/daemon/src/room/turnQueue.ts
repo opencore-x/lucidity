@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
-import { HarnessRequestSchema, type ChatAttachment, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
+import { HarnessRequestSchema, parseAgentCommand, type ChatAttachment, type FileUploadMetadata, type HarnessRequest } from '@lucidity/shared';
 import type { TurnLogStore } from '../turnLog.js';
 import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { conversationKey } from '../runtimeStore.js';
@@ -72,6 +72,15 @@ export function turnLane(req: Request): string {
     : `room:code:${req.repoId}${req.workerId ? `:${req.workerId}` : ''}`;
 }
 
+/** A turn a person sent themselves. Only these are ended early, or taken early. */
+function personal(request: Request): request is Code {
+  return request.kind === 'code' && request.senderKind === 'human' && !request.scheduledTaskId &&
+    !request.agentMessage && !request.agentContinuationOf && !request.teamRequest;
+}
+export const WAITING_ON_JOB = 'Waiting for a background job. You can keep chatting.';
+/** An agent or scheduled turn is not ended early: its final text is what gets reported. */
+export const WAITING_ON_JOB_BUSY = 'Waiting for a background job. New messages run after it.';
+
 /** Persist before acknowledgement, resolve continuity on the computer, and never replay
  * an execution whose outcome became uncertain. The socket only observes this queue. */
 export class DurableTurnQueue {
@@ -86,6 +95,10 @@ export class DurableTurnQueue {
   private released = new Set<string>();
   private checks = new Map<string, { next: number; gap: number; since: number }>();
   private timer?: ReturnType<typeof setTimeout>;
+  /** Running turns that only wait on background jobs, and how to end each. A restart ends them anyway. */
+  private waits = new Map<string, () => boolean>();
+  /** What each running turn started with, to compare the next message against. */
+  private startedWith = new Map<string, string | undefined>();
   constructor(
     private readonly deps: {
       dir: string;
@@ -97,10 +110,12 @@ export class DurableTurnQueue {
       ready?: (request: Request) => boolean;
       skipStoppedCode?: (request: Code) => boolean;
       codeOrigin?: CodeOrigin;
-      execute: (request: Request, hold?: TurnHold) => Promise<void>;
+      execute: (request: Request, hold?: TurnHold, backgroundWait?: (release?: () => boolean) => void) => Promise<void>;
       /** Without this, a turn that cannot reach its provider fails as before. */
       offline?: OfflineOptions;
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
+      /** The model and related choices this message would run with, as one comparable value. */
+      settings?: (request: Code) => string;
     },
   ) {
     this.unsubscribeResume = deps.admission?.onResume(() => this.wake());
@@ -299,8 +314,61 @@ export class DurableTurnQueue {
     const head = this.waitingCode(entry.request)[0];
     return head && head !== entry && this.holding(head) ? head : undefined;
   }
+  /** The running turn in this conversation that only waits on a background job. */
+  private jobAhead(entry: Entry): Entry | undefined {
+    const id = this.runningBeside(entry.request.id);
+    return id && this.waits.has(id) ? this.entries.get(id) : undefined;
+  }
+  /** Whether `next` can end the waiting turn now, and if not, anything new worth telling the person. */
+  private behindJob(running: Entry, next: Entry): { release: boolean; reason?: string } {
+    const run = running.request, request = next.request;
+    // A paused, held or offline message already says why it waits.
+    if (next.state !== 'queued' || this.paused(request) || this.holding(next) || !personal(request) ||
+        this.deps.logs.runtime.get<boolean>('queue-lost', turnLane(request))) return { release: false };
+    const { afterRequestId, resume } = link(next);
+    let previous = afterRequestId;
+    while (previous && this.entries.get(previous)?.state === 'skipped') previous = link(this.entries.get(previous)!).afterRequestId;
+    const why = !personal(run) ? 'an agent or scheduled turn has to finish first'
+      : parseAgentCommand(request.prompt) ? 'commands cannot start while it is running'
+      : run.fastMode || request.fastMode ? 'Fast mode turns cannot share it'
+      : request.handoff ? 'this message switches providers'
+      : (previous ? previous !== run.id : resume !== this.session(run.id)) ? 'this message continues a different session'
+      : this.deps.settings?.(request) !== this.startedWith.get(run.id) ? 'the model settings changed'
+      : undefined;
+    return why ? { release: false, reason: `Runs after the background job, because ${why}.` } : { release: true };
+  }
+  /** End a waiting turn so the message behind it runs now, in the same provider session. */
+  private handOff(): void {
+    for (const [id, release] of this.waits) {
+      const running = this.entries.get(id);
+      if (running?.state !== 'running' || running.request.kind !== 'code') { this.waits.delete(id); continue; }
+      const lane = turnLane(running.request);
+      const next = [...this.activeEntries()].find(entry => waitingSlot(entry) && turnLane(entry.request) === lane);
+      if (!next || !sameConversation(next.request, running.request) || !this.behindJob(running, next).release) continue;
+      try {
+        // Only end the turn for a message that can start right away.
+        const resume = this.session(id);
+        if (this.deps.ready?.({ ...next.request, resume }) === false) continue;
+        this.checkOrigin(next, resume);
+      } catch { continue; }
+      if (release()) this.waits.delete(id);
+    }
+  }
+  /** The provider says a turn is now only waiting on background jobs, or has resumed work. */
+  backgroundWait(id: string, release?: () => boolean): void {
+    const entry = this.entries.get(id);
+    const waiting = this.waits.has(id);
+    if (release) this.waits.set(id, release); else this.waits.delete(id);
+    if (waiting === !!release || entry?.state !== 'running' || entry.request.kind !== 'code' || this.terminal(id) ||
+        !this.deps.logs.runtime.writable) return;
+    this.publish(id, { ...this.queueState(entry), ...(release ? {} : { message: 'Working…' }) });
+    for (const item of this.waitingCode(entry.request)) this.confirm(item.request.id);
+    this.wake();
+  }
   private queueState(entry: Entry, position?: number) {
     const holder = this.holding(entry) ? entry : this.heldAhead(entry);
+    const job = entry.state === 'queued' ? this.jobAhead(entry) : undefined;
+    const behind = job && entry.request.kind === 'code' ? this.behindJob(job, this.waitingCode(entry.request)[0]!).reason : undefined;
     return {
       type: 'queue_state',
       state: entry.state === 'running' ? 'running' : 'queued',
@@ -308,6 +376,9 @@ export class DurableTurnQueue {
       ...(position === undefined ? {} : { queuePosition: position }),
       paused: this.paused(entry.request),
       ...(entry.request.kind === 'code' ? { batch: this.batchView(turnLane(entry.request)) } : {}),
+      ...(entry.state === 'running' && this.waits.has(entry.request.id)
+        ? { backgroundWait: true, message: personal(entry.request) ? WAITING_ON_JOB : WAITING_ON_JOB_BUSY } : {}),
+      ...(behind ? { backgroundWait: true, message: behind } : {}),
       ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
       ...(this.holding(entry) ? { waiting: 'connection' as const } : {}),
       // Followers carry the sentence too, so apps that only show the newest message still say why.
@@ -420,7 +491,7 @@ export class DurableTurnQueue {
     this.remember(entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (lost) this.pauseForLoss(turnLane(request));
-    if (this.paused(request) || this.heldAhead(entry)) this.confirm(request.id);
+    if (this.paused(request) || this.heldAhead(entry) || this.jobAhead(entry)) this.confirm(request.id);
     this.noteBatch(turnLane(request));
     this.wake();
   }
@@ -485,6 +556,7 @@ export class DurableTurnQueue {
     queueMicrotask(() => {
       this.pumping = false;
       if (this.stopped || this.deps.admission?.accepting === false || !this.deps.logs.runtime.writable) return;
+      this.handOff();
       const occupied = new Set<string>();
       for (const entry of this.activeEntries()) {
         const { id } = entry.request;
@@ -549,6 +621,7 @@ export class DurableTurnQueue {
                 }
                 this.save({ ...current, state: 'running' });
                 this.released.delete(id);
+                if (current.request.kind === 'code') this.startedWith.set(id, this.deps.settings?.(current.request));
                 let held = false;
                 const hold: TurnHold | undefined = this.deps.offline && (async failure => {
                   held = await this.hold({ ...current, state: 'running' }, failure);
@@ -563,7 +636,7 @@ export class DurableTurnQueue {
                   resume: previous.resume,
                   queue: false,
                   afterRequestId: undefined,
-                }, hold);
+                }, hold, release => this.backgroundWait(id, release));
                 if (held) {
                   // Stop can land while the held attempt is still closing down.
                   if (this.terminal(id)?.type === 'cancelled') this.save({ ...this.entries.get(id)!, state: 'skipped', action: 'cancel' });
@@ -583,6 +656,8 @@ export class DurableTurnQueue {
           })
           .finally(() => {
             this.scheduled.delete(id);
+            this.waits.delete(id);
+            this.startedWith.delete(id);
             this.settleBatch(turnLane(entry.request), id);
             this.wake();
           });
