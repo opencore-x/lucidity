@@ -9,6 +9,7 @@ const RETRY = new Set([408, 429, 500, 502, 503, 504]);
 export const PART_BYTES = 16 * 1024 * 1024;
 
 const sha256 = data => createHash('sha256').update(data).digest('hex');
+const md5 = data => createHash('md5').update(data).digest('base64');
 const hmac = (key, data) => createHmac('sha256', key).update(data).digest();
 const encode = value => encodeURIComponent(value).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 const queryString = query => Object.entries(query).map(([key, value]) => `${encode(key)}=${encode(value)}`).sort().join('&');
@@ -58,7 +59,8 @@ export function r2Client({ accountId, bucket, accessKeyId, secretAccessKey,
       const response = await send('HEAD', key);
       if (response.status === 404) return null;
       if (response.status !== 200) throw failure('HEAD', key, response);
-      return { bytes: Number(response.headers.get('content-length')) };
+      return { bytes: Number(response.headers.get('content-length')),
+        sha512: response.headers.get('x-amz-meta-sha512') ?? undefined };
     },
 
     async list() {
@@ -74,11 +76,13 @@ export function r2Client({ accountId, bucket, accessKeyId, secretAccessKey,
       return objects;
     },
 
-    /** Multipart, so a dropped connection costs one part. If-None-Match makes
-     * completion fail instead of replacing an object that already exists. */
-    async upload(key, path, bytes) {
+    /** Multipart, so a dropped connection costs one part. R2 rejects a part whose
+     * Content-MD5 differs, and If-None-Match makes completion fail instead of replacing
+     * an object. R2 cannot check SHA-512, so the declared one is only recorded. */
+    async upload(key, path, bytes, sha512) {
       const created = await send('POST', key, { query: { uploads: '' },
-        headers: { 'content-type': 'application/gzip', 'cache-control': 'public, max-age=31536000, immutable' } });
+        headers: { 'content-type': 'application/gzip', 'cache-control': 'public, max-age=31536000, immutable',
+          'x-amz-meta-sha512': sha512 } });
       const uploadId = created.status === 200 && xmlText(created.text, 'UploadId');
       if (!uploadId) throw failure('POST', key, created);
       let completed = false;
@@ -89,7 +93,8 @@ export function r2Client({ accountId, bucket, accessKeyId, secretAccessKey,
           const body = Buffer.alloc(Math.min(partBytes, bytes - offset));
           const { bytesRead } = await file.read(body, 0, body.length, offset);
           if (bytesRead !== body.length) throw Error(`Could not read ${path}`);
-          const sent = await send('PUT', key, { query: { partNumber: String(number), uploadId }, body });
+          const sent = await send('PUT', key, { query: { partNumber: String(number), uploadId }, body,
+            headers: { 'content-md5': md5(body) } });
           const etag = sent.headers.get('etag');
           if (sent.status !== 200 || !etag) throw failure('PUT', key, sent);
           parts.push(`<Part><PartNumber>${number}</PartNumber><ETag>${etag}</ETag></Part>`);
