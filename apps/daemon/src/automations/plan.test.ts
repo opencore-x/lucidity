@@ -10,9 +10,10 @@ import { AutomationStore } from './store.js';
 import { AutomationService } from './service.js';
 import { createAgentAutomation } from './agent.js';
 import { createGrantCollector } from './approval.js';
+import type { ReadComputer } from './measure.js';
 import { OUTPUT_LIMIT_BYTES, runScript, scriptValues } from './script.js';
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, computer?: ReadComputer) {
   const directory = mkdtempSync(join(tmpdir(), 'lucid-plan-'));
   const store = new AutomationStore(join(directory, 'automations'));
   const prompts: string[] = [];
@@ -29,6 +30,7 @@ function fixture(t: TestContext) {
     },
   };
   const agent = createAgentAutomation({
+    computer,
     directory,
     store,
     providers: { claude: provider, codex: provider },
@@ -198,6 +200,74 @@ test('a script gets none of the daemon environment and is held to its limits', a
   );
   setTimeout(() => cancel.abort(), 100);
   await assert.rejects(running);
+});
+
+test('three daily runs end in a verdict and turn the automation off', async (t) => {
+  const f = fixture(t, async (kinds, from, to) => {
+    assert.deepEqual([...kinds], ['connection']);
+    const drops = readings.shift()!;
+    windows.push([from, to]);
+    return {
+      connection: {
+        drops, downSeconds: drops * 60, longestSeconds: drops ? 60 : 0, daemonRestarts: 0,
+        serverRestarts: 0, sleeps: 0, unknown: 0, unknownSeconds: 0, outages: [],
+      },
+    };
+  });
+  const readings = [9, 2, 0, 5];
+  const windows: [number, number][] = [];
+  const { jobId } = await f.service.command({ action: 'save', input: f.input('Is my internet getting better?') });
+  await f.service.command({ action: 'plan', jobId: jobId!, plan: { data: ['connection'], maxRuns: 3 } });
+  await f.approve();
+  const approvedAt = Date.parse(f.job().series!.since);
+
+  // A trial does not use up one of the three.
+  const trial = await f.run();
+  assert.equal(trial.series?.final, false);
+
+  for (const day of [26, 27, 28]) {
+    f.advance(`2026-12-${day}T13:00:10Z`);
+    f.service.tick();
+    await f.settled(f.store.runs()[0]!.id);
+  }
+  const [last, second, first] = f.store.runs();
+  assert.deepEqual([first!.series?.index, second!.series?.index, last!.series?.index], [1, 2, 3]);
+  assert.equal(last!.series?.final, true);
+  assert.equal(windows[1]![0], approvedAt, 'the first scheduled run starts at the approval, whatever the trial saw');
+  assert.equal(windows[2]![0], windows[1]![1]);
+  assert.match(last!.summary, /Verdict over 3 runs/);
+  assert.match(last!.summary, /7 connection drops/);
+  assert.match(last!.summary, /Explained\./);
+  assert.doesNotMatch(second!.summary, /Verdict/);
+  assert.equal(f.job().enabled, false);
+  assert.ok(f.job().series?.endedAt);
+
+  // Turning it back on begins a new series.
+  f.advance('2026-12-29T09:00:00Z');
+  await f.service.command({ action: 'enable', jobId: jobId!, enabled: true });
+  assert.equal(f.job().series?.endedAt, undefined);
+  assert.notEqual(Date.parse(f.job().series!.since), approvedAt);
+});
+
+test('an end date alone needs no approval, and a missed last run still gives the verdict', async (t) => {
+  const f = fixture(t);
+  const { jobId } = await f.service.command({ action: 'save', input: f.input() });
+  await assert.rejects(
+    f.service.command({ action: 'plan', jobId: jobId!, plan: { until: '2026-12-01T00:00:00Z' } }),
+    /in the future/,
+  );
+  await f.service.command({ action: 'plan', jobId: jobId!, plan: { until: '2026-12-28T00:00:00Z' } });
+  assert.equal(f.job().planState?.needsApproval, false);
+  // The computer was off across the last scheduled time and past the end date.
+  f.advance('2026-12-29T08:00:00Z');
+  f.service.tick();
+  const run = await f.settled(f.store.runs()[0]!.id);
+  assert.equal(run.series?.final, true);
+  assert.equal(f.job().enabled, false);
+  await assert.rejects(
+    f.service.command({ action: 'enable', jobId: jobId!, enabled: true }),
+    /end date has passed/,
+  );
 });
 
 test('only a flat JSON object on the last line is compared', () => {

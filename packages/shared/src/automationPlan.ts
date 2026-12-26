@@ -21,15 +21,30 @@ export const AutomationPlanInputSchema = z
   .object({
     data: z.array(z.enum(AUTOMATION_DATA)).max(AUTOMATION_DATA.length).default([]),
     script: AutomationScriptSchema.optional(),
+    /** The series ends at this time, or after this many scheduled runs, with a verdict on the last. */
+    until: z.string().datetime().optional(),
+    maxRuns: z.number().int().min(1).max(366).optional(),
   })
   .strict()
-  .refine((plan) => !!plan.script || !!plan.data.length, 'Add something for this automation to do');
+  .refine((plan) => !!plan.script || !!plan.data.length || !!plan.until || !!plan.maxRuns,
+    'Add something for this automation to do');
 /** Read side. Kinds added later must not make an older app reject the snapshot. */
 export const AutomationPlanSchema = z.object({
   data: z.array(z.string()).default([]),
   script: z
     .object({ runtime: z.string(), source: z.string(), timeoutSeconds: z.number() })
     .optional(),
+  until: z.string().datetime().optional(),
+  maxRuns: z.number().optional(),
+});
+export const AutomationSeriesSchema = z.object({
+  since: z.string().datetime(),
+  endedAt: z.string().datetime().optional(),
+});
+export const AutomationRunSeriesSchema = z.object({
+  since: z.string().datetime(),
+  index: z.number(),
+  final: z.boolean(),
 });
 export const AutomationPlanStateSchema = z.object({
   hash: z.string(),

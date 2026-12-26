@@ -41,6 +41,60 @@ export function duration(seconds: number) {
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
 }
 
+type Measured = { startedAt: string; data: AutomationRunData };
+
+/** The runs of one series side by side, and what they add up to. */
+export function compareRuns(runs: Measured[], timezone: string, final: boolean): string {
+  const day = (value: string) =>
+    new Date(value).toLocaleString('en-GB', { timeZone: timezone, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const names = [...new Set(runs.flatMap((run) => Object.keys(run.data.script?.values ?? {})))].slice(0, 6);
+  const cell = (value: string | number | undefined) => String(value ?? 'n/a').replace(/\|/g, '/').replace(/\n/g, ' ');
+  const columns: [string, (data: AutomationRunData) => string | number | undefined][] = [];
+  if (runs.some((run) => run.data.connection))
+    columns.push(
+      ['Drops', (data) => data.connection?.drops],
+      ['Down', (data) => data.connection && duration(data.connection.downSeconds)],
+      ['Longest', (data) => data.connection && duration(data.connection.longestSeconds)],
+      ['Unknown', (data) => data.connection && duration(data.connection.unknownSeconds)],
+    );
+  if (runs.some((run) => run.data.disk))
+    columns.push(['Free disk', (data) => data.disk && formatSpace(data.disk.freeBytes)]);
+  for (const name of names) columns.push([name, (data) => data.script?.values?.[name]]);
+  if (!columns.length) return '';
+  const row = (cells: (string | number | undefined)[]) => `| ${cells.map(cell).join(' | ')} |`;
+  const lines = [
+    row(['Run', ...columns.map(([title]) => title)]),
+    row(['---', ...columns.map(() => '---')]),
+    ...runs.map((run) => row([day(run.startedAt), ...columns.map(([, value]) => value(run.data))])),
+  ];
+  if (!final) return lines.join('\n');
+  const verdict = [`**Verdict over ${runs.length} ${runs.length === 1 ? 'run' : 'runs'}**`];
+  const links = runs.flatMap((run) => (run.data.connection ? [{ at: run.startedAt, ...run.data.connection }] : []));
+  if (links.length) {
+    const sum = (key: 'drops' | 'downSeconds' | 'unknownSeconds') => links.reduce((total, link) => total + link[key], 0);
+    const ranked = [...links].sort((a, b) => a.downSeconds - b.downSeconds || a.drops - b.drops);
+    verdict.push(sum('drops')
+      ? `- ${sum('drops')} connection drops, ${duration(sum('downSeconds'))} down in total.`
+      : '- No connection drops were recorded.');
+    if (links.length > 1 && sum('drops'))
+      verdict.push(`- Worst: ${day(ranked.at(-1)!.at)} (${ranked.at(-1)!.drops} drops). Best: ${day(ranked[0]!.at)} (${ranked[0]!.drops} drops).`);
+    if (sum('unknownSeconds'))
+      verdict.push(`- ${duration(sum('unknownSeconds'))} could not be judged, so treat this as incomplete.`);
+  }
+  const disks = runs.flatMap((run) => (run.data.disk ? [run.data.disk.freeBytes] : []));
+  if (disks.length > 1)
+    verdict.push(`- Free disk went from ${formatSpace(disks[0]!)} to ${formatSpace(disks.at(-1)!)}.`);
+  for (const name of names) {
+    const values = runs.flatMap((run) => {
+      const value = run.data.script?.values?.[name];
+      return typeof value === 'number' ? [value] : [];
+    });
+    if (values.length > 1)
+      verdict.push(`- ${name}: ${values[0]} to ${values.at(-1)}, lowest ${Math.min(...values)}, highest ${Math.max(...values)}.`);
+  }
+  return [...lines, '', ...verdict].join('\n');
+}
+
 /** Written by code, so it stays right even when no model is available to explain it. */
 export function reportReadings(data: AutomationRunData, timezone: string): string {
   const time = (value: string) =>
