@@ -6,6 +6,7 @@ import { accountDevices, eq, and, isNull } from '@lucidity/db';
 import { db } from '../lib/db.js';
 import { getCurrentUser } from '../lib/auth.js';
 import { devicePrincipal } from '../lib/devicePrincipal.js';
+import { isComputerKey } from '../lib/computerHostAuth.js';
 import { accountDeviceRoster, deviceRegistrationProofs, registerDevice, renameAccountDevice, removeAccountDevice, reviewAccountDevices } from '../lib/accountDevices.js';
 import { badRequestError, unauthorizedError } from '../lib/errors.js';
 import { deviceConnected } from '../room/deviceSockets.js';
@@ -15,7 +16,7 @@ const router = new Hono();
 router.use('*', bodyLimit({ maxSize: 4096, onError: c => c.json({ error: 'Device request is too large.' }, 413) }));
 async function identity(c: Parameters<typeof getCurrentUser>[0]) {
   const user = await getCurrentUser(c), auth = devicePrincipal(c);
-  if (!auth || auth.authKind === 'api-key') throw unauthorizedError('Use an app sign-in to manage devices.');
+  if (!auth || auth.authKind === 'api-key' || (auth.authKind === 'credential' && await isComputerKey(user.id, auth.principal))) throw unauthorizedError('Use an app sign-in to manage devices.');
   return { user, auth };
 }
 router.put('/current', async c => {

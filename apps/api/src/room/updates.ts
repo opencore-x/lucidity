@@ -36,7 +36,16 @@ function report(room: Room, phone: Phone) {
 
 const authenticateDefault: RoomAuthenticator = async (context) => {
   const { getCurrentUser } = await import('../lib/auth.js');
-  try { const user = await getCurrentUser(context); const { devicePrincipal } = await import('../lib/devicePrincipal.js'); return { id: user.id, principal: devicePrincipal(context)?.principal }; } catch { return null; }
+  try {
+    const user = await getCurrentUser(context);
+    const { devicePrincipal } = await import('../lib/devicePrincipal.js');
+    const auth = devicePrincipal(context);
+    if (context.req.query('role') === 'phone' && auth?.authKind === 'credential') {
+      const { isComputerKey } = await import('../lib/computerHostAuth.js');
+      if (await isComputerKey(user.id, auth.principal)) return null;
+    }
+    return { id: user.id, principal: auth?.principal };
+  } catch { return null; }
 };
 
 /** Separate from the AI room: supervisor ownership and status survive child replacement. */
