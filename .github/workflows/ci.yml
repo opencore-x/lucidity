@@ -29,7 +29,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Verify CI selection and release guards for every change
-        run: node --test .github/*.test.mjs scripts/prerelease/*.test.mjs
+        run: node --test .github/*.test.mjs scripts/prerelease/*.test.mjs scripts/daemon-archives/*.test.mjs
       - id: scope
         env:
           CI_API_PACKAGE: ${{ inputs.api_package == true }}
