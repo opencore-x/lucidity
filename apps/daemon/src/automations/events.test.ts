@@ -2,7 +2,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor } from '@lucidity/runtime';
@@ -349,7 +349,8 @@ test('approvals from before triggers and actions still match, and anything new d
   assert.equal(hash({ actions: [task] }), hash({ actions: [{ limit: 1, projectId: null, kind: 'create-task' }] }));
 });
 
-test('a draft PR leaves the checkout alone, runs no hook and stays in its folder', async (t) => {
+/** A bare origin and a clone of it, so a draft PR runs real Git. */
+function repository(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'lucid-pr-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const remote = join(root, 'remote.git');
@@ -367,6 +368,15 @@ test('a draft PR leaves the checkout alone, runs no hook and stays in its folder
   git(checkout, 'add', 'README.md');
   git(checkout, 'commit', '-qm', 'init');
   git(checkout, 'push', '-q', 'origin', 'HEAD:main');
+  return { root, remote, checkout, git };
+}
+
+const gitCommand: Command = async (_file, args, options) =>
+  execFileSync('git', args, { cwd: options.cwd, input: options.input, encoding: 'utf8',
+    env: { ...process.env, ...options.env }, stdio: ['pipe', 'pipe', 'ignore'] }).trim();
+
+test('a draft PR leaves the checkout alone, runs no hook and stays in its folder', async (t) => {
+  const { root, remote, checkout, git } = repository(t);
   const hook = join(checkout, '.git/hooks/pre-push');
   writeFileSync(hook, `#!/bin/sh\ntouch "${join(root, 'hook-ran')}"\nexit 1\n`);
   chmodSync(hook, 0o755);
@@ -375,9 +385,7 @@ test('a draft PR leaves the checkout alone, runs no hook and stays in its folder
 
   const created: string[][] = [];
   const command: Command = async (file, args, options) => {
-    if (file === 'git')
-      return execFileSync('git', args, { cwd: options.cwd, input: options.input, encoding: 'utf8',
-        env: { ...process.env, ...options.env }, stdio: ['pipe', 'pipe', 'ignore'] }).trim();
+    if (file === 'git') return gitCommand(file, args, options);
     if (args[1] === 'list') return created.length ? '[{"url":"https://example.test/pr/1"}]' : '[]';
     if (args[1] === 'view') return '{"defaultBranchRef":{"name":"main"}}';
     created.push(args);
@@ -399,4 +407,51 @@ test('a draft PR leaves the checkout alone, runs no hook and stays in its folder
   assert.equal(existsSync(join(root, 'hook-ran')), false);
   for (const path of ['../escape.md', '.github/workflows/x.yml', 'a/.git/config', '/etc/hosts', 'a\\b'])
     assert.throws(() => approvedPath('docs', path), /approved folder/);
+});
+
+test('a pushed branch with no PR is opened on retry only when it is this automation\'s own work', async (t) => {
+  const { remote, checkout, git } = repository(t);
+  const creates: string[][] = [];
+  const command: Command = async (file, args, options) => {
+    if (file === 'git') return gitCommand(file, args, options);
+    if (args[1] === 'list') return '[]';
+    if (args[1] === 'view') return '{"defaultBranchRef":{"name":"main"}}';
+    creates.push(args);
+    if (creates.length === 1) throw new Error('gh pr: something went wrong');
+    return 'https://example.test/pr/2';
+  };
+  const draft = createDraftPr(() => checkout, command);
+  const action = { kind: 'draft-pr' as const, repoId: 'fixture/repo', folder: 'docs/reports', limit: 1 };
+  const proposal = (title: string) => ({ kind: 'draft-pr' as const, title, body: 'Numbers.',
+    files: [{ path: 'today.md', content: `${title}\n` }] });
+  const signal = new AbortController().signal;
+  const context = (branch: string) => ({ branch, jobName: 'Report' });
+  await assert.rejects(draft(proposal('First wording'), action, context('lucidity/automation-retry'), signal), /something went wrong/);
+  const pushed = git(remote, 'rev-parse', 'lucidity/automation-retry');
+
+  // The base moving on must not stop the retry, and the branch is not pushed again.
+  git(checkout, 'commit', '-q', '--allow-empty', '-m', 'later');
+  git(checkout, 'push', '-q', '--no-verify', 'origin', 'HEAD:main');
+  const retried = await draft(proposal('Second wording'), action, context('lucidity/automation-retry'), signal);
+  assert.equal(retried.status, 'done');
+  assert.equal(git(remote, 'rev-parse', 'lucidity/automation-retry'), pushed);
+  assert.equal(creates[1]![creates[1]!.indexOf('--title') + 1], 'First wording');
+  assert.match(creates[1]![creates[1]!.indexOf('--body') + 1]!, /^Numbers\.\n\nOpened as a draft/);
+
+  // Someone else's branch of the same name: a file outside the folder, then more than one commit.
+  const foreign = async (branch: string, files: string[]) => {
+    git(checkout, 'switch', '-qc', branch, 'origin/main');
+    for (const file of files) {
+      mkdirSync(join(checkout, file, '..'), { recursive: true });
+      writeFileSync(join(checkout, file), 'theirs\n');
+      git(checkout, 'add', file);
+      git(checkout, 'commit', '-qm', file);
+    }
+    git(checkout, 'push', '-q', '--no-verify', 'origin', `HEAD:${branch}`);
+    const result = await draft(proposal('Mine'), action, context(branch), signal);
+    assert.equal(result.status, 'refused', branch);
+  };
+  await foreign('lucidity/automation-outside', ['elsewhere.md']);
+  await foreign('lucidity/automation-two', ['docs/reports/a.md', 'docs/reports/b.md']);
+  assert.equal(creates.length, 2);
 });
