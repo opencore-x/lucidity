@@ -1,7 +1,8 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentExecutor } from '@lucidity/runtime';
@@ -15,6 +16,8 @@ import type { ConnectionEvent } from '../connectionHistory.js';
 import { AutomationStore } from './store.js';
 import { AutomationService } from './service.js';
 import { createAgentAutomation } from './agent.js';
+import { stableId } from './actions.js';
+import { approvedPath, createDraftPr, type Command } from './draftPr.js';
 import { overdueFrom, type OverdueTask, type Release, type TriggerSignals } from './triggers.js';
 
 const GB = 1024 ** 3;
@@ -22,7 +25,9 @@ const START = Date.parse('2026-12-26T12:00:00Z');
 
 function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), 'lucid-events-'));
+  const notes = mkdtempSync(join(tmpdir(), 'lucid-events-notes-'));
   let now = START;
+  const tasks = new Map<string, Record<string, unknown>>();
   const prompts: string[] = [];
   const signal = {
     free: 100 * GB,
@@ -36,6 +41,7 @@ function fixture(t: TestContext) {
     releases: async () => signal.releases,
     overdueTasks: async () => signal.overdue,
   };
+  const reply = { actions: [] as unknown[] };
   const provider: AgentExecutor = {
     name: 'fake',
     async run() {
@@ -43,7 +49,19 @@ function fixture(t: TestContext) {
     },
     async *runStream(input) {
       prompts.push(input.userPrompt);
-      yield { type: 'done', text: JSON.stringify({ outcome: 'ready', summary: 'Looked.' }) };
+      yield { type: 'done', text: JSON.stringify({ outcome: 'ready', summary: 'Looked.', actions: reply.actions }) };
+    },
+  };
+  const api = {
+    async request<T>(endpoint: string, options?: RequestInit): Promise<T> {
+      if (options?.method === 'POST') {
+        const body = JSON.parse(String(options.body));
+        assert.ok(!tasks.has(body.id), 'the same task was posted twice');
+        tasks.set(body.id, body);
+        return { identifier: `LUCI-${tasks.size}` } as T;
+      }
+      if (!tasks.has(endpoint.split('/').at(-1)!)) throw new Error('API error (404): Task not found');
+      return {} as T;
     },
   };
   const grants = new Set<string>();
@@ -53,6 +71,7 @@ function fixture(t: TestContext) {
     const agent = createAgentAutomation({
       directory,
       store,
+      actions: { api, notesPath: notes, draftPr: async () => ({ status: 'done', url: 'https://example.test/pr/1' }) },
       providers: { claude: provider, codex: provider },
       config: { repos: [], repoRoots: [] } as unknown as DaemonConfig,
     });
@@ -74,6 +93,7 @@ function fixture(t: TestContext) {
   t.after(async () => {
     await current.service.stop();
     rmSync(directory, { recursive: true, force: true });
+    rmSync(notes, { recursive: true, force: true });
   });
   const settle = async () => {
     for (;;) {
@@ -82,8 +102,11 @@ function fixture(t: TestContext) {
     }
   };
   return {
+    notes,
+    tasks,
     prompts,
     signal,
+    reply,
     get store() {
       return current.store;
     },
@@ -125,10 +148,12 @@ function fixture(t: TestContext) {
   };
 }
 
-test('low disk starts one run per event, across a restart', async (t) => {
+test('low disk starts one run per event, across a restart, and creates one task', async (t) => {
   const f = fixture(t);
+  f.reply.actions = [{ kind: 'create-task', title: 'Free some disk space' }];
   await f.approved({
     triggers: [{ kind: 'disk-below', gigabytes: 10, cooldownMinutes: 60 }],
+    actions: [{ kind: 'create-task', projectId: null, limit: 1 }],
   });
   await f.check();
   assert.equal(f.runs().length, 0);
@@ -141,6 +166,8 @@ test('low disk starts one run per event, across a restart', async (t) => {
   assert.equal(run!.status, 'completed', run!.error);
   assert.equal(run!.event?.kind, 'disk-below');
   assert.match(run!.summary, /Free disk is 4\.0 GB, below the 10 GB limit/);
+  assert.match(run!.summary, /Created task: “Free some disk space” \(LUCI-1\)/);
+  assert.equal(f.tasks.size, 1);
 
   await f.restart();
   f.later(120);
@@ -163,6 +190,8 @@ test('low disk starts one run per event, across a restart', async (t) => {
   f.later(60);
   await f.check();
   assert.equal(f.runs().length, 3);
+  assert.equal(f.tasks.size, 1, 'the same task title is not created again within a day');
+  assert.match(f.runs()[0]!.summary, /Skipped task/);
 });
 
 test('a lost connection is reported once, after the computer is back', async (t) => {
@@ -222,6 +251,41 @@ test('a date without a time is overdue only the next day', () => {
   assert.equal(overdueFrom([task], new Date('2026-12-27T01:00:00Z'), 'UTC').length, 1);
 });
 
+test('actions outside the approval are refused and retries make no duplicates', async (t) => {
+  const f = fixture(t);
+  f.reply.actions = [
+    { kind: 'add-note', title: 'Disk report', content: 'All fine.' },
+    { kind: 'add-note', title: 'Second note', content: 'Over the limit.' },
+    { kind: 'draft-email', subject: 'Internet drops', body: 'Three drops today.' },
+    { kind: 'create-task', title: 'Not approved' },
+    { kind: 'send-email', title: 'Never' },
+    { kind: 'draft-pr', title: 'Sneaky', files: [{ path: 'a.md', content: 'a' }], merge: true },
+  ];
+  const jobId = await f.approved({
+    actions: [
+      { kind: 'add-note', folder: 'Reports', limit: 1 },
+      { kind: 'draft-email', folder: 'Drafts', to: ['isp@example.com'], limit: 1 },
+    ],
+  });
+  await f.service.command({ action: 'run', jobId });
+  await f.settle();
+  const [run] = f.runs();
+  assert.deepEqual(run!.actions?.map((action) => action.status),
+    ['done', 'refused', 'done', 'refused', 'refused', 'refused']);
+  assert.equal(f.tasks.size, 0);
+  assert.match(readFileSync(join(f.notes, 'Reports/Disk report.md'), 'utf8'), /All fine\./);
+  const draft = readFileSync(join(f.notes, 'Drafts/Email draft - Internet drops.md'), 'utf8');
+  assert.match(draft, /It has not been sent/);
+  assert.match(draft, /mailto:isp@example\.com\?subject=Internet%20drops/);
+
+  await f.service.command({ action: 'run', jobId });
+  await f.settle();
+  assert.deepEqual(f.runs()[0]!.actions?.slice(0, 3).map((action) => action.status), ['skipped', 'refused', 'skipped']);
+  assert.deepEqual(readdirSync(join(f.notes, 'Reports')), ['Disk report.md']);
+  assert.equal(stableId('k', START), stableId('k', START + 60_000));
+  assert.match(stableId('k', START), /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
 test('a plan this version does not understand is refused, whatever was approved', async (t) => {
   const f = fixture(t);
   const jobId = await f.approved({ triggers: [{ kind: 'disk-below', gigabytes: 10, cooldownMinutes: 60 }] });
@@ -249,7 +313,7 @@ test('approvals from before triggers and actions still match, and anything new d
     createHash('sha256').update(automationApprovalContent(input, { ...plan, ...value })).digest('hex');
   const released = '45a6515e1ce905802dcc1e30ab8350956f59b85546887e1541fccfdd7f105e78';
   assert.equal(hash({}), released);
-  assert.equal(hash({ triggers: [], until: '2027-01-01T00:00:00Z', maxRuns: 3 }), released);
+  assert.equal(hash({ triggers: [], actions: [], until: '2027-01-01T00:00:00Z', maxRuns: 3 }), released);
   const task = { kind: 'create-task', projectId: null, limit: 1 };
   const changes = [
     { triggers: [{ kind: 'disk-below', gigabytes: 10, cooldownMinutes: 60 }] },
@@ -262,4 +326,56 @@ test('approvals from before triggers and actions still match, and anything new d
   ];
   assert.equal(new Set([released, ...changes.map(hash)]).size, changes.length + 1);
   assert.equal(hash({ actions: [task] }), hash({ actions: [{ limit: 1, projectId: null, kind: 'create-task' }] }));
+});
+
+test('a draft PR leaves the checkout alone, runs no hook and stays in its folder', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'lucid-pr-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const remote = join(root, 'remote.git');
+  const checkout = join(root, 'checkout');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, {
+    cwd, encoding: 'utf8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.test' },
+  }).trim();
+  git(root, 'init', '-q', '--bare', '-b', 'main', remote);
+  git(root, 'clone', '-q', remote, checkout);
+  git(checkout, 'config', 'user.name', 'T');
+  git(checkout, 'config', 'user.email', 't@example.test');
+  git(checkout, 'config', 'commit.gpgsign', 'false');
+  writeFileSync(join(checkout, 'README.md'), 'hello\n');
+  git(checkout, 'add', 'README.md');
+  git(checkout, 'commit', '-qm', 'init');
+  git(checkout, 'push', '-q', 'origin', 'HEAD:main');
+  const hook = join(checkout, '.git/hooks/pre-push');
+  writeFileSync(hook, `#!/bin/sh\ntouch "${join(root, 'hook-ran')}"\nexit 1\n`);
+  chmodSync(hook, 0o755);
+  writeFileSync(join(checkout, 'README.md'), 'unsaved work\n');
+  const before = [git(checkout, 'rev-parse', 'HEAD'), git(checkout, 'status', '--porcelain')];
+
+  const created: string[][] = [];
+  const command: Command = async (file, args, options) => {
+    if (file === 'git')
+      return execFileSync('git', args, { cwd: options.cwd, input: options.input, encoding: 'utf8',
+        env: { ...process.env, ...options.env }, stdio: ['pipe', 'pipe', 'ignore'] }).trim();
+    if (args[1] === 'list') return created.length ? '[{"url":"https://example.test/pr/1"}]' : '[]';
+    if (args[1] === 'view') return '{"defaultBranchRef":{"name":"main"}}';
+    created.push(args);
+    return 'https://example.test/pr/1';
+  };
+  const draft = createDraftPr(() => checkout, command);
+  const proposal = { kind: 'draft-pr' as const, title: 'Add the report', body: 'Numbers.',
+    files: [{ path: 'today.md', content: 'report\n' }] };
+  const action = { kind: 'draft-pr' as const, repoId: 'fixture/repo', folder: 'docs/reports', limit: 1 };
+  const context = { branch: 'lucidity/automation-abc', jobName: 'Report' };
+  const signal = new AbortController().signal;
+  const first = await draft(proposal, action, context, signal);
+  assert.equal(first.status, 'done');
+  assert.ok(created[0]!.includes('--draft'));
+  assert.equal(git(remote, 'show', 'lucidity/automation-abc:docs/reports/today.md'), 'report');
+  assert.equal((await draft(proposal, action, context, signal)).status, 'skipped');
+  assert.equal(created.length, 1);
+  assert.deepEqual([git(checkout, 'rev-parse', 'HEAD'), git(checkout, 'status', '--porcelain')], before);
+  assert.equal(existsSync(join(root, 'hook-ran')), false);
+  for (const path of ['../escape.md', '.github/workflows/x.yml', 'a/.git/config', '/etc/hosts', 'a\\b'])
+    assert.throws(() => approvedPath('docs', path), /approved folder/);
 });

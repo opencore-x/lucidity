@@ -7,6 +7,7 @@ import {
   AutomationRunSeriesSchema,
   AutomationSeriesSchema,
   AutomationRunEventSchema,
+  AutomationRunActionSchema,
 } from './automationPlan.js';
 
 const id = z.string().min(1).max(120);
@@ -271,6 +272,7 @@ export const AutomationRunSchema = z.object({
   data: AutomationRunDataSchema.optional(),
   series: AutomationRunSeriesSchema.optional(),
   event: AutomationRunEventSchema.optional(),
+  actions: z.array(AutomationRunActionSchema).optional(),
   acknowledgedAt: z.string().datetime().optional(),
   directions: z.array(DesignDirectionSchema).default([]),
   tasteDraft: z.string().optional(),
