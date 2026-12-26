@@ -58,6 +58,7 @@ import organizationRouter from './routes/organizations.js';
 import requestRouter from './routes/requests.js';
 import notificationRouter from './routes/notifications.js';
 import { receiverPath, webhookAutomationRouter, webhookReceiverRouter } from './routes/webhookAutomations.js';
+import { createAutomationApprovalRouter } from './routes/automationApprovals.js';
 import standupRouter from './routes/standup.js';
 import dayPlanRouter from './routes/dayPlans.js';
 import { createDayPlanDraftRouter } from './routes/dayPlanDrafts.js';
@@ -159,6 +160,7 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/agent-requests', repositoryRequestsRouter);
   app.route('/api/notifications', notificationRouter);
   app.route('/api/webhook-automations', webhookAutomationRouter);
+  app.route('/api/automation-approvals', createAutomationApprovalRouter());
   app.route(receiverPath, webhookReceiverRouter);
   app.route('/api/standup', standupRouter);
   app.route('/api/day-plans', dayPlanningRouter);
