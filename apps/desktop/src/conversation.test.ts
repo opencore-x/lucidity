@@ -703,3 +703,20 @@ test('a message waiting for a connection sits in the queue with the reason, then
   assert.deepEqual(done.messages.map(message => [message.role, message.text]), [['user', 'Change the header'], ['assistant', 'Done']]);
   assert.deepEqual(done.queue, []);
 });
+
+test('a turn waiting on a background job says so, and a message it keeps queued says why', () => {
+  const waiting = 'Waiting for a background job. You can keep chatting.', why = 'Runs after the background job, because the model settings changed.';
+  const held = run([{ seq: 1, type: 'delta', text: 'Started the upload.' }, { seq: 2, type: 'queue_state', state: 'running', backgroundWait: true, message: waiting }]);
+  const kept = { ...run([{ seq: 1, type: 'queue_state', state: 'queued', backgroundWait: true, message: why }]), requestId: second, prompt: 'And then?' };
+  const view = conversationView('workspace', [held, kept]);
+  assert.equal(liveTranscriptActivity(view.messages)?.message.waitingOnJob, waiting);
+  assert.equal(view.queue[0].note, why);
+
+  const resumed = mergeRun(held, run([{ seq: 3, type: 'queue_state', state: 'running', message: 'Working…' }]));
+  assert.equal(liveTranscriptActivity(conversationView('workspace', [resumed]).messages)?.message.waitingOnJob, undefined);
+  const released = mergeRun(held, run([{ seq: 3, type: 'done', text: 'Started the upload.' }], true));
+  const answered = { ...run([{ seq: 1, type: 'queue_state', state: 'running' }, { seq: 2, type: 'done', text: 'Four.' }], true), requestId: second, prompt: 'And then?' };
+  const settled = conversationView('workspace', [released, answered]);
+  assert.deepEqual(settled.messages.map(message => message.text), ['Started on mobile', 'Started the upload.', 'And then?', 'Four.']);
+  assert.ok(settled.messages.every(message => !message.waitingOnJob));
+});
