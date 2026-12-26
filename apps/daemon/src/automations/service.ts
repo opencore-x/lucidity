@@ -260,27 +260,30 @@ export class AutomationService {
     if (!signals || this.checking || !this.deps.scheduledWork() || this.deps.admission?.accepting === false) return;
     this.checking = true;
     try {
+      // One automation that cannot be checked must not silence the others.
       for (const job of this.deps.store.jobs()) {
-        const ready = this.readyToWatch(job);
-        if (!ready) continue;
-        const check = await checkTriggers(
-          job.plan!.triggers as AutomationTrigger[],
-          this.triggerStates(job),
-          signals,
-          { approvedAt: ready.since, now: this.now().getTime(), timezone: job.schedule.timezone },
-        );
-        // It may have changed while the signals were read.
-        const current = this.deps.store.jobs().find((entry) => entry.id === job.id);
-        if (!current || this.readyToWatch(current)?.hash !== ready.hash) continue;
-        const save = (states: TriggerState[]) => this.deps.store.runtime.set(TRIGGERS, job.id,
-          { ...this.deps.store.runtime.get<SavedTriggers>(TRIGGERS, job.id), key: JSON.stringify(current.plan!.triggers), states });
-        if (check.event)
-          this.launch(current, 'agent', 'scheduled', undefined, undefined,
-            { event: check.event, commit: () => save(check.fired) });
-        else save(check.idle);
+        try {
+          const ready = this.readyToWatch(job);
+          if (!ready) continue;
+          const check = await checkTriggers(
+            job.plan!.triggers as AutomationTrigger[],
+            this.triggerStates(job),
+            signals,
+            { approvedAt: ready.since, now: this.now().getTime(), timezone: job.schedule.timezone },
+          );
+          // It may have changed while the signals were read.
+          const current = this.deps.store.jobs().find((entry) => entry.id === job.id);
+          if (!current || this.readyToWatch(current)?.hash !== ready.hash) continue;
+          const save = (states: TriggerState[]) => this.deps.store.runtime.set(TRIGGERS, job.id,
+            { ...this.deps.store.runtime.get<SavedTriggers>(TRIGGERS, job.id), key: JSON.stringify(current.plan!.triggers), states });
+          if (check.event)
+            this.launch(current, 'agent', 'scheduled', undefined, undefined,
+              { event: check.event, commit: () => save(check.fired) });
+          else save(check.idle);
+        } catch (error) {
+          this.deps.logger?.(`Could not check the triggers of ${job.id}: ${String(error)}`);
+        }
       }
-    } catch (error) {
-      this.deps.logger?.(`Could not check automation triggers: ${String(error)}`);
     } finally {
       this.checking = false;
     }
