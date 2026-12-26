@@ -1074,3 +1074,12 @@ reply expanding near its end leaves the reading position alone. Fade newly
 loaded rows after their full text has taken its place in the layout. Include a
 short chat with a queued draft. Programmatic following briefly reports a gap to
 the bottom, so the Code composer should tuck away only during a user gesture.
+
+## Use visible hold feedback as the Send cutoff
+
+Separate tap and hold deadlines left a gap where lifting a finger did nothing.
+In Code, use the start of the ring as the cutoff for ordinary Send. Start its
+delay when the zero-duration recognizer activates. In the iPhone fixture,
+starting from its begin callback let a 500 ms press queue, even though the
+timing tests passed. Check a slow release with no turn, a release before the
+ring, a release while it fills, and the completed hold with a running turn.
