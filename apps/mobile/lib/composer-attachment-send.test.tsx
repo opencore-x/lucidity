@@ -43,6 +43,8 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
   fromPicker = false, attachment = image) {
   let account = 'fixture-account', computer = 'fixture-computer', scope = 'revision-1', connection = 'online';
   let sessionId: string | undefined;
+  let turnId: string | undefined;
+  let steer: ((text: string, expectedTurnId?: string) => Promise<void>) | undefined;
   let transfer = deferred();
   const takeover = deferred();
   let takeoverSignal: AbortSignal | undefined;
@@ -119,6 +121,10 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
     '@/lib/androidTheme': { ANDROID_ACCENT: { dark: '#0a84ff' }, SURFACES: { dark: {} } },
     '@/lib/icons/sfToLucide': hosts, '@/lib/shellCommands': { shellDraftCommand: noop },
     '../../modules/composer-keyboard': { composerKeyboard: noop }, 'expo-router': { useRouter: () => ({}) },
+    '@lucidity/shared': { parseAgentCommand: noop },
+    'react-native-svg': { default: 'Svg', Circle: 'Circle', Path: 'Path' },
+    './CodeSendButton': { CodeSendButton: ({ label, ...props }: { label: string }) =>
+      React.createElement('CodeSendButton', { ...props, accessibilityLabel: label }) },
     './CommandHints': hosts, './ComposerPanel': hosts, './ComposerCard': hosts, './FileAttachment': hosts,
   };
   modules['./roomClient'] = modules['@/lib/roomClient'];
@@ -137,7 +143,8 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
     return persist();
   };
   const render = () => <LucidComposer ref={ref} draftKey={key} draftScope={scope} commandSessionId={sessionId} placeholder="Ask"
-    feature={key === 'chat' ? 'ask' : 'code'} role={key === 'chat' ? 'chat' : 'code'} onSubmit={onSubmit} />;
+    feature={key === 'chat' ? 'ask' : 'code'} role={key === 'chat' ? 'chat' : 'code'}
+    steerTurnId={turnId} onSteer={steer} onSubmit={onSubmit} />;
   let view!: ReactTestRenderer;
   await act(async () => { view = create(render()); });
   t.after(() => act(() => view.unmount()));
@@ -152,6 +159,17 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
   });
   return {
     sent, calls, draft: () => drafts[key], press, buttons,
+    steer: (expectedTurnId?: string) => act(async () => {
+      const [button] = buttons('Send message');
+      assert.ok(button);
+      void button.props.onSteer(expectedTurnId);
+    }),
+    turn: (id?: string, run?: typeof steer) => act(async () => {
+      turnId = id;
+      steer = run;
+      view.update(render());
+    }),
+    notice: (text: string) => view.root.findAll(node => node.props.children === text).length > 0,
     release: () => act(async () => transfer.resolve()),
     failUpload: () => act(async () => transfer.reject(new Error('Upload interrupted'))),
     retryTransfer: () => { transfer = deferred(); },
@@ -316,3 +334,44 @@ test('changing workspaces aborts a pending control takeover before any image sub
   assert.equal(f.sent.length, 0);
   assert.deepEqual(f.draft(), { text: 'Keep this draft', images: [image] });
 });
+
+for (const platform of ['ios', 'android'] as const) {
+  test(`${platform}: holding Send never queues an unavailable, offline or retargeted draft`, async t => {
+    const box = await fixture(t, platform, 'code', 'Change direction', true);
+    const calls: string[] = [];
+    const steer = async (text: string) => { calls.push(text); };
+    await box.steer();
+    assert.ok(box.notice('There is no active turn to influence. Your draft is kept.'));
+    await box.turn('replacement', steer);
+    await box.steer('finished');
+    assert.ok(box.notice('There is no active turn to influence. Your draft is kept.'));
+    await box.context({ connection: 'offline' });
+    await box.steer('replacement');
+    assert.ok(box.notice('Offline. Fixture'));
+    assert.equal(box.draft()?.text, 'Change direction');
+    assert.deepEqual(calls, []);
+    assert.deepEqual(box.sent, []);
+  });
+
+  test(`${platform}: steering retains a rejected draft and clears it only after confirmation`, async t => {
+    const box = await fixture(t, platform, 'code', 'Change direction', true);
+    await box.turn('turn', async () => { throw new Error('This daemon cannot steer.'); });
+    await box.steer('turn');
+    assert.ok(box.notice('This daemon cannot steer. Your draft is kept.'));
+    assert.equal(box.draft()?.text, 'Change direction');
+    const accepted = deferred();
+    const requests: unknown[][] = [];
+    await box.turn('turn', async (text, target) => {
+      requests.push([text, target]);
+      await accepted.promise;
+    });
+    await box.steer('turn');
+    await box.steer('turn');
+    await box.press();
+    assert.deepEqual(requests, [['Change direction', 'turn']]);
+    assert.deepEqual(box.sent, []);
+    assert.equal(box.draft()?.text, 'Change direction');
+    await act(async () => accepted.resolve());
+    assert.equal(box.draft()?.text, '');
+  });
+}

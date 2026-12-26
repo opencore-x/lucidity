@@ -1540,10 +1540,10 @@ function useLucidAskState() {
     [openRepo]
   );
 
-  const steer = React.useCallback(async (session: string, text: string): Promise<void> => {
+  const steer = React.useCallback(async (session: string, text: string, expectedTurnId?: string): Promise<void> => {
     const active = stoppableTurn(sessionsRef.current[session] ?? []);
     const client = clientRef.current;
-    if (!client || !active?.requestId) throw new Error('There is no active turn to influence. Your draft is kept.');
+    if (!client || !active?.requestId || (expectedTurnId && active.requestId !== expectedTurnId)) throw new Error('There is no active turn to influence. Your draft is kept.');
     const requestId = await client.steer(active.requestId, text);
     setSessions(previous => ({ ...previous, [session]: [
       ...(previous[session] ?? []),

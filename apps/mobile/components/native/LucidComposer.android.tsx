@@ -8,6 +8,7 @@ import { useAgentCommands } from '@/hooks/useAgentCommands';
 import { useAgentModels } from '@/hooks/useAgentModels';
 import { agentModelLabel, composerModelPreferences } from '@/lib/agentModels';
 import { CommandHints } from './CommandHints';
+import { CodeSendButton } from './CodeSendButton';
 import { ComposerPanel } from './ComposerPanel';
 import {
   agentCommandHints,
@@ -15,6 +16,7 @@ import {
   commandDraftProblem,
 } from '@/lib/agentCommands';
 import { useRouter } from 'expo-router';
+import { shellDraftCommand } from '@/lib/shellCommands';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
 import { useComputerDraftStore } from '@/stores/computerDraftStore';
 import { getSharedRoomClient } from '@/lib/roomClient';
@@ -33,7 +35,7 @@ import {
 } from 'react-native';
 import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 
-import { effortLabel } from '@lucidity/shared';
+import { effortLabel, parseAgentCommand } from '@lucidity/shared';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import { COLORS } from '@/lib/theme';
@@ -242,8 +244,9 @@ export const LucidComposer = React.forwardRef<
     placeholder: string;
     onSubmit: (text: string, images?: ComposerImage[], later?: string) => void | false | Promise<void | false>;
     validateReply?: (text: string) => void;
+    onSteer?: (text: string, expectedTurnId?: string) => Promise<void>;
+    steerTurnId?: string;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
-    onSteer?: (text: string) => Promise<void>;
     onStop?: () => void;
     disabled?: boolean;
     voice?: ComposerVoice;
@@ -262,6 +265,8 @@ export const LucidComposer = React.forwardRef<
     placeholder,
     onSubmit,
     validateReply,
+    onSteer,
+    steerTurnId,
     onStop,
     disabled = false,
     voice,
@@ -478,17 +483,22 @@ export const LucidComposer = React.forwardRef<
     disabled, supportsImages, images, text: () => valueRef.current, availability,
     pickerBusy: videoWork.busy, upload: videoWork.upload, cancelUpload: videoWork.cancel,
     submit: onSubmit, clear: clearDraft, notice: setNotice,
+    steer: onSteer, steerTurnId,
   });
   const attachmentStatus = submission.phase === 'sending' ? 'Sending message…'
     : videoWork.status || (submission.phase === 'preparing' ? 'Preparing to send…' : '');
   const cancelAttachment = submission.phase === 'preparing' ? submission.cancel : videoWork.cancel;
-  const submit = () => {
+  const submit = (intent: 'send' | 'steer' = 'send', held?: { turnId?: string }) => {
     if (submission.isSubmitting() || disabled) return;
     setNotice(null);
     const v = valueRef.current.trim();
     try { validateReply?.(v); }
     catch (error) {
       setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
+      return;
+    }
+    if (intent === 'steer' && shellDraftCommand(v) !== undefined) {
+      setNotice({ text: 'Shell commands can’t be sent to the current turn.' });
       return;
     }
     const problem = commandDraftProblem(v, {
@@ -498,11 +508,11 @@ export const LucidComposer = React.forwardRef<
       images: images.length,
       ...commandCatalog,
     });
-    if (problem) {
-      setNotice({ text: problem });
+    if (problem || (intent === 'steer' && parseAgentCommand(v))) {
+      setNotice({ text: problem ?? 'Use Send to run this command.' });
       return;
     }
-    return submission.send();
+    return submission.send(intent, held);
   };
 
   // The mic that opens a session: offered while the field is empty.
@@ -738,6 +748,21 @@ export const LucidComposer = React.forwardRef<
                   }>
                   <SfIcon name="waveform" size={28} color={accent} />
                 </Pressable>
+              ) : feature === 'code' ? (
+                <View style={styles.codeSend}>
+                  <CodeSendButton
+                    key={draftKey}
+                    disabled={disabled || !!submission.phase}
+                    hasDraft={hasContent}
+                    label={submission.phase ? 'Sending message' : 'Send message'}
+                    color={accent}
+                    turnId={steerTurnId}
+                    onPress={() => void submit()}
+                    onSteer={turnId => void submit('steer', { turnId })}>
+                    <SfIcon name="arrow.up.circle.fill" size={28}
+                      color={hasContent && !disabled && !submission.phase ? accent : MUTED_GRAY} />
+                  </CodeSendButton>
+                </View>
               ) : (
                 <Pressable
                   onPress={() => submit()}
@@ -787,6 +812,7 @@ const styles = StyleSheet.create({
   },
   controls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   codeField: { minHeight: 56, lineHeight: 24, textAlignVertical: 'top' },
+  codeSend: { margin: -7 },
   sendControls: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   spacer: { flex: 1 },
   attach: { alignItems: 'center', justifyContent: 'center' },

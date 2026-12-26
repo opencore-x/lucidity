@@ -748,11 +748,11 @@ export function useWorktrees() {
       : undefined);
   }, [workerRecovery, workerTurnCallbacks]);
 
-  const steer = React.useCallback(async (workerId: string, text: string): Promise<void> => {
+  const steer = React.useCallback(async (workerId: string, text: string, expectedTurnId?: string): Promise<void> => {
     const lane = stateRef.current.workers[workerId];
     const active = lane && stoppableTurn(lane.messages);
     const client = getSharedRoomClient();
-    if (!client || !active?.requestId) throw new Error('This worktree has no running turn. Your draft is kept.');
+    if (!client || !active?.requestId || (expectedTurnId && active.requestId !== expectedTurnId)) throw new Error('This worktree has no running turn. Your draft is kept.');
     const requestId = await client.steer(active.requestId, text);
     setState(previous => {
       const current = previous.workers[workerId];

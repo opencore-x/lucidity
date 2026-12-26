@@ -25,7 +25,7 @@ import { noteChatRender, perf } from '@/lib/perfMeter';
 import { watchFrames } from '@/lib/perfMonitor';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { useOutboxQueue } from '@/hooks/useOutboxQueue';
-import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages, stoppableTurn } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
@@ -1051,7 +1051,7 @@ export function ChatSurface({
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false | Promise<void | false>;
   /** Send a queued message to the running turn instead of starting a later turn. */
-  onSteer?: (text: string) => Promise<void>;
+  onSteer?: (text: string, expectedTurnId?: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
   onResumeQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
@@ -1755,7 +1755,11 @@ export function ChatSurface({
                 placeholder={placeholder ?? ''}
                 validateReply={codeReply?.prepare}
                 onSubmit={(text, images, later) => onSubmit?.(text, images, later, codeReply?.prepare(text))}
-                onSteer={onSteer}
+                steerTurnId={stoppableTurn(messages)?.requestId}
+                onSteer={onSteer && (async (text, expectedTurnId) => {
+                  if (codeReply?.prepare(text)) throw new Error('Use Send to queue your tagged reply.');
+                  await onSteer(text, expectedTurnId);
+                })}
                 onStop={sending ? onStop : undefined}
                 onChangeText={onChangeText}
                 voice={voice}

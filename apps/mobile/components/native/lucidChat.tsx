@@ -33,7 +33,7 @@ import { watchFrames } from '@/lib/perfMonitor';
 import { useDockedKeyboard } from '@/hooks/useDockedKeyboard';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { useOutboxQueue } from '@/hooks/useOutboxQueue';
-import { activityAfterLinkedReports, canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { activityAfterLinkedReports, canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, stoppableTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import { DecisionDetails, DecisionDock, DecisionProvider, DecisionSummary, useDecisionComposer } from '@/components/native/decisions';
 import { readyToSend } from '@/lib/readyToSend';
@@ -1128,7 +1128,7 @@ export function ChatSurface({
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false | Promise<void | false>;
   /** Send a queued message to the running turn instead of starting a later turn. */
-  onSteer?: (text: string) => Promise<void>;
+  onSteer?: (text: string, expectedTurnId?: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
   onResumeQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
@@ -1745,9 +1745,10 @@ export function ChatSurface({
                     return onSubmit?.(reply ? quoteCodeSelection(text, reply.selectedText) : decisions.prepare(text), images, later, reply);
                   }}
                   shell={shell}
-                  onSteer={onSteer && (async text => {
+                  steerTurnId={stoppableTurn(messages)?.requestId}
+                  onSteer={onSteer && (async (text, expectedTurnId) => {
                     if (codeReply?.prepare(text)) throw new Error('Use Send to queue your tagged reply.');
-                    await onSteer(text);
+                    await onSteer(text, expectedTurnId);
                   })}
                   onStop={sending && !stopInNavbar ? onStop : undefined}
                   onChangeText={onChangeText}
