@@ -1505,7 +1505,8 @@ test('an automation result shows in the chosen chat without becoming a message o
     const turn = { id: uuidv7(), kind: 'code' as const, mode: 'in-place' as const, senderKind: 'human' as const, repoId: 'repo', prompt: 'Watch the disk' };
     f.store.accept(turn);
     const post = { runId: uuidv7(), name: 'Low disk', text: 'Build caches use most of the space.' };
-    assert.deepEqual(f.registry.postAutomation({ repoId: 'repo' }, post), { status: 'skipped', detail: 'That chat was busy.' });
+    assert.equal(f.registry.postAutomation({ repoId: 'repo' }, post).status, 'waiting');
+    assert.equal((await f.registry.command({ action: 'history', repoId: 'repo', checkout: true })).runs?.length, 1);
     f.store.append(turn.id, { type: 'done', text: 'I will.' });
     assert.equal(f.registry.postAutomation({ repoId: 'repo' }, post).status, 'posted');
     assert.equal(f.registry.postAutomation({ repoId: 'repo' }, post).status, 'posted');
@@ -1529,5 +1530,19 @@ test('an automation result shows in the chosen chat without becoming a message o
     assert.deepEqual(f.registry.postAutomation({ repoId: 'repo', workerId }, { ...post, runId: uuidv7() }),
       { status: 'skipped', detail: 'That chat is archived.' });
     assert.equal(f.registry.postAutomation({ repoId: 'gone' }, post).status, 'skipped');
+  } finally { f.close(); }
+});
+
+test('a result that was waiting for a chat is dropped once that chat has been cleared', async () => {
+  const f = fixture();
+  try {
+    const turn = { id: uuidv7(), kind: 'code' as const, mode: 'in-place' as const, senderKind: 'human' as const, repoId: 'repo', prompt: 'Watch' };
+    f.store.accept(turn);
+    const post = { runId: uuidv7(), name: 'Low disk', text: 'Full.' };
+    assert.equal(f.registry.postAutomation({ repoId: 'repo' }, post).status, 'waiting');
+    f.store.append(turn.id, { type: 'done', text: 'Done.' });
+    await f.registry.command({ action: 'clear-history', repoId: 'repo', checkout: true, revision: '0' });
+    assert.deepEqual(f.registry.postAutomation({ repoId: 'repo' }, post), { status: 'skipped', detail: 'That chat was cleared.' });
+    assert.deepEqual((await f.registry.command({ action: 'history', repoId: 'repo', checkout: true })).runs, []);
   } finally { f.close(); }
 });

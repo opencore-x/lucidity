@@ -29,6 +29,7 @@ function fixture(t: TestContext) {
   let now = START;
   const tasks = new Map<string, Record<string, unknown>>();
   const posts: { chat: { repoId: string }; post: { runId: string; text: string } }[] = [];
+  const room = { busy: false, turnEnded: () => {} };
   const prompts: string[] = [];
   const signal = {
     free: 100 * GB,
@@ -81,7 +82,12 @@ function fixture(t: TestContext) {
       now: () => new Date(now),
       signals,
       collectGrant: async (jobId, hash) => grants.delete(`${jobId}:${hash}`),
+      onTurnEnd: (listener) => {
+        room.turnEnded = listener;
+        return () => {};
+      },
       postChat: (chat, post) => {
+        if (room.busy) return { status: 'waiting' };
         posts.push({ chat, post });
         return { status: 'posted' };
       },
@@ -110,6 +116,7 @@ function fixture(t: TestContext) {
     notes,
     tasks,
     posts,
+    room,
     prompts,
     signal,
     reply,
@@ -303,6 +310,37 @@ test('the result goes to the approved chat and never without approval', async (t
   await f.service.command({ action: 'plan', jobId, plan: { data: [], chat: { repoId: 'fixture/other' } } });
   await assert.rejects(f.service.command({ action: 'run', jobId }), /Approve this automation/);
   assert.equal(f.posts.length, 1);
+});
+
+test('a result for a busy chat is posted once when the turn ends, even across a restart', async (t) => {
+  const f = fixture(t);
+  const jobId = await f.approved({ chat: { repoId: 'fixture/repo' } });
+  f.room.busy = true;
+  await f.service.command({ action: 'run', jobId });
+  await f.settle();
+  assert.equal(f.runs()[0]!.chatPost?.status, 'waiting');
+  await f.restart();
+  f.service.tick();
+  assert.equal(f.posts.length, 0, 'still busy');
+  f.service.start();
+  f.room.busy = false;
+  f.room.turnEnded();
+  await new Promise((resolve) => setImmediate(resolve));
+  f.service.tick();
+  f.service.deliverPosts();
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.runs()[0]!.chatPost?.status, 'posted');
+
+  // Changed while it waited: nothing is posted, then or later.
+  f.room.busy = true;
+  await f.service.command({ action: 'run', jobId });
+  await f.settle();
+  await f.service.command({ action: 'plan', jobId, plan: { data: [], chat: { repoId: 'fixture/other' } } });
+  f.room.busy = false;
+  f.service.deliverPosts();
+  f.service.deliverPosts();
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.runs()[0]!.chatPost?.status, 'skipped');
 });
 
 test('a plan this version does not understand is refused, whatever was approved', async (t) => {

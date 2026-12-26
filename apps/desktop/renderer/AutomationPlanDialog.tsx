@@ -186,6 +186,7 @@ export function AutomationPlanDialog({ jobId, online, onChanged, onClose }: {
           {run.event && <p className="automation-plan-note">Started because: {run.event.summary}</p>}
           <MessageMarkdown text={run.summary} workspacePath="" onOpenFile={ignoreFileLink} onError={setError} />
           {run.chatPost && <p className="automation-plan-note">{run.chatPost.status === 'posted' ? 'Posted in the chat.'
+            : run.chatPost.status === 'waiting' ? `Waiting for the chat. ${run.chatPost.detail ?? ''}`
             : `Not posted in the chat. ${run.chatPost.detail ?? ''}`}</p>}
         </details>)}
       </section>
