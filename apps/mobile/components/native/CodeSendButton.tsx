@@ -10,7 +10,8 @@ import * as Haptics from 'expo-haptics';
 import Svg, { Circle } from 'react-native-svg';
 
 const HOLD_MS = 1000;
-const TAP_MS = 220;
+const PREVIEW_MS = 275;
+const HIT_SIZE = 44;
 const RING_RADIUS = 16;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
@@ -23,12 +24,12 @@ export function CodeSendButton({ children, disabled, hasDraft, label, color, tur
   color: string;
   turnId?: string;
   onPress: () => void;
-  onSteer: (expectedTurnId?: string) => void;
+  onSteer: (expectedTurnId: string) => void;
 }) {
+  const previewClock = useSharedValue(0);
+  const previewShown = useSharedValue(false);
   const progress = useSharedValue(0);
   const growth = useSharedValue(0);
-  const holding = useSharedValue(false);
-  const target = useSharedValue<string | undefined>(undefined);
   const currentTurn = useSharedValue(turnId);
   const reduceMotion = useReducedMotion();
   const actions = React.useRef({ onPress, onSteer });
@@ -41,48 +42,52 @@ export function CodeSendButton({ children, disabled, hasDraft, label, color, tur
   const begin = React.useCallback(() => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
   }, []);
-  const complete = React.useCallback((requestId?: string) => {
+  const complete = React.useCallback((requestId: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     actions.current.onSteer(requestId);
   }, []);
 
-  const gesture = React.useMemo(() => {
-    const tap = Gesture.Tap().enabled(!disabled).maxDuration(TAP_MS)
-      .shouldCancelWhenOutside(true)
-      // Recognizer callbacks run after render and read the latest actions on the JS thread.
-      // eslint-disable-next-line react-hooks/refs
-      .onEnd((_, success) => {
-        if (success) scheduleOnRN(activate);
-      });
-    const hold = Gesture.LongPress().enabled(!disabled && hasDraft)
-      .minDuration(HOLD_MS).maxDistance(44).shouldCancelWhenOutside(true)
-      .onBegin(() => {
-        target.set(currentTurn.get());
-        holding.set(true);
-        progress.set(0);
-        // Reduced Motion preserves the progress indicator and suppresses only the scale.
-        progress.set(withTiming(1, { duration: HOLD_MS, easing: Easing.linear, reduceMotion: ReduceMotion.Never }));
-        growth.set(withTiming(1, { duration: 140 }));
-        scheduleOnRN(begin);
-      })
+  const gesture = React.useMemo(() =>
+    Gesture.LongPress().enabled(!disabled)
+      .minDuration(0).maxDistance(HIT_SIZE * Math.SQRT2).shouldCancelWhenOutside(true)
+      // The worklet schedules callbacks that read the latest actions on the JS thread.
       // eslint-disable-next-line react-hooks/refs
       .onStart(() => {
-        progress.set(1);
-        scheduleOnRN(complete, target.get());
+        const target = currentTurn.get();
+        if (!hasDraft || !target) return;
+        previewClock.set(0);
+        previewClock.set(withTiming(1, { duration: PREVIEW_MS, reduceMotion: ReduceMotion.Never }, ready => {
+          if (!ready || currentTurn.get() !== target) return;
+          // The same transition starts feedback and commits this press to steering.
+          previewShown.set(true);
+          growth.set(withTiming(1, { duration: 140 }));
+          scheduleOnRN(begin);
+          progress.set(0.01);
+          progress.set(withTiming(1, {
+            duration: HOLD_MS - PREVIEW_MS, easing: Easing.linear, reduceMotion: ReduceMotion.Never,
+          }, filled => {
+            if (filled) scheduleOnRN(complete, target);
+          }));
+        }));
       })
-      .onFinalize(() => {
+      // eslint-disable-next-line react-hooks/refs
+      .onFinalize((_, released) => {
+        const showedPreview = previewShown.get();
+        cancelAnimation(previewClock);
         cancelAnimation(progress);
-        holding.set(false);
-        growth.set(withTiming(0, { duration: 140 }));
-      });
-    return Gesture.Race(hold, tap);
-  }, [activate, begin, complete, currentTurn, disabled, growth, hasDraft, holding, progress, target]);
+        if (showedPreview) {
+          previewShown.set(false);
+          growth.set(withTiming(0, { duration: 140 }));
+        }
+        if (released && !showedPreview) scheduleOnRN(activate);
+      }),
+  [activate, begin, complete, currentTurn, disabled, growth, hasDraft, previewClock, previewShown, progress]);
 
   const face = useAnimatedStyle(() => ({
     transform: [{ scale: reduceMotion ? 1 : 1 + 0.2 * growth.get() }],
   }));
   const ring = useAnimatedProps(() => ({
-    opacity: holding.get() && progress.get() > 0 ? 1 : 0,
+    opacity: previewShown.get() ? 1 : 0,
     strokeDashoffset: RING_LENGTH * (1 - progress.get()),
   }));
 
@@ -91,13 +96,13 @@ export function CodeSendButton({ children, disabled, hasDraft, label, color, tur
       <View collapsable={false} style={styles.hitTarget} testID="code-send"
         accessible accessibilityRole="button" accessibilityLabel={label}
         accessibilityState={{ disabled, busy: label === 'Sending message' }}
-        accessibilityActions={hasDraft
+        accessibilityActions={hasDraft && turnId
           ? [{ name: 'activate' }, { name: 'steer', label: 'Send to current turn' }]
           : [{ name: 'activate' }]}
         onAccessibilityTap={() => { if (!disabled) activate(); }}
         onAccessibilityAction={({ nativeEvent }) => {
           if (disabled) return;
-          if (nativeEvent.actionName === 'steer') complete(turnId);
+          if (nativeEvent.actionName === 'steer' && hasDraft && turnId) complete(turnId);
           if (nativeEvent.actionName === 'activate') activate();
         }}>
         <Animated.View pointerEvents="none" style={[styles.face, face]} importantForAccessibility="no-hide-descendants">
@@ -114,6 +119,6 @@ export function CodeSendButton({ children, disabled, hasDraft, label, color, tur
 }
 
 const styles = StyleSheet.create({
-  hitTarget: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  hitTarget: { width: HIT_SIZE, height: HIT_SIZE, alignItems: 'center', justifyContent: 'center' },
   face: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
 });

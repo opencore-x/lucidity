@@ -20,6 +20,7 @@ const compile = (path: string) => ts.transpileModule(readFileSync(new URL(path, 
 const sources = {
   ios: compile('../components/native/LucidComposer.tsx'),
   android: compile('../components/native/LucidComposer.android.tsx'),
+  sendButton: compile('../components/native/CodeSendButton.tsx'),
   submission: compile('../hooks/useComposerSubmission.ts'),
   upload: compile('../hooks/useVideoAttachment.ts'),
   preupload: compile('./imagePreupload.ts'),
@@ -39,8 +40,53 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
+function pressClock() {
+  type Animation = { value: number; duration: number; finish?: (finished: boolean) => void };
+  let now = 0;
+  const pending = new Map<object, { at: number; step: () => void }>();
+  const useSharedValue = (initial: unknown) => React.useState(() => {
+    let value = initial;
+    const shared = {
+      get: () => value,
+      set: (next: unknown) => {
+        pending.delete(shared);
+        if (typeof next === 'object' && next && 'duration' in next) {
+          const animation = next as Animation;
+          pending.set(shared, { at: now + animation.duration, step: () => {
+            value = animation.value;
+            animation.finish?.(true);
+          } });
+        } else value = next;
+      },
+    };
+    return shared;
+  })[0];
+  return {
+    advance: (ms: number) => {
+      const until = now + ms;
+      for (;;) {
+        const next = [...pending].sort(([, left], [, right]) => left.at - right.at)[0];
+        if (!next || next[1].at > until) break;
+        const [shared, { at, step }] = next;
+        now = at;
+        pending.delete(shared);
+        step();
+      }
+      now = until;
+    },
+    reanimated: {
+      default: { View: 'View', createAnimatedComponent: (name: string) => name },
+      cancelAnimation: (shared: object) => pending.delete(shared),
+      useAnimatedProps: noop, useAnimatedStyle: noop, useReducedMotion: () => false, useSharedValue,
+      Easing: { linear: (value: number) => value }, ReduceMotion: { Never: 'never' },
+      withTiming: (value: number, { duration }: { duration: number }, finish?: Animation['finish']): Animation =>
+        ({ value, duration, finish }),
+    },
+  };
+}
+
 async function fixture(t: TestContext, platform: 'ios' | 'android', key: string, caption: string,
-  fromPicker = false, attachment = image) {
+  fromPicker = false, attachment = image, withTouch = false) {
   let account = 'fixture-account', computer = 'fixture-computer', scope = 'revision-1', connection = 'online';
   let sessionId: string | undefined;
   let turnId: string | undefined;
@@ -51,6 +97,8 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
   let persist: () => Promise<void | false> = async () => {};
   const calls: string[] = [];
   const sent: { text: string; images?: ComposerImage[]; later?: string }[] = [];
+  const feedback: string[] = [];
+  const clock = pressClock();
   const drafts: Record<string, ComputerDraft> = { [key]: { text: caption, images: fromPicker ? [] : [attachment] } };
   const available = () => ({ canSend: connection === 'online', state: connection, title: 'Offline', detail: 'Fixture' });
   const client = { availability: available, snapshot: () => ({}), activity: noop,
@@ -139,6 +187,28 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
   modules['@/lib/imagePreupload'] = load(sources.preupload);
   modules['@/hooks/useVideoAttachment'] = load(sources.upload);
   modules['@/hooks/useComposerSubmission'] = load(sources.submission);
+  if (withTouch) {
+    modules['react-native-gesture-handler'] = {
+      GestureDetector: 'GestureDetector',
+      Gesture: { LongPress: () => {
+        const gesture = {
+          begin: noop, finalize: (_: unknown, _success: boolean) => {},
+          enabled: () => gesture, minDuration: () => gesture, maxDistance: () => gesture,
+          shouldCancelWhenOutside: () => gesture,
+          onStart: (begin: () => void) => { gesture.begin = begin; return gesture; },
+          onFinalize: (finalize: (_: unknown, success: boolean) => void) => { gesture.finalize = finalize; return gesture; },
+        };
+        return gesture;
+      } },
+    };
+    modules['react-native-reanimated'] = clock.reanimated;
+    modules['react-native-worklets'] = { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) };
+    modules['expo-haptics'] = {
+      ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
+      impactAsync: async (style: string) => { feedback.push(style); },
+    };
+    modules['./CodeSendButton'] = load(sources.sendButton);
+  }
   const { LucidComposer } = load<typeof import('../components/native/LucidComposer')>(sources[platform]);
   const ref = React.createRef<LucidComposerHandle>();
   const onSubmit = (text: string, images?: ComposerImage[], later?: string) => {
@@ -160,8 +230,13 @@ async function fixture(t: TestContext, platform: 'ios' | 'android', key: string,
     assert.ok(button, label);
     for (let i = 0; i < times; i++) void button.props.onPress();
   });
+  const sendGesture = () => view.root.find(node => String(node.type) === 'GestureDetector').props.gesture;
   return {
     sent, calls, draft: () => drafts[key], press, buttons,
+    feedback,
+    touchDown: () => act(async () => { sendGesture().begin(); }),
+    advanceTouch: (ms: number) => act(async () => { clock.advance(ms); }),
+    touchUp: (inside = true) => act(async () => { sendGesture().finalize({}, inside); }),
     keyboardSteer: () => act(async () => {
       const field = view.root.find(node => String(node.type) === 'TextField' &&
         node.props.modifiers?.some((modifier: { name: string }) => modifier.name === 'composerKeyboard'));
@@ -344,6 +419,91 @@ test('changing workspaces aborts a pending control takeover before any image sub
 });
 
 for (const platform of ['ios', 'android'] as const) {
+  test(`${platform}: Send release queues until the press shows steering feedback`, async t => {
+    const box = await fixture(t, platform, 'code', 'Draft', true, image, true);
+    const steered: [string, string | undefined][] = [];
+    const steer = async (text: string, target?: string) => { steered.push([text, target]); };
+    async function pressFor(ms: number, inside = true) {
+      await box.touchDown();
+      await box.advanceTouch(ms);
+      await box.touchUp(inside);
+      await box.advanceTouch(1200);
+    }
+
+    for (const duration of [100, 200, 400, 1200]) {
+      const text = `Idle ${duration}`;
+      await box.edit(text);
+      await pressFor(duration);
+      assert.equal(box.sent.filter(message => message.text === text).length, 1);
+      assert.equal(box.draft()?.text, '');
+    }
+    assert.deepEqual(box.feedback, []);
+
+    await box.turn('running', steer);
+    for (const duration of [100, 200, 274]) {
+      const text = `Running ${duration}`;
+      await box.edit(text);
+      await pressFor(duration);
+      assert.equal(box.sent.filter(message => message.text === text).length, 1);
+      assert.equal(box.draft()?.text, '');
+    }
+    assert.deepEqual(box.feedback, []);
+
+    await box.edit('Change direction');
+    for (const [duration, inside] of [[275, true], [500, true], [500, false]] as const) {
+      await pressFor(duration, inside);
+      assert.equal(box.draft()?.text, 'Change direction');
+    }
+    assert.deepEqual(box.feedback, ['light', 'light', 'light']);
+    assert.equal(box.sent.length, 7);
+    assert.deepEqual(steered, []);
+
+    await box.touchDown();
+    await box.advanceTouch(999);
+    assert.deepEqual(steered, []);
+    await box.advanceTouch(1);
+    assert.deepEqual(steered, [['Change direction', 'running']]);
+    await box.touchUp();
+    assert.equal(box.sent.length, 7);
+    assert.equal(box.draft()?.text, '');
+    assert.deepEqual(box.feedback.slice(-2), ['light', 'medium']);
+  });
+
+  test(`${platform}: a turn change during a touch never submits a stale steer or sends twice`, async t => {
+    const box = await fixture(t, platform, 'code', 'Turn starts', true, image, true);
+    const steered: string[] = [];
+    const steer = async (text: string) => { steered.push(text); };
+
+    await box.touchDown();
+    await box.advanceTouch(100);
+    await box.turn('running', steer);
+    await box.advanceTouch(1100);
+    await box.touchUp();
+    assert.deepEqual(box.feedback, []);
+    assert.deepEqual(box.sent.map(message => message.text), ['Turn starts']);
+
+    await box.edit('Turn ends before feedback');
+    await box.touchDown();
+    await box.advanceTouch(100);
+    await box.turn();
+    await box.advanceTouch(400);
+    await box.touchUp();
+    assert.deepEqual(box.feedback, []);
+    assert.deepEqual(box.sent.map(message => message.text), ['Turn starts', 'Turn ends before feedback']);
+
+    await box.edit('Turn replaced during hold');
+    await box.turn('running', steer);
+    await box.touchDown();
+    await box.advanceTouch(500);
+    await box.turn('replacement', steer);
+    await box.advanceTouch(700);
+    await box.touchUp();
+    assert.ok(box.notice('There is no active turn to influence. Your draft is kept.'));
+    assert.equal(box.draft()?.text, 'Turn replaced during hold');
+    assert.deepEqual(steered, []);
+    assert.equal(box.sent.length, 2);
+  });
+
   test(`${platform}: holding Send never queues an unavailable, offline or retargeted draft`, async t => {
     const box = await fixture(t, platform, 'code', 'Change direction', true);
     const calls: string[] = [];
