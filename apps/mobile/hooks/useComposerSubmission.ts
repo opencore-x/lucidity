@@ -25,7 +25,8 @@ type Submission = {
   cancelUpload: () => void;
   pickerBusy: boolean;
   submit: (text: string, images?: ComposerImage[], later?: string) => void | false | Promise<void | false>;
-  steer?: (text: string) => Promise<void>;
+  steer?: (text: string, expectedTurnId?: string) => Promise<void>;
+  steerTurnId?: string;
   clear: () => void;
   notice: (notice: Notice | null) => void;
 };
@@ -66,7 +67,7 @@ export function useComposerSubmission(options: Submission) {
     setPhase(undefined);
   };
 
-  const send = async (intent: 'send' | 'steer' = 'send') => {
+  const send = async (intent: 'send' | 'steer' = 'send', held?: { turnId?: string }) => {
     const start = latest.current;
     if (!start || pending.current || start.disabled || start.pickerBusy) return;
     const rawText = start.text();
@@ -74,6 +75,16 @@ export function useComposerSubmission(options: Submission) {
     const { draftKey, images, account, computerId, feature, provider } = start;
     if (!text && !images.length) return;
     start.notice(null);
+    const steering = intent === 'steer';
+    const targetTurn = held ? held.turnId : start.steerTurnId;
+    if (steering && images.length) {
+      start.notice({ text: 'Steering supports text. Use Send to queue attachments with your message.' });
+      return;
+    }
+    if (steering && (!start.steer || !targetTurn || targetTurn !== start.steerTurnId)) {
+      start.notice({ text: 'There is no active turn to influence. Your draft is kept.' });
+      return;
+    }
     if (!start.supportsImages && images.some(image => !image.file)) {
       start.notice({ text: 'Images are not supported here yet. Remove them, or keep this draft for a compatible chat.' });
       return;
@@ -116,18 +127,13 @@ export function useComposerSubmission(options: Submission) {
         if (!attempt.current()) return;
         availability = client.availability(feature, provider);
       }
-      const offline = !availability.canSend && !!computerId && queuesFor(availability);
+      const offline = !steering && !availability.canSend && !!computerId && queuesFor(availability);
       if (!availability.canSend && !offline) {
         start.notice({ text: `${availability.title}. ${availability.detail}`, connection: true });
         return;
       }
       if (!offline && images.some(image => image.file && !image.upload) && !client?.availability('file-attachments').canSend) {
         start.notice({ text: 'Connect to an updated computer to send documents. Your draft is kept.' });
-        return;
-      }
-      const steer = intent === 'steer' && !offline ? start.steer : undefined;
-      if (steer && images.length) {
-        start.notice({ text: 'Steering supports text. Use Send to queue attachments with your message.' });
         return;
       }
       let later: string | undefined;
@@ -141,16 +147,24 @@ export function useComposerSubmission(options: Submission) {
         if (result.state === 'later') later = result.note;
       }
       if (!attempt.current()) return;
+      const live = latest.current!;
+      if (steering && (!live.steer || live.steerTurnId !== targetTurn)) {
+        live.notice({ text: 'There is no active turn to influence. Your draft is kept.' });
+        return;
+      }
       attempt.dispatched = true;
       if (images.length) setPhase('sending');
-      if (steer) await steer(text);
-      else if (await latest.current!.submit(text, images.length ? withPreparedImages(images) : undefined, later) === false) {
+      if (steering) await live.steer!(text, targetTurn);
+      else if (await live.submit(text, images.length ? withPreparedImages(images) : undefined, later) === false) {
         if (images.length && attempt.current()) start.notice({ text: 'Message was not sent. Your draft is kept.' });
         return;
       }
       if (attempt.current()) latest.current!.clear();
     } catch (error) {
-      if (attempt.current()) start.notice({ text: error instanceof Error ? error.message : 'Your draft is kept. Try Send again.' });
+      if (attempt.current()) {
+        const message = error instanceof Error ? error.message : 'Your draft is kept. Try Send again.';
+        start.notice({ text: steering && !message.includes('draft is kept') ? `${message} Your draft is kept.` : message });
+      }
     } finally {
       if (pending.current === attempt) {
         pending.current = null;

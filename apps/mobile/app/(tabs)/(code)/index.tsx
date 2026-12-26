@@ -660,7 +660,7 @@ export default function CodeScreen() {
             }
             onSubmit={async (...args) => (await submit(...args)) ? undefined : false}
             onSteer={stoppableTurn(messages)
-              ? workerId ? (text) => worktrees.steer(workerId, text) : activeRepo ? (text) => steer(activeRepo, text) : undefined
+              ? workerId ? (text, turnId) => worktrees.steer(workerId, text, turnId) : activeRepo ? (text, turnId) => steer(activeRepo, text, turnId) : undefined
               : undefined}
             onSteerQueued={
               workerId ? (id) => worktrees.steerQueued(workerId, id) : activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
