@@ -194,7 +194,16 @@ try {
   for (const text of ['No set time', 'below 20 GB', 'opencore-x/lucidity', 'Create one task a run in the project “Lucidity”', 'A task in the project “Lucidity” is overdue', 'A task in project 019c3705-0000-7000-8000-000000000000 is overdue', 'Reports/Disk', 'Nothing is sent',
     'Nothing is merged', 'Post each result in lucidity: Main', 'Running it yourself performs these too', 'Started because', 'Posted in the chat'])
     assert.ok(watching.includes(text), `the review shows ${text}`);
+  const footer = () => evaluate(`(()=>{const body=document.querySelector('dialog .modal-body'),button=document.querySelector('dialog footer button'),
+    box=button.getBoundingClientRect(),dialog=document.querySelector('dialog').getBoundingClientRect();
+    return {scrolls:body.scrollHeight>body.clientHeight,top:box.top,shown:box.bottom<=Math.min(dialog.bottom,innerHeight)&&
+    document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===button}})()`);
+  const first = await footer();
+  assert.deepEqual([first.scrolls, first.shown], [true, true], 'Approve is in view while the plan needs scrolling');
   await capture('triggers-actions.png');
+  await evaluate(`document.querySelector('dialog .modal-body').scrollTop=1e6`);
+  assert.equal((await footer()).top, first.top, 'the footer does not scroll with the body');
+  await evaluate(`document.querySelector('dialog .modal-body').scrollTop=0`);
   await evaluate(`document.querySelector('dialog details').scrollIntoView({block:'end'})`);
   await capture('triggers-results.png');
   await click('dialog header button');

@@ -96,6 +96,7 @@ export function AutomationPlanDialog({ jobId, online, onChanged, onClose }: {
       items => setProjects(new Map(items.map(item => [item.id, item.name]))), () => {});
   }, [namesProjects]);
   const project: ProjectLabel = id => projects.has(id) ? `the project “${projects.get(id)}”` : `project ${id}`;
+  const approvable = needsApproval && supported;
   const chatName = chats.find(option => chatKey(option) === chatKey(chat))?.name ?? (chat && 'A chat that is not open here');
 
   async function chooseChat(key: string) {
@@ -132,10 +133,13 @@ export function AutomationPlanDialog({ jobId, online, onChanged, onClose }: {
   }
 
   return <Modal title={job?.name ?? 'Automation'} className="automation-plan" onClose={onClose}
-    footer={needsApproval && supported && <button type="button" className="primary-button" disabled={busy || !online} onClick={() => void approve()}>
-      {busy ? 'Approving…' : turnsOn ? 'Approve and turn on' : 'Approve'}
-    </button>}>
-    {error && <p role="alert" className="automation-plan-error">{error}</p>}
+    footer={approvable && <>
+      {error && <p role="alert" className="automation-plan-error">{error}</p>}
+      <button type="button" className="primary-button" disabled={busy || !online} onClick={() => void approve()}>
+        {busy ? 'Approving…' : turnsOn ? 'Approve and turn on' : 'Approve'}
+      </button>
+    </>}>
+    {error && !approvable && <p role="alert" className="automation-plan-error">{error}</p>}
     {!job && !error && <p role="status">Loading…</p>}
     {job && input && <>
       <p className="automation-plan-schedule">{scheduleText(job)}. {endText(job)}</p>

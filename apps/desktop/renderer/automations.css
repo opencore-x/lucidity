@@ -185,6 +185,11 @@
 
 .modal.automation-plan { width: min(640px, calc(100vw - 48px)); }
 .automation-plan .modal-body { overflow-x: hidden; font-size: 13px; user-select: text; }
+/* Only the body scrolls, so Approve stays in view however long the plan is. */
+.modal.automation-plan[open] { display: flex; flex-direction: column; overflow: hidden; }
+.automation-plan > :is(header, footer) { flex: none; }
+.automation-plan > .modal-body { min-height: 0; overflow-y: auto; }
+.automation-plan > footer p { flex: 1; min-width: 0; margin: 0; align-self: center; }
 .automation-plan h3 { margin: 16px 0 6px; font-size: 12px; font-weight: 600; }
 .automation-plan ul { margin: 0; padding-left: 18px; }
 .automation-plan section pre { max-height: 240px; margin: 8px 0; padding: 10px; overflow: auto; border: 1px solid var(--overlay-border); border-radius: 7px; font-size: 12px; }
