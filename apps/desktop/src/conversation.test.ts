@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { WorkspaceRun } from '@lucidity/shared';
 import { conversationView, createConversationProjector, insertConversationOverlays, liveTranscriptActivity, mergeHistoryOrder, mergeRun, type ConversationRun } from './conversation.js';
+import { visibleQueue } from './queueOrder.js';
 import { orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 test('a linked completion adds a single transcript reply without changing queue state', () => {
@@ -19,6 +20,52 @@ test('a linked completion adds a single transcript reply without changing queue 
 
 const first = '01900000-0000-7000-8000-000000000001', second = '01900000-0000-7000-8000-000000000002';
 const run = (frames: WorkspaceRun['frames'], terminated = false): WorkspaceRun => ({ requestId: first, prompt: 'Started on mobile', frames, terminated });
+
+test('the generated transcript notice and exact report replays stay hidden', () => {
+  const reportId = '01900000-0000-7000-8000-000000000008';
+  const replayId = '01900000-0000-7000-8000-000000000009';
+  const worker = 'Review "Build"';
+  for (const [notice, outcome] of [
+    ['Another agent replied', 'Reply received'],
+    ['A request to another agent was cancelled', 'Cancelled'],
+    ['Another agent could not finish', 'Could not finish'],
+  ]) {
+    const prompt = `${notice}: ${JSON.stringify(worker)}, request ${second} (round 2 of 3, first request ${first}).`;
+    const handoff = { sender: 'Lucidity', message: prompt, continuationOf: second };
+    const continuation = { ...run([{ type: 'done', text: 'Coordinator follow-up.' }], true), prompt, agentHandoff: handoff };
+    const report = { ...run([{ type: 'done', text: `${worker} · ${outcome}\n\nWorker details.` }], true), prompt: '',
+      requestId: reportId, linkedCompletion: { handoffId: second } };
+    const view = conversationView('workspace', [continuation, report, { ...report, requestId: replayId }]);
+    assert.deepEqual([...view.hiddenMessageIds].sort(), [`${first}:user`, `${replayId}:handoff-completion`].sort());
+    assert.ok(view.messages.some(message => message.text === prompt), 'the original transcript is still available');
+    assert.deepEqual(view.messages.filter(message => !view.hiddenMessageIds.has(message.id)).map(message => message.text),
+      ['Coordinator follow-up.', `${worker} · ${outcome}\n\nWorker details.`]);
+
+    assert.ok(conversationView('workspace', [continuation]).hiddenMessageIds.has(`${first}:user`), 'hidden before its report loads');
+    const conflicting = conversationView('workspace', [continuation, report,
+      { ...report, requestId: replayId, frames: [{ type: 'done', text: 'Conflicting report.' }] }]);
+    assert.ok(!conflicting.hiddenMessageIds.has(`${replayId}:handoff-completion`), 'a different report stays visible');
+
+    const visible: ConversationRun[] = [
+      { ...continuation, agentHandoff: undefined },
+      { ...continuation, agentHandoff: { ...handoff, sender: 'Worker' } },
+      { ...continuation, agentHandoff: { ...handoff, continuationOf: first } },
+      { ...continuation, prompt: 'Meaningful next action' },
+      { ...continuation, prompt: 'Inspect the result', agentHandoff: { ...handoff, message: 'Inspect the result' } },
+      { ...continuation, fileNames: ['notes.md'] },
+    ];
+    for (const candidate of visible) {
+      assert.equal(conversationView('workspace', [candidate, report]).hiddenMessageIds.has(`${first}:user`), false);
+    }
+    const queued = conversationView('workspace', [{ ...continuation, terminated: false, frames: [{ type: 'queue_state', state: 'queued' }] }, report]);
+    assert.equal(queued.queue[0]?.text, prompt);
+    assert.deepEqual(visibleQueue(queued), []);
+    assert.equal(visibleQueue({ ...queued, queuePaused: true }).length, 1, 'a held queue shows what is waiting');
+    const nextAction = { ...queued.queue[0]!, agentHandoff: { ...handoff, message: 'Inspect the result' } };
+    assert.deepEqual(visibleQueue({ ...queued, queue: [...queued.queue, nextAction] }), [nextAction]);
+    assert.ok(!queued.hiddenMessageIds.has(`${first}:user`));
+  }
+});
 
 test('only a successful settled turn is ready to review', () => {
   const done = run([{ seq: 1, type: 'done', text: 'Done' }], true);
@@ -633,4 +680,26 @@ test('only the current terminal provider failure marks a conversation', () => {
   ]) {
     assert.equal(conversationView('workspace', [runWithoutProviderFailure]).providerTurnFailed, false);
   }
+});
+
+test('a message waiting for a connection sits in the queue with the reason, then answers once', () => {
+  const waiting = { type: 'queue_state', state: 'queued', queuePosition: 0, paused: false, waiting: 'connection',
+    message: 'Waiting for internet. This will run when you’re back online.' };
+  const run = (frames: Record<string, unknown>[], terminated = false) => ({ requestId: 'a', prompt: 'Change the header', submittedWhileIdle: true,
+    frames: frames.map((frame, index) => ({ ...frame, requestId: 'a', seq: index + 1 })), terminated });
+  const frames = [{ type: 'accepted' }, { type: 'queue_state', state: 'running' },
+    { type: 'retry', attempt: 10, maxRetries: 10, retryInMs: 1, kind: 'connection', provider: 'claude' }, waiting];
+  const behind = { requestId: 'b', prompt: 'Then the footer', frames: [{ type: 'queue_state', state: 'queued', queuePosition: 1,
+    message: waiting.message, requestId: 'b', seq: 1 }], terminated: false };
+  const held = conversationView('source', [run(frames), behind]);
+  assert.deepEqual(held.queue.map(prompt => [prompt.text, !!prompt.waitingForInternet]), [['Change the header', true], ['Then the footer', false]]);
+  assert.equal(held.activity, waiting.message);
+  assert.equal(held.status, 'idle');
+  assert.equal(held.queuePaused, false);
+  assert.deepEqual(held.messages, []);
+
+  const done = conversationView('source', [run([...frames, { type: 'queue_state', state: 'queued', queuePosition: 0 },
+    { type: 'queue_state', state: 'running' }, { type: 'delta', text: 'Done' }, { type: 'done', text: 'Done' }], true)]);
+  assert.deepEqual(done.messages.map(message => [message.role, message.text]), [['user', 'Change the header'], ['assistant', 'Done']]);
+  assert.deepEqual(done.queue, []);
 });

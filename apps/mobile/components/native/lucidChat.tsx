@@ -6,8 +6,8 @@ import { codeTaskLinks } from '../../modules/composer-keyboard';
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
 import { codeReplyMessageId, quoteCodeSelection, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import { CodeSelectableText, CodeSelectionContext, shouldSelectCodeText } from './CodeSelectableText';
-import { CodeAgentCard } from './CodeAgentCard';
-import { agentCardContent, distinctAgentReports } from '@/lib/agentMessagePresentation';
+import { CodeAgentBubble, CodeAgentCard } from './CodeAgentCard';
+import { agentCardContent, visibleCodeAgentMessages } from '@/lib/agentMessagePresentation';
 import type { ConversationSource } from '@lucidity/shared';
 import type { CodeMessageReply } from '@/hooks/useCodeMessageReply';
 import { formatProviderErrorDetail, providerErrorHint } from '@lucidity/shared';
@@ -16,6 +16,9 @@ import { AgentIdentity } from './AgentIdentity';
 import { ExpandableAgentMessage } from './ExpandableAgentMessage';
 import { useRevealedText } from '@/hooks/useRevealedText';
 import { useTurnConnectionNotice } from '@/hooks/useTurnConnectionNotice';
+import { CodeHistoryRecovery } from '@/components/code/CodeHistoryRecovery';
+import type { ConversationRefresh } from '@/hooks/useConversationRefresh';
+import { isIncompleteReply } from '@/lib/turnRecovery';
 import { ProgressNotice } from '@/components/code/ProgressNotice';
 import { FileAttachment } from './FileAttachment';
 import { CodeEmptyState } from '@/components/code/CodeEmptyState';
@@ -803,6 +806,8 @@ const LucidBubble = React.memo(function LucidBubble({
   directSelection,
   replyToMessage,
   activity = 'inline',
+  aggregateRecovery = false,
+  showAgentBubble = false,
 }: {
   msg: AskMessage;
   dark: boolean;
@@ -812,10 +817,13 @@ const LucidBubble = React.memo(function LucidBubble({
   replyToMessage?: (message: AskMessage, id: string, selection?: string) => void;
   onReview?: (requestId: string) => void;
   activity?: 'inline' | 'detached' | 'only';
+  aggregateRecovery?: boolean;
+  showAgentBubble?: boolean;
 }) {
   const hasTools = !!msg.tools && msg.tools.length > 0;
   const hasBody = !!msg.text || hasTools || !!msg.approvals?.length || !!msg.artifacts?.length || !!msg.attachments?.length || !!msg.decisions?.length;
   const working = msg.state === 'streaming';
+  const missingCodeReply = aggregateRecovery && isIncompleteReply(msg);
   // A turn that ended abnormally (connection dropped, cut off, or a real error) — its partial
   // content is rendered normally (markdown), followed by a calm TurnStatus line.
   const abnormal =
@@ -845,12 +853,14 @@ const LucidBubble = React.memo(function LucidBubble({
   const retrying = working ? retryLine(msg) : undefined;
   const thinkingWord = useThinkingWord(activity !== 'detached' && working && !hasBody && !msg.compacting && !retrying);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(activity !== 'detached' && isActiveTurn(msg), msg);
+  const elapsed = useElapsedSeconds(activity !== 'detached' && !missingCodeReply && isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(activity === 'only' ? '' : msg.text, activity !== 'only' && working);
   const workingLog = workingLogText(msg.log, msg.text);
-  const showConnectionNotice = useTurnConnectionNotice(msg);
-  const connectionStatus = showConnectionNotice
+  const showConnectionNotice = useTurnConnectionNotice(msg, aggregateRecovery);
+  const connectionStatus = missingCodeReply
+    ? <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 }), fullWidthLeading]}>Incomplete reply</UIText>
+    : showConnectionNotice
     ? <TurnStatus state={msg.state} note={msg.note} hasBody={hasBody} elapsed={elapsed} failure={msg.failure} dark={dark} />
     : <WorkingGlyph />;
   const liveStatus = !hasBody ? (
@@ -899,6 +909,12 @@ const LucidBubble = React.memo(function LucidBubble({
   }
   if (working && !hasBody) return liveStatus;
 
+  const replyBody = msg.text ? selectText ? (
+    <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
+      <MarkdownView content={msg.text} dark={dark} />
+    </CodeSelectionContext.Provider>
+  ) : <MarkdownView content={revealed} dark={dark} /> : null;
+
   return (
     <CopyContextMenu onReply={replyId && replyToMessage ? () => replyToMessage(msg, replyId) : undefined} separate={selectText} text={copyText} speakText={msg.text || undefined} dark={dark}>
       <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
@@ -918,11 +934,7 @@ const LucidBubble = React.memo(function LucidBubble({
             {msg.checkpointWarning}
           </UIText>
         ) : null}
-        {msg.text ? selectText ? (
-          <CodeSelectionContext.Provider value={{ onReply: onSelectionReply }}>
-            <MarkdownView content={msg.text} dark={dark} />
-          </CodeSelectionContext.Provider>
-        ) : <MarkdownView content={revealed} dark={dark} /> : null}
+        {showAgentBubble && replyBody ? <CodeAgentBubble dark={dark}>{replyBody}</CodeAgentBubble> : replyBody}
         {msg.decisions?.length ? <DecisionSummary sets={msg.decisions} scheme={dark ? 'dark' : 'light'} /> : null}
         {msg.attachments?.length ? <RNHostView matchContents><ChatAttachments messageId={msg.id} attachments={msg.attachments} requestId={msg.attachmentRequestId ?? msg.requestId} computerId={msg.attachmentComputerId} dark={dark} /></RNHostView> : null}
         {msg.artifacts?.length ? (
@@ -1062,6 +1074,7 @@ export function ChatSurface({
   supportsImages,
   messages,
   olderHistory,
+  historyRefresh,
   codeReply,
   shell,
   emptyHint,
@@ -1071,6 +1084,7 @@ export function ChatSurface({
   onSubmit,
   onSteer,
   onSteerQueued,
+  onResumeQueued,
   onStop,
   onChangeText,
   sending,
@@ -1102,6 +1116,7 @@ export function ChatSurface({
   commandContext?: import('@lucidity/shared').AgentCommandContext;
   messages: AskMessage[];
   olderHistory?: OlderHistory;
+  historyRefresh?: ConversationRefresh;
   codeReply?: CodeMessageReply;
   shell?: ShellCommandsView;
   emptyHint: string;
@@ -1115,6 +1130,7 @@ export function ChatSurface({
   /** Send a queued message to the running turn instead of starting a later turn. */
   onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
+  onResumeQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
   /**
    * Render the transcript alone: no composer, no queue strip, no interrupt fabs (#326).
@@ -1345,7 +1361,7 @@ export function ChatSurface({
 
   const transcript = React.useMemo(() => perf.time('transcript.build', () => {
     const rows = transcriptMessages(messages);
-    return iPhoneCode ? distinctAgentReports(rows) : rows;
+    return iPhoneCode ? visibleCodeAgentMessages(rows) : rows;
   }), [messages, iPhoneCode]);
   // The stutter meter (#504): what this chat holds, how often it redraws, and JS frame time
   // while it is on screen.
@@ -1371,7 +1387,9 @@ export function ChatSurface({
   const gapLabel = gapRow && olderHistory ? historyGapLabel(olderHistory.status) : undefined;
   const { start: startHistoryDrag, stop: stopHistoryDrag, observe: observeHistory, showControl } =
     useHistoryScroll(transcriptOverride || gapRow ? undefined : olderHistory, shown.length === transcript.length);
-  const trailingActivity = iPhoneCode ? activityAfterLinkedReports(transcript) : undefined;
+  const activityToMove = iPhoneCode ? activityAfterLinkedReports(transcript) : undefined;
+  const trailingActivity = activityToMove?.state === 'streaming' ? activityToMove : undefined;
+  const aggregateRecovery = feature === 'code';
   const showShell = !!shell && !!(shell.records.length || shell.pending || shell.unresolved || shell.notice);
 
   // The native scroll callback must stay identity-stable, so it reads live values off refs
@@ -1474,6 +1492,7 @@ export function ChatSurface({
       onEdit={queue.onEdit}
       onRetry={queue.onRetry}
       onSteer={onSteerQueued}
+      onResume={onResumeQueued}
       maxHeight={keyboardUp ? 100 : 180}
     />
   </>;
@@ -1629,7 +1648,8 @@ export function ChatSurface({
                 ) : (
                   <VStack key={m.id} alignment="leading" spacing={12} modifiers={[fullWidthLeading]}>
                     <LucidBubble msg={m} dark={dark} onResend={onResend} onReview={onReview} directSelection={directSelection} replyId={replyId(m)} replyToMessage={replyToMessage}
-                      activity={trailingActivity?.id === m.id ? 'detached' : 'inline'} />
+                      activity={trailingActivity?.id === m.id ? 'detached' : 'inline'} aggregateRecovery={aggregateRecovery}
+                      showAgentBubble={iPhoneCode && !!m.agentHandoff?.continuationOf} />
                     {m.progress && m.requestId ? <ProgressNotice progress={m.progress} requestId={m.requestId}
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
@@ -1644,6 +1664,9 @@ export function ChatSurface({
             {trailingActivity ? <VStack alignment="leading" spacing={6} modifiers={[fullWidthLeading, padding({ vertical: 3 })]}>
               <LucidBubble key={trailingActivity.id} msg={trailingActivity} dark={dark} activity="only" />
             </VStack> : null}
+            {aggregateRecovery && !transcriptOverride && messages.some(isIncompleteReply) ? (
+              <RNHostView matchContents><CodeHistoryRecovery refresh={historyRefresh} olderHistory={olderHistory} rows={transcript} scheme={scheme} /></RNHostView>
+            ) : null}
             {showShell && !transcriptOverride && <ShellCommandResults shell={shell} />}
             {/* Reserves the room the composer + fabs float over — their measured height, so the
                 newest message clears the fab column instead of hiding behind it. Doubles as the
@@ -1733,6 +1756,7 @@ export function ChatSurface({
                   role={composerRole}
                   feature={feature}
                   draftKey={draftKey}
+                  draftScope={codeReply?.scopeKey}
                   commandSessionId={commandSessionId}
                   commandContext={commandContext}
                   provider={provider}

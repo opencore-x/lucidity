@@ -115,7 +115,7 @@ export function createChatServer(deps: ChatServerDeps): Server {
     if (
       req.method !== 'POST' ||
       !['/chat', '/automations', '/recall', '/worktrees', '/editor/read', '/editor/repositories', '/editor/repository-scan', '/agents', '/maintenance',
-        '/attachments/upload', '/attachments/read', '/attachments/import'].includes(req.url ?? '')
+        '/attachments/upload', '/attachments/read', '/attachments/import', '/attachments/source'].includes(req.url ?? '')
     ) {
       res.writeHead(404);
       res.end('not found');
@@ -136,18 +136,22 @@ export function createChatServer(deps: ChatServerDeps): Server {
       // The token file proves local access, not the signed-in account: a desktop signed into another
       // account on this machine can read it. Require the pairing key's digest or a relay-minted session.
       const account = req.headers['x-lucidity-account'];
-      if (!(typeof account === 'string' && account === deps.attachments.account) && !deps.attachments.sessions?.verify(req.headers['x-lucidity-attachment-session'])) {
+      const session = () => deps.attachments?.sessions?.verify(req.headers['x-lucidity-attachment-session']);
+      const source = req.url === '/attachments/source';
+      if (!(typeof account === 'string' && account === deps.attachments.account && !source) && !session()) {
         res.writeHead(403); res.end(JSON.stringify({ error: 'Prove the signed-in account first: request an attachment session over the relay, or send the account header.' })); return;
       }
       try {
         const { store, roots, retained } = deps.attachments;
-        const body = JSON.parse(await readBody(req, Math.ceil(FILE_UPLOAD_MAX_CHUNK_BYTES / 3) * 4 + 16_384));
+        const body = JSON.parse(await readBody(req, source ? 1024 : Math.ceil(FILE_UPLOAD_MAX_CHUNK_BYTES / 3) * 4 + 16_384));
         const result = req.url === '/attachments/upload' ? await store.command(body)
           : req.url === '/attachments/read' ? await store.read(body, retained)
+          : source ? { source: await store.source(body, roots, retained) }
           : { attachment: await store.import(AttachmentImportCommandSchema.parse(body), roots) };
+        if (source && !session()) { res.writeHead(403); res.end('{}'); return; }
         res.writeHead(200); res.end(JSON.stringify(result));
       } catch (error) {
-        res.writeHead(400); res.end(JSON.stringify({ error: error instanceof Error ? error.message : 'Invalid attachment request.' }));
+        res.writeHead(400); res.end(JSON.stringify({ error: !source && error instanceof Error ? error.message : 'Invalid attachment request.' }));
       }
       return;
     }
@@ -177,6 +181,8 @@ export function createChatServer(deps: ChatServerDeps): Server {
         };
         const execute = async () => {
           checkAccount();
+          if (input.action === 'rename-worker' || input.action === 'stop-agent-turn')
+            return deps.agents!.command(input, deps.signal ? AbortSignal.any([controller.signal, deps.signal]) : controller.signal);
           if (input.action === 'checkpoint') {
             if (!deps.checkpoint || !deps.workspaces || !deps.agents?.sourceFor)
               throw Error('Worker checkpointing is unavailable on this computer.');
@@ -188,7 +194,9 @@ export function createChatServer(deps: ChatServerDeps): Server {
           }
           return deps.agents!.command(input, controller.signal);
         };
-        const result = deps.admission && (input.action === 'send' || input.action === 'checkpoint') ? await deps.admission.run(execute) : await execute();
+        const mutation = input.action === 'send' || input.action === 'checkpoint' || input.action === 'rename-worker';
+        const result = deps.admission && input.action === 'stop-agent-turn' ? await deps.admission.control(execute)
+          : deps.admission && mutation ? await deps.admission.run(execute) : await execute();
         if (owner !== account()) throw new Error('The account changed. Reconnect before reading the reply.');
         res.writeHead(200); res.end(JSON.stringify(result));
       } catch (error) {

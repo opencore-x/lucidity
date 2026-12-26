@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { checkDaemonWorkspaceVersion } from './check-npm-release.mjs';
 import { lockNpmPackage } from './lock-npm.mjs';
 import { assertRuntimePackagePaths, copyRuntimePackage, runtimeManifest } from './npm-runtime-files.mjs';
 import { describeSourceChange, sourceSnapshot } from './source-identity.mjs';
@@ -64,12 +65,14 @@ function usePrivateZod(directory) {
 }
 
 try {
+  const publicManifest = readJson(join(root, 'npm/package.json'));
+  const daemonManifest = checkDaemonWorkspaceVersion(publicManifest.version, root);
   mkdirSync(output, { recursive: true });
   for (const path of [...internalPaths, 'apps/daemon']) run(['run', 'build', '--prefix', path], root);
 
   const external = {};
   const nested = [];
-  for (const pkg of [...internal, readJson(join(root, 'apps/daemon/package.json'))]) {
+  for (const pkg of [...internal, daemonManifest]) {
     for (const [name, version] of Object.entries(dependencies(pkg))) {
       if (versions[name]) continue;
       if (!semver.validRange(version)) throw new Error(`Unsupported dependency range ${name}: ${version}`);
@@ -108,7 +111,6 @@ try {
   cpSync(join(root, 'npm/assets'), join(destination, 'assets'), { recursive: true });
   cpSync(join(root, 'npm/bin'), join(destination, 'bin'), { recursive: true });
   cpSync(join(root, 'npm/README.md'), join(destination, 'README.md'));
-  const publicManifest = readJson(join(root, 'npm/package.json'));
   const manifest = {
     ...publicManifest,
     ...(managed ? { lucidityUpdate: { protocol: 1, stateEpoch: 1 } } : {}),

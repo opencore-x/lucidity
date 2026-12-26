@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentExecutor, AgentProvider, ExecutorRunInput, ProviderRunRef } from '@lucidity/runtime';
 import { HealthAwareExecutor } from '@lucidity/runtime';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
-import { ModelCatalog } from '../models/modelCatalog.js';
+import type { ModelCatalog } from '../models/modelCatalog.js';
 import type { AgentModelOption } from '@lucidity/shared';
 
 /** Each profile owns its transport, retained sessions, health and credentials. */
@@ -16,7 +16,7 @@ export class AccountExecutor implements AgentExecutor {
   private unsubscribe: () => void;
   constructor(private provider: AgentProvider, private store: ProviderAccountStore,
     private factory: (id: string) => HealthAwareExecutor,
-    private verify: (id: string) => Promise<void>, private signingIn: (id: string) => boolean,
+    private verify: (id: string, signal?: AbortSignal) => Promise<void>, private signingIn: (id: string) => boolean,
     private catalog?: { cache: ModelCatalog; /** Applied to every read, so a changed default shows at once. */ decorate?: (models: AgentModelOption[]) => AgentModelOption[] }) {
     this.name = `${provider}-accounts`;
     this.unsubscribe = store.subscribe(() => { this.listeners.forEach(listener => listener()); this.warmModels(); });
@@ -44,14 +44,14 @@ export class AccountExecutor implements AgentExecutor {
     if (this.isActive(id)) throw new AccountPolicyError('Wait for this account’s running work to finish.');
     await this.entries.get(id)?.dispose(); this.entries.delete(id);
     // A new sign-in or token changes what the account may use, so its list is read again now.
-    if (this.catalog) void this.catalog.cache.refresh(ModelCatalog.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id })).catch(() => {});
+    if (this.catalog) void this.catalog.cache.refresh(this.catalog.cache.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id })).catch(() => {});
   }
   /** Read the default account's models into the catalog without waiting, at daemon start and when accounts change. */
   warmModels() {
     if (!this.catalog) return;
     try {
       const id = this.store.view().routing.defaults[this.provider];
-      if (!this.signingIn(id)) this.catalog.cache.warm(ModelCatalog.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id }));
+      if (!this.signingIn(id)) this.catalog.cache.warm(this.catalog.cache.key(this.provider, id), () => this.fetchModels({ userPrompt: '', accountId: id }));
     } catch { /* No usable default account yet. */ }
   }
   private guards(input: ExecutorRunInput, id: string) {
@@ -61,14 +61,15 @@ export class AccountExecutor implements AgentExecutor {
       if (this.signingIn(id)) throw new AccountPolicyError('Finish this account’s sign-in before starting work.');
     };
     if (this.provider !== 'codex') return { assertRoute };
-    return { assertRoute, assertCodexIdentity: (workspaceId: string | undefined) => {
+    const codexWorkspaceRequired = () => this.store.view().routing.rules.some(rule => rule.exclusive);
+    return { assertRoute, codexWorkspaceRequired, assertCodexIdentity: (workspaceId: string | undefined) => {
       assertRoute();
       const store: ProviderAccountStore & {
         assertCodexIdentity?: (id: string, workspaceId: string | undefined) => void;
       } = this.store;
       try {
         if (store.assertCodexIdentity) store.assertCodexIdentity(id, workspaceId);
-        else if (store.view().routing.rules.some(rule => 'exclusive' in rule && rule.exclusive))
+        else if (codexWorkspaceRequired())
           throw new AccountPolicyError('Cannot verify the exclusive Codex workspace.');
       } catch (error) {
         if (error instanceof AccountPolicyError) error.name = 'AccountPolicyError';
@@ -84,7 +85,7 @@ export class AccountExecutor implements AgentExecutor {
     const release = () => this.active.set(id, (this.active.get(id) ?? 1) - 1);
     try {
       const guards = this.guards(input, id);
-      if (id !== 'current' || account.identity || restricted) await this.verify(id);
+      if (id !== 'current' || account.identity || restricted) await this.verify(id, this.provider === 'codex' ? input.signal : undefined);
       guards.assertRoute();
       return { bound: { ...input, accountId: id, ...guards }, entry: this.entry(id), release };
     } catch (error) { release(); throw error; }
@@ -92,7 +93,7 @@ export class AccountExecutor implements AgentExecutor {
   async models(input: ExecutorRunInput = { userPrompt: '' }) {
     if (!this.catalog) return this.fetchModels(input);
     const accountId = this.bindInput(input).accountId;
-    const models = await this.catalog.cache.get(ModelCatalog.key(this.provider, accountId), () => this.fetchModels({ ...input, accountId }));
+    const models = await this.catalog.cache.get(this.catalog.cache.key(this.provider, accountId), () => this.fetchModels({ ...input, accountId }));
     return this.catalog.decorate?.(models) ?? models;
   }
   private async fetchModels(input: ExecutorRunInput) {
@@ -139,8 +140,8 @@ export class AccountExecutor implements AgentExecutor {
   async inspect(ref: ProviderRunRef, options?: { cwd?: string; timeoutMs?: number }) {
     const selected = await this.acquire({ userPrompt: '', cwd: options?.cwd, accountId: ref.accountId ?? 'current' });
     try {
-      const { assertRoute, assertCodexIdentity } = selected.bound;
-      const result = await selected.entry.inspect(ref, { ...options, assertRoute, assertCodexIdentity });
+      const { assertRoute, assertCodexIdentity, codexWorkspaceRequired } = selected.bound;
+      const result = await selected.entry.inspect(ref, { ...options, assertRoute, assertCodexIdentity, codexWorkspaceRequired });
       assertRoute();
       return result;
     } finally { selected.release(); }

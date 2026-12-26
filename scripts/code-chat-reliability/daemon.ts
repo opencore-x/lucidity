@@ -7,10 +7,16 @@ import { DurableTurnQueue } from '../../apps/daemon/src/room/turnQueue.js';
 import { daemonProfiler } from './profile.js';
 import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
 import { WorkAdmission } from '../../apps/daemon/src/updates/admission.js';
+import type { DaemonMilestone } from './daemonLifecycle.js';
 
 const [root, apiUrl] = process.argv.slice(2);
 assert.ok(process.send && root && apiUrl && process.env.HOME === root);
 assert.match(apiUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
+const milestone = (stage: DaemonMilestone) => {
+  if (process.env.LUCIDITY_FIXTURE_LIFECYCLE === '1')
+    process.send!({ milestone: stage, childMs: performance.now() });
+};
+milestone('entry');
 
 const repo = { id: 'fixture-repo', path: join(root, 'repo') };
 const config: DaemonConfig = {
@@ -26,6 +32,7 @@ const profiler = process.env.LUCIDITY_FIXTURE_PROFILE === '1' ? daemonProfiler()
 const logOptions = { dir: join(root, 'turns') };
 const logs = profiler ? profiler.wrap('openRuntime', () => new TurnLogStore(logOptions))() : new TurnLogStore(logOptions);
 const workspaces = new WorkspaceRegistry(logs.runtime, () => config.repos, join(root, 'workers'));
+milestone('storage-open');
 if (profiler) {
   logs.runtime.latestSession = profiler.wrap('latestSession', logs.runtime.latestSession);
   logs.runtime.accept = profiler.wrap('sqliteAccept', logs.runtime.accept);
@@ -79,6 +86,7 @@ const start = () => startRoomClient({
   },
 });
 const daemon = profiler ? profiler.wrap('startRoomClient', start)() : start();
+milestone('room-started');
 process.on('message', async (message: {
   release?: string[]; shutdown?: boolean; pauseBeforeCommitWorkerId?: string; admission?: 'pause' | 'resume';
 }) => {

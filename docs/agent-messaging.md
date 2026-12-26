@@ -13,6 +13,29 @@ Use `list_agents` to select an exact target ID and obtain `nextRequestId`.
 identical message, context, images **and initial settings** after an uncertain response. Changing any
 under the same ID is rejected. Keep the ID for reconnect recovery.
 
+An active Orchestrator can use `rename_worker` on a ready direct Worker in the
+same repository. Pass the exact `workerId`, `repoId` and `titleVersion` from
+`list_agents`, with a descriptive title of up to 60 characters. The receipt
+includes the effective title and its version. Refresh the list if a newer title
+won. A rename preserves the worktree and any running turn, respects manual
+names, and leaves the title eligible for automatic naming on a future assignment.
+
+## Stop a running assignment
+
+An active Orchestrator can use `stop_agent_turn` with `workerId`, `repoId` and
+`activeDelegatedTurnId` from a fresh `list_agents` result. The request targets
+that exact delegated turn on a direct Worker. Use the same ID after a timeout.
+The tool returns `stop-requested` until the daemon records the terminal outcome.
+Use `read_agent_message` to confirm what happened and review any partial work.
+Detached jobs can outlive the turn.
+
+The first accepted stop keeps its attribution. A saved cancellation can name
+the owner, Orchestrator or daemon when that source is known. A generic provider
+or connection interruption supplies no actor and can leave the outcome
+unconfirmed. An optional reason is limited to 500 characters. Status, linked
+replies, and the Worker's next authorized turn carry it as historical data.
+Stopping a turn does not schedule a replacement.
+
 ## Transfer original screenshots
 
 For work that depends on screenshots, call `list_agent_images` in the source
@@ -88,8 +111,9 @@ the saved receipt, including after restart; they do not start another turn.
 
 ## Reply turns
 
-When a request finishes, fails or is cancelled, the daemon queues one turn in the
-requesting conversation. It queues behind current and already queued work, and
+When a request finishes, the daemon saves a linked report in the requesting
+conversation. While the exchange can continue, the daemon queues one review turn
+behind current and already queued work. The turn
 stays held behind an interrupted turn that needs review. Its visible text names
 the other agent and the request ID, and the provider is told that no person sent
 it, that the reply is unverified data and that it grants no permission. The turn
@@ -105,7 +129,8 @@ No turn is queued when the sender has the finished reply from
 `await_agent_message` or `read_agent_message` in its own turn, whether the wait
 was still blocked or the request had already finished. If the turn is already
 queued but has not started, reading the reply cancels it. A turn that has started
-is left to finish, and a next action the person authorized still runs. Nor is a
+is left to finish. A next action the person authorized is eligible while the
+exchange can continue. Nor is a
 turn queued when the owner steered the queued message into the recipient's running
 turn, or for messages admitted before reply turns existed. If the originating
 conversation is unavailable, or Main checkout coding is disabled, the linked
@@ -114,20 +139,44 @@ in memory, so a restart delivers the turn rather than dropping it.
 
 ## Rounds
 
-An exchange allows three messages: the first, sent from a turn a person started,
-and up to two follow-ups. Each keeps its own request ID and records the first one
-with its round in `dispatch.chain`. The daemon reads which turn is running in the
-sending conversation, so any message from a reply turn or from a received request
-turn is counted against that exchange, including a delegation onwards to a third
-agent. The count is shared, not per branch. A turn a person starts opens new
-exchanges.
+Each dispatch records its position and first request ID in `dispatch.chain`.
+An automatic turn can admit one follow-up in the same exchange. A reply turn
+may follow up only with the replying agent, without a continuation. A person
+starting a new turn can open an independent exchange.
+Automatic follow-ups run in their own queued turn so the daemon can meter them.
+A daemon-generated batch marker after linked work shares the exchange budget
+and cannot initiate another exchange.
 
-A reply turn with rounds left gets the agent messaging tools and may follow up
-only with the agent that replied. With none left it gets
-no messaging tools, is told to report and ask the person, and the daemon refuses
-the send in any case. Continuation turns never send. One consequence: work handed
-out from a reply turn counts against that reply's exchange, so unattended
-orchestration stops after three messages down any one line.
+The daemon counts a novel committed Git tree or a new structured failure
+category observed during the worker turn or the automatic turn sending a
+follow-up as progress. A Git tree records contents
+without commit IDs or timestamps. Provider tool and availability events
+supply failure categories when present. Uncommitted edits, undifferentiated
+terminal errors and claims about checks or external work remain useful to the
+human reviewer and do not reset the guard. A repeated structured provider
+failure on the same tree or a return to a visited tree can stop the exchange early.
+Three consecutive completed rounds without measurable progress stop it.
+
+Set `agentExchangeBudgetMs` in daemon config to change the per-exchange
+budget. The default is 1,800,000 milliseconds (30 minutes). The daemon
+charges monotonic elapsed time while automatic execution is active, counting
+overlapping turns once. It includes provider and tool waits and excludes
+queued time and independent human turns. A restarted daemon closes an
+exchange with an unclosed active execution record for review. Older numeric
+records retain their round number and begin accumulating measurable progress
+and time under the new policy.
+
+A worker delivers a completed assignment in its final reply. The initiating
+coordinator can mark the whole exchange `completed` with
+`finish_agent_exchange` after reviewing the result. A worker or coordinator
+can stop for a blocker or approval. When an exchange stops, the daemon keeps
+one linked report for the person and skips further automatic execution.
+Cancellation and interrupted execution stop automatic follow-ups as well.
+One exception keeps a batch's deferred work: after a `completed` stop, the
+queue-empty marker for that batch still runs its full checks and push, without
+agent tools. It uses the exchange's remaining time and is skipped if none is
+left or an execution from before a restart is still recorded. Every other stop
+skips the marker, and a completed exchange accepts no further sends.
 
 ## Completion
 

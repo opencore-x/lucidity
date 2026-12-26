@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { CodeRequestSchema, WorkspaceSnapshotSchema, type WorkerWorkspace } from '@lucidity/shared';
+import { CodeRequestSchema, WorkspaceCommandSchema, WorkspaceSnapshotSchema, type CodeRequest, type WorkerWorkspace } from '@lucidity/shared';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -170,6 +170,57 @@ function finishTitleTurn(f: ReturnType<typeof fixture>, request: ReturnType<type
   f.registry.refreshOverview(request);
 }
 
+test('parent rename records the assignment from the trusted root of a tracked or untracked handoff', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const parent = await f.registry.create(repoId, uuidv7());
+    const worker = await f.registry.create(repoId, uuidv7());
+    const { workerId, conversationId } = worker;
+    f.registry.orchestration.select(parent, 'orchestrator');
+    f.registry.orchestration.assign(worker, false, { workerId: parent.workerId, revision: '0' });
+    let registry = f.registry;
+    const rename = (title: string) => registry.renameWorker({ ...parent, revision: '0' }, {
+      repoId, workerId, title, titleVersion: registry.agentConversations().find(row => row.workerId === workerId)!.titleVersion!,
+    });
+    const handoff = (id: string, rootId: string, taskId?: string, sourceConversationId = parent.conversationId) => {
+      f.store.accept({ id, kind: 'code', repoId, workerId, senderKind: 'agent', prompt: 'Continue the assignment', agentMessage: {
+        sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Continue the assignment',
+        context: taskId ? { taskId } : undefined,
+        dispatch: { at: '2026-12-23', chain: { id: rootId, round: rootId === id ? 1 : 2 },
+          source: { title: 'Orchestrator', conversationId: sourceConversationId,
+            revision: '0', scope: { repoId, workerId: parent.workerId, mode: 'worktree' } },
+          target: { title: worker.title, conversationId, revision: '0' }, resolved: null },
+      } });
+      f.store.set('agent-current-turn', conversationId, id);
+    };
+    const savedAssignment = () => f.store.get<{ titleAssignment?: string }>('workers', workerId)?.titleAssignment;
+    const trackedTask = uuidv7();
+    for (const [taskId, title] of [[trackedTask, 'Check permissions'], [undefined, 'Improve contrast']] as const) {
+      const root = uuidv7(), review = uuidv7();
+      handoff(root, root, taskId);
+      f.store.append(root, { type: 'error', message: 'Interrupted' });
+      // A later handoff can omit the task or supply a different one. The exchange root decides.
+      handoff(review, root, uuidv7());
+      rename(title);
+      const assignment = taskId ? `task:${taskId}` : `exchange:${root}`;
+      assert.equal(savedAssignment(), assignment);
+      assert.throws(() => registry.suggestTitle(review, 'Late suggestion'), /named this Worker during this turn/);
+      f.store.append(review, { type: 'error', message: 'Interrupted again' });
+      registry = new WorkspaceRegistry(f.store, f.repos, f.base);
+      assert.equal(registry.list(repoId).find(row => row.workerId === workerId)?.title, title);
+      assert.equal(savedAssignment(), assignment);
+      assert.doesNotMatch(JSON.stringify(registry.snapshot(repoId)), /titleAssignment/);
+    }
+    const previousAssignment = savedAssignment();
+    const wrongRoot = uuidv7();
+    handoff(wrongRoot, wrongRoot, uuidv7(), 'unrelated-parent');
+    handoff(uuidv7(), wrongRoot);
+    rename('Review contrast');
+    assert.equal(savedAssignment(), previousAssignment, 'an unrelated exchange root cannot replace the verified assignment');
+  } finally { f.close(); }
+});
+
 test('orchestrator titles follow the current peers and preserve the underlying task name', async () => {
   const f = fixture();
   try {
@@ -240,6 +291,70 @@ test('agent suggestions stay private, name once after context, and refresh witho
     await restarted.command({ action: 'refresh-title', repoId: 'repo', workerId: worker.workerId });
     assert.equal(f.store.completedText(worker.conversationId).length, 4, 'refresh adds no chat turn');
     assert.ok(f.store.read(later.id).frames.every(frame => !JSON.stringify(frame).includes('Add deployment checks')));
+  } finally { f.close(); }
+});
+
+test('reused Workers rename once per assignment after a successful reply', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const parent = await f.registry.create(repoId, uuidv7());
+    const worker = await f.registry.create(repoId, uuidv7());
+    f.registry.orchestration.select(parent, 'orchestrator');
+    f.registry.orchestration.assign(worker, false, { workerId: parent.workerId, revision: '0' });
+    const taskId = uuidv7();
+    let registry = f.registry;
+    const label = () => registry.list().find(row => row.workerId === worker.workerId)!;
+    const handoff = (options: { taskId?: string; from?: string; previous?: CodeRequest } = {}) => {
+      const id = uuidv7();
+      const chain = options.previous?.agentMessage?.dispatch?.chain;
+      const request = CodeRequestSchema.parse({ id, kind: 'code', repoId, workerId: worker.workerId,
+        senderKind: 'agent', prompt: 'Assignment brief', agentMessage: {
+          sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Assignment brief',
+          context: options.taskId ? { taskId: options.taskId } : undefined,
+          dispatch: { at: '2026-12-23', chain: { id: chain?.id ?? id, round: chain ? chain.round + 1 : 1 },
+            source: { title: 'Orchestrator', conversationId: options.from ?? parent.conversationId,
+              revision: '0', scope: { repoId, workerId: parent.workerId, mode: 'worktree' } },
+            target: { title: worker.title, conversationId: worker.conversationId, revision: '0' }, resolved: null },
+        } });
+      f.store.accept(request);
+      return request;
+    };
+    const finish = (request: CodeRequest, title: string, success = true) => {
+      registry.suggestTitle(request.id, title);
+      f.store.append(request.id, success ? { type: 'done', text: 'Completed.' } : { type: 'error', message: 'Interrupted' });
+      registry.refreshOverview(request);
+    };
+    const first = handoff({ taskId });
+    finish(first, 'Repair billing');
+    assert.equal(label().title, worker.shortName);
+    // An interrupted first attempt leaves the existing name until a reply succeeds.
+    const second = handoff();
+    finish(second, 'Add release checks', false);
+    assert.equal(label().title, worker.shortName);
+    const retry = handoff({ previous: second });
+    registry.suggestTitle(retry.id, 'Add release checks');
+    assert.equal(label().title, worker.shortName);
+    f.store.append(retry.id, { type: 'done', text: 'Release checks added.' });
+    registry = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(label().title, 'Add release checks');
+    assert.equal(label().branch, worker.branch);
+    assert.equal(label().conversationId, worker.conversationId);
+    assert.equal(label().shortName, worker.shortName);
+    assert.ok(!JSON.stringify(registry.snapshot()).includes('titleAssignment'));
+    finish(handoff({ previous: retry }), 'Review release checks');
+    assert.equal(label().title, 'Add release checks');
+    finish(handoff({ from: 'another orchestrator' }), 'Review other code');
+    assert.equal(label().title, 'Add release checks');
+
+    const nextTask = uuidv7();
+    finish(handoff({ taskId: nextTask }), 'Clean up imports');
+    assert.equal(label().title, 'Clean up imports');
+    finish(handoff({ taskId: nextTask }), 'Review import changes');
+    assert.equal(label().title, 'Clean up imports');
+    await registry.command({ action: 'rename', repoId, workerId: worker.workerId, title: 'My worker' });
+    finish(handoff(), 'Add more tests');
+    assert.equal(label().title, 'My worker');
   } finally { f.close(); }
 });
 
@@ -1220,6 +1335,136 @@ test('Main defaults to Orchestrator even when a manual Agent worktree starts fir
     assert.equal(restored.orchestration.view(main).mode, 'orchestrator');
     assert.equal(restored.orchestration.view({ repoId: 'other' }).pending, true);
   } finally { f.close(); }
+});
+
+test('sidebar creation saves the role before the first message and never moves it', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const conversation = (workerId?: string) => JSON.stringify(['code', repoId, workerId ?? 'in-place']);
+    const create = (workerId: string, extra: Record<string, unknown>) =>
+      f.registry.command(WorkspaceCommandSchema.parse({ action: 'create-role', repoId, workerId, ...extra }));
+    const lead = uuidv7();
+    let snapshot = await create(lead, { orchestrationMode: 'orchestrator' });
+    assert.deepEqual(snapshot.orchestration?.find(role => role.workerId === lead), { repoId, workerId: lead, mode: 'orchestrator' });
+    assert.equal(snapshot.workers.find(worker => worker.workerId === lead)?.title, 'Orchestrator');
+    assert.equal(f.store.lastCommand(conversation(lead)), undefined, 'creation does not start a turn');
+    await create(lead, { orchestrationMode: 'orchestrator' });
+    assert.equal(f.registry.snapshot().workers.length, 1, 'repeating an uncertain creation is harmless');
+
+    const worker = uuidv7();
+    snapshot = await create(worker, { orchestrationParent: { workerId: lead, revision: '0' } });
+    assert.deepEqual(snapshot.orchestration?.find(role => role.workerId === worker), { repoId, workerId: worker, mode: 'worker', parentWorkerId: lead });
+    assert.equal(f.store.lastCommand(conversation(worker)), undefined);
+    await create(worker, { orchestrationParent: { workerId: lead, revision: '0' } });
+    await assert.rejects(create(worker, { orchestrationMode: 'orchestrator' }), /different role/);
+
+    f.registry.orchestration.select({ repoId }, 'orchestrator');
+    await assert.rejects(create(worker, { orchestrationParent: { revision: '0' } }), /different role/, 'a Worker never moves to another parent');
+    const mainWorker = uuidv7();
+    await create(mainWorker, { orchestrationParent: { revision: '0' } });
+    assert.deepEqual(f.registry.orchestration.view({ repoId, workerId: mainWorker }), { repoId, workerId: mainWorker, mode: 'worker', parentWorkerId: undefined });
+
+    const refused = async (parent: Record<string, unknown>, pattern: RegExp) => {
+      const id = uuidv7();
+      await assert.rejects(create(id, { orchestrationParent: parent }), pattern);
+      assert.equal(f.store.get('workers', id), undefined, 'a refused Worker leaves no worktree');
+    };
+    await refused({ revision: 'cleared' }, /changed/);
+    await refused({ workerId: worker, revision: '0' }, /changed/);
+    const agent = (await f.registry.create(repoId, uuidv7())).workerId;
+    await refused({ workerId: agent, revision: '0' }, /changed/);
+    await refused({ workerId: uuidv7(), revision: '0' }, /changed/);
+    const elsewhere = uuidv7();
+    f.store.set('workers', elsewhere, { workerId: elsewhere, repoId: 'other', state: 'ready' });
+    f.store.set('code-orchestration', JSON.stringify(['code', 'other', elsewhere]), { mode: 'orchestrator' });
+    await refused({ workerId: elsewhere, revision: '0' }, /changed/);
+    f.store.delete('workers', elsewhere);
+    await assert.rejects(create(agent, { orchestrationMode: 'orchestrator' }), /already exists/, 'an existing Agent is not adopted');
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: agent }).mode, 'direct');
+
+    const otherLead = uuidv7();
+    await create(otherLead, { orchestrationMode: 'orchestrator' });
+    const handoff = { id: uuidv7(), kind: 'code', repoId, workerId: worker, prompt: 'take this', senderKind: 'agent',
+      agentMessage: { dispatch: { source: { revision: '0', scope: { repoId, workerId: otherLead }, conversationId: conversation(otherLead) } } } };
+    assert.equal(f.registry.orchestration.admit(handoff as never), false);
+    const human = CodeRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId, workerId: worker, prompt: 'start here' });
+    f.store.accept(human, { request: human, state: 'queued' });
+    assert.equal(f.store.get('code-orchestration-started', repoId), undefined);
+    const restored = new WorkspaceRegistry(f.store, f.repos, f.base);
+    assert.equal(restored.orchestration.view({ repoId, workerId: worker }).parentWorkerId, lead, 'the parent survives a restart and later handoffs');
+    assert.equal(restored.orchestration.view({ repoId, workerId: lead }).mode, 'orchestrator');
+  } finally { f.close(); }
+});
+
+test('a parent cannot change while its sidebar Worker is still being created', async () => {
+  const f = fixture();
+  try {
+    const repoId = 'repo';
+    const create = (workerId: string, extra: Record<string, unknown>) =>
+      f.registry.command(WorkspaceCommandSchema.parse({ action: 'create-role', repoId, workerId, ...extra }));
+    const lead = uuidv7();
+    await create(lead, { orchestrationMode: 'orchestrator' });
+    f.registry.orchestration.select({ repoId }, 'orchestrator');
+    // Holding the repository lane pauses creation after intake, where its Git work would run.
+    let release!: () => void;
+    const hold = () => f.registry.withEditorWorkspace({ repoId, checkout: true }, () => new Promise<void>(resolve => { release = resolve; }));
+    let held = hold();
+    const child = uuidv7();
+    const creating = create(child, { orchestrationParent: { workerId: lead, revision: '0' } });
+    const mainChild = uuidv7();
+    const creatingMain = create(mainChild, { orchestrationParent: { revision: '0' } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: child }).parentWorkerId, lead, 'the role is in place before the worktree');
+    await assert.rejects(f.registry.command({ action: 'set-orchestration-mode', repoId, workerId: lead, revision: '0', orchestrationMode: 'direct' }), /still being created/);
+    await assert.rejects(f.registry.command({ action: 'archive', repoId, workerId: lead }), /still being created/);
+    await assert.rejects(f.registry.command({ action: 'restore', repoId, workerId: lead }), /still being created/);
+    await assert.rejects(f.registry.command({ action: 'clear-history', repoId, checkout: true, revision: '0' }), /still being created/);
+    await assert.rejects(f.registry.command({ action: 'set-orchestration-mode', repoId, checkout: true, revision: '0', orchestrationMode: 'direct' }), /still being created/);
+    const archive = { action: 'archive' as const, id: uuidv7(), repoId, workerId: lead };
+    f.registry.requestLifecycle(archive);
+    await f.registry.processLifecycle();
+    assert.equal(f.registry.snapshot().operations?.find(op => op.id === archive.id)?.state, 'waiting', 'an agent archive waits for the Worker');
+    release(); await held;
+    await creating; await creatingMain;
+    const roles = f.registry.snapshot(repoId).orchestration;
+    assert.deepEqual(roles?.find(role => role.workerId === child), { repoId, workerId: child, mode: 'worker', parentWorkerId: lead });
+    assert.deepEqual(roles?.find(role => role.workerId === mainChild), { repoId, workerId: mainChild, mode: 'worker', parentWorkerId: undefined });
+    assert.equal(f.store.lastCommand(JSON.stringify(['code', repoId, child])), undefined, 'creation still starts no turn');
+
+    // A parent that changes after creation finished releases its Worker as a standalone Agent.
+    // Neither a new Main conversation nor a later Orchestrator adopts it.
+    await f.registry.command({ action: 'clear-history', repoId, checkout: true, revision: '0' });
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: mainChild }).mode, 'direct');
+    await f.registry.processLifecycle();
+    assert.equal(f.registry.snapshot().operations?.find(op => op.id === archive.id)?.state, 'done');
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: child }).mode, 'direct');
+    await assert.rejects(create(child, { orchestrationParent: { workerId: lead, revision: '0' } }), /kept as an Agent/);
+
+    // A restart forgets the in-flight claim, so creation checks the parent again before it answers.
+    const next = uuidv7();
+    await create(next, { orchestrationMode: 'orchestrator' });
+    held = hold();
+    const late = uuidv7();
+    const lateCreation = create(late, { orchestrationParent: { workerId: next, revision: '0' } });
+    await new Promise(resolve => setImmediate(resolve));
+    f.store.set('code-orchestration', JSON.stringify(['code', repoId, next]), { mode: 'direct' });
+    release(); await held;
+    await assert.rejects(lateCreation, /kept as an Agent/);
+    await assert.rejects(create(late, { orchestrationParent: { workerId: next, revision: '0' } }), /kept as an Agent/);
+    assert.equal(f.registry.list(repoId).filter(worker => worker.workerId === late).length, 1, 'a retry never duplicates it');
+    assert.equal(f.registry.orchestration.view({ repoId, workerId: late }).mode, 'direct');
+  } finally { f.close(); }
+});
+
+test('create-role commands name exactly one role', () => {
+  const base = { action: 'create-role', repoId: 'repo', workerId: uuidv7() };
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, orchestrationMode: 'orchestrator' }).success, true);
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, orchestrationParent: { revision: '0' } }).success, true);
+  assert.equal(WorkspaceCommandSchema.safeParse(base).success, false);
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, orchestrationMode: 'direct' }).success, false);
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, orchestrationMode: 'orchestrator', orchestrationParent: { revision: '0' } }).success, false);
+  assert.equal(WorkspaceCommandSchema.safeParse({ ...base, action: 'create', orchestrationParent: { revision: '0' } }).success, false);
 });
 
 test('previous first-conversation choices keep their roles', async () => {

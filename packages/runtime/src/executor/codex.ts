@@ -45,7 +45,8 @@ import type { GetAccountRateLimitsResponse } from './codexProtocol/v2/GetAccount
 import type { SkillsListResponse } from './codexProtocol/v2/SkillsListResponse.js';
 import type { ThreadReadResponse } from './codexProtocol/v2/ThreadReadResponse.js';
 import type { ThreadReadParams } from './codexProtocol/v2/ThreadReadParams.js';
-import { codexTurnError } from './codexErrors.js';
+import { codexTurnError, codexErrorKind } from './codexErrors.js';
+import { ProviderError } from './providerError.js';
 import type { TurnError } from './codexProtocol/v2/TurnError.js';
 
 // App-server does not persist an empty thread until its first turn. Keep a durable
@@ -240,7 +241,9 @@ export class CodexExecutor implements AgentExecutor {
       return await Promise.race([
         (async (): Promise<ProviderInspection> => {
           await initializeCodex(rpc, false, !!options.assertCodexIdentity);
-          await checkCodexAccount(rpc, options.assertCodexIdentity);
+          await checkCodexAccount(rpc, options.assertCodexIdentity, {
+            assertRoute: options.assertRoute, workspaceRequired: options.codexWorkspaceRequired,
+          });
           const { thread } = await rpc.request<ThreadReadResponse>('thread/read', {
             threadId: ref.sessionId!, includeTurns: true,
           } satisfies ThreadReadParams);
@@ -333,9 +336,10 @@ export class CodexExecutor implements AgentExecutor {
       return await Promise.race([
         (async () => {
           await initializeCodex(rpc, false, !!input.assertCodexIdentity);
-          await checkCodexAccount(rpc, input.assertCodexIdentity);
+          const accountCheck = { assertRoute: input.assertRoute, workspaceRequired: input.codexWorkspaceRequired };
+          await checkCodexAccount(rpc, input.assertCodexIdentity, accountCheck);
           const inherited = await rpc.request<{ config: Record<string, unknown> }>('config/read', { includeLayers: false, cwd: input.cwd });
-          if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity);
+          if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity, accountCheck);
           // An ephemeral thread loads the same integrations without sending a prompt or changing the user's session.
           const { thread } = await rpc.request<{ thread: { id: string } }>('thread/start', {
             ephemeral: true, cwd: input.cwd, approvalPolicy: 'never', sandbox: 'read-only',
@@ -479,6 +483,9 @@ export class CodexExecutor implements AgentExecutor {
     let thread: CodexThread | undefined;
     let fingerprint = '';
     let reusable = false;
+    let started = false;
+    let releasing = false;
+    let release: ReturnType<typeof setTimeout> | undefined;
     const owner = this.turns.open(input, async (text, images) => {
       if (command)
         throw new Error(
@@ -491,11 +498,16 @@ export class CodexExecutor implements AgentExecutor {
         expectedTurnId: turnId,
         input: userInput({ userPrompt: text, images }),
       };
-      if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity);
+      if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity, accountCheck);
       owner.check();
       if (ended) throw new Error('Codex has no active turn to steer.');
+      started = true;
       await rpc.request('turn/steer', params);
     }, { waitForReady: !command });
+    const accountCheck = { signal: owner.controller.signal, assertRoute: input.assertRoute,
+      workspaceRequired: input.codexWorkspaceRequired };
+    let remainingReadRetries = 1;
+    const beforeWork = { ...accountCheck, retry: () => remainingReadRetries-- > 0 };
     const abort = () => {
       const active = rpc;
       if (!active) return;
@@ -535,7 +547,7 @@ export class CodexExecutor implements AgentExecutor {
             cwd: input.cwd,
           }));
         if (allowed && rpc && !ended && input.assertCodexIdentity)
-          await checkCodexAccount(rpc, input.assertCodexIdentity);
+          await checkCodexAccount(rpc, input.assertCodexIdentity, accountCheck);
         return {
           decision:
             allowed && !ended && !owner.controller.signal.aborted
@@ -562,7 +574,7 @@ export class CodexExecutor implements AgentExecutor {
       rpc.onRequest = onRequest;
       owner.check();
       if (!pooled) await initializeCodex(rpc, false, !!input.assertCodexIdentity);
-      await checkCodexAccount(rpc, input.assertCodexIdentity);
+      await checkCodexAccount(rpc, input.assertCodexIdentity, beforeWork);
       const inherited = await rpc.request<{ config: Record<string, unknown> }>(
         'config/read',
         { includeLayers: false, cwd: input.cwd },
@@ -610,7 +622,7 @@ export class CodexExecutor implements AgentExecutor {
         await initializeCodex(rpc, false, !!input.assertCodexIdentity);
       }
       if (pooled ? pooled.fingerprint !== fingerprint : input.assertCodexIdentity)
-        await checkCodexAccount(rpc, input.assertCodexIdentity);
+        await checkCodexAccount(rpc, input.assertCodexIdentity, beforeWork);
       owner.check();
       thread =
         pooled?.fingerprint === fingerprint
@@ -647,7 +659,7 @@ export class CodexExecutor implements AgentExecutor {
       // These controls finish with their RPC response and never start an inference turn.
       if (command && ['status', 'rename', 'skills'].includes(command.name)) {
         yield { type: 'tool_call', name: `/${command.name}`, phase: 'start' };
-        if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity);
+        if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity, beforeWork);
         owner.check();
         let text = '';
         if (command.name === 'rename') {
@@ -722,7 +734,7 @@ export class CodexExecutor implements AgentExecutor {
         yield { type: 'tool_call', name: command.name === 'compact' ? 'Compact conversation' : '/review', phase: 'start' };
       }
       // The consumer can pause at either yield before the prompt leaves this process.
-      if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity);
+      if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity, beforeWork);
       owner.check();
       if (command?.name === 'compact') {
         await rpc.request('thread/compact/start', { threadId });
@@ -759,6 +771,32 @@ export class CodexExecutor implements AgentExecutor {
           continue;
         }
         if (p.turnId && p.turnId !== turnId) continue;
+        const item = p.item as { type?: string } | undefined;
+        if (event.method?.startsWith('item/') && item?.type !== 'userMessage') {
+          started = true;
+          clearTimeout(release);
+          release = undefined;
+        }
+        if (event.method === 'error' && p.willRetry === true) {
+          const failure = p.error as Pick<TurnError, 'message' | 'codexErrorInfo'>;
+          const kind = codexErrorKind(failure.codexErrorInfo);
+          // "Reconnecting... 2/5", then "Reconnecting... waiting for network" for as long as it takes.
+          const counted = /(\d+)\/(\d+)/.exec(failure.message);
+          const attempt = Number(counted?.[1] ?? counted?.[2] ?? 5);
+          yield { type: 'retry', attempt, maxRetries: Math.max(attempt, Number(counted?.[2] ?? 5)), retryInMs: 0,
+            ...(kind ? { kind } : {}), provider: 'codex' };
+          const after = input.releaseWhenOffline?.afterMs;
+          if (kind === 'connection' && after !== undefined && !started && !command && !release) {
+            const active = rpc;
+            release = setTimeout(() => {
+              releasing = true;
+              // Interrupt and keep reading, so anything that did run is still reported.
+              void active.request('turn/interrupt', { threadId, turnId }).catch(() => {});
+              release = setTimeout(() => void active.close(), 10_000);
+            }, after);
+          }
+          continue;
+        }
         if (
           event.method === 'item/agentMessage/delta' &&
           typeof p.delta === 'string'
@@ -835,9 +873,11 @@ export class CodexExecutor implements AgentExecutor {
           };
           if (completed.id !== turnId) continue;
           ended = true;
+          if (releasing && completed.status !== 'completed')
+            throw new ProviderError('Couldn’t reach Codex.', { kind: 'connection', provider: 'codex', unstarted: !started });
           if (completed.status === 'interrupted') throw abortError();
           if (completed.status !== 'completed')
-            throw codexTurnError(completed.error, `Codex turn ${completed.status}.`);
+            throw codexTurnError(completed.error, `Codex turn ${completed.status}.`, !started && !command);
           reusable = true;
           if (command)
             yield {
@@ -865,6 +905,7 @@ export class CodexExecutor implements AgentExecutor {
       throw error;
     } finally {
       ended = true;
+      clearTimeout(release);
       owner.controller.signal.removeEventListener('abort', abort);
       try {
         if (rpc && reusable && thread && !input.isolateContext && !owner.controller.signal.aborted)

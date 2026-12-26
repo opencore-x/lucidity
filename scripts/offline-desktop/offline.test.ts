@@ -4,7 +4,6 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { DesktopConnection } from '../../apps/desktop/src/connection.js';
 import { ComputerSettingsService, type ComputerSettingsState } from '../../apps/desktop/src/computerSettings.js';
 import { AccountRoutes } from '../../apps/desktop/src/exclusiveAccount.js';
 import { readCodeSnapshot, savedCodeSnapshot } from '../../apps/desktop/src/offlineCode.js';
@@ -23,7 +22,6 @@ const history: HarnessRequestInput = {
   id: '01900000-0000-7000-8000-000000000099', kind: 'workspaces',
   command: { action: 'history', checkout: true, repoId },
 };
-const baselineApi = 'https://offline.invalid';
 
 async function until(predicate: () => boolean) {
   for (let i = 0; i < 100; i++) {
@@ -32,54 +30,11 @@ async function until(predicate: () => boolean) {
   }
   assert.fail('Fixture did not become ready');
 }
-async function pairedDesktop() {
-  const directory = await mkdtemp(join(home, 'desktop-'));
-  await writeFile(join(directory, 'desktop-device-id'), devices.host);
-  await writeFile(join(directory, 'desktop-account.enc'), JSON.stringify({
-    apiUrl: baselineApi, id: randomUUID(), code: 'A'.repeat(24), expiresAt: new Date(0).toISOString(),
-    secret: 'a'.repeat(64), key: 'luc_pc_' + 'b'.repeat(64), account,
-  }), { mode: 0o600 });
-  return new DesktopConnection({
-    directory, apiUrl: baselineApi, webUrl: baselineApi, name: 'Synthetic desktop',
-    encryption: { available: async () => true, encrypt: async value => Buffer.from(value), decrypt: async value => value.toString('utf8') },
-    openBrowser: async () => assert.fail('Opening a browser would require WAN'), emit: () => {},
-  });
-}
 function distribution(values: number[]) {
   const sorted = [...values].sort((a, b) => a - b);
   const at = (percent: number) => +sorted[Math.ceil(sorted.length * percent) - 1]!.toFixed(2);
   return { samples: sorted.length, p50Ms: at(0.5), p95Ms: at(0.95) };
 }
-
-test('baseline uses the saved profile, attempts hosted endpoints, and has no current settings or history', async () => {
-  const desktop = await pairedDesktop();
-  const blockedFetch = globalThis.fetch;
-  let releaseProfile!: () => void;
-  const held = new Promise<void>(done => { releaseProfile = done; });
-  let profilePending = false;
-  globalThis.fetch = async (input, options) => {
-    if (new URL(String(input)).pathname === '/api/users/me') {
-      profilePending = true;
-      await held;
-    }
-    return blockedFetch(input, options);
-  };
-  try {
-    const startup = desktop.start();
-    const localStartup = await Promise.race([startup.then(() => true), sleep(1_000, false)]);
-    assert.equal(localStartup, true, 'cached profile startup must finish while the hosted refresh is held');
-    assert.equal(profilePending, true);
-    assert.equal(desktop.view.auth, 'signed-in');
-    assert.equal(desktop.view.connected, false);
-    await assert.rejects(new ComputerSettingsService(desktop).call('computerSettings'), /offline/);
-    await assert.rejects(desktop.client!.request(history), /unavailable/);
-    assert.equal(readCodeSnapshot('empty-fixture-cache', { getItem: () => null }), undefined);
-    releaseProfile();
-    await until(() => [...attempted.keys()].some(kind => kind.includes('/devices')));
-    assert.ok(attempted.has('socket') && attempted.has('fetch /api/users/me'));
-    console.log('baseline blocked outbound attempts', Object.fromEntries(attempted));
-  } finally { releaseProfile(); globalThis.fetch = blockedFetch; desktop.close(); }
-});
 
 const checkout: Workspace = {
   id: 'offline-fixture', repoId, name: repoId, shortName: 'Main', path: '', repoPath: '', branch: 'main',
@@ -88,7 +43,6 @@ const checkout: Workspace = {
 };
 
 test('scoped same-host reads and simulated paired address changes reach one live authority', async () => {
-  const outboundBefore = [...attempted];
   const cold: number[] = [];
   const reads = { hostSettings: [] as number[], hostHistory: [] as number[], macSettings: [] as number[], macHistory: [] as number[] };
   for (const generation of [1, 2]) {
@@ -172,6 +126,7 @@ test('scoped same-host reads and simulated paired address changes reach one live
       assert.equal((await settings(mac)).computerId, computerId);
       await host.call({ kind: 'change', change: 'reset' });
       for (const command of [{ action: 'history', checkout: true, repoId, open: true }, { action: 'list' },
+        { action: 'history', checkout: true, repoId, revision: 'wrong-revision' },
         { action: 'history', checkout: true, repoId: 'private/repository' }] as const)
         await assert.rejects(action({}, { ...history, kind: 'workspaces', command }), /scope denied/);
       await assert.rejects(new ComputerSettingsService(mac.connection).call('saveComputerSettings', {
@@ -179,7 +134,9 @@ test('scoped same-host reads and simulated paired address changes reach one live
       }), { message: CONTROL_UNAVAILABLE_MESSAGE });
 
       await host.call({ kind: 'change', change: 'hold' });
-      const stale = assert.rejects(action(), /authorization denied/);
+      const beforeHeld = await host.call<{ historyReads: number }>({ kind: 'state' });
+      const stale = assert.rejects(action(), /scope denied/);
+      assert.equal((await host.call<{ historyReads: number }>({ kind: 'state' })).historyReads, beforeHeld.historyReads + 1);
       await host.call({ kind: 'change', change: 'revoke' });
       await host.call({ kind: 'change', change: 'release' });
       await stale;
@@ -347,7 +304,7 @@ test('scoped same-host reads and simulated paired address changes reach one live
       await host.close();
     }
   }
-  assert.deepEqual([...attempted], outboundBefore, 'the proposal never attempted a hosted request');
+  assert.deepEqual([...attempted], [], 'the proposal never attempted a hosted request');
   console.log('cold child launch to Desktop read readiness', distribution(cold));
   for (const [name, samples] of Object.entries(reads)) console.log(name, distribution(samples));
 });

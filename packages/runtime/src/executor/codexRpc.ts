@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
 import { AsyncQueue } from './asyncQueue.js';
 import { stripUnsafeEnv } from './claudeCode.js';
+import { ProviderError } from './providerError.js';
 
 const require = createRequire(import.meta.url);
 const { version: lucidityVersion } = require('../../package.json') as {
@@ -28,7 +29,7 @@ export interface CodexConnection {
   readonly pid?: number;
   readonly isConnected?: boolean;
   events: AsyncIterable<RpcMessage>;
-  request<T>(method: string, params: unknown): Promise<T>;
+  request<T>(method: string, params: unknown, signal?: AbortSignal): Promise<T>;
   respond(id: number | string, result: unknown): void;
   onRequest?: (message: RpcMessage) => Promise<unknown>;
   /** Completed turns may retain the transport while discarding idle notifications. */
@@ -66,7 +67,6 @@ export class CodexRpc implements CodexConnection {
       method: string;
       resolve: (value: unknown) => void;
       reject: (error: Error) => void;
-      timer: ReturnType<typeof setTimeout>;
     }
   >();
 
@@ -134,8 +134,6 @@ export class CodexRpc implements CodexConnection {
       } else if (message.id !== undefined) {
         const pending = this.pending.get(Number(message.id));
         if (!pending) return;
-        this.pending.delete(Number(message.id));
-        clearTimeout(pending.timer);
         if (message.error) pending.reject(new CodexRpcError(message.error.message, pending.method, 'rejected',
           Number.isSafeInteger(message.error.code) ? message.error.code : undefined));
         else pending.resolve(message.result);
@@ -158,26 +156,29 @@ export class CodexRpc implements CodexConnection {
   respond(id: number | string, result: unknown): void {
     if (!this.closed) this.write({ id, result });
   }
-  request<T>(method: string, params: unknown): Promise<T> {
+  request<T>(method: string, params: unknown, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.closed) return Promise.reject(new CodexRpcError('Codex is disconnected.', method, 'disconnected'));
     const id = ++this.sequence;
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
         this.pending.delete(id);
-        reject(new CodexRpcError(`Codex ${method} timed out.`, method, 'timeout'));
-      }, 60_000);
+      };
+      const fail = (error: Error) => { cleanup(); reject(error); };
+      const abort = () => fail(signal!.reason);
+      const timer = setTimeout(() => fail(new CodexRpcError(`Codex ${method} timed out.`, method, 'timeout')), 60_000);
       this.pending.set(id, {
         method,
-        resolve: (value) => resolve(value as T),
-        reject,
-        timer,
+        resolve: (value) => { cleanup(); resolve(value as T); },
+        reject: fail,
       });
+      signal?.addEventListener('abort', abort, { once: true });
       try {
         this.write({ id, method, params });
       } catch (error) {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        reject(new CodexRpcError(error instanceof Error ? error.message : 'Codex write failed.', method, 'disconnected'));
+        fail(new CodexRpcError(error instanceof Error ? error.message : 'Codex write failed.', method, 'disconnected'));
       }
     });
   }
@@ -185,7 +186,6 @@ export class CodexRpc implements CodexConnection {
     if (this.closed) return;
     this.closed = true;
     for (const entry of this.pending.values()) {
-      clearTimeout(entry.timer);
       entry.reject(new CodexRpcError(error.message, entry.method, 'disconnected'));
     }
     this.pending.clear();
@@ -203,32 +203,86 @@ export class CodexRpc implements CodexConnection {
   }
 }
 
-export async function initializeCodex(rpc: CodexConnection, requireLogin = true, experimentalApi = false): Promise<void> {
+export async function initializeCodex(rpc: CodexConnection, requireLogin = true, experimentalApi = false, signal?: AbortSignal): Promise<void> {
   await rpc.request('initialize', {
     clientInfo: { name: 'lucidity', version: lucidityVersion },
     capabilities: { experimentalApi },
-  });
+  }, signal);
   if (rpc instanceof CodexRpc) rpc.notify('initialized');
   if (requireLogin) await checkCodexAccount(rpc);
 }
 
-export async function checkCodexAccount(rpc: CodexConnection, assertIdentity?: (workspaceId: string | undefined) => void) {
-  let auth;
-  try {
-    auth = await rpc.request<{
-      account: { type: string } | null;
-      workspaceRouting?: { chatgptAccountId?: unknown };
-    }>('account/read', { refreshToken: false });
-  } catch (error) {
-    // A failed read cannot turn a locked identity check into a retryable provider outage.
-    assertIdentity?.(undefined);
+type AccountRead = {
+  account: { type: string; email?: string; workspaceName?: string; planType?: string } | null;
+  workspaceRouting?: { chatgptAccountId?: unknown };
+};
+
+export class CodexAccountLookupError extends Error {
+  constructor(readonly transient = false, readonly routing = false) { super('Could not read the Codex account. Retry verification in AI providers.'); }
+}
+
+const SETUP_METHODS = ['initialize', 'account/read', 'model/list', 'config/read', 'thread/start', 'thread/resume'];
+const ROUTING_FAILURE = /^workspace routing discovery (failed|timed out)\.?$/i;
+
+/**
+ * A failure that happened before the model could act. `certain` is a connection
+ * error. `possible` is what Codex says when it cannot look up the workspace, which
+ * a dead connection and a broken account share, so the caller checks reachability.
+ */
+export function unstartedConnectionFailure(error: unknown): 'certain' | 'possible' | undefined {
+  if (error instanceof ProviderError) return error.kind === 'connection' && error.unstarted ? 'certain' : undefined;
+  if (error instanceof CodexAccountLookupError) return error.routing ? 'possible' : undefined;
+  return error instanceof CodexRpcError && error.failure === 'rejected' && SETUP_METHODS.includes(error.method) &&
+    ROUTING_FAILURE.test(error.message.trim()) ? 'possible' : undefined;
+}
+
+type AccountCheck = { signal?: AbortSignal; retry?: () => boolean; assertRoute?: () => void };
+
+/** Read-only verification on the selected connection. The caller owns the retry budget. */
+export async function readCodexAccount(rpc: CodexConnection, { signal, retry, assertRoute }: AccountCheck = {}) {
+  const budget = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15_000)]);
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    assertRoute?.();
+    let auth: AccountRead;
+    try {
+      auth = await rpc.request<AccountRead>('account/read', { refreshToken: false }, budget);
+    } catch (error) {
+      signal?.throwIfAborted();
+      assertRoute?.();
+      if (error instanceof Error && error.name === 'AccountPolicyError') throw error;
+      const readFailure = error instanceof CodexRpcError && error.method === 'account/read' ? error : undefined;
+      const routingTimeout = readFailure?.failure === 'rejected' &&
+        /^workspace routing discovery timed out\.?$/i.test(readFailure.message.trim());
+      if (attempt === 0 && routingTimeout && !budget.aborted && rpc.isConnected !== false && retry?.()) continue;
+      // Transport failures may recover on a later account check, but cannot
+      // authorize another in-turn request on this connection.
+      throw new CodexAccountLookupError(routingTimeout || budget.aborted ||
+        readFailure?.failure === 'disconnected' || readFailure?.failure === 'timeout',
+        readFailure?.failure === 'rejected' && ROUTING_FAILURE.test(readFailure.message.trim()));
+    }
+    signal?.throwIfAborted();
+    assertRoute?.();
+    if (budget.aborted || !auth || (auth.account !== null && auth.account?.type !== 'chatgpt' && auth.account?.type !== 'apiKey'))
+      throw new CodexAccountLookupError();
+    return auth;
+  }
+}
+
+export function codexWorkspaceId(auth: AccountRead) {
+  const workspace = auth?.workspaceRouting?.chatgptAccountId;
+  return typeof workspace === 'string' && !!workspace.trim() && workspace === workspace.trim() ? workspace : undefined;
+}
+
+export async function checkCodexAccount(rpc: CodexConnection, assertIdentity?: (workspaceId: string | undefined) => void,
+  options?: AccountCheck & { workspaceRequired?: () => boolean }) {
+  const auth = assertIdentity ? await readCodexAccount(rpc, options)
+    : await rpc.request<AccountRead>('account/read', { refreshToken: false });
+  const signedIn = auth?.account?.type === 'chatgpt';
+  if (!signedIn) {
+    const error = new Error('Codex needs ChatGPT subscription login. Sign in to this profile in AI providers.');
+    if (options?.workspaceRequired?.() ?? !!assertIdentity) error.name = 'AccountPolicyError';
     throw error;
   }
-  const workspace = auth?.workspaceRouting?.chatgptAccountId;
-  const signedIn = auth?.account?.type === 'chatgpt';
-  assertIdentity?.(signedIn && typeof workspace === 'string' && workspace.trim() ? workspace : undefined);
-  if (!signedIn)
-    throw new Error(
-      'Codex needs ChatGPT subscription login. Run codex login on this computer.',
-    );
+  assertIdentity?.(codexWorkspaceId(auth));
 }

@@ -6,6 +6,25 @@ import { refreshLatestInstallers, resetInstallersForTest } from './desktopDownlo
 const token = '0123456789abcdef0123456789abcdef';
 const tokenVariable = 'CLOUDFLARE_WEB_ANALYTICS_TOKEN';
 
+test('legacy homepages permanently redirect to the product homepage and preserve query parameters', async () => {
+  for (const host of ['lucidity.my', 'www.lucidity.my']) {
+    const response = await router.request(`https://${host}/?utm_source=docs%20link`);
+    assert.equal(response.status, 308);
+    assert.equal(response.headers.get('Location'), 'https://lucidity.build/?utm_source=docs%20link');
+  }
+});
+
+test('API roots still serve health and the legacy redirect only matches the homepage', async () => {
+  for (const host of ['api.lucidity.build', 'api.lucidity.my', 'localhost:3001']) {
+    const response = await router.request(`http://${host}/`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { status: 'ok' });
+  }
+  const legacyInfo = await router.request('https://lucidity.my/privacy');
+  assert.equal(legacyInfo.status, 200);
+  assert.equal(legacyInfo.headers.get('Location'), null);
+});
+
 test('changelog is public and has stable release anchors and a current update path', async () => {
   const response = await router.request('https://lucidity.build/changelog');
   assert.equal(response.status, 200);
@@ -14,8 +33,10 @@ test('changelog is public and has stable release anchors and a current update pa
   assert.match(html, /<link rel="canonical" href="https:\/\/lucidity\.build\/changelog"/);
   assert.match(html, /href="#update">Get updates/);
   assert.match(html, /<aside id="update"[^>]+aria-labelledby="update-heading"/);
+  assert.match(html, /<article class="release-entry" id="2026-12-26"/);
+  assert.match(html, /href="#2026-12-26"[^>]*>\s*<time datetime="2026-12-26">December 26, 2026<\/time>/);
   assert.match(html, /<article class="release-entry" id="2026-12-22"/);
-  assert.match(html, /href="#2026-12-22"[^>]*>\s*<time datetime="2026-12-22">December 22, 2026<\/time>/);
+  assert.equal(html.match(/id="update"/g)?.length, 1);
   const homepage = await (await router.request('/about')).text();
   assert.match(homepage, /href="\/changelog">Changelog/);
   assert.match(homepage, /id="desktop-downloads"/);
@@ -29,10 +50,10 @@ test('changelog is public and has stable release anchors and a current update pa
 
 test('changelog keeps the Desktop notes and the npm and mobile channels distinct', async () => {
   const html = await (await router.request('/changelog')).text();
-  assert.match(html, /Desktop 0\.6\.0 release notes/);
+  assert.match(html, /Desktop 0\.7\.0 release notes/);
   assert.doesNotMatch(html, /Coming soon/);
-  assert.match(html, /CLI &amp; daemon <span>0\.18\.0<\/span><\/h4>\s*<p>Available on npm<\/p>/);
-  assert.match(html, /<code>npm install -g @opencorelabs\/lucidity@0\.18\.0<\/code>/);
+  assert.match(html, /CLI &amp; daemon <span>0\.19\.0<\/span><\/h4>\s*<p>Available on npm<\/p>/);
+  assert.match(html, /<code>npm install -g @opencorelabs\/lucidity@0\.19\.0<\/code>/);
   assert.match(html, /Mobile <span>0\.25\.0<\/span><\/h4>\s*<p>TestFlight and Google Play internal testing only<\/p>/);
   assert.match(html, /href="\/early-access">Join the mobile preview/);
   assert.doesNotMatch(html, /href="[^"]*(?:testflight\.apple\.com|play\.google\.com)/);

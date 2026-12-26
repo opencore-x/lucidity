@@ -9,14 +9,15 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { RoomClient, RoomRequestError, RoomRequestTimeoutError, type RoomFrame } from '@lucidity/shared/room-client';
-import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
+import { CODE_TURN_TRACE_PREFIX, createCodeTurnTrace, type CodeTurnTraceRecord, HarnessRequestSchema, CodeRequestSchema, computerAvailability, type AiUsage, type ProviderHealth, type WorkspaceRun, type WorkspaceModelPreferences, type WorkerWorkspace, type WorkspaceSnapshot, type WorktreeOperation, type ShellCommand, type FrozenCodeSend, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { workspaceAurora } from '../renderer/workspaceStatus';
 import { requestBatchMode } from '../renderer/batchMode';
-import { FileDeliveryStore, MemoryDeliveryStore, type DeliveryStore } from './deliveryStore.js';
+import { FileDeliveryStore, MemoryDeliveryStore, isShellDelivery, type DeliveryStore } from './deliveryStore.js';
 import { ImageUploads } from './imageUploads.js';
 import { AttachmentConnectionError } from './attachmentUpload.js';
 import { RemoteWorkbench, type WorkbenchConnection } from './workbench.js';
 import type { Snapshot, HostEvent } from './protocol.js';
+import type { HostReadRequest, HostReadResult } from './hostReadClient.js';
 
 const config = {
   chatProvider: 'claude', codeProvider: 'claude', chatModel: 'sonnet', codeModel: 'opus', chatEffort: 'low', codeEffort: 'high',
@@ -25,8 +26,9 @@ const config = {
   agentMode: 'off', apiUrl: 'http://fixture', chatPort: 4849, shellCwd: '/fixture', vaultPath: '/fixture', notesPath: null,
   workspaceRoot: null, repos: [{ id: 'repo', path: '/fixture/repo' }], repoRoots: [], hasOauthToken: false,
 };
+const fixtureTimeout = setTimeout;
 async function until(condition: () => boolean, attempts = 300) {
-  for (let i = 0; i < attempts; i++) { if (condition()) return; await new Promise((r) => setTimeout(r, 10)); }
+  for (let i = 0; i < attempts; i++) { if (condition()) return; await new Promise((r) => fixtureTimeout(r, 10)); }
   assert.fail('The fixture did not reach the expected state.');
 }
 async function fixture(navigation = false, imagePreviews = false, resume = 'canonical-phone-session', shellSupport = false, deliverySupport = false, settings = config) {
@@ -58,7 +60,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
-  let accountRoutes: ((finish: (conflict?: boolean) => void, fail: () => void) => void) | undefined;
+  let accountRoutes: ((finish: (conflict?: boolean | 'unknown') => void, fail: () => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -75,7 +77,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let replySourceAvailable = true;
   let steeringAvailable = true, draftsAvailable = true, imageSteeringAvailable = true;
   let cancelHandler: ((targetId: string) => void) | undefined;
-  let holdQueueControl: ((finish: (accepted: boolean, message?: string) => void) => void) | undefined;
+  let holdQueueControl: ((finish: (accepted: boolean, message?: string, queueSteerUnavailable?: 'linked-reply' | 'turn-changed') => void) => void) | undefined;
   let holdSteer: ((finish: (accepted: boolean) => void) => void) | undefined;
   let muteQueuePush = false;
   const presence = (readOnly = true) => ({ type: 'presence' as const, readOnly, daemonConnected: true,
@@ -135,7 +137,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
             rules: [{ scope: 'organization', target: 'github.com/example', provider: 'codex', accountId: 'current', exclusive: true }] },
           workspaceRoutes: request.command.workspaces?.map((scope: { repoId: string }) => ({
             ...scope, revision: '0', ...(scope.repoId === 'unused' ? { state: 'exclusive', accountId: 'current' }
-              : { state: conflict ? 'conflict' : 'ordinary' }),
+              : { state: conflict === 'unknown' ? 'unknown' : conflict ? 'conflict' : 'ordinary' }),
           })),
         } }), () => reply({ type: 'error', message: 'Connection interrupted' }));
         return;
@@ -288,7 +290,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
             ...(request.includeUploadedFiles && Array.isArray(original.uploadedFiles) ? { uploadedFiles: original.uploadedFiles.map(id => uploadedMetadata.get(id)) } : {}) } : undefined });
           return;
         }
-        const finish = (accepted: boolean, message?: string) => {
+        const finish = (accepted: boolean, message?: string, queueSteerUnavailable?: 'linked-reply' | 'turn-changed') => {
           if (accepted && (request.action === 'pause' || request.action === 'resume')) {
             for (const run of runs.values()) if (!run.terminated) {
               const running = run.frames.some(frame => frame.type === 'queue_state' && frame.state === 'running');
@@ -305,7 +307,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
               append(run.requestId, { type: 'queue_state', state: running ? 'running' : 'queued', batch: { on: mode === 'on', mode } });
             }
           } else if (accepted) append(request.targetId, { type: 'cancelled', queueAction: request.action });
-          reply({ kind: 'control', accepted, message });
+          reply({ kind: 'control', accepted, message, queueSteerUnavailable });
         };
         if (holdQueueControl) { const hold = holdQueueControl; holdQueueControl = undefined; hold(finish); }
         else finish(true);
@@ -314,11 +316,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   });
   let ensureCapability: WorkbenchConnection['ensureCapability'];
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
-  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore, trace?: ReturnType<typeof createCodeTurnTrace>) {
+  function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore,
+    trace?: ReturnType<typeof createCodeTurnTrace>, verifiedCodeWrites?: WorkbenchConnection['verifiedCodeWrites']) {
     const events: HostEvent[] = [];
     let workReady = true;
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
-    const connection = { client, readLocal, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
+    const connection = { client, readLocal, verifiedCodeWrites, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
     const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30, trace });
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
@@ -382,6 +385,72 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   };
 }
 
+test('offline activation reads pinned Main and worker transcripts without opening them on the daemon', async () => {
+  const f = await fixture(true);
+  try {
+    const repoId = 'repo', workerId = uuidv7(), now = new Date().toISOString();
+    const worker = { repoId, workerId, workspaceId: workerId, conversationId: workerId,
+      title: 'Offline worker', state: 'ready' as const, brief: '', createdAt: now, updatedAt: now };
+    f.workers.push(worker);
+    const d = f.desktop();
+    await until(() => d.current()?.messages.some(message => message.text === 'Saved answer from mobile'));
+    const main = d.current().id;
+    const worktree = d.workbench.snapshot.workspaces.find(row => row.workerId === workerId)!.id;
+    const computerId = d.connection.view.presence!.computer!.id;
+    f.daemonOffline();
+    await until(() => !d.workbench.snapshot.workReady);
+    const before = f.requests.length;
+    await d.workbench.call('activate', { workspaceId: main });
+    assert.equal(f.requests.length, before);
+
+    const reads: HostReadRequest[] = [];
+    const reply = (request: HostReadRequest): HostReadResult => {
+      assert.equal(request.kind, 'workspaces');
+      const isolated = 'workerId' in request.command;
+      return { status: 'ready', computerId, response: { kind: 'workspaces', requestId: request.id,
+        snapshot: { workers: isolated ? [worker] : [],
+          ...(isolated ? {} : { checkout: { repoId, revision: '0', conversationId: 'checkout:repo' } }),
+          runs: [{ requestId: uuidv7(), prompt: isolated ? 'Offline worker read' : 'Offline Main read',
+            frames: [], terminated: true }],
+          ...(isolated ? {} : { nextBefore: 'older-run' }) } } };
+    };
+    let read = async (request: HostReadRequest) => reply(request);
+    Object.assign(d.connection, { hostReads: { read: (request: HostReadRequest) => {
+      reads.push(request);
+      return read(request);
+    } } });
+    for (const [workspaceId, prompt] of [[main, 'Offline Main read'], [worktree, 'Offline worker read']]) {
+      await d.workbench.call('activate', { workspaceId });
+      assert.ok(d.workbench.snapshot.workspaces.find(row => row.id === workspaceId)?.messages.some(message => message.text === prompt));
+    }
+    const shown = (id: string) => d.workbench.snapshot.workspaces.find(row => row.id === id)!;
+    // Older turns are on the computer: the saved page is not the start of the conversation.
+    assert.deepEqual([shown(main).nextBefore, shown(main).olderHistoryStatus], ['older-run', 'ready']);
+    assert.equal(shown(worktree).nextBefore, undefined);
+    await d.workbench.call('olderHistory', { workspaceId: main });
+    assert.equal(f.requests.length, before);
+    assert.equal(shown(main).olderHistoryStatus, 'ready');
+    assert.deepEqual(reads.map(input => input.kind === 'workspaces' && input.command), [
+      { action: 'history', repoId, revision: '0', checkout: true },
+      { action: 'history', repoId, revision: '0', workerId },
+    ]);
+    read = async (): Promise<HostReadResult> => ({ status: 'denied' });
+    await assert.rejects(d.workbench.call('activate', { workspaceId: main }), /access could not be verified/);
+
+    let release: ((value: HostReadResult) => void) | undefined;
+    read = () => new Promise(resolve => { release = resolve; });
+    const pending = d.workbench.call('activate', { workspaceId: main });
+    assert.ok(release);
+    // The new account asks the daemon for its own list, so keep hold of the earlier read.
+    const held = reads.at(-1)!, finish = release;
+    d.setAccount('replacement');
+    finish(reply(held));
+    await pending;
+    assert.equal(d.workbench.snapshot.workspaces.length, 0);
+    assert.equal(f.requests.length, before);
+  } finally { await f.close(); }
+});
+
 test('orchestration keeps Main and worker names, binds children to this computer and confirms role changes', async () => {
   const f = await fixture(true);
   try {
@@ -413,6 +482,37 @@ test('orchestration keeps Main and worker names, binds children to this computer
       orchestration: [{ repoId, mode: 'direct' }, { repoId, workerId, mode: 'direct' }] });
     await until(() => view().find(item => item.workerId === workerId)?.orchestrationMode === 'direct');
     assert.equal(view().find(item => item.workerId === workerId)?.orchestratorWorkspaceId, undefined);
+  } finally { await f.close(); }
+});
+
+test('a Worker moved to another Orchestrator stays selected with its conversation', async () => {
+  const f = await fixture(true);
+  try {
+    const repoId = 'repo', first = uuidv7(), second = uuidv7(), workerId = uuidv7(), now = new Date().toISOString();
+    for (const [id, title] of [[first, 'First'], [second, 'Second'], [workerId, 'Fix uploads']] as const) {
+      f.workers.push({ repoId, workerId: id, workspaceId: id, conversationId: id,
+        title, state: 'ready', brief: '', createdAt: now, updatedAt: now });
+    }
+    const roles = (parentWorkerId: string) => [{ repoId, mode: 'direct' as const },
+      { repoId, workerId: first, mode: 'orchestrator' as const }, { repoId, workerId: second, mode: 'orchestrator' as const },
+      { repoId, workerId, mode: 'worker' as const, parentWorkerId }];
+    f.setRoles(roles(first));
+    const d = f.desktop();
+    const rows = () => d.workbench.snapshot.workspaces;
+    const row = (id: string) => rows().find(item => item.workerId === id)!;
+    await until(() => !!row(workerId) && !d.current().historyLoading);
+    await d.workbench.call('activate', { workspaceId: row(workerId).id });
+    const selected = () => rows().find(item => item.id === d.workbench.snapshot.activeId)!;
+    await until(() => !selected().historyLoading);
+    const before = selected();
+    assert.equal(before.workerId, workerId);
+    assert.equal(before.orchestratorWorkspaceId, row(first).id);
+    f.workspaceUpdate({ workers: f.workers, scope: { repoIds: [repoId], revision: 2 }, orchestration: roles(second) });
+    await until(() => row(workerId).orchestratorWorkspaceId === row(second).id);
+    assert.equal(d.workbench.snapshot.activeId, before.id);
+    assert.equal(selected().workerId, workerId);
+    assert.deepEqual(selected().messages, before.messages);
+    assert.equal(rows().filter(item => item.workerId === workerId).length, 1);
   } finally { await f.close(); }
 });
 
@@ -727,6 +827,63 @@ test('switching back to an ordinary workspace keeps the outbox available only wi
   } finally { await f.close(); }
 });
 
+test('activation rechecks Main and Worker while another repository is waiting to retry', async t => {
+  const f = await fixture(true, false, undefined, false, true);
+  preloadWorkers(f, 1);
+  const workerId = f.workers[0].workerId;
+  f.workers[0].repoId = 'unused';
+  const held: (() => void)[] = [];
+  try {
+    f.onAccountRoutes(finish => finish());
+    const { workbench, current } = f.desktop();
+    await until(() => !!current()?.messages.length && !current().exclusiveAccount);
+    f.automaticControl(); await until(() => !!current().canSend);
+    const otherId = current().id;
+    const find = (id: string) => workbench.snapshot.workspaces.find(workspace => workspace.id === id)!;
+    const mainId = workbench.snapshot.workspaces.find(workspace => workspace.repoId === 'unused' && !workspace.workerId)!.id;
+    const workerWorkspaceId = workbench.snapshot.workspaces.find(workspace => workspace.workerId === workerId)!.id;
+    await workbench.call('activate', { workspaceId: mainId });
+    await until(() => find(mainId).canSend === true && find(workerWorkspaceId).exclusiveAccount?.state === 'ready');
+
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    f.onAccountRoutes(finish => finish('unknown'));
+    workbench.invalidateModelCatalogs();
+    await until(() => find(otherId).exclusiveAccount?.state === 'repository-unknown');
+    const before = f.requests.length;
+    const scopes = () => f.requests.slice(before).filter(request => request.kind === 'provider-accounts')
+      .map(request => (request.command as { workspaces: unknown }).workspaces);
+    f.onAccountRoutes(finish => held.push(() => finish('unknown')));
+    const expected: { repoId: string; workerId?: string }[][] = [];
+    const checkActivation = async (workspaceId: string, scope: { repoId: string; workerId?: string }) => {
+      await workbench.call('activate', { workspaceId });
+      assert.equal(find(workspaceId).exclusiveAccount?.state, 'checking');
+      assert.equal(find(workspaceId).canSend, false);
+      t.mock.timers.tick(32);
+      await until(() => held.length === 1, 100);
+      expected.push([scope]);
+      assert.deepEqual(scopes(), expected);
+      await assert.rejects(workbench.call('send', { workspaceId, text: 'Protected draft' }), /Verify/);
+      assert.equal(find(otherId).exclusiveAccount?.state, 'repository-unknown');
+    };
+    await checkActivation(workerWorkspaceId, { repoId: 'unused', workerId });
+    held.shift()!();
+    await until(() => find(workerWorkspaceId).canSend === true);
+    await checkActivation(mainId, { repoId: 'unused' });
+    t.mock.timers.tick(1935);
+    await new Promise(resolve => fixtureTimeout(resolve, 10));
+    assert.deepEqual(scopes(), expected, 'activation does not accelerate the background retry');
+    t.mock.timers.tick(1);
+    assert.deepEqual(scopes(), expected, 'the retry waits for the active read to settle');
+    held.shift()!();
+    await until(() => find(mainId).canSend === true);
+    t.mock.timers.tick(1);
+    await until(() => held.length === 1);
+    assert.deepEqual(scopes(), [...expected, [{ repoId: 'repo' }]], 'the unknown route is retried at its original deadline');
+    await assert.rejects(workbench.call('send', { workspaceId: otherId, text: 'Unknown route draft' }), /permissions/);
+    assert.equal(f.requests.some(request => request.kind === 'code'), false);
+  } finally { await f.close(); }
+});
+
 test('a failed route read keeps ordinary drafts local until automatic recovery', async () => {
   const f = await fixture(true, false, undefined, false, true);
   try {
@@ -807,6 +964,151 @@ test('ordinary drafts survive repeated reconnect checks and only dispatch after 
       }
     } finally { await f.close(); }
   }
+});
+
+test('a stream of changes is pushed a few times a second, not once per change', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current() && !d.current().historyLoading);
+    const pushes = () => d.events.filter(event => event.type === 'snapshot').length;
+    const publish = () => (d.workbench as unknown as { publish(): void }).publish();
+    const before = pushes(), started = performance.now();
+    for (let change = 0; change < 100; change++) { publish(); await new Promise(resolve => fixtureTimeout(resolve, 10)); }
+    const elapsed = performance.now() - started, sent = pushes() - before;
+    assert.ok(sent > 0 && sent <= elapsed / 150 + 2, `${sent} pushes in ${Math.round(elapsed)} ms`);
+  } finally { await f.close(); }
+});
+
+test('Desktop snapshots hide a generated notice before and after its linked report arrives', async () => {
+  const f = await fixture(true);
+  try {
+    const handoffId = uuidv7(), continuationId = uuidv7(), reportId = uuidv7();
+    const prompt = `Another agent replied: "Build review", request ${handoffId}.`;
+    f.runs.set(continuationId, { requestId: continuationId, prompt, terminated: true,
+      agentHandoff: { sender: 'Lucidity', message: prompt, continuationOf: handoffId },
+      frames: [{ type: 'done', seq: 1, text: 'Coordinator response' }] });
+    const d = f.desktop();
+    const texts = () => d.current()?.messages.map(message => message.text) ?? [];
+    await until(() => texts().includes('Coordinator response'));
+    assert.ok(!texts().includes(prompt));
+    f.runs.set(reportId, { requestId: reportId, prompt: '', terminated: true, linkedCompletion: { handoffId },
+      frames: [{ type: 'done', seq: 1, text: 'Build review · Reply received\n\nWorker response' }] });
+    await d.workbench.call('activate', { workspaceId: d.current().id });
+    await until(() => texts().includes('Build review · Reply received\n\nWorker response'));
+    assert.ok(texts().includes('Coordinator response'));
+    assert.ok(!texts().includes(prompt));
+    assert.equal(f.runs.get(continuationId)?.prompt, prompt);
+    assert.deepEqual(d.current().queue, []);
+  } finally { await f.close(); }
+});
+
+test('an unknown ordinary route keeps saved messages and linked continuations queued until verified with control', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  const store = new MemoryDeliveryStore();
+  try {
+    f.onAccountRoutes(finish => finish());
+    const d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const linkedId = uuidv7();
+    const agentHandoff = { sender: 'Lucidity', message: 'Another agent replied', continuationOf: uuidv7() };
+    f.runs.set(linkedId, { requestId: linkedId, prompt: 'Linked continuation', agentHandoff, terminated: false,
+      frames: [{ type: 'queue_state', state: 'queued', seq: 1, requestId: linkedId }] });
+    await d.workbench.call('activate', { workspaceId });
+    await until(() => d.current().queue.some(prompt => prompt.id === linkedId));
+    await until(() => !d.current().exclusiveAccount && !!d.current().canSend);
+
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    await d.workbench.call('send', { workspaceId, text: 'Saved while offline' });
+    const first = d.current().queue.find(prompt => prompt.text === 'Saved while offline')!.id;
+    let reads = 0, complete!: () => void;
+    f.onAccountRoutes(finish => {
+      if (++reads === 1) finish('unknown');
+      else complete = finish;
+    });
+    f.daemonOnline();
+    await until(() => d.current().queue.some(prompt => prompt.id === first && prompt.delivery?.label === 'Checking repository permissions…'));
+    assert.equal(d.current().exclusiveAccount, undefined);
+    assert.equal(d.current().canQueue, true);
+    assert.equal(d.current().canSend, false);
+    await d.workbench.call('send', { workspaceId, text: 'Saved while checking' });
+    const second = d.current().queue.find(prompt => prompt.text === 'Saved while checking')!.id;
+    assert.deepEqual(d.current().queue.find(prompt => prompt.id === linkedId)?.agentHandoff, agentHandoff);
+    assert.equal(d.current().queue.some(prompt => prompt.delivery?.retryable), false);
+    assert.deepEqual((await store.list(JSON.stringify(['owner', 'host-one']))).map(row => row.request.id), [first, second]);
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    assert.equal(sent().length, 0);
+
+    await until(() => !!complete, 600);
+    f.yieldControl(); await until(() => !!d.client.presence?.readOnly);
+    complete();
+    await until(() => !d.current().queue.some(prompt => prompt.delivery?.label === 'Checking repository permissions…'));
+    assert.equal(sent().length, 0);
+    f.automaticControl();
+    await until(() => sent().length === 2 && d.current().queue.every(prompt => !prompt.delivery));
+    assert.deepEqual(sent().map(row => [row.id, row.prompt, row.afterRequestId]), [
+      [first, 'Saved while offline', linkedId], [second, 'Saved while checking', first],
+    ]);
+    assert.deepEqual(d.current().queue.find(prompt => prompt.id === linkedId)?.agentHandoff, agentHandoff);
+  } finally { await f.close(); }
+});
+
+for (const receipt of ['missing', 'accepted'] as const) test(`retrying a legacy account failure requires consent and checks the ${receipt} receipt`, async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  const store = new MemoryDeliveryStore();
+  const identity = JSON.stringify(['owner', 'host-one']);
+  try {
+    f.onAccountRoutes(finish => finish());
+    const first = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!first.current()?.messages.length && !first.current().exclusiveAccount);
+    f.automaticControl(); await until(() => !!first.current().canSend);
+    const workspaceId = first.current().id;
+    f.daemonOffline(); await until(() => !first.workbench.snapshot.workReady);
+    await first.workbench.call('send', { workspaceId, text: 'Saved message from the earlier build' });
+    const [saved] = await store.list(identity);
+    const id = saved!.request.id;
+    first.workbench.close(); first.client.close();
+    await store.put({ ...saved!, error: 'Check the required Codex account before sending. Your message is saved here.' });
+    f.onAccountRoutes(finish => finish(true));
+    const d = f.desktop('owner', undefined, undefined, store);
+    const delivery = () => d.current()?.queue.find(prompt => prompt.delivery?.id === id)?.delivery;
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    const lookups = () => f.requests.filter(request => {
+      const command = request.command as { action?: string; requestId?: string } | undefined;
+      return request.kind === 'workspaces' && command?.action === 'delivery-status' && command.requestId === id;
+    });
+    await until(() => d.current()?.exclusiveAccount?.state === 'conflict' && !!delivery()?.retryable);
+    d.setWorkReady(false);
+    f.onAccountRoutes(finish => finish());
+    d.setWorkReady(true);
+    await until(() => d.workbench.snapshot.workReady === true && !d.current().exclusiveAccount);
+    await assert.rejects(d.workbench.call('retryDelivery', { workspaceId, id }), /connection changed/i);
+
+    f.automaticControl();
+    await until(() => !!d.current().writable && !d.current().exclusiveAccount);
+    // Allow several outbox retry intervals after regaining control.
+    await new Promise(resolve => setTimeout(resolve, 120));
+    assert.equal(lookups().length, 0);
+    assert.equal(sent().length, 0);
+    assert.equal(delivery()?.retryable, true);
+    assert.equal(delivery()?.label, 'Review this saved message before trying again.');
+    assert.deepEqual(await store.list(identity), [{ ...saved!, error: 'Check the required Codex account before sending. Your message is saved here.' }]);
+
+    let release: (() => void) | undefined;
+    f.onDeliveryCheck(finish => { release = () => finish(receipt); });
+    const retry = d.workbench.call('retryDelivery', { workspaceId, id });
+    await until(() => !!release);
+    assert.equal(lookups().length, 1);
+    assert.equal(sent().length, 0);
+    release!();
+    await retry;
+    await until(() => !delivery());
+    assert.deepEqual(sent().map(request => [request.id, request.prompt]), receipt === 'missing'
+      ? [[id, saved!.request.kind === 'code' && saved!.request.prompt]] : []);
+    assert.deepEqual(await store.list(identity), []);
+  } finally { await f.close(); }
 });
 
 test('loaded conversations stay sendable while reconnect history is slow or fails', async () => {
@@ -1304,6 +1606,69 @@ test('an automatic desktop creates on the first click while another device has a
     assert.equal(d.client.connected, true);
     assert.equal(f.requests.some(r => r.kind === 'code'), false);
   } finally { await f.close(); }
+});
+
+test('verified workbench delivery reloads the frozen receipt after a lost acknowledgement', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  const directory = await mkdtemp(join(tmpdir(), 'verified-desktop-outbox-'));
+  try {
+    const scope = { accountId: 'owner', computerId: 'host-one', protocol: 1, deviceId: 'desktop-pair' };
+    const identity = JSON.stringify([scope.accountId, scope.computerId]);
+    const disk = () => new FileDeliveryStore(directory, {
+      available: async () => true, encrypt: async value => Buffer.from(value), decrypt: async value => value.toString(),
+    });
+    let committed: FrozenCodeSend | undefined;
+    let sends = 0, receipts = 0, restarted = false;
+    let lostAck!: () => void;
+    const hold = new Promise<void>(resolve => { lostAck = resolve; });
+    const provider: WorkbenchConnection['verifiedCodeWrites'] = {
+      scope: () => scope,
+      grant(kind) {
+        if (kind !== (restarted ? 'lan' : 'same-host')) return { state: 'unavailable' };
+        return { state: 'ready', scope, generation: kind, expiresAt: Date.now() + 30_000, route: {
+          kind,
+          async send(input) {
+            sends++;
+            const [saved] = await disk().list(identity);
+            assert.ok(saved && !isShellDelivery(saved));
+            assert.deepEqual(saved.frozen, input);
+            assert.equal(JSON.stringify(saved.request), input.body);
+            committed = input;
+            await hold;
+            return { state: 'unavailable' };
+          },
+          async receipt(input) {
+            receipts++;
+            assert.deepEqual(input, committed);
+            return { state: 'receipt', value: { state: 'accepted', requestId: input.id, revision: input.revision,
+              requestDigest: input.digest } };
+          },
+        } };
+      },
+    };
+    const first = f.desktop('owner', undefined, undefined, disk(), undefined, provider);
+    await until(() => !!first.current() && !first.current().historyLoading);
+    first.client.takeControl();
+    await until(() => first.current().canSend === true);
+    const created = await first.workbench.call('newTask', { workspaceId: first.current().id }) as Snapshot;
+    await first.workbench.call('send', { workspaceId: created.activeId, text: 'A durable message' });
+    await until(() => committed !== undefined);
+    const id = committed!.id;
+    assert.equal(f.requests.some(r => r.kind === 'code' && r.id === id), false);
+    first.workbench.close();
+    first.client.close();
+    restarted = true;
+    lostAck();
+    const reopened = disk();
+    const second = f.desktop('owner', undefined, undefined, reopened, undefined, provider);
+    await until(() => !!second.current() && !second.current().historyLoading);
+    second.client.takeControl();
+    await until(() => f.requests.some(r => r.kind === 'pull' && r.targetId === id));
+    assert.deepEqual(await reopened.list(identity), [], 'the exact verified receipt settles the outbox');
+    assert.equal(receipts, 1);
+    assert.equal(sends, 1);
+    assert.equal(f.requests.filter(r => r.kind === 'code').length, 0);
+  } finally { await f.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test('new worktrees use the paired computer sequence and preserve Main without running a prompt', async () => {
@@ -2226,6 +2591,48 @@ test('rejected queued steering preserves order and releases the action lock for 
   } finally { await f.close(); }
 });
 
+test('linked reply state disables queued steering and a stale click leaves the message queued once', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Another agent replied (ordinary human text)' });
+    await until(() => !!d.current().activeTurnId);
+    const first = d.current().activeTurnId!;
+    await d.workbench.call('send', { workspaceId, text: 'Keep my follow-up' });
+    await until(() => d.current().queue.length === 1);
+    const queued = structuredClone(d.current().queue[0]);
+    assert.equal(d.current().canSteerQueued, true);
+    let refuse!: (accepted: boolean, message?: string, reason?: 'linked-reply' | 'turn-changed') => void;
+    f.holdQueueControl(finish => { refuse = finish; });
+    const stale = d.workbench.call('steerQueued', { workspaceId, promptId: queued.id, expectedActiveId: first });
+    await until(() => !!refuse);
+
+    const linked = uuidv7();
+    f.accept({ id: linked, prompt: 'Coordinator follow-up' }, 'queued');
+    f.append(first, { type: 'done', text: 'First turn complete' });
+    f.append(linked, { type: 'queue_state', state: 'running', steeringBlocked: 'linked-reply' });
+    await until(() => d.current().activeTurnId === linked && d.current().queueSteeringBlocked === 'linked-reply');
+    assert.equal(d.current().canSteerQueued, false);
+    refuse(false, 'The active turn changed.', 'turn-changed');
+    await stale;
+    await d.workbench.call('steerQueued', { workspaceId, promptId: queued.id, expectedActiveId: first });
+    assert.equal(f.requests.filter(request => request.kind === 'queue-control').length, 1);
+    assert.deepEqual(d.current().queue, [queued]);
+    assert.deepEqual(d.events.filter(event => event.type === 'hostError'), []);
+
+    f.append(linked, { type: 'done', text: 'Linked reply complete' });
+    f.append(queued.id, { type: 'queue_state', state: 'running' });
+    await until(() => d.current().activeTurnId === queued.id && !d.current().queueSteeringBlocked);
+    assert.equal(d.current().canSteerQueued, true);
+    await d.workbench.call('steerQueued', { workspaceId, promptId: queued.id, expectedActiveId: first });
+    assert.equal(f.requests.filter(request => request.kind === 'queue-control').length, 1);
+    assert.equal(f.requests.filter(request => request.kind === 'code' && request.id === queued.id).length, 1);
+    assert.equal(d.current().messages.filter(message => message.text === queued.text).length, 1);
+  } finally { await f.close(); }
+});
+
 test('queued steering rejects observers, other conversations, held queues, old hosts and ended turns', async () => {
   const f = await fixture();
   try {
@@ -2662,6 +3069,28 @@ test('shell commands require control, stream in chat, reopen and stop without an
     await d.workbench.call('shellStop', { workspaceId: input.workspaceId, id: f.shellCommands[0]!.id });
     assert.equal(d.current().messages.find(message => message.shell)?.shell?.state, 'cancelled');
     assert.equal(f.requests.some(request => request.kind === 'code' || request.kind === 'steer'), false);
+  } finally { await f.close(); }
+});
+
+test('a Worker checks its fixed revision before dispatching a shell command', async () => {
+  const f = await fixture(true, false, 'canonical-phone-session', true);
+  preloadWorkers(f, 1);
+  try {
+    const { client, workbench } = f.desktop();
+    const workerId = f.workers[0].workerId;
+    const worker = () => workbench.snapshot.workspaces.find(workspace => workspace.workerId === workerId);
+    await until(() => !!worker());
+    const workspaceId = worker()!.id;
+    await workbench.call('activate', { workspaceId });
+    client.takeControl(); await until(() => !!worker()?.canSend);
+    await workbench.call('shellStart', { workspaceId, command: 'git status' });
+    assert.equal(worker()?.messages.find(message => message.shell)?.shell?.command, 'git status');
+    const scoped = f.requests.filter(request => request.kind === 'workspace-io')
+      .map(request => request.command as { workerId?: string; operation: { action: string; expectedRevision?: string } })
+      .filter(request => ['shellReceipt', 'shellStart'].includes(request.operation.action));
+    assert.deepEqual(scoped.map(request => [request.workerId, request.operation.action, request.operation.expectedRevision]),
+      [[workerId, 'shellReceipt', '0'], [workerId, 'shellStart', '0']]);
+    assert.equal(f.shellCommands.length, 1);
   } finally { await f.close(); }
 });
 

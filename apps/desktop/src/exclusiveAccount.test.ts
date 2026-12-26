@@ -86,6 +86,33 @@ test('only the same verified ordinary conversation can buffer a draft during rev
   assert.equal(routes.canSaveOrdinary(worker), false);
 });
 
+test('an unknown worker route allows local drafts only on a previously verified ordinary scope', async () => {
+  const routes = new AccountRoutes();
+  const ordinary = { ...worker, state: 'ordinary' } as const;
+  const unknown = { ...worker, state: 'unknown' } as const;
+  await routes.refresh([main, worker], async () => view(exclusive, ordinary), 'reset');
+  await routes.refresh([main, worker], async () => view(exclusive, unknown), 'reconnect');
+  assert.equal(routes.get(worker)?.state, 'repository-unknown');
+  assert.equal(routes.canSaveOrdinary(worker), true);
+  assert.equal(routes.isVerifiedOrdinary(worker), false);
+  assert.equal(routes.canSaveOrdinary({ ...worker, session: 'new' }), false);
+  assert.equal(routes.canSaveOrdinary(main), false);
+  routes.invalidate(main.id);
+  await routes.refresh([main, worker], async command => {
+    assert.deepEqual(command.workspaces, [{ repoId: main.repoId }]);
+    return view(exclusive);
+  }, 'changed');
+  assert.equal(routes.get(worker)?.state, 'repository-unknown');
+  await routes.refresh([main, worker], async command => {
+    assert.deepEqual(command.workspaces, [{ repoId: worker.repoId, workerId: worker.workerId }]);
+    return view(ordinary);
+  }, 'retry');
+  assert.equal(routes.isVerifiedOrdinary(worker), true);
+  assert.equal(routes.get(main)?.state, 'ready');
+  await routes.refresh([main, worker], async () => view(exclusive, unknown), 'reset');
+  assert.equal(routes.canSaveOrdinary(worker), false);
+});
+
 test('a previous session or a late list reply cannot overwrite a newer conflict', async () => {
   const routes = new AccountRoutes();
   let release!: (data: View) => void;

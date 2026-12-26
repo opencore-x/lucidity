@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { uuidv7 } from 'uuidv7';
 import { LocalAttachments } from './localAttachments.js';
 
 test('local bytes require a relay proof for this account and selected computer', async (t) => {
@@ -103,4 +104,40 @@ test('a delayed account proof cannot upload bytes after sign-out', async (t) => 
   identity = undefined;
   release();
   await assert.rejects(uploading, /account or computer changed/);
+});
+
+test('source lookup and subsequent local reads share a verified session without a hosted byte read', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'local-source-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'editor-endpoint.json'), JSON.stringify({ version: 1, computerId: 'mac', port: 4321 }));
+  await writeFile(join(directory, 'chat-token'), 'a'.repeat(48));
+  const command = { requestId: uuidv7(), attachmentId: uuidv7() };
+  const source = { path: '/fixture/Report.txt', dev: 1, ino: 2, birthtimeMs: 123 };
+  const routes: string[] = [];
+  let mints = 0, available = true, sourceStatus = 404;
+  const client = new LocalAttachments({
+    directory, identity: () => 'alice/mac', available: () => available,
+    mint: async () => { mints++; return { token: 'b'.repeat(64), expiresAt: new Date(Date.now() + 120_000).toISOString() }; },
+    fetch: async (url, init) => {
+      assert.match(String(url), /^http:\/\/127\.0\.0\.1:4321\/attachments\//);
+      const route = String(url).split('/').at(-1)!;
+      routes.push(route);
+      assert.equal(new Headers(init?.headers).get('X-Lucidity-Attachment-Session'), 'b'.repeat(64));
+      if (route === 'source') {
+        assert.deepEqual(JSON.parse(String(init?.body)), command);
+        return Response.json({ source }, { status: sourceStatus });
+      }
+      return Response.json({ attachment: { id: command.attachmentId, name: 'Report.txt', mediaType: 'text/plain',
+        size: 3, sha256: 'a'.repeat(64), origin: 'generated' }, offset: 0, base64: 'YWJj', eof: true });
+    },
+  });
+  assert.equal(await client.source('other-mac', command), undefined);
+  assert.equal(await client.source('mac', command), undefined, 'older daemon can still serve bytes');
+  assert.equal((await client.read('mac', { ...command, offset: 0, length: 3 }))?.base64, 'YWJj');
+  sourceStatus = 200;
+  assert.deepEqual(await client.source('mac', command), source);
+  available = false;
+  assert.equal(await client.source('mac', command), undefined);
+  assert.deepEqual(routes, ['source', 'read', 'source']);
+  assert.equal(mints, 1);
 });

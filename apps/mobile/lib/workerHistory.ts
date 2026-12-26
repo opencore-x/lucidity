@@ -6,6 +6,7 @@ import type { AskMessage } from '@/hooks/useLucidAsk';
 import { PROVIDER_NAMES } from './providerHandoff';
 import { workingLogText } from './workingLog';
 import { anchorSteering, requestTime, transcriptTime } from './chat-transcript';
+import { hasSavedReplyOutcome } from './turnRecovery';
 
 /** Rebuild a turn from the same sequenced events used for live delivery. */
 export function workerRunMessages(
@@ -111,6 +112,8 @@ export function workerRunMessages(
       message.state = frame.state === 'running' ? 'streaming' : 'queued';
       message.blockedBy = typeof frame.blockedBy === 'string' ? frame.blockedBy : undefined;
       message.note = typeof frame.message === 'string' ? frame.message : undefined;
+        message.paused = frame.paused === true;
+        message.waiting = frame.waiting === 'connection';
     }
     if (frame.type === 'delta' && typeof frame.text === 'string') {
       message.text += frame.text;
@@ -167,7 +170,8 @@ export function workerRunMessages(
     }
   }
   captureSteering(Infinity);
-  if (previous && (previous.lastSeq ?? 0) > (message.lastSeq ?? 0))
+  if (previous && ((previous.lastSeq ?? 0) > (message.lastSeq ?? 0) ||
+    (!run.terminated && hasSavedReplyOutcome(previous) && previous.lastSeq === message.lastSeq)))
     message = previous;
   const startedAt = transcriptTime(run.frames.find(frame => frame.type === 'queue_state' && frame.state === 'running')?.at);
   const acceptedAt = transcriptTime(run.frames.find(frame => frame.type === 'accepted')?.at);

@@ -45,3 +45,7 @@ test('observing editor files and terminal output never starts a shell or changes
 test('delivery receipt lookup is a read-only observer action', () => {
   assert.equal(observerMaySend({ kind: 'workspaces', command: { action: 'delivery-status' } }), true);
 });
+
+test('observers can search saved conversation text without taking control', () => {
+  assert.equal(observerMaySend({ kind: 'workspaces', command: { action: 'conversation-search' } }), true);
+});

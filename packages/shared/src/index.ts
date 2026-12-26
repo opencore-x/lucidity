@@ -2,6 +2,7 @@ export * from './worktreePlan.js';
 export * from './files.js';
 export * from './dayPlanning.js';
 export * from './workspaces.js';
+export * from './conversationSearch.js';
 export { HistoryPages, type HistoryPageBoundary, type HistoryPageStatus, type HistoryRetainedRange } from './historyPages.js';
 export * from './recall.js';
 export * from './memory.js';
@@ -499,6 +500,7 @@ export * from './videos.js';
 export * from './updateControl.js';
 export * from './codingActivity.js';
 export * from './taskSharing.js';
+export * from './codeReferences.js';
 export * from './workspaceIO.js';
 export * from './fileUploads.js';
 export * from './chatAttachments.js';
@@ -528,3 +530,23 @@ export * from './codeTurnTrace.js';
 
 export { TurnReplay } from './turnReplay.js';
 export { codeReceiptDecision, unconfirmedCodeError } from './codeDelivery.js';
+
+export { ConnectionSupervisor } from './connectionSupervisor.js';
+export {
+  CodeReadRoutes, type CodeReadReply, type CodeReadRequest, type CodeReadResult, type CodeReadScope,
+  type DirectReadEvidence, type DirectReadRoute, type RelayCodeReadRequest, type VerifiedReadSession,
+} from './codeReadRoutes.js';
+export { codeConnectionDetails, type CodeConnectionInput, type CodeConnectionDetail } from './codeConnectionDetails.js';
+export {
+  DiscoveredWorkspaceSchema, WORKSPACE_DISCOVERY_PAGE, WorkspaceDiscoveryPageSchema, WorkspaceDiscoveryReplySchema,
+  discoveryCursor, matchesDiscoveryPage, pageDiscovery, parseDiscoveryReply,
+  type DiscoveredWorkspace, type WorkspaceDiscoveryPage, type WorkspaceDiscoveryReply,
+} from './workspaceDiscovery.js';
+export { deliverFrozenCode, freezeCodeSend, type CodeSendRoute, type CodeSendReply, type FrozenCodeSend } from './verifiedCodeDelivery.js';
+export { RELAY_CODE_CONTROLLER_TYPE, RELAY_CODE_CONTROLLER_MS, RelayCodeControllerSchema, type RelayCodeControllerState } from './relayCodeController.js';
+export { HOST_READ_CONTROL_PATH, HOST_READ_CONTROL_MS, SAME_HOST_OFFLINE_READ_MS, HostReadOfferSchema, HostReadEvidenceSchema, type HostReadEvidence } from './hostReadControl.js';
+export {
+  HOST_WRITE_CONTROL_PATH, SAME_HOST_OFFLINE_WRITE_MS, HOST_WRITE_RENEW_MS, HOST_WRITE_WORKTREES, HostWriteWorktreeSchema,
+  HostWriteOfferSchema, HostWriteEvidenceSchema, HostWriteSendSchema, HostWriteReplySchema,
+  type HostWriteWorktree, type HostWriteEvidence,
+} from './hostWriteControl.js';

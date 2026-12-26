@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
+import { conversationSearchPattern } from '@lucidity/shared';
+import { useSavedConversationFind, type SavedConversationFindScope } from './useSavedConversationFind';
 import './conversation-find.css';
 
 const messages = '.message[data-message-id], .shell-command, .chat-message';
@@ -119,7 +122,10 @@ export function useConversationFind(scope: string | undefined) {
         fieldSelection.current = start !== null && end !== null ? { start, end, direction: direction ?? 'none' } : undefined;
       } else fieldSelection.current = undefined;
       const current = getSelection();
-      selection.current = current?.anchorNode && current.focusNode ? {
+      const anchor = current?.anchorNode;
+      const selectionEditor = (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest('[contenteditable]:not([contenteditable="false"])');
+      selection.current = current?.anchorNode && current.focusNode &&
+        (!selectionEditor || selectionEditor.contains(opener.current)) ? {
         anchor: current.anchorNode, anchorOffset: current.anchorOffset,
         focus: current.focusNode, focusOffset: current.focusOffset,
       } : undefined;
@@ -128,8 +134,11 @@ export function useConversationFind(scope: string | undefined) {
     return true;
   };
   const close = () => {
-    setOpenScope(undefined);
     const field = opener.current;
+    // Commit the preview removal before focusing its inert background viewport.
+    if (field?.closest('.messages') && document.querySelector('.conversation-find-preview'))
+      flushSync(() => setOpenScope(undefined));
+    else setOpenScope(undefined);
     if (field?.isConnected) field.focus({ preventScroll: true });
     const savedField = fieldSelection.current;
     if (savedField && field?.isConnected && (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.selectionStart !== null) {
@@ -147,12 +156,27 @@ export function useConversationFind(scope: string | undefined) {
   return { open, show, close, input };
 }
 
-export function ConversationFind({ input, viewport, content, dock, onClose, onFindMatch, earlier, loading, onLoad }: {
+export function ConversationFind({ input, viewport, content, dock, dockHeight, onClose, onFindMatch, earlier, loading, onLoad, saved }: {
   input: RefObject<HTMLInputElement | null>; viewport: ScrollRef; content: ScrollRef; dock?: ScrollRef;
+  saved?: SavedConversationFindScope; dockHeight?: number;
   onClose: () => void; onFindMatch: (hold: boolean, restore?: boolean) => void; earlier: boolean; loading: boolean; onLoad: () => void;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
+  const archive = useSavedConversationFind(saved, query.trim(), earlier);
+  const preview = useRef<HTMLElement>(null);
+  const showingPreview = !!archive.preview;
+  useLayoutEffect(() => {
+    if (!archive.preview) return;
+    hold.current(true);
+    const scroller = preview.current;
+    const match = scroller?.querySelector('mark');
+    if (scroller && match) {
+      scroller.scrollTop = 0;
+      const offset = match.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      scroller.scrollTop = Math.max(0, offset - (scroller.clientHeight - (dockHeight ?? 0)) / 2);
+    }
+  }, [archive.preview]);
   const [result, setResult] = useState({ position: 0, total: 0, query: '' });
   const matches = useRef<Match[]>([]);
   const active = useRef(0);
@@ -186,15 +210,40 @@ export function ConversationFind({ input, viewport, content, dock, onClose, onFi
       CSS.highlights.delete('lucidity-find-current');
     }
   };
-  const step = (direction: number) => {
+  const selectLoaded = (index: number) => {
+    select(index, true);
+    setResult(current => ({ ...current, position: index + 1 }));
+  };
+  const step = (direction: 1 | -1) => {
+    if (archive.opening || (archive.searching && showingPreview)) return;
+    const wrapLoaded = () => {
+      archive.leavePreview();
+      const total = matches.current.length;
+      if (total) selectLoaded(direction > 0 ? 0 : total - 1);
+    };
+    if (showingPreview) {
+      archive.step(direction, () => {
+        if (matches.current.length) wrapLoaded();
+        else archive.enter(direction);
+      });
+      return;
+    }
     const total = matches.current.length;
-    if (!total) return;
-    select((active.current + direction + total) % total, true);
-    setResult(current => ({ ...current, position: active.current + 1 }));
+    const next = active.current + direction;
+    if (archive.page.hits.length && (!total || next < 0 || next >= total)) {
+      archive.enter(direction, wrapLoaded);
+      return;
+    }
+    if (total) selectLoaded((next + total) % total);
   };
   useLayoutEffect(() => {
     input.current?.focus({ preventScroll: true });
     const scroller = viewport.current;
+    const startTop = scroller?.scrollTop ?? 0;
+    const startOffset = scroller?.getBoundingClientRect().top ?? 0;
+    const savedAnchor = saved && Array.from(content.current?.querySelectorAll(messages) ?? [])
+      .find(node => node.getBoundingClientRect().bottom > startOffset);
+    const anchorTop = savedAnchor?.getBoundingClientRect().top ?? 0;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || document.querySelector('dialog[open]') ||
           !(event.target instanceof HTMLElement) || event.target.closest('.xterm, .monaco-editor')) return;
@@ -213,6 +262,10 @@ export function ConversationFind({ input, viewport, content, dock, onClose, onFi
         scroller.style.removeProperty('--conversation-find-inset');
         scroller.scrollTop = Math.max(0, position - inset);
       }
+      if (saved && scroller && dismissed.current) {
+        scroller.scrollTop = savedAnchor?.isConnected
+          ? scroller.scrollTop + savedAnchor.getBoundingClientRect().top - anchorTop : startTop;
+      }
       hold.current(false, dismissed.current);
     };
   }, [input, viewport]);
@@ -228,7 +281,7 @@ export function ConversationFind({ input, viewport, content, dock, onClose, onFi
       setResult(current => current.query === query ? current : { position: 0, total: 0, query });
       return;
     }
-    const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    const pattern = conversationSearchPattern(term);
     expanding.current = false;
     const previous = matches.current[active.current];
     const found = [...root.querySelectorAll(messages)].flatMap(message => {
@@ -250,7 +303,7 @@ export function ConversationFind({ input, viewport, content, dock, onClose, onFi
       CSS.highlights.set('lucidity-find-match', highlights);
     }
     const index = kept < 0 ? 0 : kept;
-    if (!unchanged) select(index, found[index]?.range !== previous?.range);
+    if (!unchanged) select(index, !showingPreview && found[index]?.range !== previous?.range);
     const position = found.length ? index + 1 : 0;
     setResult(current => current.position === position && current.total === found.length && current.query === query
       ? current : { position, total: found.length, query });
@@ -280,8 +333,26 @@ export function ConversationFind({ input, viewport, content, dock, onClose, onFi
 
   const matching = Boolean(query.trim());
   const ready = result.query === query;
-  const count = matching && ready ? result.total ? `${result.position} of ${result.total}` : 'No matches' : '';
-  return <div className="conversation-find" ref={panel} role="search" aria-label="Find in conversation">
+  const count = archive.preview ? `${archive.preview.index + 1} of ${archive.preview.total}`
+    : matching && ready ? result.total ? `${result.position} of ${result.total}`
+      : earlier && archive.eligible ? 'No loaded matches' : 'No matches' : '';
+  const archiveStatus = archive.opening ? 'Opening saved match…'
+    : archive.searching ? 'Searching saved messages…'
+    : archive.failed ? 'Saved search unavailable · Loaded messages'
+    : saved?.availability === 'offline' ? 'Offline · Loaded messages'
+    : saved?.availability === 'unavailable' ? 'Full search unavailable · Loaded messages'
+    : saved?.availability === 'loading' ? 'Loading conversation…'
+    : matching && !archive.eligible ? 'Loaded messages'
+    : archive.partial ? 'Partial coverage · Some saved text is too long'
+    : archive.page.hits.length ? showingPreview ? 'Matches in this saved turn' : 'Earlier matches in saved messages'
+    : matching ? 'No earlier matches in saved prompts or replies'
+    : 'Loaded messages and saved prompts and replies';
+  const canNavigate = ready && !archive.opening && !!(result.total || archive.page.hits.length || showingPreview);
+  const leavePreview = () => {
+    archive.leavePreview();
+    input.current?.focus({ preventScroll: true });
+  };
+  return <><div className="conversation-find" ref={panel} role="search" aria-label="Find in conversation">
     <div className="conversation-find-controls">
       <Search size={15} aria-hidden="true" />
       <input ref={input} type="text" aria-label="Find in conversation" placeholder="Find in conversation" value={query}
@@ -293,13 +364,30 @@ export function ConversationFind({ input, viewport, content, dock, onClose, onFi
           step(event.shiftKey ? -1 : 1);
         }} />
       <span className="conversation-find-count" role="status">{count}</span>
-      <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!ready || !result.total} onClick={() => step(-1)}><ChevronUp size={16} aria-hidden="true" /></button>
-      <button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!ready || !result.total} onClick={() => step(1)}><ChevronDown size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={!canNavigate} onClick={() => step(-1)}><ChevronUp size={16} aria-hidden="true" /></button>
+      <button type="button" aria-label="Next match" title="Next match (Enter)" disabled={!canNavigate} onClick={() => step(1)}><ChevronDown size={16} aria-hidden="true" /></button>
       <button type="button" aria-label="Close Find" title="Close Find (Esc)" onClick={dismiss}><X size={16} aria-hidden="true" /></button>
     </div>
-    {earlier && <div className="conversation-find-scope">
+    {saved && (earlier || saved.availability !== 'ready') ? <div className="conversation-find-scope">
+      <span role="status">{archiveStatus}</span>
+      {showingPreview ? <button type="button" onClick={leavePreview}>Back to loaded messages</button>
+        : archive.page.hits.length > 0 && <button type="button" disabled={archive.opening} onClick={() => { archive.enter(1); input.current?.focus({ preventScroll: true }); }}>Show earlier match</button>}
+      {archive.failed && <button type="button" onClick={() => { archive.scan(); input.current?.focus({ preventScroll: true }); }}>Retry saved search</button>}
+      {earlier && saved.availability === 'unavailable' && <button type="button" disabled={loading}
+        onClick={() => { onLoad(); input.current?.focus({ preventScroll: true }); }}>{loading ? 'Loading…' : 'Load earlier'}</button>}
+    </div> : earlier && !saved && <div className="conversation-find-scope">
       <span>Loaded messages</span>
       <button type="button" disabled={loading} onClick={() => { onLoad(); input.current?.focus({ preventScroll: true }); }}>{loading ? 'Loading…' : 'Load earlier'}</button>
     </div>}
-  </div>;
+  </div>
+    {archive.preview && <section className="conversation-find-preview" style={{ paddingBottom: (dockHeight ?? 0) + 24 }} ref={preview}
+      tabIndex={0} aria-label="Saved conversation context">
+      {archive.preview.messages.map(({ text, role, match }, index) => <article className={`message ${role}`} key={index}>
+        <p className="conversation-find-preview-role">{role === 'user' ? 'Prompt' : 'Agent reply'}</p>
+        <p className="conversation-find-preview-text">{match
+          ? <>{text.slice(0, match[0])}<mark>{text.slice(...match)}</mark>{text.slice(match[1])}</>
+          : text}</p>
+      </article>)}
+    </section>}
+  </>;
 }

@@ -5,6 +5,7 @@ import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 import { ArrowUp, Pencil, Trash2 } from '@/components/TaskSheet/taskSheetIcons.android';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { useVisibleQueue } from '@/hooks/useVisibleQueue';
+import { queueSummary } from '@/lib/chat-transcript';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { COLORS } from '@/lib/theme';
@@ -18,6 +19,7 @@ export function QueueStrip({
   onEdit,
   onSteer,
   onRetry,
+  onResume,
 }: {
   messages: AskMessage[];
   scheme: 'dark' | 'light';
@@ -26,11 +28,12 @@ export function QueueStrip({
   onSteer?: (lucidId: string) => Promise<void>;
   /** Try a message saved on this phone again. */
   onRetry?: (lucidId: string) => Promise<void>;
+  onResume?: (lucidId: string) => Promise<void>;
 }) {
   const [open, setOpen] = React.useState(true);
-  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer, retry: onRetry });
+  const { pending, run } = useQueuedActions({ edit: onEdit, remove: onDrop, send: onSteer, retry: onRetry, resume: onResume });
   const queued = useVisibleQueue(messages);
-  const title = `${queued.length} ${queued.some((m) => m.state === 'sending') ? 'pending' : 'queued'}`;
+  const { title, reason, resumeId } = queueSummary(queued);
   const running = streamingTurnOf(messages);
   const accent = ANDROID_ACCENT[scheme];
   const muted = scheme === 'dark' ? '#B6B6BE' : '#5F6368';
@@ -70,6 +73,26 @@ export function QueueStrip({
         <Text style={{ flex: 1, fontSize: 13, fontWeight: '500', color: muted }}>{title}</Text>
         <SfIcon name={open ? 'chevron.down' : 'chevron.up'} size={12} color={muted} />
       </Pressable>
+      {reason ? (
+        <Text testID="queue-reason" style={{ fontSize: 12, color: muted, paddingHorizontal: 14, paddingBottom: 4 }}>
+          {reason}
+        </Text>
+      ) : null}
+      {resumeId && onResume ? (
+        <Pressable
+          onPress={() => void run('resume', resumeId)}
+          disabled={pending !== null}
+          testID="queue-resume"
+          accessibilityRole="button"
+          accessibilityLabel="Resume queue"
+          accessibilityState={{ disabled: pending !== null, busy: pending?.action === 'resume' }}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48, paddingHorizontal: 14 }}>
+          {pending?.action === 'resume'
+            ? <ActivityIndicator size="small" color={accent} />
+            : <SfIcon name="play.fill" size={14} color={accent} />}
+          <Text style={{ fontSize: 14, fontWeight: '500', color: accent }}>Resume queue</Text>
+        </Pressable>
+      ) : null}
       {open ? (
         <View style={{ paddingLeft: 14, paddingRight: 6, paddingBottom: 4, gap: 2 }}>
           {queued.map((message, index) => {

@@ -16,6 +16,18 @@ export const AgentHandoffSchema = z.object({
 });
 export type AgentHandoff = z.infer<typeof AgentHandoffSchema>;
 
+const continuationNotice = /^(?:Another agent replied|A request to another agent was cancelled|Another agent could not finish): ("(?:[^"\\]|\\.)*"), request ([\da-f-]+)(?: \(round \d+ of \d+, first request [\da-f-]+\))?\.$/;
+
+/** True for the prompt the daemon writes to hand an agent its reply. The reply has its own card,
+ * so people don't need to see it. An authorized next action also has continuationOf and stays visible. */
+export function isContinuationNotice(handoff: AgentHandoff | undefined): boolean {
+  if (handoff?.sender !== 'Lucidity' || !handoff.continuationOf || handoff.kind || handoff.owner ||
+      handoff.approvedBy || handoff.sourceConversationId) return false;
+  const notice = continuationNotice.exec(handoff.message);
+  if (!notice || notice[2] !== handoff.continuationOf) return false;
+  try { return typeof JSON.parse(notice[1]!) === 'string'; } catch { return false; }
+}
+
 const agentId = z.string().regex(/^[a-f0-9]{64}$/);
 /** A retained image in the sending conversation; never a caller-supplied path or URL. */
 export const AgentImageReferenceSchema = z.object({
@@ -66,13 +78,17 @@ export const AgentMessageSchema = z.object({
   initialSettings: AgentInitialSettingsSchema.optional(),
   /** Optional follow-up requested at dispatch, never inferred from the worker reply. */
   continuation: z.object({ nextAction: z.string().trim().min(1).max(1500) }).strict().optional(),
+  /** The sender says this is a new job and asks to take an idle worker over. Never inferred from wording. */
+  assign: z.boolean().optional(),
   /** Daemon-owned admission snapshot, never accepted from send callers. */
   dispatch: z.object({
     at: z.string(),
     /** The finished reply starts a turn for the sender. Absent on messages sent before that existed. */
     delivery: z.literal('turn').optional(),
+    /** An `assign` request from a send that may move a worker: not a steer or a reply's follow-up. */
+    takeover: z.literal(true).optional(),
     /** The exchange this message belongs to: its first request ID and this message's position. */
-    chain: z.object({ id: z.uuidv7(), round: z.number().int().min(1) }).optional(),
+    chain: z.object({ id: z.uuidv7(), round: z.number().int().min(1), progressPolicy: z.literal(true).optional() }).optional(),
     owner: ParticipantIdentitySchema.optional(),
     source: z.object({ title: z.string(), conversationId: z.string(), revision: z.string().optional(), branch: z.string().optional(),
       scope: z.object({ repoId: z.string(), workerId: z.uuidv7().optional(), mode: z.enum(['in-place', 'worktree']) }).optional() }),
@@ -83,9 +99,17 @@ export const AgentMessageSchema = z.object({
 export type AgentMessage = z.infer<typeof AgentMessageSchema>;
 
 export const AgentMessageCommandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('finish-exchange'), sourceId: agentId,
+    reason: z.enum(['completed', 'blocked', 'approval']) }).strict(),
   z.object({ action: z.literal('images'), sourceId: agentId,
     requestId: z.uuidv7().optional(), before: z.uuidv7().optional() }).strict(),
   z.object({ action: z.literal('models'), sourceId: agentId, provider: z.enum(['claude', 'codex']) }).strict(),
+  z.strictObject({ action: z.literal('rename-worker'), sourceId: agentId, turnToken: z.uuid(),
+    workerId: z.uuidv7(), repoId: z.string().min(1).max(300), titleVersion: agentId,
+    title: z.string().trim().min(1).max(60) }),
+  z.strictObject({ action: z.literal('stop-agent-turn'), sourceId: agentId, turnToken: z.uuid(),
+    workerId: z.uuidv7(), repoId: z.string().min(1).max(300), requestId: z.uuidv7(),
+    reason: z.string().trim().min(1).max(500).optional() }),
   z.object({ action: z.literal('list'), sourceId: agentId,
     repoId: z.string().min(1).max(300).optional(),
     query: z.string().trim().min(1).max(200).optional(),

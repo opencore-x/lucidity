@@ -33,7 +33,50 @@ The `direct` route forwards the same parsed Code request from Desktop's socket a
 
 JSON output includes the source revision, machine/runtime, attempt and outcome counts, and p50/p95 with sample counts in milliseconds. `acceptBegin` is the SQLite admission call after daemon-side validation. `provider` is entry to the counted fake Code handler, which includes queue scheduling and dispatch from commit. `senderDelta` and the terminal marks are emitted workbench snapshots. There is no Electron render, SDK setup, inference, hosted-network latency or synchronized cross-machine clock in this run. The child uses the same machine's performance time origin, so sub-millisecond cross-process measurements are approximate. The wait at the fake provider and forced recovery windows affect end-to-end numbers. Missing marks have null percentiles. Failures exit nonzero with a request-ID trace in monotonic milliseconds per process, plus per-peer prompt and reply presence, text matches, live state, prior projections and the durable run state. Diagnostics contain match flags and IDs. Output records the Git HEAD and whether the worktree was dirty when the fixture started.
 
-Transport and admission intervals omit retried turns whose wire timing cannot be matched to one attempt. The `recovery` object reports time from first attempt to first retry and to durable commit. A delivery status reply counts as missing only when it explicitly says `missing` for the target request ID.
+Transport and admission intervals omit retried turns whose wire timing cannot be matched to one attempt. The `recovery` object reports time from first attempt to first retry and to durable commit. The Desktop and mobile resend gates require a scoped status query and an explicit `missing` reply for the saved request and revision after the fault and before the retry. Multiple valid replies are allowed. The Desktop driver reports a fixture assertion even if the workbench catches the send exception.
+
+Use the controlled pre-commit probe to require two valid missing receipts before a Desktop retry.
+
+```sh
+LUCIDITY_FIXTURE_MULTI_MISSING=1 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts precommit relay 1 0 1
+LUCIDITY_FIXTURE_MULTI_MISSING=1 pnpm --filter @lucidity/api exec tsx ../../scripts/code-chat-reliability/run.ts precommit-overlap relay 8 200000 1
+pnpm --filter @lucidity/api exec tsx --test ../../scripts/code-chat-reliability/retryEvidence.test.ts
+```
+
+The first reply temporarily makes the sender's Workbench view read-only. The second restores it. The daemon generates both receipts and the relay retains its normal controller checks. The fixture still requires the same request body, one durable acceptance and counted provider invocation, an empty outbox, and both terminal projections.
+
+## Verified client outboxes (LUCI-643)
+
+```sh
+pnpm --filter @lucidity/api exec tsx --test --test-concurrency=1 ../../packages/shared/src/clientCodeWrites.test.ts ../../packages/shared/src/verifiedCodeDelivery.test.ts ../../scripts/code-chat-reliability/verifiedCodeAdmission.test.ts
+pnpm --filter @lucidity/desktop exec tsx --test --test-name-pattern='verified workbench|shell|outbox|saved message' src/workbench.test.ts src/deliveryStore.test.ts
+```
+
+The Desktop test reopens its protected outbox with a fake encryption adapter, resolves a lost acknowledgment through a second route, and hands the accepted ID to the existing RoomClient pull. The mobile fixture persists eight real mobile wire shapes through the file outbox, reloads them after four pre-commit and four post-commit losses, and verifies one SQLite acceptance and fake provider start per ID. Its timing starts at the in-process adapter send. It excludes protected storage, physical transports and provider startup.
+
+New verified delivery is opt-in through the Desktop workbench connection or a provider bound to the current mobile room client. Each route requires an explicit current write grant. The provider supplies authenticated pairing, per-request authorization and bounded transport operations. An unavailable route can only be followed by a verified receipt lookup. A saved verified request stays in review if its scope changes, authorization is denied or the outcome is ambiguous. The client does not switch that saved record back to ordinary relay dispatch. Main, attachments, provider changes, approvals and Terminal retain their existing paths.
+
+Installed clients supply no provider and continue using ordinary relay delivery. The fixtures retain the current readiness and conversation checks, so they do not establish WAN-independent startup, transport authorization on physical devices or safe rollback to a client predating the frozen record. Activation still needs compatible versions, authenticated send and receipt providers, and a rollback plan before freezing any installed client's draft.
+
+## Scoped Code writes (LUCI-643)
+
+```sh
+pnpm --filter @lucidity/api exec tsx --test --test-concurrency=1 ../../scripts/code-chat-reliability/verifiedCodeAdmission.test.ts ../../packages/shared/src/verifiedCodeDelivery.test.ts
+```
+
+These fixtures supply separate trusted pairing and Code write grants. They drive the relay's controller publisher, the daemon's scoped admission gate and durable queue, and the frozen delivery helper against disposable SQLite. They exercise control transfer, re-pairing, expiry, pre- and post-commit loss, restart, and uncertain turns. Timing samples cover eight simultaneous worktrees. The in-process interval starts at the admission gate. The synthetic private HTTP interval starts with the request to a loopback listener with an injected channel identity; it includes neither real pairing nor a production transport handshake.
+
+Installed routing stays off. The existing optional relay controller observation provides the current controller and approved runtime, while the daemon has no production issuer of scoped write grants. A future transport must supply a unique authenticated channel ID and current pairing binding. A separate authorized issuer must bind the explicit Code write scope and worktrees to that channel, pairing generation, expiry and current daemon controller fence. The lookup must revoke stale bindings on disconnect or re-pair. Until both sources and the write transport are installed and verified, the gate denies sends and receipts. A receipt lost during revocation can be recovered by the same peer with renewed control and a fresh grant. The frozen request remains unchanged, and an explicit validated missing receipt is required before retry. Physical devices, production credentials, approvals and Terminal are outside this fixture.
+
+## Verified Code delivery and output round trip (LUCI-643)
+
+```sh
+pnpm --filter @lucidity/api exec tsx --test ../../scripts/code-chat-reliability/verifiedCodeRoundTrip.test.ts
+```
+
+Run with the workspace dependencies and compiled shared package available. The test uses a temporary Desktop file outbox with a synthetic encryption adapter, separate fixtures for write and receive-only grants, private HTTP loopback, and disposable daemon SQLite. It drops eight acknowledgements after commit, reopens the outbox, and recovers each receipt through a second verified write route. It then starts Desktop and mobile scoped output watchers and drops their first route after the first saved delta. Each worktree must record exactly one SQLite acceptance, one fake provider start, and one terminal event. The fixture also checks an expired write grant, controller transfer, watcher cancellation, a cancelled fake provider result, and rejection of stale or expired output.
+
+The test reports p50 and p95 across eight worktrees for submission before the outbox save to SQLite acceptance, submission to first saved delta, and output disconnect to the first resumed event. The resume interval includes the authenticated pull and the fixture's release of the next saved event. The test constructs the grants in process and does not exercise production issuers, installed client wiring, real discovery, or physical devices.
 
 ## Daemon performance
 

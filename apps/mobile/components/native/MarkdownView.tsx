@@ -1,6 +1,7 @@
 import * as React from 'react';
 import Constants from 'expo-constants';
 import { recallMarkdown } from '@/lib/recallSources';
+import { CodeReferenceContext, linkTokenReferences } from '@/lib/codeReferences';
 import MarkdownIt, { type MarkdownItToken } from 'markdown-it';
 import { VStack, HStack, Text, Divider, ScrollView } from '@expo/ui/swift-ui';
 import { markdownTableRows, TABLE_COLUMN_WIDTH, type TableAlignment } from './markdownTable';
@@ -336,11 +337,20 @@ export function MarkdownView({
     themeRef.current = theme;
     cacheRef.current.clear(); // colors are baked into the cached nodes
   }
+  // Code transcripts link task and issue references. The repository is part of each block's output.
+  const references = React.useContext(CodeReferenceContext);
+  const referencesRef = React.useRef(references);
+  if (referencesRef.current !== references) {
+    referencesRef.current = references;
+    cacheRef.current.clear();
+  }
 
   const blocks = React.useMemo(() => {
     const cache = cacheRef.current;
     const rendered = recallMarkdown(content, Constants.expoConfig?.scheme);
     const tokens = md.parse(rendered, {});
+    if (references) linkTokenReferences(tokens, { repository: references.repository, tasks: true },
+      inline => md.parseInline(inline, {}));
     if (groupParagraphs) {
       // A UIKit selection belongs to one text view. Keep consecutive prose
       // together so the selection can cross the boundary between paragraphs.
@@ -362,7 +372,7 @@ export function MarkdownView({
     }
     for (const k of cache.keys()) if (!live.has(k)) cache.delete(k); // drop superseded tail states
     return out;
-  }, [content, theme, breaks, groupParagraphs]);
+  }, [content, theme, breaks, groupParagraphs, references]);
 
   return (
     <VStack spacing={10} alignment="leading" modifiers={[fullWidth]}>

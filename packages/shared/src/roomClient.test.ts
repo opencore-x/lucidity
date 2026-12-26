@@ -217,3 +217,107 @@ test('an unrepaired gap falls back to history after three output pulls', t => {
   assert.deepEqual(reads, [turnId]);
   assert.deepEqual(socket.sent.map(frame => JSON.parse(frame).kind), ['pull', 'pull', 'pull']);
 });
+
+test('Desktop wake coalesces backoff and late events without taking control again', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const sockets: Socket[] = [], urls: string[] = [];
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'desktop', retryMs: 1000,
+    requestId: () => id, socket: url => { urls.push(url); const socket = new Socket(); sockets.push(socket); return socket; } });
+  t.after(() => client.close());
+  client.start();
+  sockets[0]!.onopen?.({});
+  const late = sockets[0]!.onclose!;
+  late({ code: 1006 });
+  for (let i = 0; i < 8; i++) client.resume();
+  assert.equal(sockets.length, 2);
+  assert.equal(new URL(urls[1]!).searchParams.has('takeover'), false);
+  late({ code: 4401 });
+  sockets[1]!.onopen?.({});
+  sockets[1]!.onmessage?.({ data: JSON.stringify({ type: 'presence', daemonConnected: true }) });
+  client.resume();
+  assert.equal(sockets[1]!.sent.at(-1), '{"t":"ka"}');
+  sockets[1]!.onmessage?.({ data: '{"t":"kb"}' });
+  t.mock.timers.tick(1000);
+  assert.equal(sockets.length, 2);
+  assert.ok(client.presence?.daemonConnected);
+});
+
+test('measures synthetic wake recovery after a reported drop and on a silent open socket', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10_000 });
+  const measure = (wakeDelay: number, resume: boolean, silent = false) => {
+    let readyAt = 0;
+    const sockets: Socket[] = [];
+    const client = new RoomClient({ url: 'ws://fixture', deviceId: 'desktop', retryMs: 1000, requestId: () => id,
+      socket: () => {
+        const socket = new Socket();
+        if (sockets.length) setTimeout(() => {
+          socket.onopen?.({});
+          socket.onmessage?.({ data: '{"type":"presence","daemonConnected":true}' });
+        }, 60);
+        sockets.push(socket);
+        return socket;
+      } });
+    client.subscribe(event => {
+      if (event.type === 'connection' && event.presence?.daemonConnected) readyAt = Date.now();
+    });
+    client.start();
+    sockets[0]!.onopen?.({});
+    const oldInbound = sockets[0]!.onmessage!;
+    if (silent) sockets[0]!.onmessage?.({ data: '{"type":"presence","daemonConnected":true}' });
+    else sockets[0]!.onclose?.({ code: 1006 });
+    readyAt = 0;
+    t.mock.timers.tick(wakeDelay);
+    const wake = Date.now();
+    if (resume) for (let i = 0; i < 8; i++) client.resume();
+    if (silent && resume) assert.deepEqual(sockets[0]!.sent, ['{"t":"ka"}']);
+    // Advance in small steps so nested fake timers use the simulated dial's actual time.
+    for (let elapsed = 0; !readyAt && elapsed <= 41_100; elapsed += 10) t.mock.timers.tick(10);
+    oldInbound({ data: '{"type":"presence","daemonConnected":false}' });
+    assert.equal(client.presence?.daemonConnected, true);
+    client.close();
+    assert.equal(sockets.length, 2);
+    assert.ok(readyAt);
+    return readyAt - wake;
+  };
+  const summarize = (values: number[]) => {
+    const sorted = values.toSorted((a, b) => a - b);
+    return { n: sorted.length, p50: sorted[9], p95: sorted[18], max: sorted[19] };
+  };
+  const wakes = Array.from({ length: 20 }, (_, i) => 10 + i * 10);
+  const baseline = summarize(wakes.map(ms => measure(ms, false)));
+  const supervised = summarize(wakes.map(ms => measure(ms, true)));
+  assert.deepEqual(baseline, { n: 20, p50: 950, p95: 1040, max: 1050 });
+  assert.deepEqual(supervised, { n: 20, p50: 60, p95: 60, max: 60 });
+  const silentBaseline = summarize(wakes.map(ms => measure(ms, false, true)));
+  const silentSupervised = summarize(wakes.map(ms => measure(ms, true, true)));
+  assert.deepEqual(silentBaseline, { n: 20, p50: 40_950, p95: 41_040, max: 41_050 });
+  assert.deepEqual(silentSupervised, { n: 20, p50: 810, p95: 810, max: 810 });
+  t.diagnostic(JSON.stringify({ units: 'ms', interval: 'wake to daemon presence', reportedDrop: { baseline, supervised },
+    silentOpen: { baseline: silentBaseline, supervised: silentSupervised } }));
+});
+
+test('wake proof preserves a pending read and a failed probe write redials immediately', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10_000 });
+  const sockets: Socket[] = [];
+  const client = new RoomClient({ url: 'ws://fixture', deviceId: 'desktop', requestId: () => id,
+    socket: () => { const socket = new Socket(); sockets.push(socket); return socket; } });
+  t.after(() => client.close());
+  client.start();
+  const first = sockets[0]!;
+  first.onopen?.({});
+  first.onmessage?.({ data: '{"type":"presence","daemonConnected":true}' });
+  const read = client.request({ id, kind: 'repos' });
+  client.resume();
+  t.mock.timers.tick(100);
+  first.onmessage?.({ data: JSON.stringify({ kind: 'repos', requestId: id, repos: [] }) });
+  assert.equal((await read).kind, 'repos');
+  t.mock.timers.tick(750);
+  assert.equal(sockets.length, 1);
+  first.send = () => { throw new Error('closed pipe'); };
+  client.resume();
+  assert.equal(sockets.length, 2);
+  sockets[1]!.onclose?.({ code: 4401 });
+  client.resume();
+  t.mock.timers.tick(1000);
+  assert.equal(sockets.length, 2);
+});

@@ -1,0 +1,10 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+group = 'my.lucidity.pairedlan'
+version = '1.0.0'
+android {
+  namespace 'my.lucidity.pairedlan'
+  defaultConfig { versionCode 1; versionName '1.0.0' }
+}

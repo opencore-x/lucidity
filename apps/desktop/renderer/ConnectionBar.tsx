@@ -3,13 +3,15 @@ import { LoaderCircle, Monitor, Smartphone, Tablet, Pencil, LogIn, Settings, Che
 import type { ConnectionView } from '../src/protocol';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
+import { CodeConnectionDetails, type CodeConnectionContext } from './CodeConnectionDetails';
 
 const initial: ConnectionView = { auth: 'signed-out', connected: false, presence: null };
-export function ConnectionBar({ compact = false, profile, reconnecting, onSettings }: {
+export function ConnectionBar({ compact = false, profile, reconnecting, onSettings, codeContext }: {
   compact?: boolean;
   profile?: boolean;
   reconnecting?: boolean;
   onSettings?: () => void;
+  codeContext?: CodeConnectionContext;
 }) {
   const [view, setView] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -18,6 +20,9 @@ export function ConnectionBar({ compact = false, profile, reconnecting, onSettin
   const [editingName, setEditingName] = useState(false);
   const [name, setName] = useState('');
   const [moved, setMoved] = useState(false);
+  const [deviceOpen, setDeviceOpen] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const eventVersion = useRef(0);
   const deviceMenu = useRef<HTMLDivElement>(null);
   const previousControl = useRef<{ identity: string; readOnly: boolean } | undefined>(undefined);
   const identity = `${view.account?.id ?? ''}:${view.presence?.computer?.id ?? ''}:${view.device?.id ?? ''}`;
@@ -35,11 +40,36 @@ export function ConnectionBar({ compact = false, profile, reconnecting, onSettin
   }, [identity, view.auth, view.connected, view.presence?.daemonConnected, view.presence?.readOnly, view.presence?.automaticControl]);
   useEffect(() => {
     let active = true;
-    const unsubscribe = api.subscribe((event) => { if (active && event.type === 'connection') setView(event.connection); });
-    void api.request('connection', undefined).then((value) => { if (active) setView(value); }, (cause) => { if (active) setError(errorText(cause)); });
+    const version = eventVersion.current;
+    const unsubscribe = api.subscribe((event) => {
+      if (active && event.type === 'connection') { eventVersion.current++; setView(event.connection); }
+    });
+    void api.request('connection', undefined).then((value) => {
+      if (active && version === eventVersion.current) setView(value);
+    }, (cause) => { if (active && version === eventVersion.current) setError(errorText(cause)); });
     return () => { active = false; unsubscribe(); };
   }, []);
+  const inspectCode = deviceOpen && !!codeContext;
+  useEffect(() => {
+    if (!inspectCode) return;
+    let active = true, pending = false;
+    const refresh = async () => {
+      setNow(Date.now());
+      if (pending) return;
+      pending = true;
+      const version = eventVersion.current;
+      try {
+        const latest = await api.request('connection', undefined);
+        if (active && version === eventVersion.current) setView(latest);
+      } catch { /* Keep the last status while the renderer reconnects. */ }
+      finally { pending = false; }
+    };
+    void refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => { active = false; clearInterval(timer); };
+  }, [inspectCode]);
   async function act(method: 'signIn' | 'signOut' | 'takeControl') {
+    eventVersion.current++;
     setBusy(true); setError('');
     try { setView(await api.request(method, undefined)); }
     catch (cause) { setError(errorText(cause)); }
@@ -115,28 +145,29 @@ export function ConnectionBar({ compact = false, profile, reconnecting, onSettin
     catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   };
-  return <Popover label="Connected computer" className={`computer-badge${attention ? ' connection-attention' : ''}${moved ? ' control-moved' : ''}`}
+  return <Popover label={codeContext ? 'Computer connection' : 'Connected computer'} onOpenChange={setDeviceOpen} className={`computer-badge${attention ? ' connection-attention' : ''}${moved ? ' control-moved' : ''}`}
     trigger={<><span className="computer-badge-icon">{reconnecting ? <LoaderCircle className="computer-reconnecting-icon" size={15} aria-hidden="true" /> : <ActiveIcon size={15} aria-hidden="true" />}</span><span className="computer-badge-name">{activeName ?? computer}</span>
       <span className="computer-reconnecting" role="status">{reconnecting ? 'Reconnecting…' : ''}</span>
       <span className="sr-only" role="status">{moved ? 'Control moved here' : remoteControl ? `${view.presence?.automaticControl ? 'Active on' : 'Controlled from'} ${controller?.name ?? 'another device'}` : ''}</span></>}>
-    {close => <div className="computer-devices" aria-label={title} ref={deviceMenu}>
+    {close => <div className="computer-devices" aria-label={codeContext ? 'Devices and Code connection' : title} ref={deviceMenu}>
       <div className="device-menu-heading"><span>Devices</span>
         {onSettings && <button className="icon-button" aria-label="Device settings" title="Manage or remove devices" onClick={() => { close(); onSettings(); }}><Settings size={15} /></button>}
       </div>
       <div className="coding-computer-card"><Monitor size={18} aria-hidden="true" /><div>
         <div className="device-title"><strong>{hostDevice ? view.device?.name ?? hostDevice.name : computer}</strong>
           {(hostDevice || hostActive) && <span>{[hostDevice && 'This device', hostActive && (view.presence?.automaticControl ? 'Active' : 'In control')].filter(Boolean).join(' · ')}</span>}
-          <span className={`device-connection${view.connected && view.presence?.daemonConnected ? ' connected' : ''}`}>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span>
+          {!codeContext && <span className={`device-connection${view.connected && view.presence?.daemonConnected ? ' connected' : ''}`}>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span>}
           {hostDevice && view.connected && hostDevice.connected && <button className="icon-button device-edit" aria-label="Rename this device" onClick={editName}><Pencil size={13} /></button>}</div>
         <span className="computer-description">Runs your agents and holds your repositories.</span>
       </div></div>
-      {!roster.length && <span role="status">{title}</span>}
+      {codeContext && <CodeConnectionDetails view={view} context={codeContext} now={now} />}
+      {!codeContext && !roster.length && <span role="status">{title}</span>}
       {message && <span className="connection-error" role="alert">{message}</span>}
       {!!otherDevices.length && <ul className="control-devices" aria-label="Other devices">{otherDevices.map(device => {
         const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
         const own = device.id === ownId;
         return <li key={device.id}><Icon size={16} aria-hidden="true" /><div><strong>{own ? view.device?.name ?? device.name : device.name}</strong>
-          <span>{[own && 'This device', view.connected && device.id === view.presence?.controllerId && (view.presence?.automaticControl ? 'Active' : 'In control'), (!view.connected || !device.connected) && 'Offline'].filter(Boolean).join(' · ') || 'Connected'}</span></div>
+          <span>{[own && 'This device', view.connected && device.id === view.presence?.controllerId && (view.presence?.automaticControl ? 'Active' : 'In control'), (!view.connected || !device.connected) && (codeContext ? 'Off relay' : 'Offline')].filter(Boolean).join(' · ') || (codeContext ? 'On relay' : 'Connected')}</span></div>
           {own && view.connected && device.connected && <button className="icon-button device-edit" aria-label="Rename this device" onClick={() => { setName(view.device?.name ?? device.name); setEditingName(true); }}><Pencil size={13} /></button>}
         </li>;
       })}</ul>}

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { QueuedPrompt, QueueMove } from './protocol.js';
+import { isContinuationNotice } from '@lucidity/shared';
+import type { QueuedPrompt, QueueMove, Workspace } from './protocol.js';
 
 const requestId = z.uuidv7();
 
@@ -7,6 +8,11 @@ const requestId = z.uuidv7();
  * retain their relative order behind any positioned rows. */
 export function sortWaitingQueue(queue: QueuedPrompt[]) {
   queue.sort((a, b) => (a.queuePosition ?? Infinity) - (b.queuePosition ?? Infinity));
+}
+
+/** Hides the notices that hand an agent its replies. A held queue shows them, so whatever is holding it can be seen and removed. */
+export function visibleQueue({ queue, queuePaused, reviewRequestId }: Pick<Workspace, 'queue'> & Partial<Pick<Workspace, 'queuePaused' | 'reviewRequestId'>>) {
+  return queuePaused || reviewRequestId ? queue : queue.filter(row => row.delivery || !isContinuationNotice(row.agentHandoff));
 }
 
 /** A push can arrive one row at a time. Never submit a partial permutation. */

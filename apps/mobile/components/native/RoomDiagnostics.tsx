@@ -1,5 +1,6 @@
 import { perf } from '@/lib/perfMeter';
 import { PerfBlock } from './PerfBlock';
+import { CodeConnectionDetails, CodeConnectionHeadline } from './CodeConnectionDetails';
 import * as React from 'react';
 import { View, Text, Pressable, ScrollView, Modal } from 'react-native';
 import { Host, Picker, Text as UIText } from '@expo/ui/swift-ui';
@@ -22,6 +23,8 @@ import {
   closeLabel,
   diagTabs,
   healthVerdict,
+  codeConnectionSummary,
+  codeRelayNote,
   roomMismatch,
   turnFlags,
   AMBER,
@@ -83,6 +86,7 @@ export function RoomDiagnostics({
   visible,
   onClose,
   getSnapshot,
+  getCodeConnection,
   getDiagLog,
   getLedger,
   sendIncident,
@@ -102,7 +106,7 @@ export function RoomDiagnostics({
   const [now, setNow] = React.useState(() => Date.now());
   const [perfReading, setPerfReading] = React.useState(() => perf.read());
   const [copied, setCopied] = React.useState(false);
-  const [tab, setTab] = React.useState<DiagTab>('turns');
+  const [tab, setTab] = React.useState<DiagTab>(getCodeConnection ? 'connection' : 'turns');
   // Heartbeat is ~half the log and buries the events that matter, so fold it by default.
   const [hideHeartbeats, setHideHeartbeats] = React.useState(true);
   // 'idle' | 'sending' | a result banner after a "Send to Mac" tap (#314 step 4).
@@ -155,7 +159,10 @@ export function RoomDiagnostics({
   const liveStale =
     snap != null && snap.status === 'open' && snap.pongsSeen > 0 && snap.keepalivesSinceProof >= 2;
   const mismatch = roomMismatch(roomTarget, snap);
-  const verdict = healthVerdict(snap, now, mismatch, liveStale);
+  const codeEvidence = getCodeConnection?.();
+  const code = getCodeConnection && codeConnectionSummary(codeEvidence, snap, now);
+  const verdict = code?.verdict ?? healthVerdict(snap, now, mismatch, liveStale);
+  const relayNote = code && codeRelayNote(codeEvidence, snap, mismatch, liveStale);
   const shownLog = hideHeartbeats ? collapseHeartbeats(log) : log;
 
   return (
@@ -222,7 +229,7 @@ export function RoomDiagnostics({
           {snap ? (
             <>
               {/* The at-a-glance verdict — the single line that answers "is it OK now?". */}
-              <View
+              {code ? <CodeConnectionHeadline verdict={code.verdict} scheme={scheme} /> : <View
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
                 <View
                   style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: verdict.color }}
@@ -232,7 +239,7 @@ export function RoomDiagnostics({
                   numberOfLines={2}>
                   {verdict.text}
                 </Text>
-              </View>
+              </View>}
 
               {/* Segmented tabs. Only the selected view mounts, so there's no nested-scroll
                   conflict. `large` because the regular control is 32pt tall, under a thumb's 44. */}
@@ -267,7 +274,7 @@ export function RoomDiagnostics({
                 {tab === 'connection' ? (
                   <>
                     <View style={{ marginBottom: 8 }}>
-                      <Row
+                      {code ? <CodeConnectionDetails rows={code.rows} scheme={scheme} /> : <Row
                         label="daemon"
                         value={
                           snap.daemonConnected
@@ -275,7 +282,8 @@ export function RoomDiagnostics({
                             : 'offline — not in this room'
                         }
                         color={snap.daemonConnected ? GREEN : RED}
-                      />
+                      />}
+                      {relayNote && <Row label="relay check" value={relayNote} />}
                       <Row label="env" value={apiUrl.replace(/^https?:\/\//, '')} />
                       <Row
                         label="room socket"

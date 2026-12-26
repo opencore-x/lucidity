@@ -15,7 +15,13 @@ import { LocalWorkspaceReader } from './localWorkspace.js';
 import { LocalAttachments } from './localAttachments.js';
 import type { FileUploadCommand, AttachmentReadCommand } from '@lucidity/shared';
 import { loadDeviceProfile, saveDeviceProfile } from './deviceProfile.js';
-import { ControlDeviceProfileSchema, DEVICE_INSTALLATION_PROOF_HEADER, type ControlDeviceProfile } from '@lucidity/shared';
+import { DesktopHostReadEnrollment, type HostReadRegistration } from './hostReadEnrollment.js';
+import { HostReadCredentialFile } from './hostReadCredential.js';
+import { SupervisedHostReads } from './supervisedHostReads.js';
+import { DesktopHostWrites } from './hostWrites.js';
+import { selectOfflineConversation, type OfflineStartup } from './offlineDiscovery.js';
+import { CodeReadRoutes, ControlDeviceProfileSchema, DEVICE_INSTALLATION_PROOF_HEADER, type ControlDeviceProfile,
+  type CodeReadRequest } from '@lucidity/shared';
 
 interface Options {
   directory: string;
@@ -23,6 +29,8 @@ interface Options {
   webUrl: string;
   name: string;
   release?: string;
+  hostReadDirectory?: string;
+  hostWriteDirectory?: string;
   encryption: CredentialEncryption;
   openBrowser(url: string): Promise<void>;
   approved?(): void;
@@ -32,13 +40,14 @@ interface Options {
 /** Electron main owns credentials and the authenticated transport. No Node or
  * raw socket is exposed across preload, and no local host is started here. */
 export class DesktopConnection {
+  readonly codeReadRoutes = new CodeReadRoutes();
   private readonly local = new LocalWorkspaceReader();
   private readonly attachments = new LocalAttachments({
     identity: () => this.localAttachmentIdentity(),
     available: (route) => {
       const view = this.view;
       return view.connected && !!view.presence?.daemonConnected && view.workReady !== false &&
-        (route === 'read' || view.presence.readOnly === false);
+        (route !== 'upload' || view.presence.readOnly === false);
     },
     mint: async () => {
       if (!this.client) throw Error('Reconnect to your computer.');
@@ -49,6 +58,11 @@ export class DesktopConnection {
   });
   readonly auth: DesktopAuth;
   readonly devices: AccountDevicesClient;
+  readonly hostReads?: SupervisedHostReads;
+  private readonly hostEnrollment?: DesktopHostReadEnrollment;
+  private hostRegistration?: HostReadRegistration;
+  readonly hostWrites?: DesktopHostWrites;
+  private signingOut = false;
   private deviceList?: DeviceList;
   private installationProof?: string;
   private deviceTimer?: ReturnType<typeof setTimeout>;
@@ -70,6 +84,27 @@ export class DesktopConnection {
   constructor(private readonly options: Options) {
     this.devices = new AccountDevicesClient(options.apiUrl, () => this.auth.credential);
     this.auth = new DesktopAuth({ ...options, changed: () => this.synchronize() });
+    const { release, hostReadDirectory: directory, hostWriteDirectory } = options;
+    if (release && hostWriteDirectory) {
+      this.hostWrites = new DesktopHostWrites({ apiUrl: options.apiUrl, release, directory: hostWriteDirectory,
+        current: () => ({
+          view: { ...this.view, signInRequired: this.view.signInRequired || this.updates?.signInRequired || this.signingOut },
+          credential: this.closed ? undefined : this.auth.credential,
+        }),
+        localLink: () => this.local.deviceRosterLink(true) });
+    }
+    if (release && directory) {
+      const store = new HostReadCredentialFile(options.directory, options.encryption);
+      const view = () => {
+        const view = this.view;
+        return { ...view, signInRequired: view.signInRequired || this.updates?.signInRequired || this.signingOut };
+      };
+      const credential = () => this.closed ? undefined : this.auth.credential;
+      this.hostEnrollment = new DesktopHostReadEnrollment({ apiUrl: options.apiUrl, directory, release, store,
+        current: () => ({ view: view(), credential: credential() }), localLink: () => this.local.deviceRosterLink(true) });
+      this.hostReads = new SupervisedHostReads({ directory, store, release, routes: this.codeReadRoutes,
+        view, credential, route: (read, signal) => this.readCode(read, signal), lifecycle: () => this.hostEnrollment!.signal });
+    }
   }
   get view(): ConnectionView {
     const auth = this.auth.view;
@@ -78,21 +113,31 @@ export class DesktopConnection {
       presence?.computer?.id, presence?.runtime?.protocol, this.updates?.state ?? null);
     const refused = this.message === 'Sign in to reconnect.' || this.message === 'Connection refused. Reconnect to try again.';
     const registering = presence?.daemonConnected && !presence.runtime;
+    const computerId = presence?.computer === null ? undefined : presence?.computer?.id ?? this.localComputerId;
+    const directReadEvidence = auth.status === 'signed-in' && auth.account && computerId && !refused &&
+      !this.updates?.signInRequired ? this.codeReadRoutes.directEvidence({
+        accountId: auth.account.id, computerId, deviceId: this.auth.deviceId, protocol: presence?.runtime?.protocol,
+      }) : undefined;
     return { workReady: !registering && compatibility.ready, compatibility: compatibility.phase,
       signInRequired: refused || (compatibility.phase === 'checking' && this.updates?.signInRequired),
       auth: auth.status, account: auth.account, approvalCode: auth.code,
       connected: this.client?.connected ?? false, presence: this.client?.presence ?? null,
       message: auth.error ?? compatibility.message ?? this.message,
       newDevices: this.deviceList?.devices.filter(device => this.deviceList?.newDevices.includes(device.id)),
-      localComputerId: this.localComputerId, device: { id: this.auth.deviceId, ...this.profile } };
+      localComputerId: this.localComputerId, directReadEvidence, device: { id: this.auth.deviceId, ...this.profile } };
   }
   async start(): Promise<void> {
+    if (this.closed) return;
     this.installationProof = loadOrCreateDeviceProof(join(this.options.directory, 'desktop-installation-proof'));
-    this.profile = await loadDeviceProfile(this.options.directory);
-    this.localComputerId = await this.local.computerId();
+    const profile = await loadDeviceProfile(this.options.directory);
+    if (this.closed) return;
+    const localComputerId = await this.local.computerId();
+    if (this.closed) return;
+    this.profile = profile;
+    this.localComputerId = localComputerId;
     try {
       await this.auth.load();
-      void this.auth.refreshAccount();
+      if (!this.closed) void this.auth.refreshAccount();
     }
     catch { this.publish(); }
   }
@@ -106,8 +151,16 @@ export class DesktopConnection {
     this.publish();
   }
   async signOut(): Promise<ConnectionView> {
+    this.signingOut = true;
+    this.hostRegistration = undefined;
+    const cleared = this.hostEnrollment?.invalidate();
+    await this.hostWrites?.invalidate();
+    this.codeReadRoutes.bind();
     this.client?.close(); this.updates?.close();
-    await this.auth.signOut();
+    try {
+      if (cleared) await cleared;
+      await this.auth.signOut();
+    } finally { this.signingOut = false; }
     return this.view;
   }
   takeControl(): ConnectionView {
@@ -128,18 +181,27 @@ export class DesktopConnection {
     return this.view;
   }
   async listDevices(): Promise<DeviceList> {
+    if (this.closed) throw new Error('Desktop connection is closed.');
     const credential = this.auth.credential;
+    const client = this.client, deviceId = this.auth.deviceId;
     const link = await this.local.deviceRosterLink();
+    if (this.closed) throw new Error('Desktop connection is closed.');
     if (credential !== this.auth.credential) throw new Error('Your account changed. Reopen Devices.');
     try {
       await this.devices.register({ ...this.profile, installationId: this.auth.deviceId, appVersion: this.options.release,
         localComputerId: link?.id }, this.installationProof, link?.proof);
     }
     catch (error) {
-      if (credential && error instanceof DeviceRemovedError) await this.auth.forgetRevoked(credential);
+      if (!this.closed && credential && error instanceof DeviceRemovedError) await this.auth.forgetRevoked(credential);
       throw error;
     }
+    if (this.closed) throw new Error('Desktop connection is closed.');
+    if (credential !== this.auth.credential) throw new Error('Your account changed. Reopen Devices.');
+    if ((this.hostEnrollment || this.hostWrites) && credential && !this.signingOut && client === this.client && deviceId === this.auth.deviceId &&
+        link && this.installationProof)
+      this.hostRegistration = { credential, deviceId, link, installationProof: this.installationProof };
     const list = await this.devices.list();
+    if (this.closed) throw new Error('Desktop connection is closed.');
     if (credential !== this.auth.credential) throw new Error('Your account changed. Reopen Devices.');
     this.deviceList = list;
     const current = list.devices.find(device => device.current);
@@ -148,7 +210,7 @@ export class DesktopConnection {
     return list;
   }
   private async refreshDevices(): Promise<void> {
-    if (this.refreshingDevices) return;
+    if (this.closed || this.refreshingDevices) return;
     this.refreshingDevices = true;
     try { await this.listDevices(); } catch { /* Settings exposes failures; background retries retain the last list. */ }
     finally {
@@ -202,11 +264,62 @@ export class DesktopConnection {
     }
     return this.peer.read(command);
   }
-  close(): void { this.closed = true; this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
+  async localAttachmentSource(computerId: string, command: Pick<AttachmentReadCommand, 'requestId' | 'attachmentId'>) {
+    if (this.view.presence?.computer?.id !== computerId || this.localComputerId !== computerId) return;
+    return this.attachments.source(computerId, command);
+  }
+  resume(): void { if (!this.closed) this.client?.resume(); }
+
+  /** Same-computer startup with no saved repository, Worker or revision. Exists only behind the host read gate. */
+  selectOfflineConversation(preferred?: { repoId: string; workerId?: string },
+    signal: AbortSignal = AbortSignal.timeout(10_000)): Promise<OfflineStartup> {
+    const reads = this.hostReads, enrollment = this.hostEnrollment;
+    if (!reads || !enrollment || this.closed) return Promise.resolve({ status: 'unavailable' });
+    // Each read checks its own enrollment and sign-in. Selection spans several reads, so it keeps
+    // the ones it started with: a sign-out, a replaced sign-in or a new enrollment ends all of it.
+    const subject = () => JSON.stringify([this.auth.credential, this.view.account?.id, this.view.device?.id]);
+    const started = subject();
+    const ended = new AbortController();
+    const current = () => {
+      if (this.closed || subject() !== started) ended.abort();
+      return !ended.signal.aborted;
+    };
+    const scoped = AbortSignal.any([signal, enrollment.signal, ended.signal]);
+    return selectOfflineConversation({
+      read: async (request, abort) => {
+        if (!current()) return { status: 'denied' };
+        const result = await reads.read(request, abort);
+        return current() ? result : { status: 'denied' };
+      },
+    }, { preferred, signal: scoped });
+  }
+
+  readCode(request: CodeReadRequest, signal?: AbortSignal) {
+    if (this.closed || this.auth.view.status !== 'signed-in')
+      return Promise.resolve({ state: 'denied', reason: 'Sign in to read from your computer.' } as const);
+    return this.codeReadRoutes.read(request, {
+      pair: () => {
+        const presence = this.client?.presence;
+        if (this.client?.connected && presence?.daemonConnected)
+          return { computerId: presence.computer?.id, protocol: presence.runtime?.protocol };
+      },
+      read: async read => {
+        const client = this.client;
+        if (!client) return { state: 'unavailable' };
+        if (!this.view.workReady) return { state: 'denied', reason: 'The paired computer is not ready to serve this read.' };
+        return { state: 'ready', value: await client.request(read, signal) };
+      },
+    }, signal);
+  }
+
+  close(): void { this.closed = true; this.hostEnrollment?.close(); this.hostWrites?.close(); this.codeReadRoutes.bind(); this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
 
   private synchronize(): void {
+    if (this.closed) return;
     const credential = this.auth.credential;
     if (credential !== this.credential) {
+      this.hostRegistration = undefined;
+      this.codeReadRoutes.bind();
       this.peer?.close(); this.peer = undefined;
       this.attachmentComputer = undefined;
       this.client?.close(); this.updates?.close(); this.updates = undefined;
@@ -229,17 +342,20 @@ export class DesktopConnection {
         this.client = client;
         client.activity(this.foreground ? 'foreground' : 'background');
         client.subscribe((event) => {
-          if (this.client !== client) return;
+          if (this.closed || this.client !== client) return;
           if (this.peer && (!client.connected || !client.presence?.daemonConnected ||
               client.presence.computer?.id !== this.peer.computerId)) {
             this.peer.close();
             this.peer = undefined;
           }
           if (event.type === 'connection') {
+            if (event.reason === 'Sign in to reconnect.' || event.reason === 'Connection refused. Reconnect to try again.')
+              this.codeReadRoutes.bind();
+            this.codeReadRoutes.observePair(event.presence?.computer?.id, event.presence?.runtime?.protocol);
             this.localAttachmentIdentity();
             this.message = event.reason; this.publish();
             void this.local.computerId().then(id => {
-              if (this.client !== client || id === this.localComputerId) return;
+              if (this.closed || this.client !== client || id === this.localComputerId) return;
               this.localComputerId = id;
               client.identifyDevice({ ...this.profile, localComputerId: id });
               this.publish();
@@ -265,6 +381,9 @@ export class DesktopConnection {
     this.publish();
   }
   private publish(): void {
+    if (this.closed) return;
+    void this.hostEnrollment?.update(this.hostRegistration);
+    void this.hostWrites?.update(this.hostRegistration);
     const connection = this.view;
     if (this.memoryComputerId && (connection.auth !== 'signed-in' || !connection.presence?.daemonConnected
       || connection.presence.computer?.id !== this.memoryComputerId)) {

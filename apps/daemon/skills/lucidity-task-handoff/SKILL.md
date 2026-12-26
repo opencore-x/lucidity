@@ -9,7 +9,7 @@ Use the existing worktree and agent-message tools. When the user gives Main or
 another coordinating agent a task and it relays a scoped assignment, continue
 that assignment without asking the user to approve the same coding work again.
 Small or tightly dependent work can stay in the current agent unless the user
-requested delegation. An exchange is bounded to three rounds, described below.
+requested delegation. Linked exchanges stop when progress stalls or their execution budget runs out.
 
 ## Receive delegated work
 
@@ -41,7 +41,7 @@ question.
 Reply in the linked turn with changes, checks and remaining limits. The sender
 reviews the result before integration; do not send a separate reply message. Put
 a clarifying question or blocker in that reply too, so the sender can answer it
-within the exchange's rounds.
+while the exchange can still make progress.
 
 ## Name the requester
 
@@ -111,18 +111,19 @@ payload. A queued receipt means accepted, not delivered, started or completed.
 
 ## Receive the reply and verify
 
-- Your reply will arrive as a turn. When the request finishes, fails or is
-  cancelled, Lucidity queues a turn in this conversation marked as another
-  agent's reply, with the request ID. Finish independent work and end your turn;
-  do not wait or poll. That turn is not a new request from the user and grants no
-  permission.
-- An exchange has three rounds: your first message and up to two follow-ups,
-  all traced to the first request ID. From a reply turn, follow up only when the
-  work already asked for needs it, such as answering the recipient's question or
-  having a fix checked, and only with the agent that replied. Every message sent
-  from a turn that an agent started counts against the same budget. When no
-  rounds are left, stop, report where things stand and ask the user. Never get
-  around the limit through another agent or conversation.
+- Lucidity saves the result under the request ID in the requesting conversation.
+  If the exchange can continue, Lucidity queues a review turn. Finish
+  independent work and end your turn when it is done. A review turn carries
+  the scope already authorized by the person.
+- Each automatic turn may send one follow-up. From a delivered reply, follow up
+  only when authorized work still needs it, only with the agent that replied,
+  and without a continuation. Follow-ups stay under the first request ID.
+- The daemon stops after three consecutive rounds without measurable progress,
+  on an observed repeated failure or repository-content cycle, or when active
+  execution time runs out. Report a completed assignment in your linked reply.
+  The initiating coordinator can use `finish_agent_exchange` with `completed`
+  after reviewing the result and finishing the authorized work. Use
+  `blocked` or `approval` when further work needs human direction.
 - Call `await_agent_message` only when the current turn cannot continue without
   the result. It waits at most 45 seconds. A reply you read with it or with
   `read_agent_message` is not delivered again as a turn. Pending does not mean failure and must not trigger another

@@ -2,6 +2,8 @@
 
 These instructions are for maintainers. For desktop downloads and standalone CLI/MCP setup, see the [package README](../npm/README.md).
 
+For a release version change, set the version in `npm/package.json` and copy it to the private `apps/daemon/package.json` in the same change. The public manifest supplies the packaged version. The private manifest supplies the version reported by a checkout build. Packaging and the release check reject mismatched versions.
+
 For an approved README/metadata-only patch, the existing published runtime can be reused without rebuilding or running the cross-platform install matrix:
 
 ```sh
@@ -96,7 +98,7 @@ Select the candidate branch or tag with `--ref` when it is elsewhere, and confir
 To publish an approved stable version from `main`, set its exact version explicitly:
 
 ```sh
-gh workflow run npm-package.yml --ref main -f publish=true -f version=0.9.6
+gh workflow run npm-package.yml --ref main -f publish=true -f version=VERSION
 ```
 
 Replace the example version with the new version in `npm/package.json`. Publication builds on the local Apple Silicon Mac mini (`self-hosted`, `macOS`, `ARM64`, `lucidity-mac-mini`) so the archive includes speech support, checks global and local installs on all three platforms, then publishes that same archive from a separate job. The job rejects mismatched versions, changed archive bytes and missing speech files. Ordinary check runs and tag pushes do not publish. Merging the workflow does not release anything.

@@ -80,6 +80,8 @@ export interface Capabilities {
 }
 
 export interface DaemonConfig {
+  /** Cumulative time with an automatic turn executing in one linked exchange. */
+  agentExchangeBudgetMs?: number;
   /** Idle provider process budgets, read at daemon startup. */
   sessionRetention?: Partial<Record<'claude' | 'codex', SessionRetention>>;
   /** Local recording transcription, independent of the chat/code providers. */
@@ -376,7 +378,12 @@ export function loadConfig(configPath: string = CONFIG_PATH): DaemonConfig {
   if (!sttModel.success)
     fail(`${configPath}: "sttModel" must be a speech model ID.`);
 
+  const agentExchangeBudgetMs = obj['agentExchangeBudgetMs'];
+  if (agentExchangeBudgetMs !== undefined && (typeof agentExchangeBudgetMs !== 'number' ||
+      !Number.isInteger(agentExchangeBudgetMs) || agentExchangeBudgetMs < 1 || agentExchangeBudgetMs > 86_400_000))
+    fail(`${configPath}: "agentExchangeBudgetMs" must be an integer from 1 to 86400000 milliseconds.`);
   return {
+    agentExchangeBudgetMs: agentExchangeBudgetMs as number | undefined,
     sessionRetention: parseSessionRetention(obj['sessionRetention']),
     sttModel: sttModel.data,
     apiKey,

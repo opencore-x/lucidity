@@ -17,6 +17,11 @@ export class OlderHistory {
     this.pages.clear();
   }
 
+  remove(key: string) {
+    if (this.view?.key === key) this.select(undefined, this.view.generation);
+    this.pages.clear(key);
+  }
+
   observe(key: string, head: WorkspaceSnapshot, command: WorkspaceCommand, active: () => boolean,
     fetch: (command: WorkspaceCommand, signal: AbortSignal) => Promise<WorkspaceSnapshot>,
     apply: (runs: WorkspaceRun[]) => void) {

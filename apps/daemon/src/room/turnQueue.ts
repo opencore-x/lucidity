@@ -15,10 +15,19 @@ import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { conversationKey } from '../runtimeStore.js';
 import { LaneQueue } from '../queue.js';
 import type { WorkAdmission } from '../updates/admission.js';
+import { EXPIRED_MESSAGE, OFFLINE_EXPIRY_MS, CONNECTION_LOST, LOST_MESSAGE, WAITING_MESSAGE, retryPlan, type OfflineOptions, type TurnHold, type Waiting } from './offlineHold.js';
 
 type Request = Extract<HarnessRequest, { kind: 'ask' | 'code' }>;
 type Code = Extract<Request, { kind: 'code' }>;
 type CodeScope = Pick<Extract<Request, { kind: 'code' }>, 'repoId' | 'workerId' | 'mode'>;
+
+export class QueuedSteeringUnavailable extends Error {
+  constructor(readonly reason: 'linked-reply' | 'turn-changed', message: string) { super(message); }
+}
+
+function linkedReply(request: Request | undefined) {
+  return request?.kind === 'code' && !!request.agentContinuationOf;
+}
 
 // A scheduling lane can serialize more than one conversation.
 function sameConversation(a: Request, b: (CodeScope & { kind: 'code' }) | { kind: 'ask' }) {
@@ -40,8 +49,9 @@ type Entry = {
   action?: 'cancel' | 'steer';
   resume?: string;
   failure?: { message: string; code?: string };
+  waiting?: Waiting;
 };
-function link(entry: Entry) {
+function link(entry: Pick<Entry, 'request' | 'link'>) {
   return entry.link ?? entry.request;
 }
 /** A conversation's batch: on by itself at two queued messages, or when an agent asks for it, until
@@ -72,6 +82,10 @@ export class DurableTurnQueue {
   private stopped = false;
   private pumping = false;
   private readonly unsubscribeResume?: () => void;
+  /** Waiting messages whose next attempt has been allowed. */
+  private released = new Set<string>();
+  private checks = new Map<string, { next: number; gap: number; since: number }>();
+  private timer?: ReturnType<typeof setTimeout>;
   constructor(
     private readonly deps: {
       dir: string;
@@ -81,8 +95,11 @@ export class DurableTurnQueue {
       sendRaw: (frame: unknown) => void;
       /** Keep accepted work queued and cancellable while startup prerequisites settle. */
       ready?: (request: Request) => boolean;
+      skipStoppedCode?: (request: Code) => boolean;
       codeOrigin?: CodeOrigin;
-      execute: (request: Request) => Promise<void>;
+      execute: (request: Request, hold?: TurnHold) => Promise<void>;
+      /** Without this, a turn that cannot reach its provider fails as before. */
+      offline?: OfflineOptions;
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
     },
   ) {
@@ -113,14 +130,7 @@ export class DurableTurnQueue {
         throw new Error('Invalid queued turn');
       entry.request = parsed;
       if (entry.state === 'running' || entry.state === 'steering') {
-        const terminal = this.terminal(parsed.id);
-        if (terminal?.type === 'done') {
-          this.save({
-            ...entry,
-            state: 'done',
-            resume: this.session(parsed.id),
-          });
-        } else {
+        if (!this.saveTerminalState(entry)) {
           this.fail(
             entry,
             'Lucid restarted during this turn. It was not run again. Review its work before continuing.',
@@ -209,11 +219,23 @@ export class DurableTurnQueue {
       .find((frame) => typeof frame.sessionId === 'string')?.sessionId;
     return typeof value === 'string' ? value : undefined;
   }
+  private saveTerminalState(entry: Entry): boolean {
+    const id = entry.request.id;
+    const terminal = this.terminal(id);
+    if (terminal?.type === 'cancelled' && terminal.queueAction === 'cancel')
+      this.save({ ...entry, state: 'skipped', action: 'cancel' });
+    else if (terminal?.type === 'done')
+      this.save({ ...entry, state: 'done', resume: this.session(id) });
+    else return false;
+    return true;
+  }
   private fail(entry: Entry, message: string, code?: string): void {
     const failure = { message, ...(code ? { code } : {}) };
     this.save({ ...entry, state: 'failed', failure });
     if (!this.deps.logs.read(entry.request.id).terminated)
       this.publish(entry.request.id, { type: 'error', ...failure });
+    else if (this.terminal(entry.request.id)?.code === CONNECTION_LOST)
+      this.keepFollowers(this.entries.get(entry.request.id)!);
     this.settleBatch(turnLane(entry.request));
     this.wake();
   }
@@ -230,14 +252,68 @@ export class DurableTurnQueue {
   private waitingCode(request: Code) {
     return [...this.activeEntries()].filter(item => waitingSlot(item) && sameConversation(item.request, request));
   }
+  /** Whether this message was written to follow a turn that then lost its connection. */
+  private lostBefore(entry: Pick<Entry, 'request' | 'link'>): string | undefined {
+    let id = link(entry).afterRequestId;
+    while (id && this.entries.get(id)?.state === 'skipped') id = link(this.entries.get(id)!).afterRequestId;
+    return id && this.terminal(id)?.code === CONNECTION_LOST ? id : undefined;
+  }
+  /** Point a follower at the lost turn's session instead of at the failed turn, so that
+   * resuming the queue runs it and nothing depends on that turn's log any more. */
+  private afterLoss(entry: Entry, lost: string): Entry {
+    const source = this.entries.get(lost);
+    return { ...entry, link: { resume: this.session(lost) ?? (source && link(source).resume) } };
+  }
+  /** Nothing behind a half-finished turn runs until the person has looked. It is the
+   * ordinary queue pause, so Resume, edit, reorder and remove all work as usual. */
+  private pauseForLoss(lane: string): void {
+    if (this.deps.logs.runtime.get<boolean>('queue-pauses', lane)) return;
+    this.deps.logs.runtime.set('queue-pauses', lane, true);
+    this.deps.logs.runtime.set('queue-lost', lane, true);
+  }
+  private keepFollowers(lost: Entry): void {
+    const lane = turnLane(lost.request);
+    const followers = [...this.activeEntries()].filter(entry => entry !== lost && waitingSlot(entry) && turnLane(entry.request) === lane);
+    // Only a person's message stops the queue. Agent exchanges and scheduled runs alone do not.
+    if (!followers.some(({ request }) => request.kind === 'code' && !request.scheduledTaskId && !request.agentMessage &&
+        !request.agentContinuationOf && !request.teamRequest && request.prompt !== QUEUE_EMPTY_MARKER)) return;
+    this.pauseForLoss(lane);
+    for (const entry of followers)
+      if (this.lostBefore(entry) === lost.request.id) this.save(this.afterLoss(entry, lost.request.id));
+    this.confirmLane(lane);
+  }
+  /** Removing the last message that was waiting for a look lifts the pause with it. */
+  private endLossPause(lane: string): void {
+    if (!this.deps.logs.runtime.get<boolean>('queue-lost', lane)) return;
+    if ([...this.activeEntries()].some(entry => turnLane(entry.request) === lane && waitingSlot(entry))) return;
+    this.deps.logs.runtime.delete('queue-lost', lane);
+    this.deps.logs.runtime.delete('queue-pauses', lane);
+  }
+  /** Waiting for a connection and not yet allowed another attempt. */
+  private holding(entry: Entry): boolean {
+    return entry.state === 'queued' && !!entry.waiting && !this.released.has(entry.request.id);
+  }
+  /** The waiting message at the front of this entry's conversation, when another one is holding it up. */
+  private heldAhead(entry: Entry): Entry | undefined {
+    if (entry.request.kind !== 'code' || entry.state !== 'queued') return undefined;
+    const head = this.waitingCode(entry.request)[0];
+    return head && head !== entry && this.holding(head) ? head : undefined;
+  }
   private queueState(entry: Entry, position?: number) {
+    const holder = this.holding(entry) ? entry : this.heldAhead(entry);
     return {
       type: 'queue_state',
       state: entry.state === 'running' ? 'running' : 'queued',
+      ...(entry.state === 'running' && linkedReply(entry.request) ? { steeringBlocked: 'linked-reply' as const } : {}),
       ...(position === undefined ? {} : { queuePosition: position }),
       paused: this.paused(entry.request),
       ...(entry.request.kind === 'code' ? { batch: this.batchView(turnLane(entry.request)) } : {}),
       ...(entry.blockedBy ? { blockedBy: entry.blockedBy, message: 'Held for review of the interrupted turn.' } : {}),
+      ...(this.holding(entry) ? { waiting: 'connection' as const } : {}),
+      // Followers carry the sentence too, so apps that only show the newest message still say why.
+      ...(holder ? { message: holder.waiting!.expired ? EXPIRED_MESSAGE : WAITING_MESSAGE } : {}),
+      ...(!holder && entry.state === 'queued' && this.deps.logs.runtime.get<boolean>('queue-lost', turnLane(entry.request))
+        ? { message: LOST_MESSAGE } : {}),
     };
   }
   private batch(lane: string): BatchState {
@@ -245,7 +321,7 @@ export class DurableTurnQueue {
   }
   private waiting(lane: string): number {
     return [...this.activeEntries()].filter(entry => turnLane(entry.request) === lane &&
-      (entry.state === 'queued' || entry.state === 'held')).length;
+      ((entry.state === 'queued' && !entry.waiting) || entry.state === 'held')).length;
   }
   private batchOn(lane: string, state = this.batch(lane)): boolean {
     return state.override ? state.override === 'on' : !!state.active;
@@ -335,12 +411,16 @@ export class DurableTurnQueue {
         );
     }
     const origin = request.kind === 'code' ? this.deps.codeOrigin?.(request, 'enqueue') : undefined;
-    const entry: Entry = { request, state: 'queued', origin };
+    const queued: Entry = { request, state: 'queued', origin };
+    // Written while that turn was still running, and delivered after it was lost.
+    const lost = request.kind === 'code' ? this.lostBefore(queued) : undefined;
+    const entry = lost ? this.afterLoss(queued, lost) : queued;
     const position = request.kind === 'code' ? this.waitingCode(request).length : undefined;
     const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments, position);
     this.remember(entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
-    if (this.paused(request)) this.confirm(request.id);
+    if (lost) this.pauseForLoss(turnLane(request));
+    if (this.paused(request) || this.heldAhead(entry)) this.confirm(request.id);
     this.noteBatch(turnLane(request));
     this.wake();
   }
@@ -409,9 +489,22 @@ export class DurableTurnQueue {
       for (const entry of this.activeEntries()) {
         const { id } = entry.request;
         const lane = turnLane(entry.request);
+        if ((entry.state === 'queued' || entry.state === 'held') && entry.request.kind === 'code' &&
+            (entry.request.agentMessage || entry.request.agentContinuationOf || entry.request.prompt === QUEUE_EMPTY_MARKER) && this.deps.skipStoppedCode) {
+          try {
+            if (this.deps.skipStoppedCode(entry.request)) {
+              void this.control(id, 'cancel').catch(() => {});
+              continue;
+            }
+          } catch (error) {
+            this.fail(entry, (error as Error).message, (error as { code?: string }).code);
+            continue;
+          }
+        }
         if (entry.state === 'held' || this.paused(entry.request)) continue;
         if (occupied.has(lane)) continue;
-        if (entry.state !== 'queued' || this.scheduled.has(id)) { occupied.add(lane); continue; }
+        // Whatever follows a waiting message keeps its place behind it.
+        if (entry.state !== 'queued' || this.scheduled.has(id) || this.holding(entry)) { occupied.add(lane); continue; }
         try {
           const previous = this.predecessor(entry);
           if (!previous.ready) {
@@ -455,22 +548,28 @@ export class DurableTurnQueue {
                   return;
                 }
                 this.save({ ...current, state: 'running' });
+                this.released.delete(id);
+                let held = false;
+                const hold: TurnHold | undefined = this.deps.offline && (async failure => {
+                  held = await this.hold({ ...current, state: 'running' }, failure);
+                  return held;
+                });
                 if (daemonCodeTrace.enabled && isOrdinaryCodeTraceRequest(current.request)) daemonCodeTrace.first(id, 'queue_started');
                 this.publish(id, { type: 'queue_state', state: 'running',
+                  ...(linkedReply(current.request) ? { steeringBlocked: 'linked-reply' } : {}),
                   ...(current.request.kind === 'code' ? { batch: this.batchView(turnLane(current.request)) } : {}) });
                 await this.deps.execute({
                   ...current.request,
                   resume: previous.resume,
                   queue: false,
                   afterRequestId: undefined,
-                });
-                if (this.terminal(id)?.type === 'done')
-                  this.save({
-                    ...current,
-                    state: 'done',
-                    resume: this.session(id),
-                  });
-                else
+                }, hold);
+                if (held) {
+                  // Stop can land while the held attempt is still closing down.
+                  if (this.terminal(id)?.type === 'cancelled') this.save({ ...this.entries.get(id)!, state: 'skipped', action: 'cancel' });
+                  return;
+                }
+                if (!this.saveTerminalState(current))
                   this.fail(
                     current,
                     'The turn ended before completion. Review it before resending.',
@@ -488,7 +587,86 @@ export class DurableTurnQueue {
             this.wake();
           });
       }
+      this.watch();
     });
+  }
+  /** Save the message as waiting, unless the provider turns out to be reachable
+   * and the failure could just as well be an account problem. */
+  private async hold(entry: Entry, { provider, certain }: Parameters<TurnHold>[0]): Promise<boolean> {
+    const offline = this.deps.offline!;
+    const { id } = entry.request;
+    if (!certain && await offline.reachable(provider)) return false;
+    if (this.stopped || !this.deps.logs.runtime.writable || this.entries.get(id)?.state !== 'running' || this.terminal(id)) return false;
+    const waiting = { provider, since: entry.waiting?.since ?? Date.now(), attempts: (entry.waiting?.attempts ?? 0) + 1 };
+    this.save({ ...entry, state: 'queued', waiting });
+    this.checks.delete(id);
+    this.check(entry, waiting);
+    this.confirmLane(turnLane(entry.request));
+    this.watch();
+    return true;
+  }
+  private confirmLane(lane: string): void {
+    for (const item of this.activeEntries()) if (turnLane(item.request) === lane) this.confirm(item.request.id);
+  }
+  private check(entry: Entry, waiting: Waiting) {
+    let check = this.checks.get(entry.request.id);
+    if (!check) {
+      const now = Date.now(), gap = retryPlan(waiting.attempts).first * (this.deps.offline?.unitMs ?? 1_000);
+      this.checks.set(entry.request.id, check = { next: now + gap, gap, since: now });
+    }
+    return check;
+  }
+  private watch(): void {
+    if (this.stopped || this.timer || !this.deps.offline) return;
+    if (![...this.activeEntries()].some(entry => this.holding(entry) && !entry.waiting!.expired)) return;
+    this.timer = setTimeout(() => {
+      void this.retryWaiting().catch(error => console.error(`[queue] could not retry a waiting message: ${(error as Error).message}`))
+        .finally(() => { this.timer = undefined; this.watch(); });
+    }, this.deps.offline.unitMs ?? 1_000);
+    this.timer.unref?.();
+  }
+  private async retryWaiting(): Promise<void> {
+    const offline = this.deps.offline!, unit = offline.unitMs ?? 1_000;
+    const answers = new Map<Waiting['provider'], Promise<boolean>>();
+    for (const entry of [...this.activeEntries()]) {
+      if (this.stopped || !this.deps.logs.runtime.writable) return;
+      if (!this.holding(entry) || entry.waiting!.expired) continue;
+      const { id } = entry.request, waiting = entry.waiting!;
+      if (Date.now() - waiting.since >= (offline.expiryMs ?? OFFLINE_EXPIRY_MS)) {
+        // Paused, not failed: the message and those behind it stay, and Resume sends them.
+        this.deps.logs.runtime.set('queue-pauses', turnLane(entry.request), true);
+        this.save({ ...entry, waiting: { ...waiting, expired: true } });
+        this.confirmLane(turnLane(entry.request));
+        continue;
+      }
+      const check = this.check(entry, waiting);
+      if (this.paused(entry.request) || Date.now() < check.next) continue;
+      const plan = retryPlan(waiting.attempts);
+      let answer = answers.get(waiting.provider);
+      if (!answer) answers.set(waiting.provider, answer = offline.reachable(waiting.provider).catch(() => false));
+      const reachable = await answer;
+      const current = this.entries.get(id);
+      if (current !== entry || !this.holding(current)) continue;
+      if (!reachable && Date.now() - check.since < plan.anyway * unit) {
+        check.gap = Math.min(check.gap * 2, plan.longest * unit);
+        check.next = Date.now() + check.gap;
+        continue;
+      }
+      this.checks.delete(id);
+      this.released.add(id);
+      this.confirm(id);
+      this.wake();
+    }
+  }
+  /** Something suggests the network is back, so check now instead of on schedule. */
+  nudge(): void {
+    for (const check of this.checks.values()) check.next = 0;
+  }
+  /** Stop, for a waiting message that has no running turn to abort. */
+  async cancelWaiting(id: string): Promise<boolean> {
+    const entry = this.entries.get(id);
+    if (!entry || (!entry.waiting && !this.deps.logs.runtime.get<boolean>('queue-lost', turnLane(entry.request)))) return false;
+    return this.cancelUnstarted(id);
   }
   /** Messages still waiting in a Code conversation, in execution order, with its batch state. */
   waitingIn(scope: CodeScope): { requests: { request: Request; state: 'queued' | 'held' }[]; withheldCount?: number; batch: { on: boolean; mode: BatchMode } } {
@@ -645,9 +823,14 @@ export class DurableTurnQueue {
       // The target identifies the lane even if it started while the click was in flight.
       const lane = turnLane(entry.request);
       this.deps.logs.runtime.set('queue-pauses', lane, action === 'pause');
-      for (const item of this.activeEntries()) {
-        if (turnLane(item.request) === lane) this.confirm(item.request.id);
+      this.deps.logs.runtime.delete('queue-lost', lane);
+      if (action === 'resume') {
+        // Resuming is asking for the send, however long it has waited.
+        for (const item of this.activeEntries())
+          if (turnLane(item.request) === lane && item.waiting?.expired) this.save({ ...item, waiting: undefined });
+        this.nudge();
       }
+      this.confirmLane(lane);
       this.wake();
       return;
     }
@@ -656,8 +839,10 @@ export class DurableTurnQueue {
       if (frame) this.deps.sendRaw(frame);
       return;
     }
-    if (entry.state !== 'queued' && entry.state !== 'held')
+    if (entry.state !== 'queued' && entry.state !== 'held') {
+      if (action === 'steer') throw new QueuedSteeringUnavailable('turn-changed', 'This message has already started or left the queue.');
       throw new Error('This message has already started or left the queue.');
+    }
     if (action === 'steer') {
       if (entry.request.kind === 'code' && entry.request.scheduledTaskId)
         throw new Error('Scheduled tasks must run as a separate turn.');
@@ -673,15 +858,15 @@ export class DurableTurnQueue {
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');
       const active = this.entries.get(activeId);
-      if (active?.request.kind === 'code' && active.request.agentContinuationOf)
-        throw new Error('An agent reply is running. Your message will stay queued for its own turn.');
+      if (linkedReply(active?.request))
+        throw new QueuedSteeringUnavailable('linked-reply', 'An agent reply is running. Your message will stay queued for its own turn.');
       if (
         active
           ? !sameConversation(active.request, entry.request) ||
             active.state !== 'running'
           : entry.request.kind !== 'code' || entry.request.workerId !== activeId
       )
-        throw new Error(
+        throw new QueuedSteeringUnavailable('turn-changed',
           'The active turn does not belong to this conversation.',
         );
       // A direct correction already targets a turn. Promoting an independent
@@ -714,6 +899,7 @@ export class DurableTurnQueue {
    * completed turn, queue the marker that tells the agent to run its full checks and push. */
   private settleBatch(lane: string, after?: string): void {
     if (this.stopped || !this.deps.logs.runtime.writable) return;
+    this.endLossPause(lane);
     const ended = this.endBatch(lane);
     while (after && this.entries.get(after)?.state === 'skipped') after = link(this.entries.get(after)!).afterRequestId;
     const last = after ? this.entries.get(after)?.request : undefined;
@@ -730,6 +916,7 @@ export class DurableTurnQueue {
   }
   stop(): void {
     this.stopped = true;
+    clearTimeout(this.timer);
     this.unsubscribeResume?.();
   }
 }

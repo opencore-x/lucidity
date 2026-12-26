@@ -18,14 +18,691 @@ import {
 } from './roomClient';
 import { preparePlanningComputer, thinkAboutDay } from './day-plan-thinking';
 import type { FlightRecorderStore } from './flightRecorder';
-import { CodeRequestSchema } from '@lucidity/shared';
+import { codeConnectionDetails, CodeRequestSchema, HistoryPages, type WorkspaceCommand } from '@lucidity/shared';
 import { createHash } from 'node:crypto';
 import { recoverOrSendCode } from './savedCodeDelivery';
 import type { OutboxItem } from './outbox';
 import { outOfOrderDeltas, turnId } from '../../../packages/shared/test/codeReplayCases';
 import { checkoutMessages, loadWorkspaceHistory } from './checkoutHistory';
+import { pairedLanOwner } from '../modules/paired-lan/transport';
+import { appliedLanGrant, type LanGrant } from './pairedLanGrant';
 
 const NOOP: AskCallbacks = { onDelta: () => {}, onDone: () => {}, onError: () => {} };
+
+test('Code indicators need current presence after each reconnect and hide evidence after an identity change', async t => {
+  const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
+  const { client, socket } = await makeClient({ indicatorScope: scope });
+  t.after(() => client.close());
+  socket().open();
+  const connection = (target = scope) => codeConnectionDetails(client.codeConnectionInput(target));
+  assert.equal(connection()[0]?.value, 'Connected through relay');
+  for (let attempt = 0; attempt < 20; attempt++) {
+    client.reconnect();
+    await tick();
+    socket().onopen?.(); // The new relay socket opened, but it has yet to report presence.
+    assert.equal(connection()[0]?.value, 'Reachability unknown');
+    presence(socket(), true);
+    assert.equal(connection()[0]?.value, 'Connected through relay');
+  }
+  client.codeReadRoutes.bind(scope);
+  await client.codeReadRoutes.probe('lan', async () => ({ state: 'ready', value: {
+    scope, expiresAt: Date.now() + 60_000, read: async () => assert.fail('observing must not issue reads'),
+  } }));
+  assert.equal(connection()[0]?.value, 'Verified on local network');
+  assert.equal(connection({ ...scope, accountId: 'another-account' })[0]?.value, 'Reachability unknown');
+  assert.equal(connection({ ...scope, computerId: 'another-computer' })[0]?.value, 'Reachability unknown');
+  socket().drop(4401);
+  assert.equal(connection()[0]?.value, 'Access needs verification');
+  assert.equal(connection()[3]?.value, 'Access needs verification');
+});
+
+async function connectLanFixture(t: TestContext, granted?: () => LanGrant | undefined) {
+  const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
+  const trace: string[] = [];
+  const config = {
+    chatModel: 'fixture', codeModel: 'fixture', chatEffort: 'medium', codeEffort: 'medium',
+    reflect: false, allowInPlace: true, briefingTime: '09:00', weeklyReview: false, weeklyReviewDay: 0,
+    weeklyReviewTime: '09:00', delivery: 'stdout', machineName: 'Fixture', timezone: null,
+    capabilities: { tasks: false, memory: false, connected: true },
+    agentMode: 'off', apiUrl: '', chatPort: 0, shellCwd: '', vaultPath: '', notesPath: null,
+    workspaceRoot: null, repos: [], repoRoots: [], hasOauthToken: false,
+  };
+  const snapshot = { workers: [], checkout: { repoId: 'repo', conversationId: 'main', revision: '4' } };
+  const leased = { repoId: 'repo', revision: '4' };
+  const lan = {
+    grant: { id: 'fixture-lease', scope, read: { settings: true as const, history: leased }, expiresAt: Date.now() + 60_000 } as
+      LanGrant | undefined,
+    refused: false, changed: () => {},
+    /** Native codes for a step that fails, and how often the phone looked the Mac up. */
+    select: undefined as string | undefined, lookup: undefined as string | undefined,
+    send: undefined as string | undefined, lookups: 0, held: undefined as Promise<void> | undefined,
+    /** What the Mac answers a read with, in place of a reply. */
+    status: undefined as number | undefined,
+    /** Holds back the Mac's next reads, and names the Main conversation each one answers with. */
+    answering: [] as { status?: number; conversation?: string; release?: Promise<void> }[],
+  };
+  const owner = pairedLanOwner({
+    async select(...args) {
+      assert.deepEqual(args, Object.values(scope));
+      if (lan.select) throw Object.assign(new Error('the native module refused'), { code: lan.select });
+      if (!lan.grant) throw Object.assign(new Error('nothing is enrolled'), { code: 'LAN_DENIED' });
+      return { identityHandle: 'native-selection', hostname: 'fixture.local', port: 3771 };
+    },
+    addListener(_event, changed) { lan.changed = changed; return { remove() {} }; },
+    async resolve() {
+      lan.lookups++;
+      await lan.held;
+      if (lan.lookup) throw Object.assign(new Error('the lookup failed'), { code: lan.lookup });
+      return ['192.168.4.2'];
+    },
+    async post(_id, _handle, _host, _port, _address, body) {
+      if (lan.send) throw Object.assign(new Error('the connection failed'), { code: lan.send });
+      const message = JSON.parse(body);
+      if (message.kind === 'paired-lan-probe') {
+        trace.push('probe');
+        return { status: 200, body: JSON.stringify({ scope, leaseId: 'fixture-lease', expiresAt: Date.now() + 60_000 }) };
+      }
+      trace.push(message.request.kind);
+      const { id: requestId, kind, command } = message.request;
+      if (lan.refused) return { status: 403, body: '' };
+      if (lan.status) return { status: lan.status, body: '' };
+      const answer = lan.answering.shift();
+      await answer?.release;
+      if (answer?.status) return { status: answer.status, body: '' };
+      if (kind === 'getConfig')
+        return { status: 200, body: JSON.stringify({ kind: 'config', requestId, config: { ...config, oauthToken: 'fixture-only' } }) };
+      // The Mac refuses anything outside the lease, as the daemon does.
+      if (command.repoId !== leased.repoId || command.workerId || (command.revision ?? '4') !== leased.revision)
+        return { status: 403, body: '' };
+      return { status: 200, body: JSON.stringify({ kind: 'workspaces', requestId, snapshot: answer?.conversation
+        ? { ...snapshot, checkout: { ...snapshot.checkout, conversationId: answer.conversation } } : snapshot }) };
+    },
+    cancel() {},
+  }, granted ?? (() => lan.grant));
+  const { client, socket } = await makeClient({ indicatorScope: scope, pairedLan: { accountId: scope.accountId, deviceId: scope.deviceId, owner } });
+  t.after(() => client.close());
+  socket().open();
+  const history = { action: 'history', repoId: 'repo', checkout: true, revision: '4' } as const;
+  return { client, socket: socket(), scope, config, snapshot, history, trace, lan };
+}
+
+const otherWorker = '01900000-0000-7000-8000-000000000001';
+const workerReply = (state = 'ready') => ({ workers: [{
+  workerId: otherWorker, repoId: 'repo', title: 'Worker', brief: '', workspaceId: 'workspace',
+  conversationId: 'worker', state, createdAt: '2026-12-24T00:00:00Z', updatedAt: '2026-12-24T00:00:00Z',
+}] });
+const mainReply = (repoId = 'repo', revision = '4') => ({ workers: [], checkout: { repoId, conversationId: 'main', revision } });
+type LanFixture = Awaited<ReturnType<typeof connectLanFixture>>;
+
+const uncovered: { name: string; command: Parameters<LucidRoomClient['workspaces']>[0]; reply: object; arrange?(f: LanFixture): void }[] = [
+  { name: 'another conversation', command: { action: 'history', repoId: 'repo', workerId: otherWorker }, reply: workerReply() },
+  { name: 'an archived worker', command: { action: 'history', repoId: 'repo', workerId: otherWorker }, reply: workerReply('archived') },
+  { name: 'another repository', command: { action: 'history', repoId: 'second', checkout: true }, reply: mainReply('second') },
+  { name: 'another revision', command: { action: 'history', repoId: 'repo', checkout: true, revision: '5' }, reply: mainReply('repo', '5') },
+  { name: 'no lease yet', command: { action: 'history', repoId: 'repo', checkout: true }, reply: mainReply(),
+    arrange: f => { f.lan.grant = undefined; } },
+  { name: 'an expired lease', command: { action: 'history', repoId: 'repo', checkout: true }, reply: mainReply(),
+    arrange: f => { f.lan.grant!.expiresAt = Date.now() - 1; } },
+  { name: 'a lease for another computer', command: { action: 'history', repoId: 'repo', checkout: true }, reply: mainReply(),
+    arrange: f => { f.lan.grant!.scope = { ...f.scope, computerId: 'c2' }; } },
+];
+
+/** Answer the read the client just put on the relay. */
+function answer(socket: FakeSocket, sent: number, reply: object) {
+  assert.equal(socket.sent.length, sent + 1, 'the read went to the relay');
+  const outgoing = JSON.parse(socket.sent.at(-1)!);
+  socket.message({ kind: 'workspaces', requestId: outgoing.id, snapshot: reply });
+  return outgoing;
+}
+
+test('with the relay open, a read the lease does not cover is served by the relay', async t => {
+  for (const { name, command, reply, arrange } of uncovered) {
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      arrange?.(f);
+      const sent = f.socket.sent.length;
+      const read = f.client.workspaces(command);
+      read.catch(() => {});
+      await tick();
+      assert.deepEqual(answer(f.socket, sent, reply).command, command);
+      assert.deepEqual(await read, reply);
+      assert.deepEqual(f.trace, [], 'nothing outside the lease reaches the Mac over LAN');
+    });
+  }
+  await t.test('Settings with no lease', async t => {
+    const f = await connectLanFixture(t);
+    f.lan.grant = undefined;
+    const sent = f.socket.sent.length;
+    const read = new Promise((resolve, reject) => f.client.getConfig(resolve, reject));
+    await tick();
+    assert.equal(f.socket.sent.length, sent + 1);
+    const outgoing = JSON.parse(f.socket.sent.at(-1)!);
+    assert.equal(outgoing.kind, 'getConfig');
+    f.socket.message({ kind: 'config', requestId: outgoing.id, config: f.config });
+    assert.deepEqual(await read, f.config);
+    assert.deepEqual(f.trace, []);
+  });
+});
+
+test('without the relay, a read the lease does not cover is refused and never reaches the Mac', async t => {
+  for (const { name, command, arrange } of uncovered) {
+    // Only history and Settings have an offline rule. An archived worker is the other-conversation case.
+    if (name === 'an archived worker') continue;
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      f.socket.message({ ...f.client.getComputerPresence()!, daemonConnected: false, runtime: null });
+      arrange?.(f);
+      const sent = f.socket.sent.length;
+      await assert.rejects(f.client.workspaces(command), /could not be verified|Could not verify the paired LAN read/i);
+      assert.equal(f.socket.sent.length, sent);
+      assert.deepEqual(f.trace.filter(kind => kind !== 'probe'), []);
+    });
+  }
+});
+
+test('a relay reply for a read outside the lease must still match what was asked', async t => {
+  const cases = [
+    ['another repository', { action: 'history', repoId: 'second', checkout: true }, mainReply('third')],
+    ['another revision', { action: 'history', repoId: 'repo', checkout: true, revision: '5' }, mainReply('repo', '6')],
+    ['another Worker', { action: 'history', repoId: 'repo', workerId: '01900000-0000-7000-8000-000000000002' }, workerReply()],
+  ] as const;
+  for (const [name, command, reply] of cases) {
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      const sent = f.socket.sent.length;
+      const rejected = assert.rejects(f.client.workspaces(command), /did not match/);
+      await tick();
+      answer(f.socket, sent, reply);
+      await rejected;
+    });
+  }
+});
+
+test('a relay read outside the lease outlives a lease rotation but not a change of target', async t => {
+  const command = { action: 'history', repoId: 'second', checkout: true } as const;
+  for (const change of ['lease rotation', 'another computer', 'background'] as const) {
+    await t.test(change, async t => {
+      const f = await connectLanFixture(t);
+      const sent = f.socket.sent.length;
+      const read = f.client.workspaces(command);
+      const outcome = change === 'lease rotation'
+        ? read.then(result => assert.deepEqual(result, mainReply('second')))
+        : assert.rejects(read, /selection changed|computer changed/);
+      await tick();
+      const presence = f.client.getComputerPresence()!;
+      if (change === 'lease rotation') f.lan.changed();
+      else if (change === 'background') f.client.activity('background');
+      else f.socket.message({ ...presence, computer: { ...presence.computer!, id: 'c2' } });
+      if (change === 'lease rotation') answer(f.socket, sent, mainReply('second'));
+      await outcome;
+      assert.deepEqual(f.trace, []);
+    });
+  }
+});
+
+test('a refusal of a covered read stays final with the relay open', async t => {
+  const f = await connectLanFixture(t);
+  f.lan.refused = true;
+  const sent = f.socket.sent.length;
+  await assert.rejects(f.client.workspaces(f.history), /Could not verify the paired LAN read/);
+  await assert.rejects(new Promise((resolve, reject) => f.client.getConfig(resolve, message => reject(new Error(message)))));
+  assert.equal(f.socket.sent.length, sent);
+});
+
+/** Steps that fail before anything has been sent to the Mac. */
+const beforeSending: [string, (f: LanFixture) => void][] = [
+  ['a refused selection', f => { f.lan.select = 'LAN_DENIED'; }],
+  ['a failed selection', f => { f.lan.select = 'LAN_FAILED'; }],
+  // iOS answers a declined Local Network permission this way. Android refuses the selection.
+  ['a failed lookup', f => { f.lan.lookup = 'LAN_FAILED'; }],
+];
+
+function answerConfig(f: LanFixture, sent: number) {
+  assert.equal(f.socket.sent.length, sent + 1, 'the read went to the relay');
+  const outgoing = JSON.parse(f.socket.sent.at(-1)!);
+  assert.equal(outgoing.kind, 'getConfig');
+  f.socket.message({ kind: 'config', requestId: outgoing.id, config: f.config });
+}
+const readConfig = (f: LanFixture) => new Promise((resolve, reject) => f.client.getConfig(resolve, message => reject(new Error(message))));
+const goOffline = (f: LanFixture) => f.socket.message({ ...f.client.getComputerPresence()!, daemonConnected: false, runtime: null });
+
+test('the relay serves a covered read when nothing could be sent to the Mac', async t => {
+  for (const [name, fail] of beforeSending) {
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      fail(f);
+      let sent = f.socket.sent.length;
+      const read = f.client.workspaces(f.history);
+      read.catch(() => {});
+      await tick();
+      answer(f.socket, sent, f.snapshot);
+      assert.deepEqual(await read, f.snapshot);
+      sent = f.socket.sent.length;
+      const settings = readConfig(f);
+      await tick();
+      answerConfig(f, sent);
+      assert.deepEqual(await settings, f.config);
+      assert.deepEqual(f.trace, []);
+    });
+    await t.test(name + ', without the relay', async t => {
+      const f = await connectLanFixture(t);
+      goOffline(f);
+      fail(f);
+      const sent = f.socket.sent.length;
+      await assert.rejects(f.client.workspaces(f.history));
+      await assert.rejects(readConfig(f));
+      assert.equal(f.socket.sent.length, sent);
+      assert.deepEqual(f.trace, []);
+    });
+  }
+});
+
+test('a failed lookup is not repeated while the relay can serve', async t => {
+  const f = await connectLanFixture(t);
+  f.lan.lookup = 'LAN_FAILED';
+  for (let read = 0; read < 3; read++) {
+    const sent = f.socket.sent.length;
+    const history = f.client.workspaces(f.history);
+    history.catch(() => {});
+    await tick();
+    answer(f.socket, sent, f.snapshot);
+    await history;
+  }
+  assert.equal(f.lan.lookups, 1);
+  // Another network or a new lease looks again.
+  f.lan.lookup = undefined;
+  f.lan.changed();
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+  assert.deepEqual(f.trace, ['probe', 'workspaces']);
+});
+
+test('without the relay every read looks the Mac up again', async t => {
+  const f = await connectLanFixture(t);
+  f.lan.lookup = 'LAN_FAILED';
+  goOffline(f);
+  await assert.rejects(f.client.workspaces(f.history));
+  f.lan.lookup = undefined;
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+});
+
+test('a failure once the Mac was dialed stays final with the relay open', async t => {
+  const failures: [string, (f: LanFixture) => void][] = [
+    ['a lookup the platform denies, as for an expired certificate', f => { f.lan.lookup = 'LAN_DENIED'; }],
+    ['a TLS or peer denial', f => { f.lan.send = 'LAN_DENIED'; }],
+    ['a failure after connecting', f => { f.lan.send = 'LAN_FAILED'; }],
+    ['a refusal from the Mac', f => { f.lan.refused = true; }],
+  ];
+  for (const [name, fail] of failures) {
+    await t.test(name, async t => {
+      const f = await connectLanFixture(t);
+      fail(f);
+      const sent = f.socket.sent.length;
+      await assert.rejects(f.client.workspaces(f.history), /Could not verify the paired LAN read/);
+      assert.equal(f.socket.sent.length, sent);
+    });
+  }
+});
+
+test('a withdrawal during a slow lookup stays final', async t => {
+  const f = await connectLanFixture(t);
+  let release!: () => void;
+  f.lan.held = new Promise<void>(resolve => { release = resolve; });
+  f.lan.lookup = 'LAN_FAILED';
+  const sent = f.socket.sent.length;
+  const rejected = assert.rejects(f.client.workspaces(f.history), /selection changed/);
+  await tick();
+  f.lan.grant = undefined;
+  f.lan.changed();
+  release();
+  await rejected;
+  assert.equal(f.socket.sent.length, sent);
+});
+
+test('a LAN history reply keeps the older-turns cursor, and older pages wait for the relay', async t => {
+  const f = await connectLanFixture(t);
+  Object.assign(f.snapshot, { nextBefore: 'older-run' });
+  const head = await f.client.workspaces(f.history);
+  assert.equal(head.nextBefore, 'older-run');
+  assert.deepEqual(f.trace, ['probe', 'workspaces']);
+  const sent = f.socket.sent.length;
+  const older = { ...f.history, before: 'older-run' };
+  const page = f.client.workspaces(older);
+  await tick();
+  assert.deepEqual(answer(f.socket, sent, mainReply()).command, older);
+  await page;
+
+  // Offline, the older page fails and the conversation is never shown as complete.
+  goOffline(f);
+  const pages = new HistoryPages();
+  pages.update('main', head, command => f.client.workspaces(command), f.history, () => {}, () => true);
+  assert.equal(pages.status('main'), 'ready');
+  await pages.loadOlder('main');
+  assert.equal(pages.status('main'), 'error');
+});
+
+test('a read of a leased conversation that moved on uses the relay, and is refused without it', async t => {
+  const command = { action: 'history', repoId: 'repo', checkout: true } as const;
+  await t.test('relay open', async t => {
+    const f = await connectLanFixture(t);
+    f.lan.status = 409;
+    const sent = f.socket.sent.length;
+    const read = f.client.workspaces(command);
+    read.catch(() => {});
+    await tick();
+    answer(f.socket, sent, mainReply('repo', '5'));
+    assert.deepEqual(await read, mainReply('repo', '5'));
+    assert.deepEqual(f.trace, ['probe', 'workspaces']);
+  });
+  await t.test('without the relay', async t => {
+    const f = await connectLanFixture(t);
+    f.lan.status = 409;
+    goOffline(f);
+    const sent = f.socket.sent.length;
+    await assert.rejects(f.client.workspaces(command));
+    assert.equal(f.socket.sent.length, sent);
+  });
+});
+
+/** A Main read the Mac has not answered yet, under an applied lease the test can renew. */
+async function inFlight(t: TestContext, ...answers: { status?: number; conversation?: string }[]) {
+  const f = await connectLanFixture(t, appliedLanGrant.get);
+  const lease = (id: string, repoId = 'repo') => ({ id, scope: f.scope,
+    read: { settings: true as const, history: { repoId, revision: '4' } }, expiresAt: Date.now() + 60_000 });
+  const gates = answers.map(answer => {
+    let release!: () => void;
+    f.lan.answering.push({ ...answer, release: new Promise<void>(resolve => { release = resolve; }) });
+    return release;
+  });
+  t.after(() => appliedLanGrant.withdraw());
+  appliedLanGrant.set(lease('first'));
+  const sent = f.socket.sent.length;
+  const read = f.client.workspaces({ action: 'history', repoId: 'repo', checkout: true });
+  read.catch(() => {});
+  await tick();
+  // The order the enrollment owner and the native module report a renewal in.
+  const renew = (id: string, repoId?: string) => {
+    appliedLanGrant.renewing();
+    appliedLanGrant.replaced();
+    f.lan.changed();
+    appliedLanGrant.set(lease(id, repoId));
+    f.lan.changed();
+  };
+  const reads = () => f.trace.filter(kind => kind === 'workspaces').length;
+  return { ...f, read, sent, lease, renew, gates, reads };
+}
+const main = (conversationId: string) => ({ workers: [], checkout: { repoId: 'repo', conversationId, revision: '4' } });
+
+test('a covered read in flight restarts once when the lease renews', async t => {
+  await t.test('the old reply is discarded', async t => {
+    const f = await inFlight(t, { conversation: 'old' }, { conversation: 'new' });
+    f.renew('second');
+    await tick();
+    f.gates[0]!();
+    f.gates[1]!();
+    assert.deepEqual(await f.read, main('new'));
+    assert.equal(f.reads(), 2);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a second renewal is final', async t => {
+    const f = await inFlight(t, {}, {});
+    f.renew('second');
+    await tick();
+    f.renew('third');
+    await assert.rejects(f.read, /selection changed/);
+    assert.equal(f.reads(), 2);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a withdrawal is final, even with a lease applied again', async t => {
+    const f = await inFlight(t, {});
+    appliedLanGrant.withdraw();
+    appliedLanGrant.set(f.lease('second'));
+    f.lan.changed();
+    await assert.rejects(f.read, /selection changed/);
+    assert.equal(f.reads(), 1);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a renewal that ends without a lease is final', async t => {
+    const f = await inFlight(t, {});
+    appliedLanGrant.renewing();
+    f.lan.changed();
+    await tick();
+    appliedLanGrant.settled();
+    await assert.rejects(f.read, /selection changed/);
+    assert.equal(f.reads(), 1);
+  });
+  await t.test('a lease that no longer covers it leaves it to the relay', async t => {
+    const f = await inFlight(t, {});
+    f.renew('second', 'other');
+    await tick();
+    answer(f.socket, f.sent, main('relayed'));
+    assert.deepEqual(await f.read, main('relayed'));
+    assert.equal(f.reads(), 1);
+  });
+});
+
+test('a 403 because the Mac already replaced the lease waits for the phone to apply it', async t => {
+  await t.test('the read restarts on the new lease', async t => {
+    const f = await inFlight(t, { status: 403 }, { conversation: 'new' });
+    appliedLanGrant.renewing();
+    f.gates[0]!();
+    f.gates[1]!();
+    await tick();
+    f.renew('second');
+    assert.deepEqual(await f.read, main('new'));
+    assert.equal(f.reads(), 2);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a second 403 never reaches the relay', async t => {
+    const f = await inFlight(t, { status: 403 }, { status: 403 });
+    appliedLanGrant.renewing();
+    f.gates[0]!();
+    f.gates[1]!();
+    await tick();
+    f.renew('second');
+    await assert.rejects(f.read, /Could not verify the paired LAN read/);
+    assert.equal(f.reads(), 2);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+  await t.test('a lease that no longer covers it keeps the denial', async t => {
+    const f = await inFlight(t, { status: 403 });
+    appliedLanGrant.renewing();
+    f.gates[0]!();
+    await tick();
+    f.renew('second', 'other');
+    await assert.rejects(f.read, /Could not verify the paired LAN read/);
+    assert.equal(f.reads(), 1);
+    assert.equal(f.socket.sent.length, f.sent);
+  });
+});
+
+test('enabled fixture routes Settings and revisioned history, while opening a checkout stays on relay', async t => {
+  const { client, socket, scope, config, snapshot, history, trace } = await connectLanFixture(t);
+  const startingFrames = socket.sent.length;
+  assert.deepEqual(await new Promise((resolve, reject) => client.getConfig(resolve, reject)), config);
+  assert.deepEqual(await client.workspaces(history), snapshot);
+  assert.equal(socket.sent.length, startingFrames);
+  assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
+  assert.equal(codeConnectionDetails(client.codeConnectionInput(scope))[0]?.value, 'Verified on local network');
+  const opening = client.workspaces({ action: 'history', repoId: 'repo', checkout: true, open: true });
+  const outgoing = JSON.parse(socket.sent.at(-1)!);
+  assert.equal(outgoing.command.open, true);
+  socket.message({ kind: 'workspaces', requestId: outgoing.id, snapshot });
+  await opening;
+  assert.deepEqual(trace, ['probe', 'getConfig', 'workspaces']);
+});
+
+test('a computer off the relay keeps its LAN binding for history and Settings reads', async t => {
+  for (const after of ['a first read', 'no read yet'] as const) {
+    await t.test(after, async t => {
+      const { client, socket, config, snapshot, history, trace } = await connectLanFixture(t);
+      if (after === 'a first read') assert.deepEqual(await client.workspaces(history), snapshot);
+      socket.message({ ...client.getComputerPresence()!, daemonConnected: false, runtime: null });
+      const sent = socket.sent.length;
+      assert.deepEqual(await client.workspaces(history), snapshot);
+      assert.deepEqual(await new Promise((resolve, reject) => client.getConfig(resolve, reject)), config);
+      assert.equal(trace.filter(kind => kind !== 'probe').length, after === 'a first read' ? 3 : 2);
+      assert.equal(socket.sent.length, sent, 'nothing is asked of the relay');
+      assert.equal(client.readsOnLanOnly(), true);
+    });
+  }
+});
+
+test('a computer off the relay is unbound at once by any change of target', async t => {
+  for (const change of ['no computer', 'another computer', 'another protocol', 'another account or device'] as const) {
+    await t.test(change, async t => {
+      const { client, socket, snapshot, history, trace } = await connectLanFixture(t);
+      const online = client.getComputerPresence()!;
+      const offline = { ...online, daemonConnected: false, runtime: null };
+      assert.equal(client.readsOnLanOnly(), false);
+      socket.message(offline);
+      assert.deepEqual(await client.workspaces(history), snapshot);
+      const reads = trace.length;
+      // The hook replaces the client when the account or device changes.
+      if (change === 'another account or device') client.close();
+      else if (change === 'no computer') socket.message({ ...offline, computer: null });
+      else if (change === 'another computer') socket.message({ ...offline, computer: { ...online.computer, id: 'c2' } });
+      else socket.message({ ...online, runtime: { ...online.runtime, protocol: 2 } });
+      await assert.rejects(client.workspaces(history));
+      assert.equal(trace.length, reads, 'the old binding reads nothing more');
+      // Presence naming the old computer again, without a runtime, does not bring it back.
+      if (change === 'no computer' || change === 'another computer') {
+        socket.message(offline);
+        assert.equal(client.readsOnLanOnly(), false);
+        await assert.rejects(client.workspaces(history));
+        assert.equal(trace.length, reads);
+      }
+    });
+  }
+});
+
+test('Code diagnostics reflect real mobile LAN evidence after relay and pairing changes', async t => {
+  for (const scenario of ['socket drop', 'offline presence', 'permission refusal', 'computer change'] as const) {
+    await t.test(scenario, async t => {
+      const { client, socket, scope, snapshot, history, trace } = await connectLanFixture(t);
+      const before = socket.sent.length;
+      assert.deepEqual(await client.workspaces(history), snapshot);
+      const active = client.getComputerPresence()!;
+      assert.equal(active.computer?.id, scope.computerId);
+      assert.equal(active.runtime?.protocol, scope.protocol);
+      const connection = () => client.codeConnectionInput(scope);
+      const verified = connection().direct?.[0];
+      assert.equal(verified?.state, 'verified');
+      assert.equal(verified?.route, 'lan');
+      const until = verified?.verifiedUntil;
+      assert.ok(until && until > Date.now());
+
+      if (scenario === 'socket drop') {
+        socket.drop();
+        const input = connection();
+        assert.equal(input.relay, 'reconnecting');
+        assert.equal(input.presenceFresh, false);
+        assert.deepEqual(input.direct, [verified]);
+        assert.equal(codeConnectionDetails(input, until - 1)[0]?.value, 'Verified on local network');
+        assert.equal(codeConnectionDetails(input, until)[0]?.value, 'Last local check is stale');
+      } else if (scenario === 'offline presence') {
+        socket.message({ ...active, daemonConnected: false, runtime: null });
+        const input = connection();
+        assert.equal(input.relay, 'connected');
+        assert.equal(input.presenceFresh, true);
+        assert.equal(input.presence?.computer?.id, scope.computerId);
+        assert.equal(input.presence?.runtime, null);
+        // Only the Mac left the relay, so the local check still stands until it goes stale.
+        assert.deepEqual(input.direct, [verified]);
+        assert.equal(codeConnectionDetails(input, until - 1)[0]?.value, 'Verified on local network');
+        assert.equal(codeConnectionDetails(input, until)[0]?.value, 'Last local check is stale');
+      } else if (scenario === 'permission refusal') {
+        socket.drop(4403);
+        assert.equal(connection().identity, 'revoked');
+        assert.equal(codeConnectionDetails(connection())[0]?.value, 'Access needs verification');
+      } else {
+        socket.message({ ...active, computer: { ...active.computer, id: 'another-computer' } });
+        assert.equal(connection().identity, 'unknown');
+        assert.equal(codeConnectionDetails(connection())[0]?.value, 'Reachability unknown');
+      }
+      if (scenario !== 'socket drop' && scenario !== 'offline presence') {
+        assert.deepEqual(client.codeReadRoutes.directEvidence(scope), []);
+        assert.equal(connection().direct?.length ?? 0, 0);
+      }
+      assert.equal(codeConnectionDetails(connection())[3]?.value,
+        scenario === 'permission refusal' ? 'Access needs verification' : 'Send access unconfirmed');
+      assert.deepEqual(trace, ['probe', 'workspaces'], 'render evidence does not dial again');
+      assert.equal(socket.sent.length, before, 'render evidence does not issue relay reads');
+    });
+  }
+});
+
+test('mobile LAN history fallback verifies the requested scope on the relay reply', async t => {
+  let identityHandle = 'native-selection';
+  let dials = 0;
+  let history: { repoId: string; revision: string; workerId?: string } | undefined;
+  const owner = pairedLanOwner({
+    async select() { return { identityHandle, hostname: 'fixture.local', port: 3771 }; },
+    addListener: () => ({ remove() {} }),
+    async resolve() { return ['127.0.0.1']; },
+    async post() {
+      dials++;
+      throw Object.assign(new Error('TCP connection refused'), { code: 'LAN_UNREACHABLE' });
+    },
+    cancel() {},
+  }, () => ({ id: 'fixture-lease', scope: { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 },
+    read: { settings: true, history }, expiresAt: Date.now() + 60_000 }));
+  const { client, socket } = await makeClient({ pairedLan: { accountId: 'account', deviceId: 'this-one', owner } });
+  t.after(() => client.close());
+  socket().open();
+
+  const checkout = { repoId: 'repo', conversationId: 'main', revision: '4' };
+  const worker = {
+    workerId: '01900000-0000-7000-8000-000000000001', repoId: 'repo', title: 'Worker', brief: '',
+    workspaceId: 'workspace', conversationId: 'worker', state: 'ready' as const,
+    createdAt: '2026-12-24T00:00:00Z', updatedAt: '2026-12-24T00:00:00Z',
+  };
+  const mainCommand = { action: 'history', repoId: checkout.repoId, checkout: true, revision: '4' } as const;
+  const workerCommand = { action: 'history', repoId: worker.repoId, workerId: worker.workerId, revision: '0' } as const;
+  const mainSnapshot = { checkout, workers: [] };
+  const workerSnapshot = { workers: [worker] };
+  const wrongRevision = { workers: [], checkout: { ...checkout, revision: '5' } };
+  const cases: {
+    name: string; command: WorkspaceCommand; snapshot: unknown; error?: RegExp; cursor?: boolean; rotate?: boolean;
+  }[] = [
+    { name: 'matching Main', command: mainCommand, snapshot: mainSnapshot },
+    { name: 'matching unpinned Main', command: { action: 'history', repoId: 'repo', checkout: true }, snapshot: mainSnapshot },
+    { name: 'matching worker', command: workerCommand, snapshot: workerSnapshot },
+    { name: 'wrong Main revision', command: mainCommand, snapshot: wrongRevision, error: /did not match/ },
+    { name: 'wrong Main repo', command: mainCommand, snapshot: { workers: [], checkout: { ...checkout, repoId: 'other' } }, error: /did not match/ },
+    { name: 'wrong worker', command: workerCommand,
+      snapshot: { workers: [{ ...worker, workerId: '01900000-0000-7000-8000-000000000002' }] }, error: /did not match/ },
+    { name: 'wrong worker repo', command: workerCommand, snapshot: { workers: [{ ...worker, repoId: 'other' }] }, error: /did not match/ },
+    { name: 'worker projection for Main', command: mainCommand, snapshot: workerSnapshot, error: /did not match/ },
+    { name: 'Main projection for worker', command: workerCommand, snapshot: mainSnapshot, error: /did not match/ },
+    { name: 'archived worker', command: workerCommand, snapshot: { workers: [{ ...worker, state: 'archived' }] }, error: /did not match/ },
+    { name: 'invalid history projection', command: mainCommand, snapshot: { checkout }, error: /did not match/ },
+    { name: 'cursor bypasses the scoped route', command: { ...mainCommand, before: 'older' },
+      snapshot: { ...mainSnapshot, nextBefore: 'next' }, cursor: true },
+    { name: 'native selection replaced while relay is pending', command: mainCommand, snapshot: mainSnapshot,
+      error: /selection changed/, rotate: true },
+  ];
+  for (const { name, command, snapshot, error, cursor, rotate } of cases) {
+    await t.test(name, async () => {
+      const before = socket().sent.length;
+      const beforeDial = dials;
+      // The lease names exactly what is read, so the unreachable peer is tried first.
+      history = { repoId: command.repoId!, revision: command.revision ?? '4',
+        ...(command.workerId ? { workerId: command.workerId } : {}) };
+      const read = client.workspaces(command);
+      const outcome = error ? assert.rejects(read, error) : read.then(result => assert.deepEqual(result, snapshot));
+      await tick();
+      assert.equal(socket().sent.length, before + 1);
+      const outbound = JSON.parse(socket().sent.at(-1)!);
+      assert.equal(outbound.kind, 'workspaces');
+      assert.deepEqual(outbound.command, command);
+      if (rotate) identityHandle = 'replacement';
+      socket().message({ kind: 'workspaces', requestId: outbound.id, snapshot });
+      await outcome;
+      assert.equal(socket().sent.length, before + 1);
+      assert.equal(dials - beforeDial, cursor ? 0 : 1);
+    });
+  }
+});
 
 test('tagged Code turns carry the original source and workspace revision, and require reply support', async t => {
   const { client, socket } = await makeClient();
@@ -494,6 +1171,8 @@ async function makeClient(
     onReposPush?: (repos: unknown[]) => void;
     onYield?: (outcome: DeviceYield | null) => void;
     onObservedEvent?: ConstructorParameters<typeof LucidRoomClient>[0]['onObservedEvent'];
+    indicatorScope?: ConstructorParameters<typeof LucidRoomClient>[0]['indicatorScope'];
+    pairedLan?: ConstructorParameters<typeof LucidRoomClient>[0]['pairedLan'];
   } = {}
 ) {
   const sockets: FakeSocket[] = [];
@@ -510,6 +1189,8 @@ async function makeClient(
     onReposPush: opts.onReposPush,
     onYield: opts.onYield,
     onObservedEvent: opts.onObservedEvent,
+    indicatorScope: opts.indicatorScope,
+    pairedLan: opts.pairedLan,
     socketFactory: (url) => {
       urls.push(url);
       const s = new FakeSocket();
@@ -649,6 +1330,34 @@ test('queued controls identify the saved message and are acknowledged separately
     socket().message({ kind: 'control', requestId: wire.id, accepted: true });
     await control;
     assert.deepEqual(cancellation, ['steer', 2, 25]);
+  } finally {
+    client.close();
+  }
+});
+
+test('a paused queue reaches the message, and Resume reports refusal, a lost socket and no socket', async () => {
+  const { client, socket } = await makeClient();
+  try {
+    socket().open();
+    let held: unknown;
+    const queued = client.ask('later', { ...NOOP, onQueueState: (_state, _seq, next) => { held = next; } });
+    socket().message({ type: 'queue_state', requestId: queued, state: 'queued', paused: true, waiting: 'connection', message: 'Not sent.', seq: 1 });
+    assert.deepEqual(held, { blockedBy: undefined, message: 'Not sent.', paused: true, waiting: true });
+
+    const accepted = client.controlQueued(queued, 'resume');
+    const wire = JSON.parse(socket().sent.at(-1)!);
+    assert.deepEqual([wire.kind, wire.action, wire.targetId], ['queue-control', 'resume', queued]);
+    socket().message({ kind: 'control', requestId: wire.id, accepted: true });
+    await accepted;
+
+    const refused = client.controlQueued(queued, 'resume');
+    socket().message({ type: 'error', requestId: JSON.parse(socket().sent.at(-1)!).id, code: 'computer_offline', message: 'Your computer is offline.' });
+    await assert.rejects(refused, /offline/);
+
+    const lost = client.controlQueued(queued, 'resume');
+    socket().drop();
+    await assert.rejects(lost, /did not confirm/);
+    await assert.rejects(client.controlQueued(queued, 'resume'), /Reconnect to Lucid/);
   } finally {
     client.close();
   }
@@ -2068,10 +2777,13 @@ for (const workerId of [undefined, '01900000-0000-7000-8000-000000000099']) {
     client.subscribeCodeHistory(value => history.push(value));
     let live = true;
     const code = { ...scope, computerId: 'c1', current: () => live };
-    client.pull(turnId, 1, NOOP, code);
+    const status: string[] = [];
+    client.pull(turnId, 1, { ...NOOP, onInterrupted: () => status.push('interrupted'),
+      onGaveUp: () => status.push('incomplete') }, code);
     socket().message(outOfOrderDeltas[1]);
     for (let i = 0; i < 3; i++) t.mock.timers.tick(5_000);
     assert.deepEqual(history, [{ kind: 'code', ...scope }]);
+    assert.deepEqual(status, ['interrupted', 'incomplete'], 'no live replay remains while history is pending');
     assert.equal(client.hasSubscription(turnId), false);
     const frames = () => socket().sent.map(line => JSON.parse(line));
     assert.deepEqual(frames().filter(frame => frame.kind === 'pull').map(frame => frame.sinceSeq), [1, 1, 1]);
@@ -2092,7 +2804,7 @@ for (const workerId of [undefined, '01900000-0000-7000-8000-000000000099']) {
 
 
 test('saved mobile Code resolves a lost acknowledgement before any identical resend', async t => {
-  const { client, socket } = await makeClient();
+  const { client, socket, sockets } = await makeClient();
   t.after(() => client.close());
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   socket().open();
@@ -2115,7 +2827,7 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
     },
   };
   const frames = () => socket().sent.map(line => JSON.parse(line));
-  const codeFrames = () => frames().filter(frame => frame.kind === 'code');
+  const codeFrames = () => sockets.flatMap(link => link.sent.map(line => JSON.parse(line))).filter(frame => frame.kind === 'code');
   const reply = (state: 'accepted' | 'missing', revision = '6') => {
     const requestId = frames().at(-1)!.id;
     assert.equal(frames().at(-1)!.command.requestId, turnId);
@@ -2129,6 +2841,12 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
   await recoverOrSendCode(item, make('Original'), '6', host);
   assert.equal(codeFrames().length, 1);
   client.forget(turnId);
+  socket().drop();
+  client.resumeForeground();
+  client.resumeForeground();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  socket().open();
   const acknowledged = recoverOrSendCode(item, make('Changed draft'), '6', host);
   reply('accepted'); await acknowledged;
   assert.equal(recoveries, 1);
@@ -2149,4 +2867,254 @@ test('saved mobile Code resolves a lost acknowledgement before any identical res
   const retry = recoverOrSendCode(item, make('Changed draft'), '6', host);
   reply('missing'); await retry;
   assert.deepEqual(codeFrames(), [codeFrames()[0], codeFrames()[0]]);
+});
+
+test('simultaneous foreground signals share one credentials lookup and late dials cannot replace it', async t => {
+  let finishToken!: (token: string) => void;
+  let calls = 0;
+  const sockets: FakeSocket[] = [];
+  const client = new LucidRoomClient({
+    url: 'ws://fixture?role=phone',
+    getToken: () => { calls++; return new Promise(resolve => { finishToken = resolve; }); },
+    socketFactory: () => { const socket = new FakeSocket(); sockets.push(socket); return socket as unknown as WebSocket; },
+  });
+  t.after(() => client.close());
+  const first = client.connect();
+  const lateToken = finishToken;
+  for (let i = 0; i < 8; i++) client.resumeForeground();
+  assert.equal(calls, 1);
+  client.reconnect();
+  assert.equal(calls, 2);
+  lateToken('retired');
+  await first;
+  assert.equal(sockets.length, 0);
+  finishToken('current');
+  await tick();
+  assert.equal(sockets.length, 1);
+  sockets[0]!.open();
+  assert.equal(client.getStatus(), 'open');
+});
+
+test('scoped reads upgrade off the mobile relay without claiming control or moving live Code', async t => {
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const runtime = client.getComputerPresence()!.runtime!;
+  const scope = { accountId: 'fixture-account', deviceId: 'this-one', computerId: 'c1', protocol: runtime.protocol };
+  const read = { id: '01900000-0000-7000-8000-000000000099', kind: 'workspaces',
+    command: { action: 'history', checkout: true, repoId: 'repo', revision: '6' } } as const;
+  const value = { kind: 'workspaces' as const, requestId: read.id, snapshot: { workers: [] } };
+  client.codeReadRoutes.bind(scope);
+  const relay = client.readCode(read);
+  assert.equal(JSON.parse(socket().sent.at(-1)!).id, read.id);
+  socket().message(value);
+  assert.deepEqual(await relay, { state: 'ready', value });
+  client.code('repo', 'Keep working', NOOP);
+  const sent = socket().sent.length;
+  const accepted = await client.codeReadRoutes.probe('lan', async () => ({ state: 'ready', value: {
+    scope, expiresAt: Date.now() + 5000,
+    read: async input => {
+      assert.deepEqual(input, read);
+      return { state: 'ready', value };
+    },
+  } }));
+  assert.equal(accepted.state, 'ready');
+  assert.deepEqual(await client.readCode(read), { state: 'ready', value });
+  assert.equal(socket().sent.length, sent);
+  assert.equal(sockets.length, 1);
+  assert.equal(client.snapshot().pending, 1);
+  client.close();
+  assert.equal((await client.readCode(read)).state, 'denied');
+});
+
+test('a timed-out explicit takeover cannot attach its claim to the automatic retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+  let resolveTakeover!: (token: string) => void;
+  let lookups = 0;
+  const urls: string[] = [];
+  const client = new LucidRoomClient({
+    url: 'ws://fixture?role=phone',
+    getToken: () => ++lookups === 1 ? new Promise(resolve => { resolveTakeover = resolve; }) : Promise.resolve('next'),
+    socketFactory: url => { urls.push(url); return new FakeSocket() as unknown as WebSocket; },
+  });
+  t.after(() => client.close());
+  client.useHere();
+  t.mock.timers.tick(15_001);
+  t.mock.timers.tick(2000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(lookups, 2);
+  assert.deepEqual(urls, ['ws://fixture?role=phone']);
+
+  resolveTakeover('late');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(urls.length, 1);
+  client.useHere();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(urls, ['ws://fixture?role=phone', 'ws://fixture?role=phone&takeover=1']);
+});
+
+test('foreground wake coalesces a silent half-open link and recovers without resubmitting', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10_000 });
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const first = socket();
+  const id = client.ask('Keep working', NOOP);
+  first.message({ type: 'delta', requestId: id, text: 'partial', seq: 1 });
+  const late = first.onmessage!;
+  for (let i = 0; i < 8; i++) client.resumeForeground();
+  assert.equal(first.sent.filter(frame => JSON.parse(frame).t === 'ka').length, 1);
+  t.mock.timers.tick(749);
+  assert.equal(turn(client, id)!.state, 'streaming');
+  t.mock.timers.tick(1);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  assert.equal(turn(client, id)!.state, 'lost');
+  socket().open();
+  late({ data: JSON.stringify({ type: 'done', requestId: id, seq: 2, text: 'old socket' }) });
+  assert.equal(turn(client, id)!.state, 'lost');
+  assert.equal(socket().sent.some(frame => JSON.parse(frame).kind === 'ask'), false);
+});
+
+test('foreground proof keeps the mobile socket and a failed keepalive does not wait for close', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 10_000 });
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  client.resumeForeground();
+  t.mock.timers.tick(100);
+  socket().message({ t: 'kb' });
+  t.mock.timers.tick(750);
+  assert.equal(sockets.length, 1);
+  socket().send = () => { throw new Error('closed pipe'); };
+  t.mock.timers.tick(10_000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  socket().drop(4403);
+  client.resumeForeground();
+  t.mock.timers.tick(5000);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+});
+
+test('a failed foreground activity frame produces one replacement dial', async t => {
+  const { client, socket, sockets } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const old = socket();
+  old.message({ ...client.getComputerPresence(), automaticControl: 1 });
+  old.send = () => { throw new Error('closed pipe'); };
+  for (let i = 0; i < 8; i++) client.resumeForeground();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 2);
+  assert.ok(old.closed);
+});
+
+test('a late binding cannot fall back to a different live pairing, and offline verified reads still work', async t => {
+  const { client, socket } = await makeClient();
+  t.after(() => client.close());
+  socket().open();
+  const runtime = client.getComputerPresence()!.runtime!;
+  const scope = { accountId: 'fixture', deviceId: 'device', computerId: 'c1', protocol: runtime.protocol };
+  const request = { id: '01900000-0000-7000-8000-000000000097', kind: 'workspaces',
+    command: { action: 'history', checkout: true, repoId: 'repo', revision: '6' } } as const;
+  const sent = socket().sent.length;
+  client.codeReadRoutes.bind({ ...scope, computerId: 'other' });
+  assert.equal((await client.readCode(request)).state, 'denied');
+  client.codeReadRoutes.bind({ ...scope, protocol: runtime.protocol + 1 });
+  assert.equal((await client.readCode(request)).state, 'denied');
+  client.codeReadRoutes.bind(scope);
+  socket().message({ type: 'presence', daemonConnected: true, computer: { id: 42 } });
+  assert.equal((await client.readCode(request)).state, 'unavailable');
+  assert.equal(socket().sent.length, sent);
+
+  socket().drop();
+  client.codeReadRoutes.bind(scope);
+  const value = { kind: 'workspaces' as const, requestId: request.id, snapshot: { workers: [] } };
+  await client.codeReadRoutes.probe('same-host', async () => ({
+    state: 'ready', value: { scope, expiresAt: Date.now() + 5000, read: async () => ({ state: 'ready', value }) },
+  }));
+  assert.deepEqual(await client.readCode(request), { state: 'ready', value });
+  assert.equal(socket().sent.length, sent);
+});
+
+for (const stage of ['token', 'proof'] as const) {
+  for (const end of ['abort', 'timeout'] as const) {
+    test(`Send ${end} during ${stage} lookup dials only as an observer`, async t => {
+      t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+      let release!: (value: string) => void;
+      const held = new Promise<string>(resolve => { release = resolve; });
+      let proofLookups = 0;
+      const urls: string[] = [];
+      const sockets: FakeSocket[] = [];
+      const client = new LucidRoomClient({
+        url: 'ws://fixture?role=phone',
+        getToken: async () => stage === 'token' ? held : 'token',
+        getInstallationProof: async () => { proofLookups++; return stage === 'proof' ? held : 'proof'; },
+        socketFactory: url => {
+          urls.push(url);
+          const socket = new FakeSocket();
+          sockets.push(socket);
+          return socket as unknown as WebSocket;
+        },
+      });
+      t.after(() => client.close());
+      const controller = new AbortController();
+      const rejected = assert.rejects(client.useHereForSend(controller.signal),
+        end === 'abort' ? /Send cancelled/ : /Could not take control/);
+      await Promise.resolve();
+      assert.equal(proofLookups, stage === 'proof' ? 1 : 0);
+      if (end === 'abort') controller.abort();
+      else t.mock.timers.tick(10_001);
+      await rejected;
+      assert.deepEqual(urls, []);
+      release('late-credential');
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.deepEqual(urls, ['ws://fixture?role=phone']);
+      sockets[0]!.open();
+      sockets[0]!.message({ ...client.getComputerPresence(), readOnly: true });
+      const fresh = client.useHereForSend(new AbortController().signal);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(urls[1], 'ws://fixture?role=phone&takeover=1');
+      sockets[1]!.open();
+      await fresh;
+    });
+  }
+}
+
+test('cancelling an older Send preserves a newer takeover and ignores the old credential', async t => {
+  const sockets: FakeSocket[] = [], urls: string[] = [];
+  const held: ((token: string) => void)[] = [];
+  let initial = true;
+  const client = new LucidRoomClient({
+    url: 'ws://fixture?role=phone',
+    getToken: () => {
+      if (!initial) return new Promise(resolve => { held.push(resolve); });
+      initial = false;
+      return Promise.resolve('initial');
+    },
+    socketFactory: url => {
+      urls.push(url);
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket as unknown as WebSocket;
+    },
+  });
+  t.after(() => client.close());
+  await client.connect();
+  sockets[0]!.open();
+  const older = new AbortController();
+  const rejected = assert.rejects(client.useHereForSend(older.signal), /Send cancelled/);
+  const newer = client.useHereForSend(new AbortController().signal);
+  older.abort();
+  await rejected;
+  held[0]!('old');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(urls.length, 1);
+  held[1]!('fresh');
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(urls, ['ws://fixture?role=phone', 'ws://fixture?role=phone&takeover=1']);
+  sockets[1]!.open();
+  await newer;
+  assert.deepEqual(sockets[1]!.sent, []);
 });

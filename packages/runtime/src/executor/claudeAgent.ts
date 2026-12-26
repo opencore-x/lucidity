@@ -52,7 +52,7 @@ import type {
   ExecutorModel,
 } from './types.js';
 
-export const CLAUDE_AGENT_SDK_VERSION = '0.3.346';
+export const CLAUDE_AGENT_SDK_VERSION = '0.3.357';
 const INTERACTIVE_TOOLS = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode'];
 const WRITE_TOOLS = ['Bash', 'Write', 'Edit', 'NotebookEdit'];
 
@@ -338,19 +338,27 @@ export class ClaudeAgentExecutor implements AgentExecutor {
             ? await active.initializationResult() : undefined;
           const available = !status?.fast_mode_disabled_reason &&
             (status?.fast_mode_state === 'off' || status?.fast_mode_state === 'on');
-          return models.map((model) => ({
-            ...(available && model.supportsFastMode && (model.resolvedModel ?? model.value) !== 'default'
-              ? { supportsFastMode: true } : {}),
-            id: model.value,
-            label: model.displayName,
-            description: model.description,
-            resolvedId: model.resolvedModel,
-            isDefault: model.value === 'default',
-            efforts:
-              model.supportsEffort === false
-                ? []
-                : (model.supportedEffortLevels ?? []),
-          }));
+          return models.map((model) => {
+            // Some SDK catalogs give current aliases a bare family label.
+            // The version used for family selection must come from that account's resolved ID.
+            const version = /^claude-([a-z]+)-(\d+)-(\d+)(?:-\d{8})?$/.exec(model.resolvedModel ?? '');
+            const label = version && model.displayName.toLowerCase() === version[1]
+              ? `${model.displayName} ${version[2]}.${version[3]}`
+              : model.displayName;
+            return {
+              ...(available && model.supportsFastMode && (model.resolvedModel ?? model.value) !== 'default'
+                ? { supportsFastMode: true } : {}),
+              id: model.value,
+              label,
+              description: model.description,
+              resolvedId: model.resolvedModel,
+              isDefault: model.value === 'default',
+              efforts:
+                model.supportsEffort === false
+                  ? []
+                  : (model.supportedEffortLevels ?? []),
+            };
+          });
         })(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(
@@ -466,6 +474,15 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     const carried: string[] = [];
     let carriedSession = '';
     let grace: ReturnType<typeof setTimeout> | undefined;
+    const endAfterGrace = () => {
+      grace ??= setTimeout(() => session!.incoming.end(), this.options.backgroundGraceMs ?? 90_000);
+    };
+    let acknowledged = false;
+    let answered = false;
+    // Set once the model answers or a correction joins the turn. Until then a
+    // connection failure leaves nothing done, so the whole message can run again.
+    let started = false;
+    let unreachable = false;
     const owner = this.turns.open(input, async (text, images) => {
       if (command)
         throw new Error(
@@ -475,6 +492,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         throw new Error('Claude has no active turn to steer.');
       const update = message({ userPrompt: text, images }, 'now');
       input.assertRoute?.();
+      started = true;
       pending.add(update.uuid!);
       session!.send(update);
     }, { waitForReady: !command });
@@ -547,8 +565,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           background = event.tasks.filter((task) => !task.ambient).length;
           // Finished work normally starts another loop. If none follows (a task was stopped,
           // say), close the input so the query ends and the turn settles with what it has.
-          if (!background && carried.length && !grace)
-            grace = setTimeout(() => session!.incoming.end(), this.options.backgroundGraceMs ?? 90_000);
+          if (!background && carried.length) endAfterGrace();
           continue;
         }
         if (grace) { clearTimeout(grace); grace = undefined; }
@@ -578,6 +595,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         if (event.type === 'system' && event.subtype === 'api_retry') {
           // No HTTP status means no response came back at all, which is a connection problem.
           const kind = event.error_status === null ? 'connection' : claudeErrorKind(event.error);
+          unreachable = kind === 'connection';
           yield { type: 'retry', attempt: event.attempt, maxRetries: event.max_retries, retryInMs: event.retry_delay_ms,
             ...(kind ? { kind } : {}), provider: 'claude' };
         }
@@ -589,8 +607,12 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           }
         }
         if (event.type === 'conversation_reset') cleared = true;
-        if (event.type === 'user' && event.uuid) pending.delete(event.uuid);
+        if (event.type === 'user' && event.uuid) {
+          pending.delete(event.uuid);
+          acknowledged ||= event.uuid === initial.uuid;
+        }
         if (event.type === 'assistant' && event.error) assistantError = event.error;
+        else if (event.type === 'assistant' || (event.type === 'stream_event' && event.event.type !== 'message_start')) started = true;
         if (event.type === 'stream_event') {
           const e = event.event;
           if (e.type === 'content_block_delta' && e.delta.type === 'text_delta')
@@ -637,11 +659,22 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           if (event.subtype !== 'success' || event.is_error) {
             const failure = (event.subtype === 'success' ? event.result : event.errors.join('\n')) ||
               `Claude turn ended with ${event.subtype}.`;
-            throw new ProviderError(failure, { kind: claudeErrorKind(assistantError, failure), provider: 'claude' });
+            const kind = claudeErrorKind(assistantError, failure) ?? (unreachable && !started ? 'connection' : undefined);
+            throw new ProviderError(failure, { kind, provider: 'claude', unstarted: kind === 'connection' && !started && !carried.length && !command });
           }
           // A late priority message may become a subsequent loop in this same SDK
           // query. Keep consuming until its echoed user message and result arrive.
           if (pending.size) continue;
+          // A resumed session first reports background work that an earlier stopped turn left
+          // behind. That loop has its own result, which is not the answer to this message.
+          if (event.origin?.kind === 'task-notification' && !answered && !command && !input.outputSchema &&
+              (!acknowledged || !event.result.trim())) {
+            if (event.result.trim()) carried.push(event.result.trim());
+            carriedSession = event.session_id;
+            endAfterGrace();
+            continue;
+          }
+          answered = true;
           // Closing the query now would kill the work still running, and its report would
           // never reach the phone. Claude continues in a later loop of this same query.
           if (background > 0 && !input.outputSchema && !command) {
@@ -691,6 +724,10 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       // The SDK can reject with a plain process error when our controller aborts.
       // Preserve the shared cancellation/timeout contract for daemon callers.
       owner.check();
+      if (unreachable && !started && !carried.length && !command && !(error instanceof ProviderError)) {
+        const failure = error instanceof Error ? error.message : String(error);
+        throw new ProviderError(failure, { kind: 'connection', provider: 'claude', unstarted: true });
+      }
       throw error;
     } finally {
       ended = true;

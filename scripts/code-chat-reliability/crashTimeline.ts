@@ -1,5 +1,6 @@
 export type DesktopPeer = 'sender' | 'observer';
-type Query = { lane: number; query: number; source: 'workbench' | 'verification' };
+type ReadPhase = 'beforeReplacement' | 'beforePeerReady' | 'afterPeerReady';
+type Query = { lane: number; query: number; source: 'workbench' | 'verification'; phase: ReadPhase };
 type HistoryOutcome = 'terminal' | 'no-terminal' | 'error';
 type Point = { peer: DesktopPeer; ms: number } & (
   | { stage: 'runtimeReady' }
@@ -14,6 +15,8 @@ export class CrashTimeline {
   private omitted = 0;
   private nextQuery = 0;
   private start: number;
+  private replacementStartedAt?: number;
+  private readyPeers = new Set<DesktopPeer>();
 
   constructor(private clock: () => number, private limit = 256) {
     this.start = clock();
@@ -29,7 +32,12 @@ export class CrashTimeline {
   }
 
   ready(peer: DesktopPeer) {
+    this.readyPeers.add(peer);
     this.append({ peer, stage: 'runtimeReady', ms: this.clock() - this.start });
+  }
+
+  restarting() {
+    this.replacementStartedAt = this.clock() - this.start;
   }
 
   projection(peer: DesktopPeer, lane: number) {
@@ -37,7 +45,9 @@ export class CrashTimeline {
   }
 
   request(peer: DesktopPeer, id: string, lane: number, source: Query['source']) {
-    const query = { lane, query: ++this.nextQuery, source };
+    const phase: ReadPhase = this.replacementStartedAt === undefined ? 'beforeReplacement'
+      : this.readyPeers.has(peer) ? 'afterPeerReady' : 'beforePeerReady';
+    const query = { lane, query: ++this.nextQuery, source, phase };
     if (this.append({ peer, stage: 'historyRequest', ...query, ms: this.clock() - this.start }))
       this.pending.set(JSON.stringify([peer, id]), query);
   }
@@ -51,6 +61,9 @@ export class CrashTimeline {
   }
 
   snapshot() {
-    return { points: this.points.slice(), omitted: this.omitted, unansweredTracedQueries: this.pending.size };
+    const unansweredByPhase = { beforeReplacement: 0, beforePeerReady: 0, afterPeerReady: 0 };
+    for (const query of this.pending.values()) unansweredByPhase[query.phase]++;
+    return { points: this.points.slice(), omitted: this.omitted, unansweredTracedQueries: this.pending.size,
+      unansweredByPhase, replacementStartedAt: this.replacementStartedAt };
   }
 }

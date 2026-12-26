@@ -1,4 +1,4 @@
-import { hasTurnBody, needsReplyRecovery, prepareTurnReplay } from '@/lib/turnRecovery';
+import { hasSavedReplyOutcome, hasTurnBody, needsReplyRecovery, prepareTurnReplay, settleReplyRecovery } from '@/lib/turnRecovery';
 import { reconcileWorktrees, type WorktreeNotice } from '@/lib/worktree-sync';
 import type { WorkspaceSnapshot, WorktreeOperation } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
@@ -18,12 +18,13 @@ import {
   useComputerDraftStore,
   restoreRejectedDraft,
 } from '@/stores/computerDraftStore';
-import { Alert, AppState, Platform } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import * as React from 'react';
 import { uuidv7 } from 'uuidv7';
 import type {
   WorkerStatus,
 } from '@lucidity/shared';
+import { useReadsOnLanOnly } from './useReadsOnLanOnly';
 import { getSharedRoomClient, makeMobileCodeRequest, type AskCallbacks, type LucidRoomClient } from '@/lib/roomClient';
 import { codeReplyProblem, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import type { Attempt, OutboxItem } from '@/lib/outbox';
@@ -107,6 +108,7 @@ export function useWorktrees() {
   const computerId = computerPresence?.computer?.id;
   const connectionState = roomStatus === 'open' ? 'online' : roomStatus === 'idle' ? 'checking' : 'offline';
   const canReadWorkers = computerAvailability(computerPresence && { ...computerPresence, readOnly: false }, connectionState, 'workspaces').canSend;
+  const readsOnLanOnly = useReadsOnLanOnly();
   const canImportWorkers = computerAvailability(computerPresence, connectionState, 'workspaces').canSend;
   const canRecover = computerAvailability(computerPresence,
     connectionState, 'pull').canSend;
@@ -199,7 +201,7 @@ export function useWorktrees() {
           const lane = previous.workers[workerId];
           if (!lane) return previous;
           const at = lane.messages.findIndex((m) => m.id === messageId);
-          if (at < 0) return previous;
+          if (at < 0 || hasSavedReplyOutcome(lane.messages[at]!)) return previous;
           const messages = remove
             ? settleQueuedMessage(lane.messages, messageId, remove, receiptAt)
             : lane.messages.map((m) => (m.id === messageId ? fn(m) : m));
@@ -254,6 +256,8 @@ export function useWorktrees() {
             state: state === 'running' ? 'streaming' : 'queued',
             note: held?.message,
             blockedBy: held?.blockedBy,
+            paused: held?.paused,
+            waiting: held?.waiting,
             lastSeq: seq ?? m.lastSeq,
           }));
         },
@@ -347,7 +351,7 @@ export function useWorktrees() {
         onInterrupted: (note) => patch((m) => interruptTurn(m, note)),
         onGaveUp: () => {
           settled();
-          patch((m) => ({ ...m, state: 'incomplete' }));
+          patch(settleReplyRecovery);
         },
         onError: (note, seq, errorCode, failure) => {
           settled();
@@ -974,7 +978,7 @@ export function useWorktrees() {
   }, [canReadWorkers]);
   const readInitialWorkspaces = React.useCallback(() => refreshWorkers(true), [refreshWorkers]);
   const restoringWorkspaces = useWorkspaceRestore(hydrated && canReadWorkers ? computerId : undefined,
-    readInitialWorkspaces, Platform.OS === 'ios');
+    readInitialWorkspaces);
   React.useEffect(() => {
     if (canImportWorkers && hydrated) void refreshWorkers();
   }, [computerId, canImportWorkers, hydrated, refreshWorkers]);
@@ -1001,7 +1005,8 @@ export function useWorktrees() {
       const client = getSharedRoomClient();
       const lane = stateRef.current.workers[workerId];
       const repoId = lane?.repoId ?? observedRepo;
-      if (!repoId || lane?.setupState === 'creating' || !client?.availability('workspaces', undefined, true).canSend) return;
+      if (!repoId || lane?.setupState === 'creating' || !client ||
+          !(client.availability('workspaces', undefined, true).canSend || client.readsOnLanOnly())) return;
       const sourceComputer = useComputerStore.getState().presence?.computer?.id;
       if (!sourceComputer || (lane?.computerId && lane.computerId !== sourceComputer)) return;
       const catalogRevision = workspaceRevisions.current.get(sourceComputer);
@@ -1069,9 +1074,19 @@ export function useWorktrees() {
     [accountId, historyPages, patchWorker],
   );
 
-  const viewedWorkerRegistered = !!(viewingWorker && state.workers[viewingWorker]?.registered && state.workers[viewingWorker]?.setupState !== 'creating');
-  useConversationRefresh(hydrated && viewingWorker && viewedWorkerRegistered
-    ? JSON.stringify([accountId, computerId, viewingWorker]) : null, canRecover,
+  const resumeQueued = React.useCallback(async (workerId: string, id: string) => {
+    const message = stateRef.current.workers[workerId]?.messages.find((m) => m.id === id && m.state === 'queued');
+    const client = getSharedRoomClient();
+    if (!client || !message?.requestId)
+      throw new Error('This message is no longer queued or your computer is disconnected.');
+    await client.controlQueued(message.requestId, 'resume');
+    // Messages sent from another device only change when their history is read again.
+    await loadWorker(workerId).catch(() => {});
+  }, [loadWorker]);
+
+  const viewedLane = viewingWorker ? state.workers[viewingWorker] : undefined;
+  const historyRefresh = useConversationRefresh(hydrated && viewedLane?.registered && viewedLane.setupState !== 'creating'
+    ? historyKey(accountId, computerId, viewedLane.repoId, viewedLane.workerId) : null, canReadWorkers || readsOnLanOnly,
   React.useCallback(async () => { if (viewingWorker) await loadWorker(viewingWorker); }, [viewingWorker, loadWorker]));
 
   React.useEffect(() => {
@@ -1123,10 +1138,12 @@ export function useWorktrees() {
     forgetWorker,
     loadWorker,
     historyPages,
+    historyRefresh,
     dropQueued,
     sendToWorker,
     continueWith,
     steer,
+    resumeQueued,
     steerQueued,
     removeWorker,
     archivingWorkers,

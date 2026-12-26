@@ -252,3 +252,32 @@ test('ask carries an optional model and effort scoped to one provider', () => {
   const plain = HarnessRequestSchema.parse(base);
   assert.equal(plain.kind === 'ask' && plain.modelPreferences, undefined);
 });
+
+test('conversation search keeps its revision and scope through relay validation', () => {
+  const request = { id: ID, kind: 'workspaces', command: { action: 'conversation-search',
+    repoId: 'fixture/repo', checkout: true, revision: '0',
+    conversationSearch: { kind: 'scan', query: 'marker', before: ID2 } } };
+  const parsed = HarnessRequestSchema.parse(request);
+  assert.equal(parsed.kind, 'workspaces');
+  if (parsed.kind === 'workspaces') assert.deepEqual(parsed.command, request.command);
+  for (const command of [
+    { ...request.command, checkout: true, workerId: ID2 },
+    { ...request.command, revision: undefined },
+    { ...request.command, conversationSearch: undefined },
+    { ...request.command, conversationSearch: { kind: 'scan', query: 'x'.repeat(513) } },
+    { ...request.command, conversationSearch: { kind: 'context', query: 'marker' } },
+  ]) assert.equal(HarnessRequestSchema.safeParse({ ...request, command }).success, false);
+});
+
+test('relay validation keeps an occurrence index and a newer scan cursor', () => {
+  const base = { id: ID, kind: 'workspaces' };
+  for (const conversationSearch of [
+    { kind: 'occurrence', query: 'marker', turnId: ID2, index: 1 },
+    { kind: 'scan-newer', query: 'marker', after: ID2 },
+  ]) {
+    const command = { action: 'conversation-search', repoId: 'fixture/repo', checkout: true, revision: '0', conversationSearch };
+    const parsed = HarnessRequestSchema.parse({ ...base, command });
+    assert.equal(parsed.kind, 'workspaces');
+    assert.deepEqual(parsed.command.conversationSearch, conversationSearch);
+  }
+});

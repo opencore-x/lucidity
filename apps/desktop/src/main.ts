@@ -1,5 +1,7 @@
 import { ChatAttachmentCache } from './chatAttachments.js';
 import { SavedChatAttachments } from './savedChatAttachments.js';
+import { AttachmentQuickLook, inside, matchingAttachmentFile } from './attachmentFiles.js';
+import { nativePreviewExtension } from './attachmentPreviewTypes.js';
 import { attachmentFileError, ChatImageConnectionError, isChatImage, type ChatImageDownload } from './chatImageDownload.js';
 import { ChatAttachmentIdSchema, DESKTOP_LINK_SCHEME, HOSTED_API_URL, PAIRING_WEB_ORIGIN } from '@lucidity/shared';
 import {
@@ -12,11 +14,12 @@ import {
   nativeImage,
   nativeTheme,
   net,
+  powerMonitor,
   protocol,
   safeStorage,
   shell,
 } from 'electron';
-import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, realpath } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,12 +30,14 @@ import { DesktopConnection } from './connection.js';
 import { readWebhookRows } from './automations.js';
 import { AutomationChatTransport } from './automationChat.js';
 import { RemoteWorkbench } from './workbench.js';
+import { snapshotPushes } from './snapshotPush.js';
 import { TaskService, taskMethods } from './taskService.js';
 import { ChatService, chatMethods } from './chatService.js';
 import { PeopleService } from './peopleService.js';
 import { RepositoryRequestService } from './repositoryRequestService.js';
 import { NotesService, noteMethods } from './notesService.js';
 import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
+import { sameHostReadDirectory, sameHostWriteDirectory } from './sameHostReads.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 import { applicationMenu } from './menu.js';
@@ -142,6 +147,8 @@ const rendererMethods = new Set([
   'sendAnnouncement',
   'activate',
   'olderHistory',
+  'conversationSearch',
+  'cancelConversationSearch',
   'newTask',
   'archiveWorkspace',
   'renameWorkspace',
@@ -186,9 +193,19 @@ const rendererMethods = new Set([
   'shellStart',
   'shellStop',
 ]);
+let attachmentWorkspace: string | undefined;
+let attachmentWorkspaceRevision = 0;
+const pushes = snapshotPushes();
 function broadcast(event: HostEvent) {
+  if (event.type === 'snapshot') {
+    if (attachmentWorkspace !== event.snapshot.activeId) {
+      attachmentWorkspace = event.snapshot.activeId;
+      attachmentWorkspaceRevision++;
+    }
+    quickLook?.invalidate(true);
+  }
   if (window && !window.isDestroyed())
-    window.webContents.send('code:event', event);
+    window.webContents.send('code:event', event.type === 'snapshot' ? pushes.next(event.snapshot) : event);
 }
 function appUpdateState(status: AppUpdateStatus = desktopUpdates?.status ?? { kind: 'unavailable' }): AppUpdateState {
   return { version: app.getVersion(), status };
@@ -280,6 +297,7 @@ async function createWindow() {
     }
   });
   window.on('closed', () => {
+    quickLook?.invalidate();
     window = undefined;
   });
   await window.loadURL(APP_URL);
@@ -287,8 +305,11 @@ async function createWindow() {
 }
 
 let chatAttachments: ChatAttachmentCache | undefined;
+let quickLook: AttachmentQuickLook | undefined;
 app.whenReady().then(async () => {
-  const savedAttachments = new SavedChatAttachments([app.getPath('userData'), path.join(homedir(), '.lucidity')]);
+  const userData = app.getPath('userData'), daemonData = path.join(homedir(), '.lucidity');
+  const savedAttachments = new SavedChatAttachments([userData, daemonData]);
+  quickLook = new AttachmentQuickLook(path.join(await realpath(userData).catch(() => userData), 'Cache', 'quick-look'));
   nativeTheme.themeSource = 'dark';
   app.setAboutPanelOptions({
     applicationName: identity.name,
@@ -355,6 +376,11 @@ app.whenReady().then(async () => {
         if (process.platform !== 'win32') throw Error('Use the system menu on this platform.');
         return popupApplicationMenu(window, Menu.getApplicationMenu(), input);
       }
+      if (method === 'resendSnapshot') {
+        pushes.reset();
+        broadcast({ type: 'snapshot', snapshot: workbench.snapshot });
+        return;
+      }
       if (method === 'connection') {
         devRendererReady = true;
         if (devClosePending) setImmediate(requestClose);
@@ -392,7 +418,8 @@ app.whenReady().then(async () => {
         return result;
       }
       if (method === 'prepareChatAttachment' || method === 'saveChatAttachment' || method === 'loadChatImage' ||
-          method === 'revealChatAttachment' || method === 'copyChatImage') {
+          method === 'revealChatAttachment' || method === 'copyChatImage' || method === 'quickLookAttachment' ||
+          method === 'chatAttachmentFileMenu' || method === 'dragChatAttachment') {
         const value = input as import('./protocol.js').Requests['prepareChatAttachment']['input'];
         if (typeof value?.workspaceId !== 'string' || typeof value?.requestId !== 'string' || !chatAttachments) throw Error('Invalid attachment request.');
         const { workspaceId, requestId } = value;
@@ -408,16 +435,83 @@ app.whenReady().then(async () => {
         };
         authorize();
         const key = JSON.stringify([identity, epoch, workspaceId, requestId, id, attachment.sha256]);
-        if (method === 'revealChatAttachment') {
-          if (attachment.deleted) return false;
-          const saved = await savedAttachments.matching(key, attachment.sha256, attachment.size);
-          authorize();
-          if (!saved) return false;
-          shell.showItemInFolder(saved);
-          return true;
-        }
         const prepare = () => chatAttachments!.prepare(workspaceId, requestId, attachment, authorize)
           .catch(error => { throw attachmentFileError(error, 'Could not prepare the attachment. Try again.'); });
+        if (method === 'revealChatAttachment' || method === 'quickLookAttachment' ||
+            method === 'chatAttachmentFileMenu' || method === 'dragChatAttachment') {
+          if (attachment.deleted) return false;
+          const target = window;
+          const viewRevision = attachmentWorkspaceRevision;
+          const inView = () => {
+            authorize();
+            if (target !== window || target.isDestroyed() || workbench.activeAttachmentWorkspace !== workspaceId ||
+                attachmentWorkspaceRevision !== viewRevision)
+              throw Error('The conversation changed. Reopen the attachment.');
+          };
+          const computerId = connection.view.localComputerId;
+          const local = !!computerId && computerId === connection.view.presence?.computer?.id;
+          const checkedSource = async () => {
+            if (!local || attachment.origin !== 'generated') return;
+            const source = await connection.localAttachmentSource(computerId, { requestId, attachmentId: id });
+            inView();
+            if (!source) return;
+            const [desktopRoot, daemonRoot] = await Promise.all(
+              [userData, daemonData].map(root => realpath(root).catch(() => root)));
+            if ([userData, desktopRoot].some(root => inside(root, source.path))) return;
+            if ([daemonData, daemonRoot].some(root => inside(root, source.path) && !inside(path.join(root, 'worktrees'), source.path))) return;
+            return matchingAttachmentFile(source, attachment);
+          };
+          const verifiedFile = async () => {
+            const file = await checkedSource() ?? await savedAttachments.matching(key, attachment.sha256, attachment.size);
+            inView();
+            return file;
+          };
+          inView();
+          const preview = () => {
+            if (process.platform !== 'darwin' || !local) return false;
+            return quickLook!.show(attachment, () => chatAttachments!.previewPath(workspaceId, requestId, attachment, inView, checkedSource),
+              inView, file => target.previewFile(file, attachment.name), () => {
+                if (!target.isDestroyed()) target.closeFilePreview();
+              }).catch(error => { throw attachmentFileError(error, 'Could not preview the attachment. Try again.'); });
+          };
+          if (method === 'quickLookAttachment') return preview();
+          const file = await verifiedFile();
+          if (!file) return false;
+          if (method === 'revealChatAttachment') {
+            shell.showItemInFolder(file);
+            return true;
+          }
+          if (method === 'dragChatAttachment') {
+            const fileIcon = await app.getFileIcon(file).catch(() => nativeImage.createFromPath(icon));
+            const current = await verifiedFile();
+            if (current !== file) return false;
+            if (fileIcon.isEmpty() || !target.isFocused()) throw Error('Could not start dragging the attachment. Try again.');
+            target.webContents.startDrag({ file, icon: fileIcon });
+            return true;
+          }
+          type Action = 'reveal' | 'preview' | 'open' | 'copy-path' | 'copy-file';
+          const chosen = await new Promise<Action | undefined>(resolve => {
+            let action: Action | undefined;
+            const item = (label: string, value: Action) => ({ label, click: () => { action = value; } });
+            const menu = Menu.buildFromTemplate([
+              item(process.platform === 'darwin' ? 'Show in Finder' : 'Show in folder', 'reveal'),
+              ...(local && process.platform === 'darwin' && nativePreviewExtension(attachment.name, attachment.mediaType)
+                ? [item('Quick Look', 'preview')] : []),
+              ...(nativePreviewExtension(file, attachment.mediaType) ? [item('Open file', 'open')] : []),
+              ...(process.platform === 'darwin' ? [item('Copy file', 'copy-file')] : []),
+              item('Copy path', 'copy-path'),
+            ]);
+            menu.popup({ window: target, callback: () => resolve(action) });
+          });
+          if (!chosen) return true;
+          if (chosen === 'preview') return preview();
+          if (await verifiedFile() !== file) return false;
+          if (chosen === 'reveal') shell.showItemInFolder(file);
+          if (chosen === 'copy-path') clipboard.writeText(file);
+          if (chosen === 'copy-file') clipboard.writeBuffer('public.file-url', Buffer.from(pathToFileURL(file).href));
+          if (chosen === 'open' && await shell.openPath(file)) throw Error('Could not open the file. Try Save As.');
+          return true;
+        }
         if (method === 'loadChatImage') {
           if (!isChatImage(attachment.mediaType)) throw Error('Invalid image attachment.');
           return prepare().then(
@@ -531,6 +625,9 @@ app.whenReady().then(async () => {
     connection = new DesktopConnection({
       directory: app.getPath('userData'),
       release: __LUCIDITY_CODE_RELEASE_ID__ ?? undefined,
+      // Off by default. Installed Keychain, startup and update checks are still required before enabling it.
+      hostReadDirectory: sameHostReadDirectory(process.env, process.platform, homedir()),
+      hostWriteDirectory: sameHostWriteDirectory(process.env, process.platform, homedir()),
       apiUrl: API_URL,
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || PAIRING_WEB_ORIGIN,
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),
@@ -541,10 +638,14 @@ app.whenReady().then(async () => {
         broadcast(event);
         if (event.type === 'connection') {
           workbench?.reconcile();
+          quickLook?.invalidate(true);
           if (app.isPackaged) computerSetup?.onConnection();
         }
       },
     });
+    const resumeCode = () => connection.resume();
+    powerMonitor.on('resume', resumeCode);
+    app.once('will-quit', () => powerMonitor.removeListener('resume', resumeCode));
     const localRepositories = new LocalWorkspaceReader();
     repositoryFolders = new RepositoryFolders({ view: () => connection.view,
       choose: async () => (await dialog.showOpenDialog(window!, { title: 'Choose folders to scan', buttonLabel: 'Scan folders', properties: ['openDirectory', 'multiSelections'] })).filePaths,
@@ -566,7 +667,7 @@ app.whenReady().then(async () => {
     chatAttachments = new ChatAttachmentCache(path.join(app.getPath('userData'), 'Cache', 'chat-attachments'),
       () => workbench.attachmentIdentity ? JSON.stringify([API_URL, workbench.attachmentIdentity]) : undefined,
       (workspaceId, command) => workbench.call('readChatAttachment', { workspaceId, command }) as Promise<import('@lucidity/shared').AttachmentReadResult>);
-    computerSettings = new ComputerSettingsService(connection);
+    computerSettings = new ComputerSettingsService(connection, connection.hostReads);
     tasks = new TaskService({
       apiUrl: API_URL,
       session: () => {

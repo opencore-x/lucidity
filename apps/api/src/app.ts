@@ -25,6 +25,10 @@ import reminderDeviceRouter from './routes/reminderDevices.js';
 import taskReminderRouter from './routes/taskReminders.js';
 import userRouter from './routes/users.js';
 import accountDevicesRouter from './routes/accountDevices.js';
+import hostReadControl, { hostWriteControl } from './routes/hostReadControl.js';
+import pairedLanEnrollment from './routes/pairedLanEnrollment.js';
+import { PAIRED_LAN_ENROLLMENT_PATH } from '@lucidity/shared/paired-lan-enrollment';
+import { HOST_READ_CONTROL_PATH, HOST_WRITE_CONTROL_PATH } from '@lucidity/shared';
 import repositoryRequestsRouter from './routes/repositoryRequests.js';
 import accountRouter from './routes/account.js';
 import projectRouter from './routes/projects.js';
@@ -106,12 +110,6 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   return c.json({ error: 'Internal Server Error' }, 500);
 });
 
-  app.get('/', (c) =>
-    new URL(c.req.url).hostname === 'lucidity.my'
-      ? c.redirect('/connect-computer', 302)
-      : c.json({ status: 'ok' }),
-  );
-
 // Lucid harness room (#255): one WebSocket both the phone and the daemon dial out
 // to; bridges them by userId, relays frames without reading their content (TLS only, not end to end). Auth at the handshake.
   app.get('/api/room', createRoomHandler(upgradeWebSocket));
@@ -155,6 +153,9 @@ export function createApp(options: { commandClient?: DecisionClient; planningCli
   app.route('/api/proposals', proposalRouter);
   app.route('/api/requests', requestRouter);
   app.route('/api/devices', accountDevicesRouter);
+  app.route(HOST_READ_CONTROL_PATH, hostReadControl);
+  app.route(HOST_WRITE_CONTROL_PATH, hostWriteControl);
+  app.route(PAIRED_LAN_ENROLLMENT_PATH, pairedLanEnrollment);
   app.route('/api/agent-requests', repositoryRequestsRouter);
   app.route('/api/notifications', notificationRouter);
   app.route('/api/webhook-automations', webhookAutomationRouter);

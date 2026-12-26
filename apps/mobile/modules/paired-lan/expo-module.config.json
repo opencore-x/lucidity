@@ -1,0 +1,4 @@
+{
+  "platforms": ["android"],
+  "android": { "modules": ["my.lucidity.pairedlan.PairedLanReadsModule"] }
+}

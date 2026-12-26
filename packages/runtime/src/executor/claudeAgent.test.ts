@@ -16,6 +16,7 @@ import {
   requireClaudeSubscription,
 } from './claudeAgent.js';
 import { ProviderError } from './providerError.js';
+import { decodeSession, ProviderRouter } from './providerRouter.js';
 
 test('Claude publishes attachment receipts only from successful matching tool results', async () => {
   const attachment = { id: '0192f3a0-0000-7000-8000-000000000001', name: 'report.pdf', mediaType: 'application/pdf', size: 9, sha256: 'b'.repeat(64), origin: 'generated' as const };
@@ -319,6 +320,34 @@ test('Claude keeps the turn open while sub-agents run and reports what they brin
   }
 });
 
+test('a notice about work an earlier turn left behind does not end the new Claude turn', async () => {
+  const notice = (text: string) => ({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 's',
+    total_cost_usd: 0, origin: { kind: 'task-notification' } }) as unknown as SDKMessage;
+  const answer = { type: 'result', subtype: 'success', is_error: false, result: 'The answer.', session_id: 's', total_cost_usd: 0 } as SDKMessage;
+  const run = async (events: (echo: SDKMessage) => SDKMessage[]) => {
+    const fakeQuery = ((args: Parameters<typeof query>[0]) => {
+      const generator = (async function* (): AsyncGenerator<SDKMessage> {
+        const iterator = (args.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+        const sent = (await iterator.next()).value as SDKUserMessage;
+        yield* events({ ...sent, isReplay: true } as SDKMessage);
+        await iterator.next();
+      })();
+      return Object.assign(generator, { close() {}, async accountInfo() { return { apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }; } });
+    }) as typeof query;
+    const done = [];
+    for await (const event of new ClaudeAgentExecutor({ query: fakeQuery, backgroundGraceMs: 10 }).runStream({ userPrompt: 'hi', resume: 's', requestId: 'turn' }))
+      if (event.type === 'done') done.push(event.text);
+    return done;
+  };
+  assert.deepEqual(await run(echo => [notice(''), echo, answer]), ['The answer.']);
+  assert.deepEqual(await run(echo => [echo, notice(''), answer]), ['The answer.']);
+  assert.deepEqual(await run(echo => [notice('The command was stopped.'), echo, answer]), ['The command was stopped.\n\nThe answer.']);
+  // Claude can read the notice and the message together, and then this is the only result.
+  assert.deepEqual(await run(echo => [echo, notice('Both answered.')]), ['Both answered.']);
+  // No answer at all is a failure, not a blank reply.
+  await assert.rejects(run(echo => [echo, notice('')]), /disconnected before completing/);
+});
+
 test('a task that is only ambient does not hold a Claude turn open', async () => {
   const fakeQuery = ((args: Parameters<typeof query>[0]) => {
     const generator = (async function* (): AsyncGenerator<SDKMessage> {
@@ -557,6 +586,51 @@ test('Claude discovery rejects invalid authentication and closes on catalog fail
     assert.equal(called, tokenSource !== 'none');
     assert.equal(closed, true);
   }
+});
+
+test('Claude 5.6 dispatch uses exact catalog IDs and leaves adaptive thinking to Claude Code', async t => {
+  const model = (value: string, resolvedModel: string, displayName: string, supportedEffortLevels: string[]) =>
+    ({ value, resolvedModel, displayName, supportedEffortLevels, description: '' });
+  const sonnet = model('sonnet', 'claude-sonnet-5-6', 'Sonnet', ['low', 'medium', 'high', 'xhigh', 'max']);
+  const opus = model('opus', 'claude-opus-5-6', 'Opus', ['low', 'medium', 'high', 'xhigh', 'max']);
+  const previous = model('claude-sonnet-5-5', 'claude-sonnet-5-5', 'Sonnet 5.5', ['low', 'high']);
+  let available = [sonnet, opus, previous];
+  const dispatched: (string | undefined)[][] = [];
+  const fakeQuery = (({ prompt, options }: Parameters<typeof query>[0]) => Object.assign((async function* () {
+    // A discovery query never iterates this generator or feeds a message.
+    assert.ok(!(await (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next()).done);
+    assert.equal(options?.thinking, undefined);
+    assert.equal(options?.maxThinkingTokens, undefined);
+    dispatched.push([options?.model, options?.effort]);
+    yield { type: 'result', subtype: 'success', result: 'fixture', session_id: 'native', total_cost_usd: 0 } as SDKMessage;
+  })(), {
+    async accountInfo() { return { apiProvider: 'firstParty', tokenSource: 'claude.ai' }; },
+    async supportedModels() { return available; },
+    close() {},
+  })) as unknown as typeof query;
+  const claude = new ClaudeAgentExecutor({ query: fakeQuery });
+  t.after(() => claude.dispose());
+  const router = new ProviderRouter({ claude, codex: { name: 'unused', run: async () => assert.fail('unexpected fallback') } },
+    () => ({ provider: 'claude' }), {
+      loadout: () => [{ provider: 'claude', selection: 'family', model: 'sonnet', effort: 'high' }],
+    });
+  const send = (model: string, effort: 'auto' | 'low' | 'max') => router.run({
+    userPrompt: 'Fixture turn', noTools: true, modelPreferences: { provider: 'claude', model, effort },
+  });
+  const models = await claude.models();
+  assert.deepEqual(models.map(item => [item.id, item.resolvedId, item.efforts]),
+    available.map(item => [item.value, item.resolvedModel, item.supportedEffortLevels]));
+  const automatic = await router.run({ userPrompt: 'Fixture turn', noTools: true });
+  assert.equal(decodeSession(automatic.sessionId!).model, sonnet.resolvedModel);
+  assert.deepEqual(models.map(item => item.label), ['Sonnet 5.6', 'Opus 5.6', 'Sonnet 5.5']);
+  await send(sonnet.resolvedModel, 'auto');
+  await send('opus', 'max');
+  await send(previous.value, 'low');
+  available = [{ ...sonnet, supportedEffortLevels: ['low', 'high'] }, previous];
+  await assert.rejects(send(sonnet.resolvedModel, 'max'), /saved effort is unavailable/);
+  await assert.rejects(send(opus.resolvedModel, 'auto'), /saved model .* unavailable/);
+  assert.deepEqual(dispatched, [[sonnet.resolvedModel, 'high'], [sonnet.resolvedModel, undefined],
+    [opus.resolvedModel, 'max'], [previous.resolvedModel, 'low']]);
 });
 
 test('saved subscription logins omit token sources; API and ambiguous auth still fail closed', () => {
@@ -946,7 +1020,7 @@ test('Claude execution confirmation uses SDK init model and leaves unreported ef
   assert.equal(reports.at(-1).evidence, 'system-init');
 });
 
-/** A turn that ends in an API error, shaped as the pinned SDK (0.3.346) sent it. */
+/** A turn that ends in an API error, shaped as SDK 0.3.346 sent it. */
 function apiFailure(error: SDKAssistantMessageError, text: string, status: number | null = null) {
   return (() => Object.assign((async function* () {
     yield { type: 'assistant', error, message: { content: [{ type: 'text', text }] } } as SDKMessage;

@@ -1,0 +1,100 @@
+import { z } from 'zod';
+import { PairedLanBindingSchema, pairedLanTarget } from './pairedLanReads.js';
+
+export const PAIRED_LAN_ENROLLMENT_PATH = '/api/paired-lan-enrollment';
+export const PAIRED_LAN_CONTROL_REQUEST_BYTES = 28 * 1024;
+export const PAIRED_LAN_ENROLLMENT_WINDOW_MS = 90_000;
+export const PAIRED_LAN_LEASE_MS = 300_000;
+
+const instant = z.int().positive();
+const release = z.string().min(1).max(120);
+const id = z.uuid();
+const bytes = (max: number) => z.string().min(4).max(max).regex(/^[A-Za-z0-9+/]+={0,2}$/);
+export const LanPeer = PairedLanBindingSchema.shape.scope.extend({
+  accountId: z.string().min(1).max(128),
+  deviceId: z.string().min(1).max(128),
+  computerId: z.string().min(1).max(128),
+});
+export const LanReadPermission = z.strictObject({
+  settings: z.literal(true).optional(),
+  history: z.strictObject({ repoId: z.string().min(1).max(300), revision: z.string().min(1).max(256),
+    workerId: z.uuidv7().optional() }).optional(),
+}).refine(value => !!(value.settings || value.history));
+export const LanOffer = z.strictObject({
+  computerId: LanPeer.shape.computerId,
+  release,
+  publicKey: bytes(180),
+  read: LanReadPermission,
+});
+export const LanPair = z.strictObject({
+  peer: LanPeer,
+  deviceRecord: id,
+  generation: z.string().regex(/^[a-f0-9]{64}$/),
+  clientRelease: release,
+  daemonRelease: release,
+});
+export const LanSelfRevocation = LanPair.pick({ deviceRecord: true, generation: true }).extend({
+  code: z.literal('PAIRED_LAN_REVOKED'),
+});
+export const LanChallenge = z.strictObject({
+  id,
+  pair: LanPair,
+  offer: LanOffer,
+  issuedAt: instant,
+  deadline: instant,
+});
+export const LanProof = z.strictObject({ signature: bytes(112) });
+export const LanRequest = LanChallenge.extend(LanProof.shape);
+export const LanEndpoint = z.strictObject({
+  hostname: z.string().max(253), port: z.int().min(1).max(65535),
+  serviceName: z.string().min(1).max(63).optional(),
+}).refine(value => {
+  try { return pairedLanTarget(value).hostname === value.hostname; } catch { return false; }
+});
+export const LanLease = z.strictObject({
+  id,
+  issuedAt: instant,
+  expiresAt: instant,
+  read: LanReadPermission,
+});
+export const LanEnrollment = z.strictObject({
+  pair: LanPair,
+  endpoint: LanEndpoint,
+  /** Public DER certificates only. The server leaf is the pin. */
+  server: bytes(8192),
+  anchor: bytes(8192),
+  client: bytes(8192),
+  lease: LanLease,
+});
+export type LanPair = z.infer<typeof LanPair>;
+export type LanChallenge = z.infer<typeof LanChallenge>;
+export type LanEnrollment = z.infer<typeof LanEnrollment>;
+export type LanOffer = z.infer<typeof LanOffer>;
+export type LanRequest = z.infer<typeof LanRequest>;
+
+export function sameLanPair(a: LanPair, b: LanPair) {
+  return a.peer.accountId === b.peer.accountId && a.peer.deviceId === b.peer.deviceId &&
+    a.peer.computerId === b.peer.computerId && a.peer.protocol === b.peer.protocol &&
+    a.generation === b.generation && a.deviceRecord === b.deviceRecord &&
+    a.clientRelease === b.clientRelease && a.daemonRelease === b.daemonRelease;
+}
+
+export function sameLanRead(a: LanOffer['read'], b: LanOffer['read']) {
+  return a.settings === b.settings && a.history?.repoId === b.history?.repoId &&
+    a.history?.revision === b.history?.revision && a.history?.workerId === b.history?.workerId;
+}
+
+/** A host may grant less than was asked, but only the Settings part alone. */
+export function grantsLanRead(asked: LanOffer['read'], granted: LanOffer['read']) {
+  return sameLanRead(asked, granted) || (!!asked.settings && sameLanRead({ settings: true }, granted));
+}
+
+/** Canonical UTF-8 message signed with the private half of the TLS client key. */
+export function lanProofMessage(challenge: LanChallenge) {
+  const { id, pair, offer, issuedAt, deadline } = challenge;
+  const { peer, generation, deviceRecord, clientRelease, daemonRelease } = pair;
+  return JSON.stringify(['lucidity-paired-lan-enrollment-v1', id, peer.accountId, peer.deviceId, peer.computerId,
+    peer.protocol, generation, deviceRecord, clientRelease, daemonRelease, offer.publicKey,
+    offer.read.settings ?? false, offer.read.history?.repoId ?? null, offer.read.history?.revision ?? null,
+    offer.read.history?.workerId ?? null, issuedAt, deadline]);
+}

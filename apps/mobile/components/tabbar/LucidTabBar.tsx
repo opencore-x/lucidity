@@ -6,12 +6,15 @@ import Animated, {
   cancelAnimation,
   interpolate,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { ChevronUp, type LucideIcon } from 'lucide-react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useColorScheme } from '@/hooks/useColorScheme';
 import { useTabSlots, type TabDestination } from '@/hooks/useTabSlots';
 import { findDestination, tabPath, useDestinationNavigator } from './navigation';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
@@ -40,6 +43,18 @@ import {
   type SlotGeometry,
   BAR_SAFE_AREA_OVERLAP,
 } from './barGeometry';
+
+/**
+ * In dark appearance the open fan dims the screen from the bottom up, strongest behind the bar and
+ * the lower items and clear across the top 20%. Light screens stay clear. Locations run from the
+ * bottom edge, and the fan and bar draw above the scrim at full strength.
+ */
+export const MENU_SCRIM_GRADIENT = {
+  colors: ['rgba(0,0,0,0.74)', 'rgba(0,0,0,0.66)', 'rgba(0,0,0,0.4)', 'rgba(0,0,0,0)'],
+  locations: [0, 0.35, 0.6, 0.8],
+} as const;
+const SCRIM_START = { x: 0.5, y: 1 };
+const SCRIM_END = { x: 0.5, y: 0 };
 
 /** The compact bar stays anchored while overflow destinations fan out above More. */
 const CIRCLE_TAB: PillTab = { icon: ChevronUp, label: 'More' };
@@ -188,6 +203,13 @@ export function LucidTabBar({
     return () => sub.remove();
   }, [isMenuOpen, closeMenu]);
 
+  // Follows the fan in, or appears at once when motion is reduced, as the fan's items do.
+  const reducedMotion = useReducedMotion();
+  const dimmed = useColorScheme().colorScheme === 'dark';
+  const scrimStyle = useAnimatedStyle(() => ({
+    opacity: reducedMotion ? 1 : interpolate(menuProgress.get(), [0, 1], [0, 1], 'clamp'),
+  }));
+
   const pillAnimatedStyle = useAnimatedStyle(() => ({
     width: pillWidth,
     height: PILL_HEIGHT,
@@ -269,8 +291,20 @@ export function LucidTabBar({
           // Absolute insets resolve against the padding box, so without cancelling the wrap's
           // horizontal padding the backdrop leaves a live 16pt strip down each edge.
           style={[StyleSheet.absoluteFill, { marginHorizontal: -TAB_BAR_HORIZONTAL_PADDING }]}
-          onPress={closeMenu}
-        />
+          onPress={closeMenu}>
+          {/* Dims every dark screen the bar floats over, Code included, so the fan stands out. */}
+          {dimmed ? (
+            <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, scrimStyle]}>
+              <LinearGradient
+                colors={MENU_SCRIM_GRADIENT.colors}
+                locations={MENU_SCRIM_GRADIENT.locations}
+                start={SCRIM_START}
+                end={SCRIM_END}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
+          ) : null}
+        </Pressable>
       ) : null}
       {/* Rides above the pill, where the native BottomAccessory used to sit. That container
           supplied the glass itself, which is why LucidAccessory draws no background of its own —

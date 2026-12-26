@@ -1,12 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, lstat, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
-
-function inside(root: string, file: string) {
-  const name = process.platform === 'darwin' ? relative(root.toLowerCase(), file.toLowerCase()) : relative(root, file);
-  return !name || (!isAbsolute(name) && name !== '..' && !name.startsWith('..' + sep));
-}
+import { copyFile, lstat, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { inside, matchingAttachmentFile } from './attachmentFiles.js';
 
 /** Save dialog destinations stay in the main process, scoped to this app session. */
 export class SavedChatAttachments {
@@ -48,22 +44,10 @@ export class SavedChatAttachments {
   async matching(key: string, sha256: string, size: number) {
     const saved = this.files.get(key);
     if (!saved) return;
-    const matches = async () => {
-      const { path, dev, ino } = saved;
-      if (await this.destination(path) !== path) return false;
-      const info = await lstat(path);
-      return (!process.getuid || info.uid === process.getuid()) && info.dev === dev && info.ino === ino && info.size === size;
-    };
     try {
-      if (!await matches()) return;
-      const digest = createHash('sha256');
-      const file = await open(saved.path, constants.O_RDONLY | constants.O_NOFOLLOW);
-      try {
-        const { dev, ino, size: bytes } = await file.stat();
-        if (dev !== saved.dev || ino !== saved.ino || bytes !== size) return;
-        for await (const chunk of file.createReadStream({ end: size - 1, autoClose: false })) digest.update(chunk);
-      } finally { await file.close(); }
-      if (digest.digest('hex') === sha256 && await matches() && this.files.get(key) === saved) return saved.path;
+      if (await this.destination(saved.path) !== saved.path) return;
+      const path = await matchingAttachmentFile(saved, { sha256, size });
+      if (this.files.get(key) === saved) return path;
     } catch {
       // The file may have been moved, removed, or replaced.
     }

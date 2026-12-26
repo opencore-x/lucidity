@@ -3,28 +3,39 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  color: #a8dfbf;
   font-weight: 500;
 }
-.is-exclusive > .repository-row { container-type: inline-size; }
-.is-exclusive > .repository-row > .repository-toggle {
+.is-exclusive > .repository-row:is(:hover, :has(:focus-visible), .is-creating) > .repository-toggle {
   grid-column-end: 2;
-  flex-wrap: nowrap;
 }
 .is-exclusive > .repository-row:is(:hover, :has(:focus-visible), .is-creating)::after { content: none; }
+.is-exclusive .repository-label { flex: 0 0 auto; max-inline-size: calc(100% - 20px); }
 .is-exclusive .repository-name small { display: inline; margin-left: 4px; }
-.repository-lock { flex: none; max-width: 50%; font-size: 11px; }
-@container (max-width: 275px) {
-  .repository-lock > span { display: none; }
+.repository-lock {
+  color: rgb(from var(--repository-tint) max(r, 152) max(g, 152) max(b, 152));
+  flex: 0 1 auto;
+  min-inline-size: 12px;
+  margin-inline-start: auto;
+  justify-content: flex-end;
+  /* Keep one visible line and clip the account name as a unit when it cannot fit. */
+  flex-wrap: wrap;
+  align-content: start;
+  row-gap: 0;
+  block-size: 14px;
+  line-height: 14px;
+  overflow: hidden;
+  font-size: 11px;
 }
 .repository-lock > svg, .exclusive-pin > svg { flex: none; }
-.repository-lock > span, .exclusive-pin > span {
+.repository-lock > svg { align-self: center; margin-block: 1px; }
+.repository-lock > span { flex: none; white-space: nowrap; }
+.exclusive-pin > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .composer-actions:has(.exclusive-pin) { flex-wrap: wrap; row-gap: 4px; }
-.exclusive-pin { padding: 5px; border-radius: 5px; font-size: 12px; max-width: 100%; }
+.exclusive-pin { padding: 5px; border-radius: 5px; color: #a8dfbf; font-size: 12px; max-width: 100%; }
 .composer-actions:has(.exclusive-pin) .mode-button { max-width: 100%; }
 .exclusive-warning {
   pointer-events: auto;

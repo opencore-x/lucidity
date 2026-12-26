@@ -40,6 +40,7 @@ let orchestration;
 let orchestrationRows = [];
 let finishOrchestration;
 const orchestrationRequests = [];
+const createdRoles = new Map();
 function delayWorkspaceList() {
   let release;
   holdWorkspaceList = new Promise(resolve => { release = resolve; });
@@ -103,6 +104,10 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
       if (loseArchiveReply) throw new RoomRequestTimeoutError(request);
       workers.find(worker => worker.workerId === command.workerId).state = 'archived';
     }
+    if (command.action === 'create-role') {
+      workers.push({ ...workers[0], workerId: command.workerId, repoId: command.repoId, title: 'Worktree 2', state: 'ready' });
+      createdRoles.set(command.workerId, { repoId: command.repoId, workerId: command.workerId, mode: 'orchestrator' });
+    }
     if (command.action === 'create') workers.push({ ...workers[0], workerId: command.workerId, repoId: command.repoId, title: 'Worktree 2', state: 'ready' });
     if (command.action === 'rename') workers.find(worker => worker.workerId === command.workerId).title = command.title;
     if (command.action === 'refresh-title') {
@@ -110,7 +115,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, async request(request) {
       if (rejectNameRefresh) throw Error('Name provider unavailable.');
       workers.find(worker => worker.workerId === command.workerId).title = 'Refine Activity';
     }
-    return { kind: 'workspaces', snapshot: { workers: structuredClone(workers), openedCheckouts: repos } };
+    return { kind: 'workspaces', snapshot: { workers: structuredClone(workers), openedCheckouts: repos,
+      ...(createdRoles.size ? { orchestration: structuredClone([...createdRoles.values()]) } : {}) } };
   }
   throw Error(`Unexpected fixture request: ${request.kind}`);
 } };
@@ -442,7 +448,8 @@ try {
       assert.equal(hovered.labelX, rest.labelX);
       assert.equal(hovered.rowHeight, rest.rowHeight);
       if (!hovered.truncated) assert.equal(hovered.iconX, rest.iconX, 'hover keeps a fitting title and glyph in place');
-      if (width === 1280 || title === 'Main') assert.equal(hovered.truncated, long, title);
+      // New Worker joins More and Archive on Orchestrator worktree rows, so a short title shortens while they show.
+      if (width === 1280 || title === 'Main') assert.equal(hovered.truncated, long || title === coordinator.name, title);
       assert.equal(await evaluate(`(() => {
         const button = document.querySelector(${JSON.stringify(action)});
         const {x, y, width, height} = button.getBoundingClientRect();
@@ -558,7 +565,9 @@ try {
   await click('.computer-badge .popover-trigger');
   assert.equal(await evaluate(`Boolean(document.querySelector('.computer-explanation'))`), false);
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3);
-  assert.match(await evaluate(`document.querySelector('.control-devices li:last-child').textContent`), /Offline/);
+  assert.equal(await evaluate(`document.querySelector('.control-devices li:last-child span').textContent`), 'Off relay');
+  const computerReachability = `[...document.querySelectorAll('.code-connection-details dt')]
+    .find(label => label.textContent === 'Computer')?.nextElementSibling?.textContent`;
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '0');
   assert.equal(await evaluate(`document.querySelector('.device-menu-heading span').textContent`), 'Devices');
   await click('[aria-label="Device settings"]');
@@ -586,7 +595,7 @@ try {
   await until(() => evaluate(`document.querySelector('.coding-computer-card .device-title').textContent.includes('Active')`));
   assert.doesNotMatch(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
   connection.view.presence.daemonConnected = false; publishConnection();
-  await until(() => evaluate(`document.querySelector('.coding-computer-card .device-connection').textContent === 'Offline'`));
+  await until(() => evaluate(`(${computerReachability}) === 'Unavailable through relay'`));
   assert.equal(await evaluate(`document.querySelectorAll('.control-devices li').length`), 3, 'service disconnect does not duplicate the host app');
   connection.view.presence.daemonConnected = true;
   connection.view.presence.devices.push({ id: 'another-mac', name: 'Mac mini', kind: 'desktop', connected: true, localComputerId: 'another-computer' });
@@ -602,9 +611,10 @@ try {
   connection.view.localComputerId = 'fixture-computer'; publishConnection();
   await until(() => evaluate(`document.querySelectorAll('.control-devices li').length === 2`));
   assert.match(await evaluate(`document.querySelector('.coding-computer-card').textContent`), /This device/);
-  assert.match(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), /Mac miniThis deviceConnected/);
+  assert.equal(await evaluate(`document.querySelector('.coding-computer-card .device-title').textContent`), 'Mac miniThis device');
+  assert.equal(await evaluate(computerReachability), 'Connected through relay');
   assert.equal(await evaluate(`(() => {const el=document.querySelector('.computer-description');return el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1})()`), true, 'host description fits one line');
-  assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');const edit=el.querySelector('.device-edit');return el.getBoundingClientRect().height <= Math.max(parseFloat(getComputedStyle(el).lineHeight), edit?.getBoundingClientRect().height ?? 0) + 1})()`), true, 'device name, connection and local identity share a row');
+  assert.equal(await evaluate(`(() => {const el=document.querySelector('.device-title');const edit=el.querySelector('.device-edit');return el.getBoundingClientRect().height <= Math.max(parseFloat(getComputedStyle(el).lineHeight), edit?.getBoundingClientRect().height ?? 0) + 1})()`), true, 'device name, local identity and rename action share a row');
   assert.match(await evaluate(`document.querySelector('.control-devices').textContent`), /iPad.*iPhone/s);
   await hover('.coding-computer-card');
   assert.equal(await evaluate(`getComputedStyle(document.querySelector('.device-edit')).opacity`), '1');
@@ -909,8 +919,8 @@ try {
   assert.equal(await evaluate(`document.querySelector('${row} .repository-toggle').title`), 'fixture/lucidity', 'repository tooltip keeps the owner without reorder instructions');
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(workerSelect)}).title`), 'Sidebar navigation and archive controls', 'worktree tooltip reveals the full name without generated identifiers or repeated metadata');
   assert.equal(await evaluate(`document.querySelector('${row}').getBoundingClientRect().width`), before);
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .repository-inbox-button, ${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New worktree in lucidity', 'Requests for lucidity']);
-  await hover(action('New worktree in lucidity'));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${row} .repository-inbox-button, ${row} .icon-button')].map(button => button.getAttribute('aria-label'))`), ['Close lucidity', 'New Orchestrator in lucidity', 'Requests for lucidity']);
+  await hover(action('New Orchestrator in lucidity'));
   assert.notEqual(await evaluate(`getComputedStyle(document.querySelector('${row}')).backgroundColor`), 'rgba(0, 0, 0, 0)', 'plus shares the full row hover');
   for (const [width, zoom] of [[1280, 1], [1000, 1.3]]) {
     await call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -1034,10 +1044,20 @@ try {
   assert.equal(commands.filter(command => command.action === 'archive').length, 3, 'only the two rejected attempts and explicit retry were sent');
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), true);
   assert.equal(await evaluate(`document.querySelector('.composer-editor').getAttribute('data-draft')`), 'Retain this draft');
-  await click(action('New worktree in lucidity'));
+  connection.view.presence.runtime = { protocol: 1, features: ['worktree-roles'], permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' },
+    providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } } };
+  workbench.reconcile();
+  await until(() => evaluate(`!document.querySelector('[aria-label="New Orchestrator in lucidity"]').disabled`));
+  await click(action('New Orchestrator in lucidity'));
   await until(() => evaluate(`Boolean(document.querySelector('[aria-label="Archive Worktree 2"]'))`));
   assert.equal(await evaluate(`document.querySelector('.repository-toggle').getAttribute('aria-expanded')`), 'true');
   assert.equal(await evaluate(`document.querySelector('.workspace-select[aria-current="page"]').textContent`), 'Worktree 2');
+  assert.deepEqual(commands.filter(command => command.action === 'create-role').map(({ orchestrationMode }) => orchestrationMode), ['orchestrator']);
+  assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="New Worker for Worktree 2"]'))`), true, 'the new worktree is an Orchestrator');
+  // The person switches it to Agent in its composer; the rest of this fixture renames an Agent worktree.
+  for (const role of createdRoles.values()) role.mode = 'direct';
+  await workbench.refresh();
+  await until(() => evaluate(`!document.querySelector('[aria-label="New Worker for Worktree 2"]')`));
   assert.equal(await evaluate(`Boolean(document.querySelector('[aria-label="Close Main in lucidity"]'))`), false);
   await click('.repository-group:first-child .repository-toggle');
   const activeBeforeAgent = workbench.snapshot.activeId;

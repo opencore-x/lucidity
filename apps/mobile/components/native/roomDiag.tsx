@@ -1,6 +1,6 @@
 import { perf, perfLines } from '@/lib/perfMeter';
 import * as React from 'react';
-import { Pressable, View } from 'react-native';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import {
   roomWsUrl,
   type RoomSnapshot,
@@ -10,6 +10,7 @@ import {
   type TurnRecord,
 } from '@/lib/roomClient';
 import type { TurnState } from '@/lib/flightRecorder';
+import { codeConnectionDetails, type CodeConnectionInput } from '@lucidity/shared';
 
 /**
  * Everything the room diagnostics panel *reads*, in a module with no platform twin.
@@ -21,8 +22,7 @@ import type { TurnState } from '@/lib/flightRecorder';
  * it tells the truth about a connection, and two phones must not disagree about the same socket.
  *
  * So the verdicts, the colour tables and the text dump live here, and each platform file keeps
- * only its own rendering. `DiagDot` is here too — it is a coloured circle and a poll, identical
- * on both platforms, with nothing to twin.
+ * only its own rendering. `DiagDot` is shared by both platforms too.
  */
 
 export const MUTED = '#8E8E93';
@@ -105,6 +105,34 @@ export function healthVerdict(
     text: `Healthy · ${snap.machine ? `${snap.machine} online` : 'Mac online'} · reply ${ago(now, snap.lastInboundAt)}`,
     color: GREEN,
   };
+}
+
+export function codeConnectionSummary(input: CodeConnectionInput | undefined, snap: RoomSnapshot | null, now = Date.now()) {
+  const evidence = input ?? { identity: 'unknown', relay: 'unknown' };
+  const rows = codeConnectionDetails(evidence, now);
+  const { identity, relay, presence, presenceFresh, direct } = evidence;
+  const relayReady = relay === 'connected' && presenceFresh !== false && !!presence?.daemonConnected;
+  const localEvidence = direct?.some(route => route.state !== 'unavailable');
+  const color = identity === 'unknown' ? GRAY
+    : identity === 'revoked' || snap?.yielded || snap?.lastTurnDropped ? AMBER
+    : relayReady ? GREEN
+    : relay === 'disconnected' && !localEvidence ? RED : AMBER;
+  return { rows, verdict: { text: rows[0]!.value, color } };
+}
+
+/** Relay troubleshooting for Code, where a missing room participant says nothing about local access. */
+export function codeRelayNote(input: CodeConnectionInput | undefined, snap: RoomSnapshot | null,
+  mismatch: boolean, liveStale: boolean) {
+  if (input?.identity !== 'current' || !snap) return;
+  if (snap.yielded) return 'Relay parked · Use here';
+  if (mismatch) return 'Wrong relay room · reload to re-dial';
+  if (liveStale) return 'Relay keepalives unanswered';
+  if (input.relay === 'reconnecting' && snap.attempt > 0) return `Relay retry #${snap.attempt}`;
+  if (input.relay !== 'connected') return;
+  if (input.presenceFresh === false || !input.presence) return 'Waiting for current relay presence';
+  if (!input.presence.daemonConnected) return 'Computer absent from the relay room';
+  if (snap.lastTurnDropped) return 'Last reply dropped · the computer may have finished it';
+  if (snap.pongsSeen === 0) return 'Relay has yet to echo a keepalive';
 }
 
 // Human labels for the WebSocket close codes this app actually produces or sees.
@@ -241,24 +269,43 @@ export function buildDump(
   return lines.join('\n');
 }
 
-/** Just the live status dot, sized for the nav-bar headerRight, that opens the panel. This is the
- *  sole at-a-glance signal, so it keeps the dot — the sheet's own header drops it (the verdict line
- *  and the status rows say the same thing, in words). */
+/** The diagnostics button keeps connection warnings visible during workspace restoration. */
 export function DiagDot({
   onPress,
   getSnapshot,
+  getCodeConnection,
+  restoringWorkspaces,
 }: {
   onPress: () => void;
   getSnapshot: () => RoomSnapshot | null;
+  getCodeConnection?: () => CodeConnectionInput | undefined;
+  restoringWorkspaces: boolean;
 }) {
-  const [snap, setSnap] = React.useState<RoomSnapshot | null>(null);
+  const [, refresh] = React.useReducer((tick: number) => tick + 1, 0);
   React.useEffect(() => {
-    const id = setInterval(() => setSnap(getSnapshot()), 1000);
+    const id = setInterval(refresh, 1000);
     return () => clearInterval(id);
-  }, [getSnapshot]);
+  }, []);
+  // A restore transition can render between polls. Read the room then too.
+  const snap = getSnapshot();
+  const code = getCodeConnection && codeConnectionSummary(getCodeConnection(), snap);
+  const color = code?.verdict.color ?? dotColor(snap);
+  const restoring = restoringWorkspaces && color === GREEN;
   return (
-    <Pressable onPress={onPress} hitSlop={12} style={{ padding: 4 }}>
-      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dotColor(snap) }} />
+    <Pressable
+      onPress={onPress}
+      hitSlop={14}
+      accessibilityRole="button"
+      accessibilityLabel={restoring ? 'Connection diagnostics, restoring workspaces'
+        : code ? `Connection diagnostics. ${code.verdict.text}. ${code.rows[1]?.value}.` : 'Connection diagnostics'}
+      aria-busy={restoring}
+      style={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}
+    >
+      {restoring ? (
+        <ActivityIndicator size="small" color={GREEN} accessible={false} style={{ transform: [{ scale: 0.7 }] }} />
+      ) : (
+        <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: color }} />
+      )}
     </Pressable>
   );
 }
@@ -277,6 +324,7 @@ export interface RoomDiagnosticsProps {
   visible: boolean;
   onClose: () => void;
   getSnapshot: () => RoomSnapshot | null;
+  getCodeConnection?: () => CodeConnectionInput | undefined;
   getDiagLog: () => readonly RoomDiagEvent[];
   getLedger: () => readonly TurnRecord[];
   sendIncident: IncidentSend;

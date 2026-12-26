@@ -7,13 +7,13 @@ import { CONNECTION_NOTICE_DELAY_MS as DELAY, useTurnConnectionNotice } from './
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, aggregateRecovery = false) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let message: AskMessage = { id: 'one', role: 'lucid', text: '', state: 'sending' };
   let shown = false;
   let root!: ReactTestRenderer;
   function Probe({ message }: { message: AskMessage }) {
-    shown = useTurnConnectionNotice(message);
+    shown = useTurnConnectionNotice(message, aggregateRecovery);
     return null;
   }
   await act(async () => { root = create(React.createElement(Probe, { message })); });
@@ -27,6 +27,16 @@ async function setup(t: TestContext) {
     tick: async (ms: number) => { await act(async () => t.mock.timers.tick(ms)); },
   };
 }
+
+test('Code uses the transcript recovery indicator without an interrupted row timer', async t => {
+  const ui = await setup(t, true);
+  await ui.update({ state: 'interrupted', startedAt: 1_000 });
+  assert.equal(ui.shown(), true, 'an incomplete label needs no waiting period');
+  await ui.tick(DELAY * 3);
+  assert.equal(ui.shown(), true);
+  await ui.update({ state: 'sending' });
+  assert.equal(ui.shown(), false, 'a genuinely new send still has its own delay');
+});
 
 test('normal receipt and startup never reveal waiting copy', async t => {
   const ui = await setup(t);

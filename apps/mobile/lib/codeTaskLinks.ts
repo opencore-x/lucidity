@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import { TaskShareTargetSchema, type Task, type TaskShareTarget } from '@lucidity/shared';
+import { TASK_IDENTIFIER_PATTERN, TaskShareTargetSchema, type Task, type TaskShareTarget } from '@lucidity/shared';
 import { useSheetStore } from '../stores/sheetStore';
 
 // SwiftUI must decide synchronously whether to let the system open the URL.
@@ -7,7 +7,11 @@ import { useSheetStore } from '../stores/sheetStore';
 export const codeTaskLink = /^(?:https:\/\/lucidity\.build\/|lucidity(?:-dev)?:\/\/\/?|\/)task\/([^/?#]+)\/?(?:\?([^#]*))?(?:#.*)?$/i;
 export const CodeTaskLinkContext = createContext<((url: string) => boolean) | null>(null);
 
-function parseTarget(match: RegExpExecArray): TaskShareTarget | undefined {
+// A transcript's task identifier (`/task/LUCI-638`) is resolved on tap, never guessed.
+type CodeTaskTarget = TaskShareTarget & { identifier?: string };
+
+function parseTarget(match: RegExpExecArray): CodeTaskTarget | undefined {
+  if (TASK_IDENTIFIER_PATTERN.test(match[1]!)) return match[2] === undefined ? { taskId: match[1]!, identifier: match[1] } : undefined;
   try {
     const comments = new URLSearchParams(match[2]).getAll('commentId');
     if (comments.length > 1 || (comments.length && !comments[0])) return;
@@ -18,11 +22,14 @@ function parseTarget(match: RegExpExecArray): TaskShareTarget | undefined {
   }
 }
 
+export type CodeTaskLinkFailure = 'invalid' | 'unavailable' | 'ambiguous' | 'network';
+
 export function createCodeTaskLinks(
   load: (id: string, signal: AbortSignal) => Promise<Task>,
-  failed: (reason: 'invalid' | 'unavailable' | 'network') => void,
+  failed: (reason: CodeTaskLinkFailure) => void,
+  resolve?: (identifier: string, signal: AbortSignal) => Promise<Task>,
 ) {
-  let pending: { target: TaskShareTarget; controller: AbortController; taskStack: Task[] } | undefined;
+  let pending: { target: CodeTaskTarget; controller: AbortController; taskStack: Task[] } | undefined;
   function cancel() {
     pending?.controller.abort();
     pending = undefined;
@@ -34,7 +41,7 @@ export function createCodeTaskLinks(
     const { taskStack } = useSheetStore.getState();
     if (taskStack.length) return true; // Includes the native dismissal animation.
     const target = parseTarget(match);
-    if (!target) {
+    if (!target || (target.identifier && !resolve)) {
       cancel();
       failed('invalid');
       return true;
@@ -46,12 +53,13 @@ export function createCodeTaskLinks(
     pending = { target, controller, taskStack };
     // A different sheet may have opened and closed again during the access check.
     const current = () => !controller.signal.aborted && useSheetStore.getState().taskStack === taskStack;
-    void load(target.taskId, controller.signal).then(task => {
+    const request = target.identifier ? resolve!(target.identifier, controller.signal) : load(target.taskId, controller.signal);
+    void request.then(task => {
       if (!current()) return;
-      if (task?.id?.toLowerCase() !== target.taskId.toLowerCase()) return failed('unavailable');
+      if (!task?.id || (!target.identifier && task.id.toLowerCase() !== target.taskId.toLowerCase())) return failed('unavailable');
       useSheetStore.getState().openSheet(task, undefined, target.commentId);
     }, error => {
-      if (current()) failed([403, 404, 410].includes(error?.status) ? 'unavailable' : 'network');
+      if (current()) failed(error?.status === 409 ? 'ambiguous' : [403, 404, 410].includes(error?.status) ? 'unavailable' : 'network');
     }).finally(() => {
       if (pending?.controller === controller) pending = undefined;
     });
@@ -59,4 +67,17 @@ export function createCodeTaskLinks(
   }
 
   return { open, cancel };
+}
+
+/**
+ * Resolves an identifier with the existing account route. The answer must be for the identifier
+ * that was tapped; a task that moved still answers to its old one.
+ */
+export function taskIdentifierResolver(get: (path: string, signal: AbortSignal) => Promise<unknown>) {
+  return async (identifier: string, signal: AbortSignal) => {
+    const result = await get(`/api/tasks/by-identifier/${encodeURIComponent(identifier)}`, signal) as
+      { task?: Task; matchedOn?: unknown } | undefined;
+    if (result?.matchedOn !== identifier || typeof result.task?.id !== 'string') throw Object.assign(Error('Task not found'), { status: 404 });
+    return result.task;
+  };
 }

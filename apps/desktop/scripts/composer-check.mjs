@@ -18,6 +18,27 @@ const dist = path.resolve(process.argv[3] ?? fileURLToPath(new URL('../dist', im
 const output = fileURLToPath(new URL('../../../.context/composer-check', import.meta.url));
 const findOnly = process.argv.includes('--find-only');
 const traceSample = process.argv.includes('--turn-trace-sample');
+const inlinePeople = process.argv.includes('--inline-people-only');
+// With a dev build, capture the same transcript before the change and skip the assertions.
+const inlineBefore = process.argv.includes('--before');
+const avatar = (fill, initial) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/><circle cx="32" cy="25" r="12" fill="#f1d3b5"/><path d="M10 64c2-16 12-22 22-22s20 6 22 22z" fill="#2b3a4a"/><text x="54" y="14" font-size="10" fill="#fff" text-anchor="end">${initial}</text></svg>`;
+const people = {
+  arjun: { id: '01900000-0000-7000-8000-0000000002a1', name: 'Arjun Mehta', handle: 'arjun', avatarUrl: '/fixture-avatar/arjun.svg' },
+  priya: { id: '01900000-0000-7000-8000-0000000002a2', name: 'Priya Rao', handle: null, avatarUrl: null },
+  kavya: { id: '01900000-0000-7000-8000-0000000002a3', name: 'Kavya Iyer', handle: 'kavya', avatarUrl: '/missing-avatar.png' },
+  samLee: { id: '01900000-0000-7000-8000-0000000002a4', name: 'Sam Lee', handle: 'samlee', avatarUrl: null },
+  samOrtiz: { id: '01900000-0000-7000-8000-0000000002a5', name: 'Sam Ortiz', handle: 'samo', avatarUrl: null },
+  dev: { id: '01900000-0000-7000-8000-0000000002a6', name: 'Dev Malhotra', handle: 'dev', avatarUrl: '/fixture-avatar/dev.svg' },
+};
+const profileRequests = [];
+const fixtureBridge = (method, input) => {
+  if (method === 'chatMe') return people.dev;
+  if (method !== 'personProfile') return undefined;
+  profileRequests.push(input);
+  if (input.id === people.dev.id) throw Error('This handle now belongs to someone else. The original sender is shown below.');
+  const person = Object.values(people).find(item => item.id === input.id);
+  return { ...person, bio: 'Designs the image viewer.' };
+};
 const fixtureRepos = [{ id: 'fixture/repo', branch: 'main', allowInPlace: true }];
 if (findOnly) fixtureRepos.push({ id: 'fixture/other', branch: 'main', allowInPlace: true });
 await mkdir(output, { recursive: true });
@@ -65,6 +86,7 @@ const connection = { view: { auth: 'signed-in', account: { id: 'fixture', name: 
   subscribe(listener) { receive = listener; return () => {}; },
 };
 let hold = false, release, historyReads = 0;
+const savedImageRequestId = '01900000-0000-7000-8000-000000000005';
 let historyImage, imageReads = 0;
 let replySourceMissing = false, rejectReplyLookup = false;
 let queuedRuns = [], queuedImages = [], rejectWithdrawal = false, finishWithdrawal;
@@ -186,7 +208,8 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
     }
     if (request.command.action === 'message-image') {
       imageReads++;
-      assert.equal(request.command.requestId, '01900000-0000-7000-8000-000000000005');
+      assert.equal(request.command.requestId, savedImageRequestId);
+      assert.equal(request.command.imageIndex, 0);
       return { kind: 'workspaces', snapshot: { workers: [], messageImage: `data:${historyImage.mediaType};base64,${historyImage.dataBase64}` } };
     }
     if (request.command.action === 'history') {
@@ -202,7 +225,9 @@ connection.client = { watchTurn() {}, unwatchTurn() {}, send(request) {
             { seq: 2, type: 'tool_call', phase: 'start', name: 'Shell' },
             { seq: 3, type: 'tool_call', phase: 'end', name: 'Shell' },
             { seq: 4, type: 'done', text: tableFixture, at: 70_000 },
-            { seq: 5, type: 'code_result', changes: { added: 17, removed: 4 } }] }, ...queuedRuns,
+            { seq: 5, type: 'code_result', changes: { added: 17, removed: 4 } }] },
+        // Each daemon response contains fresh history objects, including updated runs.
+        ...structuredClone(queuedRuns),
         ...(findOnly ? findRuns(false) : []),
         ], ...(findOnly ? { nextBefore: 'fixture-older' } : {}) } };
     }
@@ -235,9 +260,13 @@ const server = createServer(async (request, response) => {
     if (request.url === '/bridge') {
       let body = ''; for await (const chunk of request) body += chunk;
       const { method, input } = JSON.parse(body);
-      const result = method === 'connection' ? connection.view : method === 'openExternal'
+      const result = inlinePeople && ['chatMe', 'personProfile'].includes(method) ? fixtureBridge(method, input) : method === 'connection' ? connection.view : method === 'openExternal'
         ? (openedLinks.push(input.url), null) : await workbench.call(method, input);
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result ?? null)); return;
+    }
+    if (inlinePeople && request.url.startsWith('/fixture-avatar/')) {
+      const name = request.url.slice('/fixture-avatar/'.length);
+      response.setHeader('Content-Type', 'image/svg+xml'); response.end(avatar(name === 'dev.svg' ? '#3d6b5a' : '#6b4f3d', name[0].toUpperCase())); return;
     }
     if (request.url === '/fixture.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(bridge); return; }
     const file = path.resolve(dist, `.${request.url === '/' ? '/index.html' : request.url}`);
@@ -376,6 +405,183 @@ try {
     console.log('PASS: queued steering stays below the linked report through late history, stream, completion and reconnect, with the file readable only under its queued request.');
     break fixture;
   }
+  if (inlinePeople) {
+    await call('Emulation.setDeviceMetricsOverride', { width: 920, height: 900, deviceScaleFactor: 2, mobile: false });
+    const clock = Number.parseInt('019000000000', 16);
+    const run = (n, extra, at) => ({ requestId: `01900000-0000-7000-8000-0000000001${n}`, terminated: true,
+      frames: [{ seq: 1, type: 'queue_state', state: 'running', at: clock + at }, { seq: 2, type: 'done', text: 'Done.', at: clock + at + 1 }], ...extra });
+    const id = n => `01900000-0000-7000-8000-0000000001${n}`;
+    const handoff = (n, owner, message, at, more = {}) => run(n, { prompt: message, agentHandoff: { sender: 'Fixture worker', message, owner, ...more } }, at);
+    const longText = 'Arjun asked me to keep the long preview readable. ' + Array.from({ length: 14 }, (_, i) => `Line ${i + 1} of the long handoff keeps going so the preview has to clamp.`).join('\n');
+    queuedRuns = [
+      handoff('11', people.arjun, 'Arjun asked me to check the image viewer.\n\nThe original now loads when you open a preview. I agree with Arjun Mehta’s suggestion to show loading beside the filename, and Arjun wants `Arjun` kept in code and [Arjun’s notes](https://example.test/arjun) kept as a link. Arjun also mentioned LUCI-12.', 10),
+      handoff('12', people.priya, 'Thanks for the review. Priya wants the queue kept as it is, and Priya will check it tomorrow.', 20),
+      handoff('13', people.kavya, 'Kavya asked for a narrow-window check before the review.', 30),
+      handoff('14', people.samLee, 'Sam asked me to rerun the sidebar check.', 40, { kind: 'team-request', approvedBy: people.samOrtiz }),
+      run('15', { prompt: 'Arjun said the badge looks fine. Dev agrees.' }, 50),
+      { requestId: id('16'), prompt: '', terminated: true, linkedCompletion: { handoffId: id('19') },
+        frames: [{ seq: 1, type: 'done', at: clock + 60, text: 'Orchestrator 1 · Reply received\n\nI agree with Dev that the quiet badge reads better. Dev also asked for the plain heading.' }] },
+      handoff('17', people.arjun, longText, 70),
+      handoff('18', people.arjun, 'Thanks for the review. Arjun wants the badge quiet, and Arjun will check it tomorrow.', 80),
+      handoff('19', people.arjun, '    Arjun asked me to check this indented line.\n\n```\nArjun\n```\n\nDone with `Arjun` and [Arjun](https://example.test/arjun).', 120),
+      handoff('20', people.arjun, 'Arjun Patel asked about the viewer, and I agree with Arjun’s note.', 100),
+      handoff('21', people.arjun, 'Arjun asked for the narrow layout and Dev approved sharing it with the team.', 110, { kind: 'team-request', approvedBy: people.dev }),
+    ];
+    await workbench.refresh();
+    const message = n => `document.querySelector('[data-message-id="${id(n)}:user"]')`;
+    const report = `document.querySelector('[data-message-id="${id('16')}:handoff-completion"]')`;
+    await until(() => evaluate(`!!${message('19')} && !!${message('21')} && !!${report}`));
+    await until(() => evaluate(`!!${report}.querySelector('.person-mention img')?.complete || ${inlineBefore}`));
+    const shot = async name => writeFile(path.join(output, name), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    const center = async selector => evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    const click = async selector => { await evaluate(`${selector}.scrollIntoView({ block: 'center' })`); const { x, y } = await center(selector);
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); };
+    const key = async (key, code, keyCode, text) => {
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, ...(text ? { text } : {}) });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode }); };
+    await evaluate(`${message('11')}.scrollIntoView({ block: 'start' }); document.querySelector('.messages').scrollTop -= 20`);
+    await shot(`desktop-inline-people${inlineBefore ? '-before' : ''}.png`);
+    await evaluate(`${report}.scrollIntoView({ block: 'center' })`);
+    await shot(`desktop-inline-people-reply${inlineBefore ? '-before' : ''}.png`);
+    await call('Emulation.setDeviceMetricsOverride', { width: 520, height: 760, deviceScaleFactor: 2, mobile: false });
+    await evaluate(`${message('11')}.scrollIntoView({ block: 'start' }); document.querySelector('.messages').scrollTop -= 20`);
+    await shot(`desktop-inline-people-narrow${inlineBefore ? '-before' : ''}.png`);
+    if (inlineBefore) { console.log('Captured the before state.'); break fixture; }
+
+    // Narrow: the photo and the name stay together on one line.
+    const together = await evaluate(`(() => { const button = ${message('11')}.querySelector('.person-mention');
+      const img = button.querySelector('img').getBoundingClientRect(); const text = document.createRange(); text.selectNodeContents(button.lastChild);
+      const rects = [...text.getClientRects()]; const mid = r => r.top + r.height / 2;
+      return { lines: button.getClientRects().length, aligned: rects.every(r => Math.abs(mid(r) - mid(img)) < 4), wrapped: ${message('11')}.querySelectorAll('p')[1].getClientRects().length };
+    })()`);
+    assert.deepEqual({ lines: together.lines, aligned: together.aligned }, { lines: 1, aligned: true });
+    await call('Emulation.setDeviceMetricsOverride', { width: 920, height: 900, deviceScaleFactor: 2, mobile: false });
+    await evaluate(`${message('11')}.scrollIntoView({ block: 'center' })`);
+
+    // An ordinary handoff has no person row; the agent, worktree and time stay.
+    const first = await evaluate(`(() => { const m = ${message('11')}; const buttons = [...m.querySelectorAll('.person-mention')];
+      const paragraphs = m.querySelectorAll('p'); const rest = m.querySelector('.person-mention-rest');
+      return { header: !!m.querySelector('.agent-handoff-label .person-button'), origin: m.querySelector('.agent-handoff-origin').textContent.includes('Agent · Fixture worker'),
+        time: !!m.querySelector('.agent-message-time'), label: m.getAttribute('aria-label'),
+        count: buttons.length, name: buttons[0]?.textContent, aria: buttons[0]?.getAttribute('aria-label'), photo: !!buttons[0]?.querySelector('img[alt=""]'),
+        inParagraph: buttons[0]?.parentElement === paragraphs[0], laterPlain: paragraphs[1].querySelectorAll('button').length,
+        restText: rest?.textContent, restSize: rest && getComputedStyle(rest).fontSize,
+        code: m.querySelector('p code')?.textContent, link: m.querySelector('p a')?.textContent, linkButtons: m.querySelectorAll('a button').length,
+        task: m.querySelector('.task-reference')?.textContent, initials: m.querySelectorAll('.messages .person-avatar, p .person-avatar').length };
+    })()`);
+    assert.deepEqual(first, { header: false, origin: true, time: true, label: 'Arjun Mehta’s agent · Fixture worker', count: 1, name: 'Arjun',
+      aria: 'View Arjun Mehta’s profile', photo: true, inParagraph: true, laterPlain: 0, restText: ' Mehta', restSize: '0px',
+      code: 'Arjun', link: 'Arjun’s notes', linkButtons: 0, task: 'LUCI-12', initials: 0 });
+
+    // The photo fits the existing line, and hover or focus does not move the text.
+    const metrics = `(() => { const p = ${message('11')}.querySelector('p'); const b = p.querySelector('.person-mention'); const img = b.querySelector('img').getBoundingClientRect();
+      const r = p.getBoundingClientRect(); const range = document.createRange(); range.selectNodeContents(p);
+      return { height: r.height, line: parseFloat(getComputedStyle(p).lineHeight), inside: img.top >= r.top && img.bottom <= r.bottom,
+        text: [...range.getClientRects()].map(x => [x.left, x.top, x.width].map(v => Math.round(v * 10) / 10).join()).join('|') }; })()`;
+    const rest = await evaluate(metrics);
+    assert.equal(rest.height, rest.line, 'a one-line paragraph keeps the paragraph line height');
+    assert.ok(rest.inside);
+    const { x, y } = await center(`${message('11')}.querySelector('.person-mention')`);
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    assert.equal((await evaluate(metrics)).text, rest.text, 'hover keeps the text in place');
+    await evaluate(`${message('11')}.querySelector('.person-mention').focus()`);
+    assert.equal((await evaluate(metrics)).text, rest.text, 'focus keeps the text in place');
+
+    // Copy keeps the original words, including the hidden surname.
+    assert.equal(await evaluate(`(() => { const s = getSelection(); s.selectAllChildren(${message('11')}.querySelectorAll('p')[1]); const text = s.toString(); s.removeAllRanges(); return text; })()`),
+      'The original now loads when you open a preview. I agree with Arjun Mehta’s suggestion to show loading beside the filename, and Arjun wants Arjun kept in code and Arjun’s notes kept as a link. Arjun also mentioned LUCI-12.');
+    assert.equal(await evaluate(`(() => { const s = getSelection(); s.selectAllChildren(${message('11')}.querySelector('p')); const text = s.toString(); s.removeAllRanges(); return text; })()`),
+      'Arjun asked me to check the image viewer.');
+
+    // Mouse opens the existing profile, outside the paragraph; Escape returns focus to the mention.
+    const dialog = `document.querySelector('dialog.person-profile[open]')`;
+    await click(`${message('11')}.querySelector('.person-mention img')`);
+    await until(() => evaluate(`${dialog}?.querySelector('.person-bio')?.textContent === 'Designs the image viewer.'`));
+    assert.deepEqual(await evaluate(`({ parent: ${dialog}.parentElement === document.body, name: ${dialog}.querySelector('h3').textContent,
+      handle: ${dialog}.querySelector('.person-profile-heading p').textContent, photo: !!${dialog}.querySelector('.person-avatar.large img') })`),
+      { parent: true, name: 'Arjun Mehta', handle: '@arjun', photo: true });
+    assert.deepEqual(profileRequests.at(-1), { id: people.arjun.id, handle: 'arjun' });
+    await shot('desktop-inline-people-profile.png');
+    await key('Escape', 'Escape', 27);
+    await until(() => evaluate(`!${dialog}`));
+    assert.equal(await evaluate(`document.activeElement === ${message('11')}.querySelector('.person-mention')`), true);
+    // Keyboard opens it too.
+    await key('Enter', 'Enter', 13, '\r');
+    await until(() => evaluate(`!!${dialog}`));
+    await key('Escape', 'Escape', 27);
+    await until(() => evaluate(`!${dialog}`));
+    assert.equal(await evaluate(`document.activeElement === ${message('11')}.querySelector('.person-mention')`), true);
+
+    // No photo: the first name alone, still opening the saved identity without a lookup.
+    const requests = profileRequests.length;
+    assert.deepEqual(await evaluate(`(() => { const m = ${message('12')}; const b = [...m.querySelectorAll('.person-mention')];
+      return { header: m.querySelector('.agent-handoff-label .person-button')?.textContent ?? null, count: b.length, name: b[0]?.textContent, photo: !!b[0]?.querySelector('img'),
+        width: b[0] && Math.round(b[0].getBoundingClientRect().width) <= Math.round((() => { const r = document.createRange(); r.selectNodeContents(b[0]); return r.getBoundingClientRect().width; })()) }; })()`),
+      { header: null, count: 1, name: 'Priya', photo: false, width: true });
+    await click(`${message('12')}.querySelector('.person-mention')`);
+    await until(() => evaluate(`${dialog}?.textContent.includes('No public handle yet.')`));
+    assert.equal(profileRequests.length, requests);
+    await key('Escape', 'Escape', 27);
+    await until(() => evaluate(`!${dialog}`));
+
+    // A photo that fails leaves the name alone, with no person row above the message.
+    await until(() => evaluate(`!${message('13')}.querySelector('.person-mention img')`));
+    assert.deepEqual(await evaluate(`({ header: !!${message('13')}.querySelector('.agent-handoff-label .person-button'), name: ${message('13')}.querySelector('.person-mention')?.textContent })`),
+      { header: false, name: 'Kavya' });
+
+    // Two participants named Sam are ambiguous, and a person's own prompt is not scanned.
+    assert.deepEqual(await evaluate(`({ sam: ${message('14')}.querySelectorAll('.person-mention').length, header: ${message('14')}.querySelector('.agent-handoff-label .person-button')?.textContent,
+      prompt: ${message('15')}.querySelectorAll('.person-mention').length })`), { sam: 0, header: 'SLSam Lee', prompt: 0 });
+
+    // A linked reply keeps its attribution and names the account that sent the original message.
+    assert.deepEqual(await evaluate(`(() => { const m = ${report}; const b = [...m.querySelectorAll('.person-mention')];
+      return { label: m.querySelector('.agent-handoff-label').textContent.startsWith('Orchestrator 1 · Reply received'), count: b.length, name: b[0]?.textContent,
+        photo: !!b[0]?.querySelector('img'), aria: b[0]?.getAttribute('aria-label') }; })()`),
+      { label: true, count: 1, name: 'Dev', photo: true, aria: 'View Dev Malhotra’s profile' });
+    await evaluate(`${report}.scrollIntoView({ block: 'center' })`);
+    await click(`${report}.querySelector('.person-mention')`);
+    await until(() => evaluate(`${dialog}?.querySelector('[role="alert"]')?.textContent.includes('This handle now belongs to someone else.')`));
+    assert.equal(await evaluate(`${dialog}.querySelector('h3').textContent`), 'Dev Malhotra');
+    await click(`${dialog}.querySelector('[aria-label="Close dialog"]')`);
+    await until(() => evaluate(`!${dialog}`));
+    assert.equal(await evaluate(`document.activeElement === ${report}.querySelector('.person-mention')`), true);
+
+    // Ordinary agent handoffs carry agent metadata only; a person named in the prose gets the one
+    // photo there. A team request keeps its owner above the message and names only the approver inline.
+    const identity = n => evaluate(`(() => { const m = ${message(n)}; const header = m.querySelector('.agent-handoff-label .person-button');
+      return { header: header?.textContent ?? null, headerPhoto: !!header?.querySelector('.person-avatar img'), origin: m.querySelector('.agent-handoff-origin').textContent.replace(/ · \\d+ days ago$/, ''),
+        mentions: [...m.querySelectorAll('.person-mention')].map(b => b.textContent), photos: m.querySelectorAll('img[src*="fixture-avatar/arjun"]').length }; })()`);
+    const agent = 'Agent · Fixture worker';
+    // Opening mention.
+    assert.deepEqual(await identity('11'), { header: null, headerPhoto: false, origin: agent, mentions: ['Arjun'], photos: 1 });
+    // A later mention.
+    assert.deepEqual(await identity('18'), { header: null, headerPhoto: false, origin: agent, mentions: ['Arjun'], photos: 1 });
+    // The owner named only in an indented block, a fenced block, inline code and a link: no mention, no person row.
+    assert.deepEqual(await identity('19'), { header: null, headerPhoto: false, origin: agent, mentions: [], photos: 0 });
+    // "Arjun Patel" is someone else and stays literal; the later "Arjun’s" is the owner.
+    assert.deepEqual(await identity('20'), { header: null, headerPhoto: false, origin: agent, mentions: ['Arjun'], photos: 1 });
+    assert.equal(await evaluate(`${message('20')}.querySelector('p').textContent`), 'Arjun Patel asked about the viewer, and I agree with Arjun’s note.');
+    // Team request: the owner keeps the person row with their photo, the approver is named inline.
+    assert.deepEqual(await identity('21'), { header: 'Arjun Mehta', headerPhoto: true, origin: 'Approved by Dev Malhotra', mentions: ['Dev'], photos: 1 });
+    assert.deepEqual(await identity('14'), { header: 'SLSam Lee', headerPhoto: false, origin: 'Approved by Sam Ortiz', mentions: [], photos: 0 });
+
+    // A collapsed long handoff renders its plain preview; expanding shows the mention.
+    assert.deepEqual(await evaluate(`(() => { const m = ${message('17')}; const preview = m.querySelector('.message-preview:not(.message-measure)');
+      return { collapsed: !!preview, mentions: m.querySelectorAll('.person-mention').length, startsWith: preview?.textContent.startsWith('Arjun asked me') }; })()`),
+      { collapsed: true, mentions: 0, startsWith: true });
+    assert.deepEqual(await identity('17'), { header: null, headerPhoto: false, origin: agent, mentions: [], photos: 0 });
+    await evaluate(`${message('17')}.querySelector('.message-expand').click()`);
+    await until(() => evaluate(`${message('17')}.querySelectorAll('p .person-mention').length === 1`));
+    assert.deepEqual(await identity('17'), { header: null, headerPhoto: false, origin: agent, mentions: ['Arjun'], photos: 1 });
+    await evaluate(`${message('17')}.querySelector('.message-expand').click()`);
+    await until(() => evaluate(`!${message('17')}.querySelector('.person-mention')`));
+    await evaluate(`${message('18')}.scrollIntoView({ block: 'start' }); document.querySelector('.messages').scrollTop -= 20`);
+    await shot('desktop-inline-people-header.png');
+    console.log('PASS: ordinary agent cards show agent metadata only, each person\'s photo appears once per message and opens their profile by mouse and keyboard, team requests keep their owner, and ambiguous names, other surnames, prompts, links and code stay plain.');
+    break fixture;
+  }
   if (process.argv.includes('--prompt-whitespace-only')) {
     await call('Emulation.setDeviceMetricsOverride', { width: 680, height: 720, deviceScaleFactor: 1, mobile: false });
     const first = '    some desktop prompts are displayed as a code block whenever the first paragraph starts with spaces';
@@ -435,6 +641,68 @@ try {
     assert.equal(sent[0].prompt, draft);
     await until(() => evaluate(`!!document.querySelector('[data-message-id="${sent[0].id}:user"] p')`));
     console.log('PASS: saved and new human prompts render accidental indentation as prose, retain selectable and submitted text, and preserve code and attachments.');
+    break fixture;
+  }
+  if (process.argv.includes('--prompt-bubble-only')) {
+    const ids = { short: '01900000-0000-7000-8000-000000000081', wrapped: '01900000-0000-7000-8000-000000000082',
+      image: '01900000-0000-7000-8000-000000000083', file: '01900000-0000-7000-8000-000000000084',
+      handoff: '01900000-0000-7000-8000-000000000085' };
+    const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jHXsAAAAASUVORK5CYII=';
+    queuedRuns = [
+      { requestId: ids.short, prompt: 'Can you check the sidebar spacing?', terminated: true,
+        frames: [{ seq: 1, type: 'done', text: 'The sidebar spacing matches the design reference.' }] },
+      { requestId: ids.wrapped, prompt: 'When the orchestrator reuses a worker for a different task, rename it after the worker’s first successful reply on the new task, keep any name set by hand, and use Activity history only to tell a new assignment from a follow-up.',
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'I’ll rename it once per assignment.' }] },
+      { requestId: ids.image, prompt: 'Please look at the attached images.', imageOnly: true,
+        images: [{ mediaType: 'image/png', dataBase64: pixel, name: 'Screenshot 2026-12-23 at 7.25.37 PM.png' }],
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'The screenshot shows the current bubble.' }] },
+      { requestId: ids.file, prompt: 'Please look at the attached files.', imageOnly: true, terminated: true, frames: [
+        { seq: 1, type: 'accepted', attachments: [{ id: '01900000-0000-7000-8000-000000000086', name: 'Release notes.pdf',
+          mediaType: 'application/pdf', size: 3, sha256: 'a'.repeat(64), origin: 'upload' }] },
+        { seq: 2, type: 'done', text: 'The release notes are attached.' }] },
+      { requestId: ids.handoff, prompt: 'Fixture handoff', agentHandoff: { sender: 'Fixture worker', message: 'The sidebar fixture passed.' },
+        terminated: true, frames: [{ seq: 1, type: 'done', text: 'Handoff reviewed.' }] },
+    ];
+    await workbench.refresh();
+    const users = [ids.short, ids.wrapped, ids.image, ids.file].map(id => `${id}:user`);
+    await until(() => evaluate(`${JSON.stringify([...users, `${ids.handoff}:user`])}.every(id => document.querySelector('[data-message-id="' + id + '"]'))`));
+    const styles = () => evaluate(`(() => {
+      const read = id => { const node = document.querySelector('[data-message-id="' + id + '"]'), style = getComputedStyle(node);
+        return { background: style.backgroundColor, border: style.borderTopColor, width: style.borderTopWidth, radius: style.borderTopLeftRadius,
+          padding: style.paddingTop + ' ' + style.paddingLeft, shadow: style.boxShadow, blur: style.backdropFilter }; };
+      const text = document.querySelector('[data-message-id="${ids.wrapped}:user"] p'), range = document.createRange();
+      range.selectNodeContents(text);
+      return { users: ${JSON.stringify(users)}.map(read), handoff: read('${ids.handoff}:user'),
+        assistant: getComputedStyle(document.querySelector('[data-message-id="${ids.short}:reply"]')).backgroundColor,
+        image: document.querySelector('[data-message-id="${ids.image}:user"]:not(:has(p)) .message-image-name')?.textContent,
+        file: document.querySelector('[data-message-id="${ids.file}:user"]:not(:has(p)) .message-image-name')?.textContent,
+        lines: new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size };
+    })()`);
+    const bubble = (background, border) => ({ background, border, width: '1px', radius: '12px', padding: '12px 18px', shadow: 'none', blur: 'none' });
+    const capture = async name => {
+      await evaluate(`document.querySelector('[data-message-id="${ids.short}:user"]').scrollIntoView({ block: 'start' })`);
+      await writeFile(path.join(output, `prompt-bubble-${name}.png`), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+      await evaluate(`document.querySelector('[data-message-id="${ids.handoff}:user"]').scrollIntoView({ block: 'center' })`);
+      await writeFile(path.join(output, `prompt-bubble-${name}-handoff.png`), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    };
+    for (const [name, width] of [['normal', 1100], ['narrow', 560]]) {
+      await call('Emulation.setDeviceMetricsOverride', { width, height: 820, deviceScaleFactor: 2, mobile: false });
+      const seen = await styles();
+      for (const user of seen.users) assert.deepEqual(user, bubble('rgb(30, 30, 30)', 'rgb(51, 51, 51)'), `${name} prompt bubble`);
+      assert.deepEqual(seen.handoff, bubble('rgb(30, 30, 30)', 'rgb(199, 163, 62)'), 'the handoff shares the fill and keeps its gold rim');
+      assert.equal(seen.assistant, 'rgba(0, 0, 0, 0)', 'replies stay unboxed');
+      assert.equal(seen.image, 'Screenshot 2026-12-23 at 7.25.37 PM.png', 'the image-only prompt shows only its image');
+      assert.equal(seen.file, 'Release notes.pdf');
+      assert.ok(seen.lines > 1, `${name} long prompt wraps inside the bubble`);
+      await capture(name);
+    }
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'more' }] });
+    const contrast = await styles();
+    for (const user of contrast.users) assert.deepEqual(user, bubble('rgb(37, 37, 37)', 'rgb(119, 119, 119)'), 'increased contrast prompt bubble');
+    assert.deepEqual(contrast.handoff, bubble('rgb(37, 37, 37)', 'rgb(199, 163, 62)'));
+    await capture('contrast');
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-contrast', value: 'no-preference' }] });
+    console.log('PASS: prompt bubbles, including wrapped, image-only and file-only prompts, use the neutral fill and rim, handoffs share the fill with a gold rim, increased contrast keeps its stronger surface, and replies stay unboxed.');
     break fixture;
   }
   if (findOnly) {
@@ -710,13 +978,32 @@ try {
   await until(() => evaluate(`!document.querySelector('.image-hover-preview')`));
   await until(() => evaluate(`!!document.querySelector('.chat-image-modal img')`));
   await evaluate(`document.querySelector('.chat-image-modal [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.chat-image-modal')`));
   historyImage = sent[0].images[0];
-  queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: sent[0].prompt,
+  queuedRuns.push({ requestId: savedImageRequestId, prompt: sent[0].prompt,
     imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: true, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
   await workbench.refresh();
   await until(() => evaluate(`document.querySelectorAll('.message-image').length === 2`));
-  await evaluate(`document.querySelector('.message-image').scrollIntoView({ block: 'center' })`);
-  await until(() => imageReads > 0);
+  const savedImageChip = `[data-message-id="${savedImageRequestId}:user"] .message-image-open`;
+  await until(() => evaluate(`!!document.querySelector('${savedImageChip}:not(:disabled)')`));
+  await evaluate(`document.querySelector('${savedImageChip}').scrollIntoView({ block: 'center' })`);
+  await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+  assert.equal(imageReads, 0, 'scrolling a saved image into view does not fetch the original');
+  const savedImagePoint = await evaluate(`(() => {
+    const rect = document.querySelector('${savedImageChip}').getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  })()`);
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...savedImagePoint });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...savedImagePoint });
+  const savedImageSource = `data:${historyImage.mediaType};base64,${historyImage.dataBase64}`;
+  await until(() => evaluate(`(() => {
+    const image = document.querySelector('.chat-image-modal img');
+    return image?.complete && image.naturalWidth === 40 && image.naturalHeight === 40 &&
+      image.src === ${JSON.stringify(savedImageSource)};
+  })()`));
+  assert.equal(imageReads, 1, 'opening the saved image fetches its original once');
+  await evaluate(`document.querySelector('.chat-image-modal [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.chat-image-modal')`));
   await until(() => evaluate(`document.querySelectorAll('.message.user .message-image-open:not(:disabled)').length === 2`));
   assert.equal(await evaluate(`window.messageEntrances`), 1, 'history refresh cannot replay the entrance or animate older messages');
   assert.equal(await evaluate(`[...document.querySelectorAll('.message.user')].some(message => message.textContent.includes('Please look'))`), false);
@@ -1698,69 +1985,91 @@ try {
   assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message .agent-handoff-origin time')`), true);
   await writeFile(path.join(output, 'queued-agent-message.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
 
+  const handoffMessage = `.message.agent-handoff[data-message-id="${handoffRun.requestId}:user"]`;
   handoffRun.frames.push({ seq: 2, type: 'queue_state', state: 'running' });
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff')?.textContent.includes('Please review')`));
+  await until(() => evaluate(`document.querySelector('${handoffMessage}')?.textContent.includes('Please review')`));
   assert.equal(await evaluate(`!!document.querySelector('.queued-agent-message[open]')`),true,'message stays readable when its queued turn starts');
+  await writeFile(path.join(output, 'running-agent-message.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await until(()=>evaluate(`!document.querySelector('.queued-agent-message')`));
 
-  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff').textContent.includes('Canonical execution')`), false);
+  assert.equal(await evaluate(`document.querySelector('${handoffMessage}').textContent.includes('Canonical execution')`), false);
   handoffRun.terminated = true;
   handoffRun.frames.push({ seq: 3, type: 'done', text: 'Handoff reply.' });
   await workbench.refresh();
   await until(() => evaluate(`!document.querySelector('.queue-message.agent-handoff')`));
-  await evaluate(`document.querySelector('.message.agent-handoff').scrollIntoView({ block: 'center' })`);
-  const handoffStyle = await evaluate(`(() => { const e = document.querySelector('.message.agent-handoff');
+  await evaluate(`document.querySelector('${handoffMessage}').scrollIntoView({ block: 'center' })`);
+  const handoffStyle = await evaluate(`(() => { const e = document.querySelector('${handoffMessage}');
     return { border: getComputedStyle(e).borderTopColor, label: e.querySelector('.agent-handoff-identity').textContent,
       width: e.getBoundingClientRect().width, viewport: innerWidth }; })()`);
   assert.equal(handoffStyle.border, 'rgb(199, 163, 62)');
   assert.equal(handoffStyle.label, 'Agent message · Desktop Distribution Implementation · 1 hr ago');
-  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
+  assert.equal(await evaluate(`document.querySelector('${handoffMessage} time').getAttribute('datetime')`),new Date(handoffAt).toISOString());
   assert.ok(handoffStyle.width <= handoffStyle.viewport);
-  assert.equal(await evaluate(`Boolean(document.querySelector('.agent-handoff-label .lucide-bot'))`), true);
+  assert.equal(await evaluate(`Boolean(document.querySelector('${handoffMessage} .agent-handoff-label .lucide-bot'))`), true);
   handoffRun.agentHandoff.sender = 'Another agent';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-identity')?.textContent === 'Agent message · Another agent · 1 hr ago'`));
+  await until(() => evaluate(`document.querySelector('${handoffMessage} .agent-handoff-identity')?.textContent === 'Agent message · Another agent · 1 hr ago'`));
   handoffRun.agentHandoff.sender = 'Desktop Distribution Implementation';
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
-  handoffRun.agentHandoff.owner = { id: 'fixture-owner', name: 'Ankit Sejwal' };
-  await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .person-button')?.textContent.includes('Ankit Sejwal')`));
-  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .agent-handoff-origin').textContent`), 'Agent · Desktop Distribution Implementation · 1 hr ago');
+  await until(() => evaluate(`document.querySelector('${handoffMessage} .agent-handoff-label')?.textContent.includes('Desktop Distribution Implementation')`));
   assert.ok(await evaluate(`(() => {
-    const label = document.querySelector('.message.agent-handoff .agent-handoff-label');
-    const owner = label.querySelector('.person-button').getBoundingClientRect();
-    const origin = label.querySelector('.agent-handoff-origin').getBoundingClientRect();
+    const label = document.querySelector('${handoffMessage} .agent-handoff-label');
     const sender = label.querySelector('[title="Source worktree unavailable"]').getBoundingClientRect();
     const time = label.querySelector('time').getBoundingClientRect();
-    return owner.bottom <= origin.top && Math.abs(sender.top - time.top) < 2 && time.left - sender.right < 20;
-  })()`), 'owner sits above the agent details, with time immediately after the sender');
+    return Math.abs(sender.top - time.top) < 2 && time.left - sender.right < 20;
+  })()`), 'time sits immediately after the sender');
+  const handoffLabel = `document.querySelector('${handoffMessage} .agent-handoff-label')`;
+  const checkNarrowHandoff = async (origin, filename) => {
+    await evaluate(`${handoffLabel}.style.width = '220px'`);
+    try {
+      const layout = await evaluate(`(() => {
+        const label = ${handoffLabel};
+        const bounds = label.getBoundingClientRect();
+        const time = label.querySelector('time').getBoundingClientRect();
+        return { origin: label.querySelector('.agent-handoff-origin').textContent, width: bounds.width,
+          fits: label.scrollWidth <= label.clientWidth && time.left >= bounds.left && time.right <= bounds.right &&
+            time.top >= bounds.top && time.bottom <= bounds.bottom };
+      })()`);
+      assert.deepEqual(layout, { origin, width: 220, fits: true }, 'attribution and timestamp fit the narrow label');
+      await writeFile(path.join(output, filename), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
+    } finally {
+      await evaluate(`${handoffLabel}.style.removeProperty('width')`);
+    }
+  };
+  await checkNarrowHandoff('Agent message · Desktop Distribution Implementation · 1 hr ago', 'agent-handoff-narrow.png');
+
+  const ordinaryHandoff = handoffRun.agentHandoff;
+  handoffRun.agentHandoff = { ...ordinaryHandoff, kind: 'team-request',
+    owner: { id: '01900000-0000-7000-8000-000000000141', name: 'Fixture Owner', handle: null, avatarUrl: null },
+    approvedBy: { id: '01900000-0000-7000-8000-000000000142', name: 'Fixture Approver', handle: null, avatarUrl: null } };
+  await workbench.refresh();
+  await until(() => evaluate(`document.querySelector('${handoffMessage} .person-button')?.textContent.includes('Fixture Owner')`));
+  assert.equal(await evaluate(`document.querySelector('${handoffMessage} .agent-handoff-origin').textContent`), 'Approved by Fixture Approver · 1 hr ago');
   assert.ok(await evaluate(`(() => {
-    const label = document.querySelector('.message.agent-handoff .agent-handoff-label');
-    label.style.width = '220px';
-    const bounds = label.getBoundingClientRect();
-    const time = label.querySelector('time').getBoundingClientRect();
-    const fits = label.scrollWidth <= label.clientWidth && time.right <= bounds.right;
-    label.style.removeProperty('width');
-    return fits;
-  })()`), 'long sender details wrap without a detached or overflowing timestamp');
+    const label = document.querySelector('${handoffMessage} .agent-handoff-label');
+    const owner = label.querySelector('.person-button').getBoundingClientRect();
+    const origin = label.querySelector('.agent-handoff-origin').getBoundingClientRect();
+    return owner.bottom <= origin.top;
+  })()`), 'team request owner sits above the approval details');
+  await checkNarrowHandoff('Approved by Fixture Approver · 1 hr ago', 'team-request-narrow.png');
   await writeFile(path.join(output, 'agent-handoff.png'), Buffer.from((await call('Page.captureScreenshot')).data, 'base64'));
   console.log('PASS: yellow agent handoff border and sender label survive queue, running and completed history; queue actions remain.');
+  handoffRun.agentHandoff = ordinaryHandoff;
   const longHandoff = Array.from({ length: 30 }, (_, i) => `Handoff line ${i + 1}`).join('\n');
   handoffRun.agentHandoff.message = longHandoff;
   await workbench.refresh();
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff')?.textContent.includes('Handoff line 30')`));
-  await until(() => evaluate(`document.querySelector('.message.agent-handoff .message-expand')?.textContent === 'Read more'`));
-  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.message.agent-handoff .message-preview')).webkitLineClamp`), '10');
-  await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
-  assert.equal(await evaluate(`document.querySelector('.message.agent-handoff .message-expand').getAttribute('aria-expanded')`), 'true');
-  assert.ok(await evaluate(`document.querySelector('.message.agent-handoff').innerText.includes('Handoff line 30')`));
-  await evaluate(`document.querySelector('.message.agent-handoff .message-expand').click()`);
+  await until(() => evaluate(`document.querySelector('${handoffMessage}')?.textContent.includes('Handoff line 30')`));
+  await until(() => evaluate(`document.querySelector('${handoffMessage} .message-expand')?.textContent === 'Read more'`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${handoffMessage} .message-preview')).webkitLineClamp`), '10');
+  await evaluate(`document.querySelector('${handoffMessage} .message-expand').click()`);
+  assert.equal(await evaluate(`document.querySelector('${handoffMessage} .message-expand').getAttribute('aria-expanded')`), 'true');
+  assert.ok(await evaluate(`document.querySelector('${handoffMessage}').innerText.includes('Handoff line 30')`));
+  await evaluate(`document.querySelector('${handoffMessage} .message-expand').click()`);
   handoffRun.agentHandoff.message = 'Please review the handoff styling.';
   await workbench.refresh();
-  await until(() => evaluate(`!document.querySelector('.message.agent-handoff .message-expand')`));
+  await until(() => evaluate(`!document.querySelector('${handoffMessage} .message-expand')`));
   // Hover actions stay inside their message, close to assistant text, and below the composer.
   for (const role of ['user', 'assistant']) {
     const selector = `.message.${role} [aria-label="Tag this message"]`;
@@ -1868,7 +2177,9 @@ try {
   assert.equal(sent.at(-1).replyTo.messageId, '01900000-0000-7000-8000-000000000001');
   assert.equal(sent.at(-1).images.length, 1);
   assert.equal((await measure()).draft, '');
-  await evaluate(`document.querySelector('.message .message-reference').click()`);
+  const sentTag = `[data-message-id="${sent.at(-1).id}:user"] .message-reference`;
+  await until(() => evaluate(`!!document.querySelector('${sentTag}')`));
+  await evaluate(`document.querySelector('${sentTag}').click()`);
   await until(() => evaluate(`document.querySelector('.message-reference-text')?.textContent === 'Original saved message'`));
   await evaluate(`document.querySelector('dialog[open] [aria-label="Close dialog"]').click()`);
   await mentionDraft('Explain the agent response');
@@ -1907,17 +2218,30 @@ try {
   assert.equal((await measure()).draft, '!git status');
   assert.equal(await evaluate(`!!document.querySelector('${tagChip}')`), true);
   await evaluate(`document.querySelector('[aria-label="Remove tagged message"]').click()`);
-  queuedRuns = queuedRuns.filter(run => run.requestId !== '01900000-0000-7000-8000-000000000005');
-  queuedRuns.push({ requestId: '01900000-0000-7000-8000-000000000005', prompt: 'Can you explain this screenshot?',
+  queuedRuns = queuedRuns.filter(run => run.requestId !== savedImageRequestId);
+  queuedRuns.push({ requestId: savedImageRequestId, prompt: 'Can you explain this screenshot?',
     imageCount: 1, imageNames: ['First screenshot.png'], imageOnly: false, terminated: true, frames: [{ seq: 1, type: 'done', text: 'Saved image fixture.' }] });
   await workbench.refresh();
   await mentionDraft('Can we make this clearer?');
-  await evaluate(`document.querySelector('[data-message-id="01900000-0000-7000-8000-000000000005:user"] [aria-label="Tag this message"]').click()`);
+  await evaluate(`document.querySelector('[data-message-id="${savedImageRequestId}:user"] [aria-label="Tag this message"]').click()`);
   await until(() => evaluate(`!!document.querySelector('${tagChip} .message-reference')`));
   assert.equal(await evaluate(`document.querySelector('${tagChip} img')`), null, 'the composer shows a chip, not the original image or text');
+  const beforeTaggedImageReads = imageReads;
+  const originalMessage = 'dialog[open]:has(.message-reference-text)';
+  const taggedImageChip = `${originalMessage} .message-image-open`;
   await evaluate(`document.querySelector('${tagChip} .message-reference').click()`);
-  await until(() => evaluate(`!!document.querySelector('dialog[open] .message-image-thumbnail')`));
-  await evaluate(`document.querySelector('dialog[open] [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!!document.querySelector('${taggedImageChip}:not(:disabled)')`));
+  assert.equal(imageReads, beforeTaggedImageReads, 'opening the original message does not fetch its image');
+  await evaluate(`document.querySelector('${taggedImageChip}').click()`);
+  await until(() => evaluate(`(() => {
+    const image = document.querySelector('.chat-image-modal img');
+    return image?.complete && image.naturalWidth > 0 && image.src === ${JSON.stringify(savedImageSource)};
+  })()`));
+  assert.equal(imageReads, beforeTaggedImageReads + 1);
+  await evaluate(`document.querySelector('.chat-image-modal [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!document.querySelector('.chat-image-modal') && !!document.querySelector('${originalMessage} .message-image-thumbnail')`));
+  await evaluate(`document.querySelector('${originalMessage} [aria-label="Close dialog"]').click()`);
+  await until(() => evaluate(`!document.querySelector('${originalMessage}')`));
   await evaluate(`document.querySelectorAll('.error-toast .notice-dismiss').forEach(button => button.click())`);
   await until(() => evaluate(`!document.querySelector('.error-toast')`));
   await evaluate(`(() => {
@@ -1969,7 +2293,7 @@ try {
   await until(() => evaluate(`document.querySelector('${pastedMessage} .pasted-message-text')?.textContent === ${JSON.stringify(pasted)}`));
   await evaluate(`document.querySelector('${pastedMessage} .message-expand').click()`);
   assert.equal(await evaluate(`document.querySelector('${pastedMessage} .message-expand').getAttribute('aria-expanded')`), 'false');
-  const queuedPasteId = '01900000-0000-7000-8000-000000000099';
+  const queuedPasteId = '01900000-0000-7000-8000-000000000100';
   savedPastes.set(queuedPasteId, sent.at(-1));
   connection.view.presence.runtime.features.push('pasted-text-previews');
   queuedRuns.push({ requestId: queuedPasteId, prompt: 'Please read the attached files.',

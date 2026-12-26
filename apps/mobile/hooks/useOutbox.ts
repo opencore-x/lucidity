@@ -6,7 +6,7 @@ import { isPhoto, transferAttachment, withUploadIds } from '@/lib/outboxTransfer
 import { getSharedRoomClient, type AskCallbacks, type LucidRoomClient } from '@/lib/roomClient';
 import { useComputerStore } from '@/stores/computerStore';
 import { useOutboxStore } from '@/stores/outboxStore';
-import { recoverOrSendCode } from '@/lib/savedCodeDelivery';
+import { recoverOrSendCode, verifiedCodeWritesFor } from '@/lib/savedCodeDelivery';
 
 /** Connection trouble clears by itself, so a message can wait for it. Other blocks need the user. */
 export const queuesFor = (available: Availability) =>
@@ -116,7 +116,18 @@ export function dispatchSavedCode(input: {
       if (item.revision !== undefined && item.revision !== revision)
         throw new OutboxRejected('This conversation changed. Your message is saved for review.');
     },
-    save: wire => useOutboxStore.getState().patch(item.id, { sent: { ...context, wire } }),
+    verified: {
+      provider: () => verifiedCodeWritesFor(client),
+      target: () => {
+        const { account } = useOutboxStore.getState();
+        const presence = client.getComputerPresence();
+        if (AppState.currentState === 'active' && account && presence?.computer?.id === item.computerId &&
+            presence.readOnly === false && presence.runtime?.features.includes('durable-delivery') &&
+            client.availability('code').canSend)
+          return { accountId: account, computerId: item.computerId, protocol: presence.runtime.protocol };
+      },
+    },
+    save: (wire, frozen) => useOutboxStore.getState().patch(item.id, { sent: { ...context, wire, frozen } }),
     receipt: async wire => {
       if (!client.getComputerPresence()?.runtime?.features.includes('durable-delivery'))
         throw new OutboxRejected('Update your computer to confirm this saved message before retrying.');

@@ -115,12 +115,14 @@ timestamps so reconnecting does not make an old message appear new. Legacy linke
 replies can lack trusted sender metadata; do not reconstruct identity from their prose.
 
 In iPhone Code, render the worker's report body with the transcript Markdown renderer
-and keep the sender, outcome, and time above the disclosure. Compact a generated
-continuation only when its saved provenance and envelope agree. Keep a person's
-actual next action visible. When a receipt is replayed, fold it in the transcript
-only if its handoff ID and payload match. Independent requests can return identical
-text. On iPhone, place the avatar, name, and robot attribution above the bordered
-body. An attribution-only continuation needs no bordered container.
+and keep the sender, outcome, and time above the disclosure. Hide a generated
+continuation prompt only when its saved provenance and envelope agree. Keep it
+in history and show the continuation's activity, output, and any authorized next
+action. When a receipt is replayed, fold it in the transcript only if its handoff
+ID and payload match. Independent requests can return identical text. On iPhone,
+place the avatar, name, and robot attribution above the bordered body. Let the
+disclosure's touch target supply the bottom inset when it ends the bubble. Check
+short, collapsed, and expanded messages so the inset appears only once.
 
 ## Match parsed Markdown blocks to native renderers
 
@@ -696,6 +698,8 @@ The 11 November desktop review found that the shared button hover rule replaced 
 
 The 11 November More-menu check found that closing Settings left keyboard focus on the document. Removing an open dialog did not restore its opener. Capture the focused element before showing a modal, close it during cleanup and restore focus to the connected opener. Exercise opening the dropdown, selecting an action and closing its dialog entirely from the keyboard.
 
+A saved conversation preview makes the live transcript inert. Remove the preview before restoring focus to the transcript. Restoring a selection inside a different editable field can move focus back to that field. Open and dismiss Find from both the transcript and composer to check the two focus paths.
+
 The interrupted-work review on the same day exposed a separate shared-modal gap: only forms supplied body padding, leaving explanations, errors and disclosures against the dialog edge. Give the shared modal a padded body and remove duplicate form insets. List-style pickers may keep their own row gutters. Check loading/error content, expanded evidence and the final action at normal and enlarged zoom, not just a form-only dialog.
 
 React's `autoFocus` can run while a dialog is still hidden. For Quick Open, focus the intended input after `showModal()`, and refocus it when the shortcut is invoked again. Verify immediate typing, repeated invocation and Escape focus restoration without clicking the input.
@@ -729,6 +733,8 @@ The 11 November aurora review found that desktop discarded worker creation/setup
 ## Keep chat history outside the typing render path
 
 The 12 November production-renderer investigation found that draft updates reparsed every historical Markdown message and recreated inline link components. Memoize message Markdown by text and keep its renderer components stable across updates, including fresh objects received over IPC. Compare the same typing workload with short and long histories, and verify existing message links retain their DOM identity through typing and a completed workspace refresh. A faster JavaScript benchmark does not establish smooth scrolling: measure frame delivery separately in the app and a minimal native window.
+
+Saved Find scans can stop at different points under the time budget. When reversing direction, use the selected turn as the cursor. Exercise both directions with different batch sizes and wrap from the oldest saved match back to the loaded transcript.
 
 The 12 November turn-timer review found both chat clients starting their clocks when the activity view mounted. Leaving and reopening a conversation reset the duration, and restored completed replies lost it. Derive duration from daemon timestamps saved with the turn, excluding queued time, and freeze it at the terminal event. View timers should only refresh the display. The [shared timing tests](../packages/shared/src/turnTiming.test.ts), [mobile remount test](../apps/mobile/hooks/useElapsedSeconds.test.ts), and [desktop history tests](../apps/desktop/src/conversation.test.ts) cover reopening, replay, compaction and completion. Legacy history without timestamps has no reliable duration; do not manufacture one from when the user opens it.
 
@@ -784,6 +790,8 @@ hide a missing reset signal.
 ## Keep persistent row controls at the edge and decisions below scrolling content
 
 The 19 November repository-request review found the yellow inbox badge floating inward because invisible hover actions still reserved space after it. Place persistent controls last in the row and keep their position stable when hover actions appear. Approval and decline belong in a separate modal footer so long prompts and short windows cannot push them out of view. The repository request browser fixture checks the resting and hovered badge position, wide/narrow/short-window footer visibility, selection, failed-action retry and opener focus restoration. Its screenshots use synthetic accounts, not live delivery.
+
+In the desktop repository header, let the name use the available width before the account label. Keep the lock beside the visible actions and hide the account text as a unit if it cannot fit on the same line. Check the actual pointer and keyboard focus at narrow width, and retain the full account label in the tooltip.
 
 ## Retain attention styling when adding row metadata
 

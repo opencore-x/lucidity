@@ -34,8 +34,8 @@ export class LocalWorkspaceReader {
     return (await this.endpoint())?.computerId;
   }
 
-  async deviceRosterLink() {
-    const id = await this.computerId();
+  async deviceRosterLink(refresh = false) {
+    const id = await this.computerId(refresh);
     if (!id) return undefined;
     const proof = readDeviceProof(join(this.options.directory ?? join(homedir(), '.lucidity'), COMPUTER_INSTALLATION_PROOF_FILE));
     return proof ? { id, proof } : undefined;

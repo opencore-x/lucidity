@@ -1,4 +1,6 @@
-import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { COMPUTER_PROTOCOL, isHostedApiUrl, isOrdinaryCodeTraceRequest, RELAY_CODE_CONTROLLER_TYPE } from '@lucidity/shared';
+import { RelayCodeController } from './relayCodeController.js';
+import type { VerifiedCodeAdmission } from './verifiedCodeAdmission.js';
 import { daemonCodeTrace } from '../codeTurnTrace.js';
 import { AttachmentPeers } from '../attachments/peers.js';
 import { DEVICE_INSTALLATION_PROOF_HEADER, withSpokenReplyNudge } from '@lucidity/shared';
@@ -7,6 +9,7 @@ import { diskFailure } from '../diskSpace.js';
 import type { AttachmentStore } from '../attachments/store.js';
 import type { AttachmentSessions } from '../attachments/sessions.js';
 import type { CodingProgressChecks } from '../coding/progress.js';
+import { abortTurnForShutdown, finishTurn, recordObservedStop, requestTurnStop, type StopAttribution } from '../coding/turnCancellation.js';
 import type { ChatAttachment, FileUploadMetadata, HarnessFile, WorkspaceIOCommand } from '@lucidity/shared';
 import { WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
 import { recallCommand, type RecallBackend } from '../recall/command.js';
@@ -14,7 +17,9 @@ import type { VideoStore } from '../video/store.js';
 import { publishDurably } from './durablePublish.js';
 import { CodingActivityTracker } from './codingActivity.js';
 import { computerId, computerRuntime } from './computer.js';
-import { DurableTurnQueue } from './turnQueue.js';
+import { DurableTurnQueue, QueuedSteeringUnavailable } from './turnQueue.js';
+import type { TurnHold } from './offlineHold.js';
+import { providerReachable } from './providerReachable.js';
 import type { CodeOrigin } from '../coding/codeOrigin.js';
 import { WorkPausedError, type WorkAdmission } from '../updates/admission.js';
 import { STEER_UNAVAILABLE, type AgentControls } from '../agentControls.js';
@@ -139,7 +144,7 @@ export type CodeHandler = (
     mode?: WorkspaceMode;
     expectedBranch?: string;
   },
-  ctx: { send: (obj: unknown) => void; signal?: AbortSignal },
+  ctx: { send: (obj: unknown) => void; signal?: AbortSignal; hold?: TurnHold },
 ) => Promise<void>;
 
 /** Desktop clone into the person's repository folders: preview, or clone and reply once. */
@@ -177,6 +182,8 @@ export interface DispatchDeps {
   workspaces?: WorkspaceRegistry;
   speech?: Pick<SpeechService, 'transcribe'>;
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
+  /** Set for queued turns: keeps a message that could not reach its provider. */
+  hold?: TurnHold;
   turnQueue?: DurableTurnQueue;
   recordAcceptance?: boolean;
   runtime?: () => ComputerRuntime;
@@ -396,10 +403,18 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   const structured = req.kind === 'ask' && (req.dayPlan ? 'day-plan' : req.projectPlan ? 'project-plan' : undefined);
   let deferTerminal = false;
   let terminal: Record<string, unknown> | undefined;
+  let resultBuffered = false;
   const send = (frame: unknown) => {
     const event = frame as Record<string, unknown>;
     if (deferTerminal && event?.requestId === req.id && (['done', 'error', 'cancelled'].includes(String(event.type)) || ['ask', 'briefing', 'attention'].includes(String(event.kind)))) {
-      terminal ??= event;
+      if (!terminal) {
+        terminal = event;
+        if (req.kind === 'code') {
+          resultBuffered = !signal?.aborted;
+          const controller = inFlight?.get(req.id);
+          if (controller) finishTurn(controller);
+        }
+      }
       return;
     }
     sendFrame(structured ? { ...event, purpose: structured } : frame);
@@ -475,6 +490,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
         requestId: req.id,
         accepted: false,
         message: (error as Error).message,
+        ...(error instanceof QueuedSteeringUnavailable ? { queueSteerUnavailable: error.reason } : {}),
       });
     }
     return;
@@ -745,9 +761,12 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
   if (req.kind === 'cancel') {
     const controller = inFlight?.get(req.targetId);
     if (controller) {
-      controller.abort();
-      // The owner publishes cancellation after the provider and workspace are released.
-    } else {
+      requestTurnStop(deps.turnLogs.runtime, req.targetId, controller, {
+        // Owner controls arrive through the paired room, not through the internal queue.
+        actor: deps.recordAcceptance && req.senderKind === 'human' ? 'owner' : 'unknown',
+      });
+      // Dispatch publishes cancellation after the provider and workspace are released.
+    } else if (!await deps.turnQueue?.cancelWaiting(req.targetId)) {
       await deps.controls?.interrupt(req.targetId);
       // Completion can beat Stop while its terminal frame is lost in transit. Replay
       // the actual outcome so the phone settles without rewriting finished work.
@@ -1026,6 +1045,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (!deps.workspaces) throw new Error('Update Lucidity on the computer to use persistent workers.');
       if (req.command.action === 'set-orchestration-mode' && req.senderKind !== 'human')
         throw new Error('Only a person can change the conversation mode.');
+      if (req.command.action === 'create-role' && req.senderKind !== 'human')
+        throw new Error('Agents create workers with a handoff. Only a person can add one from the sidebar.');
       if (req.command.action === 'continue-run') {
         if (!deps.turnQueue) throw new Error('The computer queue is unavailable.');
         deps.turnQueue.enqueue(deps.workspaces.continuation(req.command));
@@ -1142,7 +1163,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             workerId: req.workerId,
             ...(req.recoveryOf ? { recoveryOf: req.recoveryOf } : {}),
           },
-          { send, signal },
+          { send, signal, ...(deps.hold ? { hold: deps.hold } : {}) },
         ),
       );
     } else {
@@ -1167,7 +1188,11 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     deps.controls?.end(req.id);
     inFlight?.delete(req.id);
     deferTerminal = false;
-    if (signal?.aborted) send({ type: 'cancelled', requestId: req.id });
+    if (signal?.aborted && !resultBuffered && !(req.kind === 'code' && terminal?.type === 'done')) {
+      if (req.kind === 'code' && outerSignal?.aborted && !ownController.signal.aborted)
+        recordObservedStop(deps.turnLogs.runtime, req.id, 'system');
+      send({ type: 'cancelled', requestId: req.id });
+    }
     else if (terminal) send(terminal);
     if (req.kind === 'code') deps.workspaces?.refreshOverview(req);
   }
@@ -1177,6 +1202,13 @@ export type RelayStatus = 'initializing' | 'connecting' | 'registering' | 'ready
   | 'authentication' | 'compatibility' | 'registration_failed' | 'network' | 'stopped';
 
 export interface RoomClientOptions {
+  providerReachable?: (provider: import('@lucidity/shared').ComputerProvider) => Promise<boolean>;
+  skipStoppedCode?: (request: import('@lucidity/shared').CodeRequest) => boolean;
+  /** Experimental controller observation. Without a trusted issuer, writes and receipts remain denied. */
+  verifiedCodeController?: Pick<ConstructorParameters<typeof VerifiedCodeAdmission>[0], 'authority'> & {
+    /** Same-Mac writes keep the last named holder while the relay is away. */
+    retainHolder?: boolean;
+  };
   codeOrigin?: CodeOrigin;
   modelLoadouts?: boolean;
   workspaceIO?: (command: WorkspaceIOCommand) => Promise<unknown>;
@@ -1216,6 +1248,8 @@ export interface RoomClientOptions {
   vault: Vault;
   /** Daemon-shutdown signal; aborts in-flight runs and stops reconnecting. */
   signal?: AbortSignal;
+  /** How long one dial may wait for the relay's upgrade reply. Tests shorten it. */
+  handshakeTimeoutMs?: number;
   logger?: (msg: string) => void;
   /** Handle `code` turns (M7). Absent → coding disabled. */
   codeHandler?: CodeHandler;
@@ -1247,9 +1281,11 @@ export interface RoomClientOptions {
 }
 
 export interface RoomClientHandle {
+  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'> & Pick<RelayCodeController, 'relayReachable' | 'holder'>;
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
+  stopActiveAgentTurn(id: string, attribution: StopAttribution): boolean;
   /** Steer a queued agent message into the turn running in its conversation. Resolves the joined
    * turn's ID, or undefined when nothing is running and the message stays queued. */
   steerQueued(id: string, joining?: (activeId: string) => void): Promise<string | undefined>;
@@ -1289,6 +1325,11 @@ const MAX_BACKOFF_MS = 30_000;
 // it only ticks while readyState is OPEN. So we also sweep on a timer and re-dial whenever no
 // live socket exists and no attempt is already armed.
 const REDIAL_WATCHDOG_MS = 30_000;
+
+// A network switch after TCP connects but before the upgrade reply leaves the socket CONNECTING
+// with no 'close' or 'error'. needsRedial treats that as a live dial and the heartbeat has not
+// started, so only a limit on the handshake itself gets the daemon back into the room.
+const HANDSHAKE_TIMEOUT_MS = 15_000;
 
 /**
  * Should we dial again right now? Pure so the "daemon never came back" class of bug is
@@ -1387,9 +1428,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   } = opts;
   const log = opts.logger ?? ((m: string) => console.error(`[room] ${m}`));
   const identity = opts.computerId ?? computerId();
+  const observeController = !!opts.verifiedCodeController && opts.updateReadiness?.managed === true &&
+    !!opts.workspaces && !!opts.admission && isHostedApiUrl(config.apiUrl) && /^luc_pc_[a-f0-9]{64}$/.test(config.apiKey);
   const url =
     roomUrl(config.apiUrl, config.machineName) +
-    `&device=${encodeURIComponent(identity)}` + (opts.updateReadiness ? '&registration=routed' : '');
+    `&device=${encodeURIComponent(identity)}` + (opts.updateReadiness ? '&registration=routed' : '') +
+    (observeController ? '&codeController=1' : '');
   const askContext = (query?: string) => loadAskContext(config, vault, query, opts.recall, opts.memoryContext);
   const briefingContext = () => loadBriefingContext(config, vault, opts.memoryContext);
   const turnLogs = opts.turnLogs ?? new TurnLogStore();
@@ -1603,12 +1647,16 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     return pending;
   };
   durableQueue = new DurableTurnQueue({
+    skipStoppedCode: opts.skipStoppedCode,
     codeOrigin: opts.codeOrigin,
     admission: opts.admission,
     dir: turnLogs.queueDirectory(),
     logs: turnLogs,
     lanes: executionLanes,
-    sendRaw,
+    sendRaw: (frame) => {
+      sendRaw(frame);
+      if ((frame as { waiting?: unknown }).waiting) codingActivity.receive(frame);
+    },
     ready: (request) => {
       if (request.kind === 'code' && request.scheduledTaskId && config.scheduledWork === false) return false;
       if (!opts.models || !opts.providerHealth || !opts.onProviderHealth) return true;
@@ -1626,10 +1674,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         return true; // Dispatch reports an invalid saved session with its normal receipt.
       }
     },
-    execute: (request) =>
+    offline: { reachable: opts.providerReachable ?? providerReachable },
+    execute: (request, hold) =>
       dispatch(JSON.stringify(request), {
         recordAcceptance: false,
         queue: undefined,
+        hold,
       }),
     steer: opts.controls
       ? (targetId, prompt, images) => opts.controls!.steer(targetId, prompt, images)
@@ -1637,6 +1687,11 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   });
   turnLogs.reconcile((id) => durableQueue!.owns(id));
   durableQueue.wake();
+  const relayCodeController = observeController ? new RelayCodeController(identity, COMPUTER_PROTOCOL, opts.updateReadiness!.version, {
+    admission: opts.admission!, workspaces: opts.workspaces!, logs: turnLogs, queue: durableQueue,
+    authority: opts.verifiedCodeController?.authority,
+    retainHolder: opts.verifiedCodeController?.retainHolder,
+  }) : undefined;
 
   if (opts.speech) {
     // Never resume another account's queued commands after replacing credentials.
@@ -1709,6 +1764,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function connect(): void {
     if (stopped) return;
     const ws = new WebSocket(url, {
+      handshakeTimeout: opts.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS,
       headers: { Authorization: `Bearer ${config.apiKey}`,
         ...(opts.installationProof ? { [DEVICE_INSTALLATION_PROOF_HEADER]: opts.installationProof } : {}) },
     });
@@ -1725,7 +1781,9 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
     ws.on('open', () => {
+      durableQueue?.nudge();
       if (stopped || socket !== ws) { ws.terminate(); return; }
+      relayCodeController?.opened();
       if (!readiness) attempt = 0;
       telemetry.record('open', url);
       if (readiness) {
@@ -1764,7 +1822,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         : data.toString();
       if (opts.updateReadiness && socket === ws && raw.length < 32_768) {
         try {
-          const ready = DaemonUpdateReadySchema.safeParse(JSON.parse(raw));
+          const frame = JSON.parse(raw);
+          if (frame?.type === RELAY_CODE_CONTROLLER_TYPE) {
+            if (registered) relayCodeController?.accept(frame);
+            return;
+          }
+          const ready = DaemonUpdateReadySchema.safeParse(frame);
           if (ready.success) {
             if (registered || registrationTimedOut || ready.data.nonce !== readinessNonce ||
                 ready.data.version !== opts.updateReadiness.version) return;
@@ -1779,6 +1842,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
             }
             if (ready.data.computerId !== identity) return;
             registered = true;
+            relayCodeController?.connected(readinessNonce);
             clearTimeout(registrationTimer);
             attempt = 0;
             opts.updateReadiness.status?.('ready');
@@ -1803,6 +1867,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       }
       if (stopped || socket !== ws) return;
       socket = null;
+      if (code === 4400 || code === 4401 || code === 4403) relayCodeController?.revoke();
+      else relayCodeController?.disconnect();
       opts.updateReadiness?.changed(false);
       readiness?.status?.(code === 4401 || code === 4403 ? 'authentication' :
         code === 4400 ? 'compatibility' : code === 1011 || registrationTimedOut ? 'registration_failed' : 'network');
@@ -1824,6 +1890,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       // Arm it here too; scheduleReconnect is a no-op when an attempt is already pending,
       // so the ordinary error-then-close path still dials exactly once.
       socket = null;
+      if (/server response: (401|403)\b/i.test(err.message)) relayCodeController?.revoke();
+      else relayCodeController?.disconnect();
       opts.updateReadiness?.changed(false);
       ws.terminate();
       scheduleReconnect();
@@ -1848,11 +1916,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   function stop(): void {
     if (stopped) return;
     stopped = true;
+    relayCodeController?.revoke();
     opts.updateReadiness?.status?.('stopped');
     opts.updateReadiness?.changed(false);
     captures?.stop();
     durableQueue?.stop();
-    for (const controller of inFlight.values()) controller.abort();
+    for (const [id, controller] of inFlight) abortTurnForShutdown(turnLogs.runtime, id, controller);
     clearInterval(redialWatchdog);
     clearInterval(activityTimer);
     unsubscribeHealth?.();
@@ -1872,13 +1941,22 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   }
   if (!stopped) connect();
 
-  return { stop, push: sendRaw, pushRepos, enqueueCode(request) {
+  const gate = relayCodeController?.gate;
+  const verifiedCodeAdmission = gate && {
+    get fence() { return gate.fence; },
+    get relayReachable() { return relayCodeController!.relayReachable; },
+    holder: () => relayCodeController!.holder(),
+    route: gate.route.bind(gate),
+  };
+  return { stop, push: sendRaw, pushRepos, verifiedCodeAdmission, enqueueCode(request) {
     if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');
     const parsed = HarnessRequestSchema.parse(request);
     if (parsed.kind !== 'code' || !(parsed.agentMessage || parsed.teamRequest || parsed.agentContinuationOf || parsed.scheduledTaskId) || parsed.senderKind !== 'agent')
       throw new Error('Expected an attributed Code agent message.');
     durableQueue!.enqueue(parsed);
-  }, cancelQueued: id => durableQueue!.cancelUnstarted(id), async steerQueued(id, joining) {
+  }, cancelQueued: id => durableQueue!.cancelUnstarted(id),
+    stopActiveAgentTurn: (id, attribution) => !stopped && !signal?.aborted &&
+      requestTurnStop(turnLogs.runtime, id, inFlight.get(id), attribution), async steerQueued(id, joining) {
     const activeId = durableQueue!.runningBeside(id);
     if (!activeId) return undefined;
     joining?.(activeId);

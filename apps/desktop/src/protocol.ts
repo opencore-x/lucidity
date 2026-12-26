@@ -20,6 +20,7 @@ export interface ConnectionView {
   signInRequired?: boolean;
   presence: ComputerPresence | null;
   localComputerId?: string;
+  directReadEvidence?: import('@lucidity/shared').DirectReadEvidence[];
   message?: string;
   device?: import('@lucidity/shared').ControlDeviceProfile & { id: string };
 }
@@ -90,6 +91,7 @@ export interface QueuedPrompt {
   at?: number;
   delivery?: Message['delivery'];
   replyTo?: ConversationSource;
+  waitingForInternet?: boolean;
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   fileNames?: string[];
   imageCount?: number;
@@ -112,6 +114,8 @@ export interface Workspace {
   /** Parent for a temporary Worker assignment in an Agent worktree. */
   assignedByWorkspaceId?: string;
   canChangeOrchestration?: boolean;
+  /** The computer can create this repository's Orchestrators and Workers with their role. */
+  canCreateRoles?: boolean;
   mcpScope?: string;
   mcp?: import('./mcpInventory.js').McpInventoryState;
   conversationRevision?: string;
@@ -134,6 +138,7 @@ export interface Workspace {
   queueManuallyPaused?: boolean;
   queueBlocked?: boolean;
   queueChecking?: boolean;
+  checkingRepositoryPermissions?: boolean;
   canReorderQueue?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
@@ -158,11 +163,13 @@ export interface Workspace {
   canQueue?: boolean;
   canArchive?: boolean;
   hasActiveTurn?: boolean;
+  activeTurnId?: string;
   stopping?: boolean;
   preparing?: boolean;
   preparationError?: string;
   lifecycle?: WorktreeOperation;
   canSteerQueued?: boolean;
+  queueSteeringBlocked?: 'linked-reply';
   canEditQueued?: boolean;
   composerNotice?: string;
   toolsAvailable?: boolean;
@@ -192,6 +199,8 @@ export interface Snapshot {
   workReady?: boolean;
   attachmentReconnect?: number;
   restoringWorkspaces?: boolean;
+  /** Offline, and this Mac refused to list its conversations. */
+  localAccessRefused?: boolean;
   desktopNavigation?: { accountId: string; computerId: string; connection: number };
   usage?: SubscriptionUsage;
   workspaces: Workspace[];
@@ -252,6 +261,9 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   loadChatImage: { input: Requests['prepareChatAttachment']['input']; output: import('./chatImageDownload.js').ChatImageDownload };
   saveChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
   revealChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  quickLookAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  chatAttachmentFileMenu: { input: Requests['prepareChatAttachment']['input']; output: boolean };
+  dragChatAttachment: { input: Requests['prepareChatAttachment']['input']; output: boolean };
   copyChatImage: { input: Requests['prepareChatAttachment']['input']; output: void };
   readChatAttachment: { input: { workspaceId: string; command: import('@lucidity/shared').AttachmentReadCommand }; output: import('@lucidity/shared').AttachmentReadResult };
   addRepositoryFolders: { input: void; output: { id: string; path: string }[] | null };
@@ -343,10 +355,15 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   announcementTargets: { input: { workspaceIds: string[] }; output: { workspaces: Workspace[]; errors: Record<string, string> } };
   sendAnnouncement: { input: { workspaceId: string; text: string }; output: { requestId: string } };
   snapshot: { input: void; output: Snapshot };
+  resendSnapshot: { input: void; output: void };
   chooseRepository: { input: void; output: Snapshot | null };
   activate: { input: { workspaceId: string }; output: Snapshot };
   olderHistory: { input: { workspaceId: string }; output: Snapshot };
-  newTask: { input: { workspaceId: string; asOrchestrator?: boolean }; output: Snapshot };
+  conversationSearch: { input: { workspaceId: string; revision: string; token: string; search: import('@lucidity/shared').ConversationSearchRequest };
+    output: import('@lucidity/shared').ConversationSearchResult };
+  cancelConversationSearch: { input: { token: string }; output: void };
+  /** `role` creates from the sidebar: a standalone Orchestrator, or a Worker of the selected Orchestrator. */
+  newTask: { input: { workspaceId: string; asOrchestrator?: boolean; role?: 'orchestrator' | 'worker' }; output: Snapshot };
   archiveWorkspace: { input: { workspaceId: string }; output: Snapshot };
   renameWorkspace: { input: { workspaceId: string; title: string }; output: Snapshot };
   setOrchestrationMode: { input: { workspaceId: string; mode: 'direct' | 'orchestrator' }; output: Snapshot };
@@ -394,7 +411,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
     output: { snapshot: Snapshot; text: string; images?: HarnessImage[]; files?: HarnessFile[]; uploadedFiles?: import('./documentTypes.js').UploadedDocument[] };
   };
   steerQueued: {
-    input: { workspaceId: string; promptId: string };
+    input: { workspaceId: string; promptId: string; expectedActiveId?: string };
     output: Snapshot;
   };
   terminalOpen: {
@@ -444,7 +461,9 @@ export type HostEvent =
   | { type: 'connection'; connection: ConnectionView }
   | { type: 'repositoryFolderScan'; scan: RepositoryFolderScan }
   | { type: 'prepareClose' }
-  | { type: 'snapshot'; snapshot: Snapshot }
+  | { type: 'snapshot'; snapshot: Snapshot; sequence?: number }
+  /** `snapshot.workspaces` holds only the changed worktrees; `order` names all of them. */
+  | { type: 'snapshotChanges'; snapshot: Snapshot; sequence: number; order: string[] }
   | {
       type: 'terminal';
       workspaceId: string;

@@ -122,6 +122,8 @@ export type ComputerFeature =
   | 'workspaces'
   | 'workspace-io'
   | 'workspace-models'
+  /** Workspace `create-role`: a new Orchestrator, or a Worker attached to one before its first message. */
+  | 'worktree-roles'
   | 'repo-settings'
   | 'worktree-delete'
   | 'turn-queue'

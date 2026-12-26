@@ -1,6 +1,6 @@
 import { withAttachment, withDecisions, type ChatAttachment, type DecisionSet, type ProviderFailure } from '@lucidity/shared';
 import type { RetryNotice } from '@/lib/retryStatus';
-import { hasTurnBody, needsReplyRecovery, restoreCachedTurn } from '@/lib/turnRecovery';
+import { hasSavedReplyOutcome, hasTurnBody, needsReplyRecovery, restoreCachedTurn, settleReplyRecovery } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
 import { attachmentEcho } from '@/lib/attachmentPayload';
 import { restoreVideoDraft } from '@/lib/videoDraft';
@@ -25,7 +25,7 @@ import { Alert, AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { useAuth } from '@clerk/clerk-expo';
 import type { ComputerProvider, WorkspaceMode } from '@lucidity/shared';
-import { sessionProvider, withSpokenReplyNudge } from '@lucidity/shared';
+import { computerAvailability, sessionProvider, withSpokenReplyNudge } from '@lucidity/shared';
 import { useEnvStore, ROOM_API_URL } from '@/stores/envStore';
 import {
   LucidRoomClient,
@@ -40,6 +40,9 @@ import {
   type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
+import { installedMobileLanOwner } from '../modules/paired-lan';
+import { usePairedLanEnrollment } from './usePairedLanEnrollment';
+import { useReadsOnLanOnly } from './useReadsOnLanOnly';
 import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
 import { getControlDevice, currentControlDevice } from '@/lib/controlDevice';
 import { COMPUTER_RELEASE_ID } from '@/lib/computer-release';
@@ -136,6 +139,9 @@ export interface AskMessage {
   failure?: ProviderFailure;
   /** An uncertain predecessor keeps this queued instruction held for review. */
   blockedBy?: string;
+  /** The computer's queue is paused, or this message is waiting there for internet. */
+  paused?: boolean;
+  waiting?: boolean;
   /** Keep an idle submission in chat while delivery and startup are pending. */
   submittedWhileIdle?: boolean;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
@@ -235,6 +241,7 @@ function useLucidAskState() {
   const { getToken, userId: accountId } = useAuth();
   const canReadConfig = useComputerAvailability('getConfig').canSend;
   const canReadRepos = useComputerAvailability('repos').canSend;
+  const readsOnLanOnly = useReadsOnLanOnly();
   const getTokenRef = React.useRef(getToken);
   getTokenRef.current = getToken;
 
@@ -376,10 +383,15 @@ function useLucidAskState() {
     void useDaemonConfigStore.getState().activate(accountId);
   }, [accountId]);
 
+  usePairedLanEnrollment(accountId, deviceId, getTokenRef);
+
   React.useEffect(() => {
-    if (!url || !accountId) return;
+    if (!url || !accountId || !deviceId) return;
+    const lanOwner = installedMobileLanOwner();
     const client = new LucidRoomClient({
       url,
+      pairedLan: lanOwner && { owner: lanOwner, accountId, deviceId },
+      indicatorScope: { accountId, deviceId },
       getToken: () => getTokenRef.current(),
       getInstallationProof: getDeviceInstallationProof,
       recorderStore: fileFlightRecorderStore(accountId), // durable ledger (#314); the client stays expo-agnostic
@@ -431,7 +443,7 @@ function useLucidAskState() {
       if (clientRef.current === client) clientRef.current = null;
       client.close();
     };
-  }, [url, accountId]);
+  }, [url, accountId, deviceId]);
 
   // Re-dial when the app returns to the foreground (the #1 real drop: backgrounded long
   // enough that the socket went stale). We can't trust `status` here — a background freeze
@@ -465,12 +477,16 @@ function useLucidAskState() {
     if (canReadRepos) clientRef.current?.listRepos(setRepos);
   }, [canReadRepos]);
   React.useEffect(() => {
-    if (canReadConfig) useDaemonConfigStore.getState().hydrate();
-  }, [canReadConfig]);
+    if (canReadConfig || readsOnLanOnly) useDaemonConfigStore.getState().hydrate();
+  }, [canReadConfig, readsOnLanOnly]);
 
   // Diagnostics accessors for the dev transparency panel — stable identities that read
   // the live client on demand (the panel polls; we never re-render the screen per event).
   const getSnapshot = React.useCallback(() => clientRef.current?.snapshot() ?? null, []);
+  const getCodeConnection = React.useCallback((computerId?: string) => {
+    if (!accountId || !deviceId || useComputerStore.getState().account !== accountId) return;
+    return clientRef.current?.codeConnectionInput({ accountId, deviceId, computerId });
+  }, [accountId, deviceId]);
   const getDiagLog = React.useCallback(() => clientRef.current?.getDiagLog() ?? [], []);
   // The durable per-message ledger (#314) — every prompt turn's lifecycle keyed by requestId.
   const getLedger = React.useCallback(() => clientRef.current?.getLedger() ?? [], []);
@@ -608,14 +624,16 @@ function useLucidAskState() {
       const patch = (fn: (m: AskMessage) => AskMessage) =>
         setSessions((prev) => ({
           ...prev,
-          [session]: (prev[session] ?? []).map((m) => (m.id === lucidId ? fn(m) : m)),
+          [session]: (prev[session] ?? []).map((m) =>
+            m.id === lucidId && (session === CHAT_SESSION || !hasSavedReplyOutcome(m)) ? fn(m) : m),
         }));
       // The conversation moved to another provider after this turn started. Its session belongs
       // to the provider left behind, so recording it would quietly undo the switch.
       const movedOn = () => {
         const msgs = sessionsRef.current[session] ?? [];
         const at = msgs.findIndex((m) => m.id === lucidId);
-        return at >= 0 && msgs.slice(at + 1).some((m) => m.role === 'notice' && !!m.handoff);
+        return at >= 0 && ((session !== CHAT_SESSION && hasSavedReplyOutcome(msgs[at]!)) ||
+          msgs.slice(at + 1).some((m) => m.role === 'notice' && !!m.handoff));
       };
 
       // A turn can bounce back from a lull — 'interrupted' (a drop/timeout the client is still
@@ -680,6 +698,8 @@ function useLucidAskState() {
             state: state === 'running' ? 'streaming' : 'queued',
             note: held?.message,
             blockedBy: held?.blockedBy,
+            paused: held?.paused,
+            waiting: held?.waiting,
             lastSeq: seq ?? m.lastSeq,
           }));
         },
@@ -826,7 +846,7 @@ function useLucidAskState() {
         // A late replay delta can still resume it (see `prep`), so nothing is latched shut.
         onGaveUp: () => {
           flush();
-          patch((m) => ({ ...m, state: 'incomplete' }));
+          patch(settleReplyRecovery);
           settleTurnRef.current(session, lucidId);
         },
         // A genuine daemon error — keep any partial text, surface the message as a note.
@@ -973,7 +993,7 @@ function useLucidAskState() {
   }, [hydrated, outboxLoaded, status, daemonConnected, syncInflightTurns]);
   React.useEffect(() => {
     if (hydrated && outboxLoaded && status === 'open' && daemonConnected) syncInflightTurns(true);
-  }, [receiptKey, hydrated, outboxLoaded, status, daemonConnected, syncInflightTurns]);
+  }, [receiptKey, checkoutContexts, hydrated, outboxLoaded, status, daemonConnected, syncInflightTurns]);
   // A bubble showing a turn as running with nothing subscribed to it has no trigger left to
   // wait for, so look again every minute. Subscribed turns are the room client's own watchdog.
   React.useEffect(() => {
@@ -1550,7 +1570,9 @@ function useLucidAskState() {
   const refreshMainHistory = React.useCallback(async (repoId: string, initialCache?: AskMessage[], invalidated = false) => {
     const client = clientRef.current;
     const computerId = useComputerStore.getState().presence?.computer?.id;
-    if (!client?.availability('checkout-history', undefined, true).canSend || !computerId || mainClearing.current.has(repoId)) return;
+    if (!client || !computerId || mainClearing.current.has(repoId)) return;
+    const onLan = client.readsOnLanOnly();
+    if (!onLan && !client.availability('checkout-history', undefined, true).canSend) return;
     const key = historyKey(accountId, computerId, repoId);
     const version = mainVersions.current.get(repoId) ?? 0;
     const inScope = () => {
@@ -1560,7 +1582,8 @@ function useLucidAskState() {
     };
     return mainLoads.current.run(key, async () => {
       if (!inScope()) return;
-      const command = { action: 'history' as const, checkout: true, repoId, open: true };
+      // Opening a checkout goes through the relay. A LAN read takes it as it is.
+      const command = { action: 'history' as const, checkout: true, repoId, ...(onLan ? {} : { open: true }) };
       const cached = initialCache ?? sessionsRef.current[repoId] ?? [];
       const head = await readCheckoutHead({ command, fetch: command => client.workspaces(command), active: inScope,
         canImport: () => client.availability('workspaces').canSend, computerId,
@@ -1606,9 +1629,22 @@ function useLucidAskState() {
   React.useEffect(() => () => mainPages.clear(), [mainPages]);
 
   const historyComputer = useComputerStore(s => s.presence?.computer?.id);
-  const canReadHistory = useComputerAvailability('pull').canSend;
-  useConversationRefresh(hydrated && viewing && modeFor(viewing) === 'in-place'
-    ? JSON.stringify([accountId, historyComputer, viewing]) : null, canReadHistory,
+  const canReadHistory = useComputerStore(s => computerAvailability(
+    s.presence && { ...s.presence, readOnly: false },
+    s.status === 'open' ? 'online' : s.status === 'idle' ? 'checking' : 'offline',
+    'checkout-history',
+  ).canSend);
+  const resumeQueued = React.useCallback(async (session: string, lucidId: string): Promise<void> => {
+    const message = sessionsRef.current[session]?.find((m) => m.id === lucidId && m.state === 'queued');
+    const client = clientRef.current;
+    if (!client || !message?.requestId)
+      throw new Error('This message is no longer queued or your computer is disconnected.');
+    await client.controlQueued(message.requestId, 'resume');
+    await refreshMainHistory(session).catch(() => {});
+  }, [refreshMainHistory]);
+
+  const historyRefresh = useConversationRefresh(hydrated && viewing && modeFor(viewing) === 'in-place'
+    ? historyKey(accountId, historyComputer, viewing) : null, canReadHistory || readsOnLanOnly,
   React.useCallback(async () => { if (viewing) await refreshMainHistory(viewing); }, [viewing, refreshMainHistory]));
 
   React.useEffect(() => clientRef.current?.subscribeCodeHistory(scope => {
@@ -1680,6 +1716,7 @@ function useLucidAskState() {
       sessions,
       checkoutContexts,
       mainPages,
+      historyRefresh,
       sessionIds,
       status,
       closeCode,
@@ -1713,6 +1750,7 @@ function useLucidAskState() {
       stop,
       steer,
       steerQueued,
+      resumeQueued,
       dropQueued,
       queuedTurns,
       closeSession,
@@ -1721,6 +1759,7 @@ function useLucidAskState() {
       providerOf,
       cloneRepo,
       getSnapshot,
+      getCodeConnection,
       getDiagLog,
       getLedger,
       sendIncident,
@@ -1729,6 +1768,7 @@ function useLucidAskState() {
       sessions,
       checkoutContexts,
       mainPages,
+      historyRefresh,
       sessionIds,
       status,
       closeCode,
@@ -1762,6 +1802,7 @@ function useLucidAskState() {
       stop,
       steer,
       steerQueued,
+      resumeQueued,
       dropQueued,
       queuedTurns,
       closeSession,
@@ -1770,6 +1811,7 @@ function useLucidAskState() {
       providerOf,
       cloneRepo,
       getSnapshot,
+      getCodeConnection,
       getDiagLog,
       getLedger,
       sendIncident,

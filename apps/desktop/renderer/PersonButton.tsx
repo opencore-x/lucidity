@@ -23,7 +23,7 @@ export function PersonButton({ person, onProfile }: { person: ParticipantIdentit
   </>;
 }
 
-function PersonProfile({ person, onClose }: { person: ParticipantIdentity; onClose: () => void }) {
+export function PersonProfile({ person, onClose }: { person: ParticipantIdentity; onClose: () => void }) {
   const [profile, setProfile] = useState<PublicProfile>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);

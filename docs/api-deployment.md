@@ -38,6 +38,18 @@ The deployment account needs write access to `/opt/apps/lucidity-api` and the ex
 
 To enable Cloudflare Web Analytics on the public Lucidity product page, put the `lucidity.build` site's public beacon token in `CLOUDFLARE_WEB_ANALYTICS_TOKEN` in `api.env` before deploying. Obtain it from [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/get-started/) under Manage site. Use the value shown in the browser snippet, never an API credential. Verify the beacon runs at `https://lucidity.build/` and that the setup page does not load it.
 
+For homepage traffic, open the `lucidity.build` site in Web Analytics and report
+page views with Host `lucidity.build`, Path `/`, and Exclude Bots set to Yes.
+Compare complete UTC days using the same filters before and after a rollout.
+Use Referer for external sources when the browser provides one.
+[Web Analytics dimensions](https://developers.cloudflare.com/web-analytics/data-metrics/dimensions/)
+
+Use the `lucidity.my` zone's HTTP requests for `/` on `lucidity.my` and
+`www.lucidity.my` to check that the legacy addresses are still receiving
+traffic and returning redirects. Those edge counts include automated requests.
+The DNS-only `lucidity.build` homepage reports through the browser beacon.
+[Cloudflare zone analytics](https://developers.cloudflare.com/analytics/faq/about-analytics/)
+
 The action records the runner's public IPv4 address, temporarily adds only that `/32` to inbound SSH port 22, and removes it in an `always()` cleanup step with retries. Pre-existing entries are preserved. It never opens SSH to all addresses, and it verifies the saved host key rather than trusting an in-job key scan. If a runner disappears before cleanup can execute, remove the temporary `/32` printed by the firewall step using the [DigitalOcean remove-rules command](https://docs.digitalocean.com/reference/doctl/reference/compute/firewall/remove-rules/).
 
 On 25 October 2026, all three secrets and three variables above were configured and verified in the `production-api` environment, with deployments restricted to the `main` branch. The workflow becomes available for automatic production deployment after it reaches `main`. The previously reported hosted-runner billing block remains external to the workflow; build/deploy failures are not ignored. The separate Mac mini runner project is not a dependency of this workflow.

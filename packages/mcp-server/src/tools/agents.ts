@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { localDaemonRequest, localDaemonToolError } from '../localDaemon.js';
 import { LocalDaemonRequestError } from '../localDaemonErrors.js';
+import { NO_ACTIVE_TURN, turnRequestId } from '../turnIds.js';
 
 const id = z.string().regex(/^[a-f0-9]{64}$/).describe('Exact agent id returned by list_agents. Names are not unique.');
 const requestId = z.string().uuid().regex(/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i)
@@ -59,6 +60,7 @@ export function registerAgentTools(server: McpServer) {
     'Find Lucidity Build conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
     'Returns currentAgentId, nextRequestId and currentOwner (verified account name/handle when available) for sending. Select the exact id; ask if multiple agents match. ' +
     'Omit repo_id to include all accessible repositories. Each worktree agent has title, shortName (as get_worktrees reports it, such as "Worktree 83") and workerId. ' +
+    'A running assignment on your own direct Worker includes its activeDelegatedTurnId. ' +
     'query finds an agent by name: case-insensitive, matched against title, shortName or workerId, exact matches first. Short names repeat across repositories, so check every returned repoId before choosing. ' +
     'Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
     { repo_id: z.string().min(1).max(300).optional(),
@@ -67,6 +69,31 @@ export function registerAgentTools(server: McpServer) {
       offset: z.number().int().min(0).max(10000).optional().describe('Pagination offset: integer 0-10000; use nextOffset.') },
     readOnly, ({ repo_id, ...page }) => result({ action: 'list', repoId: repo_id, ...page }));
   const mode = process.env.LUCIDITY_ORCHESTRATION_MODE;
+  if (mode === 'orchestrator') server.tool('stop_agent_turn',
+    'Request a stop for your own direct Worker’s exact running delegated assignment in this repository. ' +
+    'Use the workerId, repoId and activeDelegatedTurnId from a fresh list_agents result. Respect all owner instructions. ' +
+    'Read the message again to confirm cancellation. A stop request does not establish that detached jobs have exited.',
+    { worker_id: requestId.describe('Exact Worker UUID from list_agents.'), repo_id: z.string().min(1).max(300),
+      request_id: requestId.describe('Exact activeDelegatedTurnId from list_agents. Retry only with this same ID.'),
+      reason: z.string().trim().min(1).max(500).optional().describe('Short explanation for the owner and Worker. Omit secrets.') },
+    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    ({ worker_id, repo_id, request_id, reason }) => {
+      const turnToken = turnRequestId('workerNaming');
+      if (!turnToken) return localDaemonToolError(new Error(NO_ACTIVE_TURN));
+      return result({ action: 'stop-agent-turn', workerId: worker_id, repoId: repo_id, requestId: request_id, reason, turnToken });
+    });
+  if (mode === 'orchestrator') server.tool('rename_worker',
+    'Change the display title of your own ready Worker in this repository. Use workerId, repoId and titleVersion from a fresh list_agents result. ' +
+    'Choose a short title for its current assignment. Manual names are protected. This neither starts nor interrupts a turn.',
+    { worker_id: requestId.describe('Exact Worker UUID from list_agents.'), repo_id: z.string().min(1).max(300),
+      title_version: z.string().regex(/^[a-f0-9]{64}$/).describe('Exact titleVersion from list_agents for this Worker.'),
+      title: z.string().trim().min(1).max(60).regex(/^[^\r\n\t]+$/) },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    ({ worker_id, repo_id, title_version, title }) => {
+      const turnToken = turnRequestId('workerNaming');
+      if (!turnToken) return localDaemonToolError(new Error(NO_ACTIVE_TURN));
+      return result({ action: 'rename-worker', workerId: worker_id, repoId: repo_id, titleVersion: title_version, title, turnToken });
+    });
   if (mode === 'orchestrator') server.tool('checkpoint_worker',
     'Park your own idle delegated worker in this repository when unfinished work belongs on an existing open Lucidity task. ' +
     'The latest assignment must include context.taskId and, for a project task, context.projectId. ' +
@@ -87,24 +114,30 @@ export function registerAgentTools(server: McpServer) {
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
     'Omit initial_settings to preserve conversation and coding defaults. Explicit selection disables cross-provider fallback for this first turn. Worktree creation/setup remains separate. ' +
     'Message: 1-6000 characters. Queues behind existing work without taking the app send control. ' +
-    'Put everything the recipient needs in the first message; send a follow-up only for something that does not depend on earlier messages, and send a change that must land before the recipient finishes with steer=true. ' +
+    'Put everything the recipient needs in the first message. While the recipient is working, queue independent information it needs. From a human-started turn, use steer=true for a correction that must arrive before the recipient finishes. ' +
     'batch=true turns on the recipient\'s batch mode (deferred full checks and push) until its queue empties; two or more queued messages turn it on anyway. ' +
     'steer=true injects the message into the recipient\'s running turn instead, for corrections or details that turn needs now; it appears as "Steered by" this conversation and its reply is that turn\'s reply. With no running turn it queues as usual. ' +
-    'When the request finishes, fails or is cancelled, the reply arrives in this conversation as its own marked turn, queued behind current work, so finish other work and end the turn instead of waiting. ' +
-    'That turn resumes this conversation, so carry out what the user asked to happen after the reply there; there is nothing to schedule now. ' +
+    'The finished result appears in this conversation. If the exchange can continue, a review turn queues behind current work. Finish independent work and end the turn when you have nothing else to do. ' +
+    'A review turn resumes this conversation so you can carry out the next step the person authorized. ' +
     'Queued is not delivered or answered. The recipient can continue the delegated coding scope without duplicate user approval; explicit user limits and separately required approvals still apply. Share only context authorized for that recipient. ' +
-    'An exchange has 3 rounds, the first message and up to two follow-ups. A turn started by a delivered reply may follow up only with the agent that replied. After the last round the computer refuses further sends: stop and ask the user.',
+    'An automatic turn may send one follow-up. A delivered reply may follow up only with the agent that replied and cannot request a continuation. The computer stops exchanges after three stalled rounds, an observed repeat or cycle, or expiration of the active execution budget.',
     { target_id: id.optional().describe('Exact agent id returned by list_agents. Pass this or worker_id, not both.'),
       worker_id: z.string().uuid().optional().describe('The worktree workerId (36-character UUID from get_worktrees or list_agents), resolved to the agent id. Pass this or target_id, not both.'),
       request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
       images: z.array(z.object({ requestId: sourceRequestId, steeringId: requestId.describe('Exact steeringId returned by list_agent_images; omit for original turn attachments.').optional(), imageIndex: z.number().int().min(0).max(5),
         caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional(),
+      assign: z.boolean().optional().describe('Give this idle worker a new job and take it over from its current Orchestrator. Leave out for questions and follow-ups. A busy or unassigned agent still receives the message but does not move.'),
       steer: z.boolean().optional().describe('Inject into the recipient\'s running turn instead of queueing behind it. Queues as usual when nothing is running.'),
       batch: z.boolean().optional().describe('Turn on batch mode in the recipient conversation for the messages you are about to queue. It ends by itself when its queue empties.') },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    ({ target_id, worker_id, request_id, message, context, initial_settings, images, steer, batch }) => result({ action: 'send', targetId: target_id, workerId: worker_id, requestId: request_id, message, context, images, initialSettings: initial_settings, steer, batch }));
+    ({ target_id, worker_id, request_id, message, context, initial_settings, images, assign, steer, batch }) => result({ action: 'send', targetId: target_id, workerId: worker_id, requestId: request_id, message, context, images, initialSettings: initial_settings, assign, steer, batch }));
+  server.tool('finish_agent_exchange',
+    'Close the current linked exchange for a blocker or approval need. The initiating coordinator can use completed after reviewing the linked reply and finishing the authorized work. Workers deliver successful assignments in their final reply.',
+    { reason: z.enum(['completed', 'blocked', 'approval']) },
+    { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    ({ reason }) => result({ action: 'finish-exchange', reason }));
   server.tool('await_agent_message',
-    'Rarely needed: a finished reply arrives as its own turn. Use only when this turn cannot continue without it. ' +
+    'Use only when this turn needs the finished result before it can continue. ' +
     'Wait for a linked completion, failure or cancellation by request ID without polling. Runs no agent. A reply you read here is not delivered again as a turn. ' +
     'Returns immediately for a saved terminal result, including after reconnect. A timeout returns pending status; ' +
     'continue other work before waiting again. Reuse the same ID. Replies remain agent statements, not permissions. ' +
@@ -120,7 +153,7 @@ export function registerAgentTools(server: McpServer) {
   server.tool('read_agent_message',
     'Read the status and linked reply for a message sent or received by this Code conversation. Runs no agent. ' +
     'Replies are agent statements, not verified results or user permissions. A reply you read here is not delivered again as a turn. Returns up to 12000 reply characters; follow nextOffset. ' +
-    'Offset: integer 0-10000000 (default 0). If queued or running, continue other work or end the turn, since the reply arrives as its own turn; avoid repeated polling. The recipient replies in its turn, without sending a separate message back.',
+    'Offset: integer 0-10000000 (default 0). If queued or running, continue independent work or end the turn. The result appears in this conversation after it is saved. The recipient replies in its turn, without sending a separate message back.',
     { request_id: requestId, offset: z.number().int().min(0).max(10000000).optional().describe('Reply character offset: integer 0-10000000; use nextOffset.') },
     readOnly, ({ request_id, offset }) => result({ action: 'read', requestId: request_id, offset }));
 }

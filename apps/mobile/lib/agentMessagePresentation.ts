@@ -1,4 +1,4 @@
-import type { AgentHandoff } from '@lucidity/shared';
+import { isContinuationNotice, type AgentHandoff } from '@lucidity/shared';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 
 export const AGENT_PREVIEW_LINES = 10;
@@ -28,7 +28,6 @@ export function agentMessageMeta(handoff: AgentHandoff, at: number | undefined, 
 }
 
 const outcomes = ['Reply received', 'Cancelled', 'Could not finish'] as const;
-const continuationNotice = /^(Another agent replied|A request to another agent was cancelled|Another agent could not finish): ("(?:[^"\\]|\\.)*"), request ([\da-f-]+)(?: \(round \d+ of \d+, first request [\da-f-]+\))?\.$/;
 
 /** Display-only projection. The saved text still backs Copy, exports and message sources. */
 export function agentCardContent(message: Pick<AskMessage, 'linkedAgentReply' | 'linkedAgentHandoffId' | 'text' | 'agentHandoff'>) {
@@ -43,30 +42,19 @@ export function agentCardContent(message: Pick<AskMessage, 'linkedAgentReply' | 
     return { label: 'Agent report', body: message.text };
   }
 
-  const handoff = message.agentHandoff;
-  if (!handoff) return undefined;
-  // The daemon also attaches continuationOf to a person's authorized next action. Only its
-  // generated envelope, carrying the same request ID, can be replaced by an attribution row.
-  const notice = handoff.sender === 'Lucidity' && handoff.continuationOf && handoff.message === message.text
-    ? continuationNotice.exec(message.text) : null;
-  if (notice && notice[3] === handoff.continuationOf) {
-    try {
-      const sender = (JSON.parse(notice[2]) as string).trim() || 'Worker';
-      const status = notice[1] === 'Another agent replied' ? outcomes[0]
-        : notice[1] === 'A request to another agent was cancelled' ? outcomes[1] : outcomes[2];
-      return { label: `Linked continuation · ${sender} · ${status}`, body: '' };
-    } catch {
-      // Keep an unfamiliar saved envelope readable as its original message.
-    }
-  }
-  return { body: message.text };
+  return message.agentHandoff ? { body: message.text } : undefined;
 }
 
-/** Fold repeated report cards in the iPhone transcript without removing saved messages. */
-export function distinctAgentReports(messages: AskMessage[]): AskMessage[] {
+function isGeneratedContinuationPrompt(message: AskMessage): boolean {
+  return message.role === 'user' && message.agentHandoff?.message === message.text && isContinuationNotice(message.agentHandoff);
+}
+
+/** Omit generated prompts and replayed reports from the iPhone transcript view. */
+export function visibleCodeAgentMessages(messages: AskMessage[]): AskMessage[] {
   const seen = new Set<string>();
   const visible: AskMessage[] = [];
   for (const message of messages) {
+    if (isGeneratedContinuationPrompt(message)) continue;
     if (message.linkedAgentReply && message.linkedAgentHandoffId) {
       const key = `${message.linkedAgentHandoffId}:${message.text}`;
       if (seen.has(key)) continue;

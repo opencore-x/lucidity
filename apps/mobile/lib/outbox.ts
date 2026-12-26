@@ -1,5 +1,5 @@
-import { unconfirmedCodeError, type CodeRequest } from '@lucidity/shared';
-import type { ComputerProvider, ProviderHandoff, WorkspaceMode } from '@lucidity/shared';
+import { unconfirmedCodeError, type CodeRequest, type ComputerProvider, type FrozenCodeSend,
+  type ProviderHandoff, type WorkspaceMode } from '@lucidity/shared';
 import { attachmentEcho } from './attachmentPayload';
 import type { ComposerImage } from './imageAttachments';
 import type { AskCallbacks } from './roomClient';
@@ -14,6 +14,7 @@ export interface DispatchContext {
   mode?: WorkspaceMode;
   expectedBranch?: string;
   wire?: CodeRequest;
+  frozen?: FrozenCodeSend;
 }
 
 /** A message that stays on the phone until the computer confirms it has it. */

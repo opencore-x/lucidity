@@ -13,10 +13,15 @@ import type { ChatSurface as NativeChatSurface } from '@/components/native/lucid
 import type { LucidComposerHandle } from '@/components/native/LucidComposer';
 import { tabBarHiddenDuringScroll, useTabBarStore } from '@/stores/tabBarStore';
 import { codeReplyMessageId } from './codeMessageReply';
-import { agentCardContent, distinctAgentReports } from './agentMessagePresentation';
+import { agentCardContent, visibleCodeAgentMessages } from './agentMessagePresentation';
 import * as codeTaskLinks from './codeTaskLinks';
+import * as codeReferences from './codeReferences';
 import * as chatTranscript from './chat-transcript';
 import * as historyGap from './historyGap';
+import * as turnRecovery from './turnRecovery';
+import { HistoryPages, type WorkspaceSnapshot } from '@lucidity/shared';
+import { checkoutMessages } from './checkoutHistory';
+import { workerHistory, workerRunMessages } from './workerHistory';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,6 +29,7 @@ const compile = (path: string) => ts.transpileModule(readFileSync(new URL(path, 
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 const source = compile('../components/native/lucidChat.tsx');
+const androidSource = compile('../components/native/lucidChat.android.tsx');
 
 // Use the installed Expo event adapter. SwiftUI sends these through onGlobalEvent, not
 // as two arguments to the modifier listener.
@@ -49,6 +55,7 @@ const { createViewModifierEventListener } = expoModifierModule<{
 
 type Modifier = { name: string; value: unknown };
 type Props = React.ComponentProps<typeof NativeChatSurface>;
+type PagingView = { pages: HistoryPages; scope: string; revision: string };
 const isHost = (name: string) => (node: ReactTestInstance) => String(node.type) === name;
 
 const keyboard = {} as typeof import('../modules/composer-keyboard');
@@ -57,7 +64,8 @@ new Function('exports', 'require', compile('../modules/composer-keyboard/index.t
 );
 
 async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false, isPad = false,
-  messages }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean; messages?: Props['messages'] } = {}) {
+  messages, android = false, paging }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean;
+    messages?: Props['messages']; android?: boolean; paging?: PagingView } = {}) {
   const frames = new Map<number, () => void>();
   let frame = 0;
   const selectable = React.createContext<{ onReply?: (text: string) => void } | null>(null);
@@ -69,7 +77,11 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     react: React,
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', Modal: 'Modal', TextInput: 'TextInput', ScrollView: 'RNScrollView',
-      Platform: { OS: 'ios', isPad }, useWindowDimensions: () => ({ width: 390 }) },
+      ActivityIndicator: 'ActivityIndicator', Image: 'RNImage',
+      StyleSheet: { create: (styles: unknown) => styles, absoluteFillObject: {}, hairlineWidth: 1 },
+      Animated: { Value: class { interpolate() { return 0; } }, timing: () => ({ start: noOp }), View: 'AnimatedView' },
+      Easing: { inOut: noOp }, Keyboard: { isVisible: () => false, addListener: () => ({ remove: noOp }) },
+      Platform: { OS: android ? 'android' : 'ios', isPad }, useWindowDimensions: () => ({ width: 390 }) },
     'expo-clipboard': { setStringAsync: noOp },
     'react-native-worklets': { scheduleOnUI: (callback: () => void) => callback() },
     '@expo/ui/swift-ui': new Proxy({
@@ -89,19 +101,26 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       CodeSelectableText: ({ fitUserMessageWidth }: { fitUserMessageWidth?: boolean }) =>
         React.createElement('Selection', { fitUserMessageWidth, onReply: React.useContext(selectable)?.onReply }),
     },
-    './CodeAgentCard': { CodeAgentCard: 'CodeAgentCard' },
+    './CodeAgentCard': { CodeAgentCard: 'CodeAgentCard', CodeAgentBubble: 'CodeAgentBubble' },
+    './AgentIdentity': { AgentIdentity: 'AgentIdentity' },
+    './ExpandableAgentMessage': { ExpandableAgentMessage: 'ExpandableAgentMessage' },
+    '@/components/tabbar/chrome': { useChromeInsets: () => ({ safeAreaExtra: 0 }) },
+    '@/lib/androidTheme': { ANDROID_ACCENT: { dark: '#fff' }, SURFACES: { dark: { card: '#222' } } },
+    '@/lib/icons/sfToLucide': { SfIcon: 'SfIcon' },
     '@/components/native/MarkdownView': { MarkdownView: 'MarkdownView' },
     '@/components/native/thinking-orb': { ThinkingOrb: 'ThinkingOrb' },
     '@/hooks/useRevealedText': { useRevealedText: (text: string) => text },
-    '@/hooks/useTurnConnectionNotice': { useTurnConnectionNotice: () => false },
+    '@/hooks/useTurnConnectionNotice': { useTurnConnectionNotice: (m: Props['messages'][number]) =>
+      !chatTranscript.isPendingTurn(m) && m.state !== 'interrupted' },
     '@/lib/retryStatus': { retryLine: noOp },
     '@/lib/workingLog': { workingLogText: noOp },
     '@/lib/codeMessageReply': { codeReplyMessageId },
-    '@/lib/agentMessagePresentation': { agentCardContent, distinctAgentReports },
+    '@/lib/agentMessagePresentation': { agentCardContent, visibleCodeAgentMessages },
     '@/components/code/chat-attachments': { ChatAttachments: 'ChatAttachments' },
     '@/components/code/CodeReplyReference': { SentCodeReplyReference: 'SentCodeReplyReference' },
-    './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0 }),
-      useThinkingWord: () => 'Thinking', useElapsedSeconds: () => 0, orbStateForTurn: () => 'working' },
+    './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0, content: 358 }),
+      useThinkingWord: () => 'Thinking', useElapsedSeconds: () => 0, orbStateForTurn: () => 'working',
+      turnStatusText: (_state: string, note?: string) => note },
     '@/lib/responsive': { useIsLargeScreen: () => wide },
     '@/stores/chatStopStore': { useChatStopStore: () => false },
     '@/stores/tabBarStore': { useTabBarStore },
@@ -109,6 +128,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     '@/lib/perfMeter': { noteChatRender: noOp, perf: { add: noOp, set: noOp, scrolling: noOp, time: (_: string, callback: () => unknown) => callback() } },
     '@/lib/perfMonitor': { watchFrames: noOp },
     '@/lib/chat-transcript': chatTranscript,
+    '@/lib/turnRecovery': turnRecovery,
     '@/hooks/useDockedKeyboard': { useDockedKeyboard: () => keyboardUp },
     '@/hooks/useQueuedMessageEditing': { useQueuedMessageEditing: () => ({}) },
     '@/hooks/useOutboxQueue': { useOutboxQueue: ({ focus }: { focus: () => void }) => ({ messages: [], onEdit: focus }) },
@@ -119,7 +139,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       },
     },
     '@/components/native/decisions': { DecisionProvider: 'DecisionProvider', DecisionDock: 'DecisionDock', DecisionDetails: 'DecisionDetails', useDecisionComposer: () => ({ cardOpen: false }) },
-    '@/lib/theme': { COLORS: { dark: {} } },
+    '@/lib/theme': { COLORS: { dark: { foreground: '#fff', background: '#111' } } },
     '@/components/native/LucidComposer': {
       LucidComposer: ({ ref }: { ref: React.Ref<LucidComposerHandle> }) => {
         const [text] = React.useState('Keep this draft');
@@ -128,13 +148,28 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       },
     },
   };
+  modules['@/components/native/lucidChatShared'] = modules['./lucidChatShared'];
+  const recovery = {};
+  new Function('exports', 'require', compile('../components/code/CodeHistoryRecovery.tsx'))(
+    recovery, (name: string) => modules[name],
+  );
+  modules['@/components/code/CodeHistoryRecovery'] = recovery;
   const exports = {} as { ChatSurface: typeof NativeChatSurface };
-  new Function('exports', 'require', 'requestAnimationFrame', 'cancelAnimationFrame', source)(
+  new Function('exports', 'require', 'requestAnimationFrame', 'cancelAnimationFrame', android ? androidSource : source)(
     exports,
     (name: string) => modules[name] ?? {},
     (callback: () => void) => { frames.set(++frame, callback); return frame; },
     (id: number) => frames.delete(id),
   );
+  const history = {} as typeof import('./historyPages');
+  new Function('exports', 'require', compile('./historyPages.ts'))(history, (name: string) =>
+    name === 'expo-router' ? { useFocusEffect: (effect: React.EffectCallback) => React.useLayoutEffect(effect, [effect]) } : modules[name],
+  );
+  function PagedSurface({ paging, ...props }: Props & { paging?: PagingView }) {
+    const olderHistory = history.useOlderHistory(paging!.pages, paging!.scope, paging!.revision);
+    return <exports.ChatSurface {...props} olderHistory={olderHistory} />;
+  }
+  const Surface = paging ? PagedSurface : exports.ChatSurface;
   const props: Props = {
     feature: 'code', emptyHint: '', scheme: 'dark', dark: true, sending: true, bottomInset: 44,
     fab: <>{React.createElement('WorkspaceMenu')}{React.createElement('SessionActionsMenu')}</>,
@@ -150,7 +185,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
   useTabBarStore.getState().setHidden(false);
   const openTask = t.mock.fn((_url: string) => true);
   await act(() => { view = create(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
-    <exports.ChatSurface {...props} />
+    <Surface {...props} paging={paging} />
   </codeTaskLinks.CodeTaskLinkContext.Provider>); });
   let mounted = true;
   const unmount = () => act(() => { if (mounted) view.unmount(); mounted = false; });
@@ -203,6 +238,11 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       <exports.ChatSurface {...props} olderHistory={olderHistory} messages={messages} />
     </codeTaskLinks.CodeTaskLinkContext.Provider>);
   });
+  const updateRecovery = (historyRefresh: Props['historyRefresh'], messages = props.messages, viewScope = paging) => act(() => {
+    view.update(<codeTaskLinks.CodeTaskLinkContext.Provider value={openTask}>
+      <Surface {...props} historyRefresh={historyRefresh} messages={messages} paging={viewScope} />
+    </codeTaskLinks.CodeTaskLinkContext.Provider>);
+  });
   const press = (label: string) => act(() => view.root.findAll(isHost('Button'))
     .find(node => modifiers(node)?.some(item => item.name === 'accessibilityLabel' && item.value === label))!.props.onPress());
   const jumpButton = () => view.root.findAll(isHost('Button'))
@@ -221,7 +261,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     </codeTaskLinks.CodeTaskLinkContext.Provider>);
   });
   return { view, modifiers, openTask, scrollView, transcript, draft, queue, hidden, controlsHidden, measureQueue, bottomReserve,
-    scroll, geometry, updateHistory, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, updateReply, select, focus, closeVoice, unmount };
+    scroll, geometry, updateHistory, updateRecovery, press, jumpButton, measureFabs, sessionControls, flushFocus, setVoice, updateReply, select, focus, closeVoice, unmount };
 }
 
 test('iPhone Code accepts the inset width before a hosted row can widen the chat during streaming', async t => {
@@ -261,6 +301,32 @@ test('linked report cards appear above the single live orb in selectable and ord
     assert.deepEqual(rows.map(row => String(row.type)), ['MarkdownView', 'CodeAgentCard', 'ThinkingOrb']);
     assert.equal(rows[0]?.props.content, 'Working');
     assert.match(rows[1]?.props.content.body, /Checked\.$/);
+    await f.unmount();
+  }
+});
+
+test('iPhone Code hides the generated prompt and shows the worker report and linked turn', async t => {
+  const handoffId = '01900000-0000-7000-8000-000000000001';
+  const message = `Another agent replied: "Worker", request ${handoffId}.`;
+  const report = workerRunMessages({ requestId: 'report', prompt: '', terminated: true,
+    linkedCompletion: { handoffId }, frames: [{ seq: 1, type: 'done', text: 'Worker · Reply received\n\nReady.' }],
+  });
+  for (const frame of ['queue_state', 'delta', 'done']) {
+    const continuation = workerRunMessages({ requestId: 'continuation', prompt: message, terminated: frame === 'done',
+      agentHandoff: { sender: 'Lucidity', message, continuationOf: handoffId },
+      frames: [frame === 'queue_state' ? { seq: 1, type: frame, state: 'running' }
+        : { seq: 1, type: frame, text: 'Reviewed and merged.' }],
+    });
+    const f = await mount(t, { messages: [...report, ...continuation,
+      { id: 'ordinary', role: 'lucid', text: 'Ordinary reply.', state: 'done' },
+    ] });
+    assert.deepEqual(f.transcript().findAll(isHost('CodeAgentCard')).map(card => card.props.content), [
+      { label: 'Worker · Reply received', body: 'Ready.' },
+    ]);
+    assert.equal(f.transcript().findAll(isHost('ThinkingOrb')).length, frame === 'done' ? 0 : 1);
+    const bubbles = f.transcript().findAll(isHost('CodeAgentBubble'));
+    assert.equal(bubbles.length, frame === 'queue_state' ? 0 : 1);
+    if (bubbles[0]) assert.equal(bubbles[0].find(isHost('MarkdownView')).props.content, 'Reviewed and merged.');
     await f.unmount();
   }
 });
@@ -459,6 +525,7 @@ test('Android Code catches task links even in cached Markdown and leaves other l
     '@/lib/recallSources': { recallMarkdown: (text: string) => text },
     '@/lib/codeTaskLinks': codeTaskLinks,
     '@/lib/theme': { COLORS: { dark: {} } }, '@/lib/androidTheme': { ANDROID_ACCENT: {} },
+    '@/lib/codeReferences': codeReferences,
   };
   const renderer = {} as typeof import('../components/native/MarkdownView.android');
   new Function('exports', 'require', compile('../components/native/MarkdownView.android.tsx'))(
@@ -508,6 +575,108 @@ test('the Code transcript requests one page near its oldest row and keeps the ex
   assert.deepEqual(f.transcript().findAll(isHost('Selection')).slice(-1), [newest]);
   assert.equal(f.draft().props.text, 'Keep this draft');
 });
+
+for (const android of [false, true]) {
+  test(`${android ? 'Android' : 'iOS'} Code shows one recovery row for interrupted history and keeps the draft`, async t => {
+    const messages: Props['messages'] = [
+      { id: 'question', role: 'user', text: 'Check the workbook' },
+      { id: 'old', requestId: 'old', role: 'lucid', text: 'Saved partial', state: 'interrupted', startedAt: 1_000 },
+      { id: 'handoff', requestId: 'handoff', role: 'lucid', text: 'Linked continuation', linkedAgentReply: true, state: 'done' },
+      { id: 'new', requestId: 'new', role: 'lucid', text: 'Newer reply', state: 'done' },
+      { id: 'missing', requestId: 'missing', role: 'lucid', text: '', state: 'incomplete' },
+      { id: 'failed', role: 'lucid', text: '', state: 'error', note: 'Provider failed.' },
+    ];
+    const f = await mount(t, { android, nativeSelection: false, messages });
+    const draft = f.draft();
+    const textCount = (value: string) => f.view.root.findAll(node => isHost('Text')(node) && node.props.children === value).length;
+    const retry = t.mock.fn();
+    const refresh = { scope: 'synthetic', available: true, loading: false, retry };
+    assert.equal(textCount('Incomplete reply'), 2);
+    assert.equal(f.view.root.findAll(isHost('ActivityIndicator')).length, 0);
+    await f.updateRecovery({ ...refresh, loading: true });
+    assert.equal(textCount('Fetching messages…'), 1);
+    assert.equal(f.view.root.findAll(isHost('ActivityIndicator')).length, 1);
+    assert.equal(textCount('Incomplete reply'), 2);
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Saved partial'));
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Linked continuation'));
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Newer reply'));
+    await f.updateRecovery(refresh);
+    const button = f.view.root.findByProps({ accessibilityLabel: 'Retry message recovery' });
+    await act(() => button.props.onPress());
+    assert.equal(retry.mock.callCount(), 1);
+    await f.updateRecovery(refresh, messages.map(m => turnRecovery.isIncompleteReply(m)
+      ? { ...m, state: 'done', text: `Recovered ${m.id}` } : m));
+    assert.equal(textCount('Fetching messages…'), 0);
+    assert.equal(textCount('Some replies are incomplete.'), 0);
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Recovered old'));
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Provider failed.'));
+    assert.equal(f.draft(), draft);
+  });
+}
+
+for (const android of [false, true]) {
+  test(`${android ? 'Android worker' : 'iOS Main'} recovery reads an older page only on demand and retries its cursor`, async t => {
+    const pages = new HistoryPages();
+    const paging = { pages, scope: android ? 'account/mac/repo/worker' : 'account/mac/repo', revision: '0' };
+    const request = (i: number) => `01900000-${i.toString(16).padStart(4, '0')}-7000-8000-000000000001`;
+    const old = { requestId: request(1), prompt: 'Old request', terminated: false,
+      frames: [{ seq: 1, type: 'delta', text: 'Saved partial' }] };
+    const runs = Array.from({ length: 10 }, (_, i) => ({ requestId: request(i + 2), prompt: `Request ${i + 2}`,
+      terminated: true, frames: [{ seq: 1, type: 'done', text: `Reply ${i + 2}` }] }));
+    const checkout = android ? undefined : { repoId: 'repo', conversationId: 'main', revision: '0' };
+    const merge = (snapshot: WorkspaceSnapshot, cached: Props['messages']) => android
+      ? workerHistory(snapshot, cached, 'mac')
+      : checkoutMessages(snapshot, cached, { computerId: 'mac', revision: '0' }, 'mac');
+    let cached = merge({ workers: [], checkout, runs: [old] }, []).map(row =>
+      turnRecovery.restoreCachedTurn(row, chatTranscript.requestTime(old.requestId)! + 48 * 60 * 60_000)!);
+    assert.equal(cached.find(turnRecovery.isIncompleteReply)?.state, 'incomplete');
+    const head = { workers: [], checkout, runs, nextBefore: request(2) };
+    const recovered = { workers: [], checkout, runs: [{ ...old, terminated: true,
+      frames: [...old.frames, { seq: 2, type: 'done', text: 'Recovered reply' }] }] };
+    const calls: string[] = [];
+    const gates: { resolve: (snapshot: WorkspaceSnapshot) => void; reject: (error: Error) => void }[] = [];
+    const publishHead = () => pages.update(paging.scope, head, command => {
+      assert.equal(command.before, request(2));
+      assert.equal(command.workerId, android ? 'worker' : undefined);
+      calls.push(command.before!);
+      return new Promise((resolve, reject) => gates.push({ resolve, reject }));
+    }, { action: 'history', repoId: 'repo', ...(android ? { workerId: 'worker' } : { checkout: true }) },
+    snapshot => { cached = merge(snapshot, cached); }, () => true);
+    publishHead();
+    const f = await mount(t, { android, nativeSelection: false, messages: cached, paging });
+    const draft = f.draft();
+    const retry = t.mock.fn();
+    const refresh = { scope: paging.scope, available: true, loading: true, retry };
+    await act(publishHead);
+    await f.updateRecovery(refresh, cached);
+    const button = (label: string) => f.view.root.findByProps({ accessibilityLabel: label });
+    const text = (value: string) => f.view.root.findAll(node => isHost('Text')(node) && node.props.children === value).length;
+    assert.deepEqual(calls, []);
+    const tap = button('Check earlier replies').props.onPress;
+    await act(async () => { tap(); tap(); });
+    assert.deepEqual(calls, [request(2)]);
+    assert.equal(button('Check earlier replies').props.disabled, true);
+    assert.equal(text('Checking earlier replies…'), 1);
+    assert.equal(text('Fetching messages…'), 0);
+    await act(async () => gates[0]!.reject(new Error('Disconnected')));
+    assert.equal(text('Couldn’t check earlier replies.'), 1);
+    assert.ok(JSON.stringify(f.view.toJSON()).includes('Saved partial'));
+    await act(async () => button('Retry earlier replies').props.onPress());
+    assert.deepEqual(calls, [request(2), request(2)]);
+    await f.updateRecovery({ ...refresh, scope: 'other', loading: false }, [], { ...paging, scope: 'other' });
+    await act(async () => gates[1]!.resolve(recovered));
+    assert.equal(cached.some(turnRecovery.isIncompleteReply), true, 'a late page cannot write across a view switch');
+    await f.updateRecovery({ ...refresh, loading: false }, cached);
+    await act(async () => button('Check earlier replies').props.onPress());
+    assert.deepEqual(calls, [request(2), request(2), request(2)]);
+    await act(async () => gates[2]!.resolve(recovered));
+    await f.updateRecovery({ ...refresh, loading: false }, cached);
+    assert.ok(cached.some(row => row.text === 'Recovered reply' && row.state === 'done'));
+    assert.equal(text('Checking earlier replies…'), 0);
+    assert.equal(retry.mock.callCount(), 0, 'older recovery never repeats the head or resends a turn');
+    assert.equal(f.draft(), draft);
+  });
+}
 
 test('the reconnect gap is actionable between cached and verified rows', async t => {
   const messages: Props['messages'] = [

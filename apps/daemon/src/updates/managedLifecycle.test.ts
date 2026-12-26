@@ -70,6 +70,7 @@ test('managed shutdown drains nested work before closing stores exactly once', a
   });
   const stopping = lifecycle.shutdown();
   assert.equal(lifecycle.shutdown(), stopping);
+  assert.equal(lifecycle.shutdownSignal.aborted, true);
   assert.equal(lifecycle.admission.accepting, false);
   assert.equal(cleanups, 0);
   finish.resolve();

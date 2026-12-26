@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { AttachmentQuickLook, matchingAttachmentFile } from './attachmentFiles.js';
+import { nativePreviewExtension } from './attachmentPreviewTypes.js';
+
+const bytes = Buffer.from('local attachment');
+const content = { size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+
+test('native file actions require a canonical path, original inode, and exact bytes', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'local-attachment-file-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const checkout = join(dir, 'repo'), path = join(checkout, 'output.txt');
+  await mkdir(checkout);
+  await writeFile(path, bytes);
+  const { dev, ino, birthtimeMs } = await lstat(path);
+  const source = { path, dev, ino, birthtimeMs };
+  assert.equal(await matchingAttachmentFile(source, content), path);
+  await writeFile(path, Buffer.alloc(bytes.length));
+  assert.equal(await matchingAttachmentFile(source, content), undefined);
+  await writeFile(path, bytes);
+  await rename(checkout, join(dir, 'renamed'));
+  await symlink(join(dir, 'renamed'), checkout, 'dir');
+  assert.equal(await matchingAttachmentFile(source, content), undefined, 'rejects a symlinked ancestor');
+  await rm(checkout);
+  await mkdir(checkout);
+  await writeFile(path, bytes);
+  assert.equal(await matchingAttachmentFile(source, content), undefined, 'rejects a byte-identical replacement');
+});
+
+test('Quick Look stages exact bytes, cancels stale requests, and closes on authorization changes', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'local-attachment-preview-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = join(dir, 'original');
+  await writeFile(source, bytes);
+  const quickLook = new AttachmentQuickLook(join(dir, 'private'));
+  const attachment = { ...content, name: 'Report.txt', mediaType: 'text/plain' };
+  let permitted = true, opened: string | undefined, closed = 0;
+  const authorize = () => { if (!permitted) throw Error('Account changed'); };
+  const show = (path: string) => { opened = path; };
+  const close = () => { closed++; };
+  let release!: (path: string) => void;
+  const pending = new Promise<string>(resolve => { release = resolve; });
+  const stale = quickLook.show(attachment, () => pending, authorize, show, close);
+  const current = await quickLook.show(attachment, async () => source, authorize, show, close);
+  release(source);
+  assert.equal(await stale, false);
+  assert.equal(current, true);
+  assert.equal(basename(opened!), 'Preview.txt');
+  assert.notEqual(opened, source);
+  await writeFile(source, 'changed');
+  assert.deepEqual(await readFile(opened!), bytes, 'the preview cannot follow changes to the source');
+  quickLook.invalidate(true);
+  assert.equal(closed, 0);
+  permitted = false;
+  quickLook.invalidate(true);
+  assert.equal(closed, 1);
+  await assert.rejects(quickLook.show(attachment, async () => source, authorize, show, close), /Account changed/);
+  permitted = true;
+  await assert.rejects(quickLook.show(attachment, async () => source, authorize, show, close), /could not be verified/);
+  assert.equal(closed, 1);
+  assert.equal(nativePreviewExtension('Report.app', 'application/pdf'), undefined);
+  assert.equal(nativePreviewExtension('Attachment.html', 'text/html'), undefined);
+});

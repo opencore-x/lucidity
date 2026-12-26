@@ -190,3 +190,18 @@ export function updateWorkState(userId: string, computerId: string | undefined, 
   if (['waiting_for_work', 'restarting', 'verifying'].includes(room.status.status.phase)) return 'update_computer';
   return 'ready';
 }
+
+/** Whether a compatibility verdict is still on its way: the supervisor is away or has not reported
+ * this device yet, or the computer is in the middle of updating. All of these clear by themselves. */
+export function hostReadUpdatePending(userId: string, computerId: string, deviceId: string, releaseId: string,
+  protocol: number): boolean {
+  const state = updateWorkState(userId, computerId, deviceId, releaseId, protocol);
+  return state === 'checking' || (state === 'update_computer' && updateSupervisorBusy(userId));
+}
+
+/** Enrollment needs a compatibility verdict for the version the live daemon reports. */
+export function hostReadUpdateReady(userId: string, computerId: string, deviceId: string, releaseId: string,
+  version: string, protocol: number): boolean {
+  return rooms.get(userId)?.status?.status.installedVersion === version &&
+    updateWorkState(userId, computerId, deviceId, releaseId, protocol) === 'ready';
+}

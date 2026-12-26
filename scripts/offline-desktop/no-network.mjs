@@ -5,17 +5,37 @@ import { homedir } from 'node:os';
 
 const root = process.env.LUCIDITY_OFFLINE_FIXTURE_ROOT;
 assert.ok(root && homedir() === root && root.includes('lucidity-offline-desktop.'));
-export const attempted = new Map();
-function deny(kind) {
-  attempted.set(kind, (attempted.get(kind) ?? 0) + 1);
-  throw new Error('Network disabled in the offline Desktop fixture');
+// The preload and TSX's test imports can evaluate this file through different
+// loaders in the same process. Install one guard with a single attempt counter.
+const networkGuard = Symbol.for('lucidity.offline-desktop.network-guard');
+const { attempted, localSockets } = globalThis[networkGuard] ??= installGuard();
+export { attempted };
+export function allowLocalSocket(path) {
+  assert.match(path, /^\/private\/tmp\/lucidity-host-(read\.[^/]+\/offline-reads|write\.[^/]+\/offline-writes)\/r-[a-f0-9]{8}\.sock$/);
+  localSockets.add(path);
+  return () => localSockets.delete(path);
 }
-// Neither route needs Node network sockets. Patch before fixture modules load.
-globalThis.fetch = async (input) => {
-  const path = new URL(typeof input === 'object' && 'url' in input ? input.url : input).pathname;
-  return deny('fetch ' + path);
-};
-Socket.prototype.connect = function () { return deny('socket'); };
+function installGuard() {
+  const attempted = new Map();
+  const localSockets = new Set();
+  function deny(kind) {
+    attempted.set(kind, (attempted.get(kind) ?? 0) + 1);
+    throw new Error('Network disabled in the offline Desktop fixture');
+  }
+  globalThis.fetch = async input => {
+    const path = new URL(typeof input === 'object' && 'url' in input ? input.url : input).pathname;
+    return deny('fetch ' + path);
+  };
+  // Legacy fixture paths never nominate a socket and reject all connections.
+  const connect = Socket.prototype.connect;
+  Socket.prototype.connect = function (...args) {
+    const options = Array.isArray(args[0]) ? args[0][0] : args[0];
+    const path = typeof options === 'string' ? options : options?.path;
+    if (localSockets.has(path)) return Reflect.apply(connect, this, args);
+    return deny('socket');
+  };
+  return { attempted, localSockets };
+}
 
 // The sidebar is rendered to markup in Node. Its CSS is outside this probe.
 const extensions = createRequire(import.meta.url).extensions;

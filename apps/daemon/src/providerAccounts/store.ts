@@ -32,6 +32,8 @@ export class AccountPolicyError extends Error {
   override name = 'AccountPolicyError';
 }
 
+export class CodexWorkspaceUnverified extends AccountPolicyError {}
+
 export function repositoryFromOrigin(remote: string, exclusive: boolean) {
   if (exclusive && !/^(?:https?:\/\/|ssh:\/\/git@|git@[^:]+:)/.test(remote))
     throw new AccountPolicyError('An exclusive assignment requires a remote Git origin.');
@@ -93,17 +95,19 @@ export class ProviderAccountStore {
   }
   verified(provider: Provider, id: string, identityKey: string, identity: string, plan?: string, workspaceId?: string, displayKey?: string) {
     const old = this.get(provider, id);
+    if (provider === 'codex') this.assertCodexIdentity(id, workspaceId, !!old.workspaceId);
     if (!matchesIdentity(old, { key: identityKey, label: identity, workspaceId, displayKey }))
       throw new AccountPolicyError('This profile is signed into a different account. Reconnect the original account or add a separate profile.');
-    if (provider === 'codex') this.assertCodexIdentity(id, workspaceId);
     this.patch(provider, id, { identityKey, identity, plan, status: 'signed-in', ...(workspaceId && { workspaceId }) });
   }
-  assertCodexIdentity(id: string, workspaceId: string | undefined) {
+  assertCodexIdentity(id: string, workspaceId: string | undefined, requireOriginal = false) {
     const locks = this.data.routing.rules.filter(rule => rule.exclusive);
-    if (!locks.length) return;
+    if (!locks.length && !requireOriginal) return;
     const account = this.get('codex', id);
-    if (!workspaceId?.trim() || (account.workspaceId && account.workspaceId !== workspaceId))
-      throw new AccountPolicyError('Cannot verify the original Codex workspace. Check this account before continuing.');
+    if (!workspaceId?.trim() || workspaceId !== workspaceId.trim())
+      throw new CodexWorkspaceUnverified('Codex did not report a usable workspace. Check this profile in AI providers, then try again.');
+    if (account.workspaceId && account.workspaceId !== workspaceId)
+      throw new AccountPolicyError('This Codex profile is signed into a different workspace. Switch back to the original workspace before continuing.');
     if (locks.some(lock => lock.accountId !== id && this.get('codex', lock.accountId).workspaceId === workspaceId))
       throw new AccountPolicyError('This Codex workspace is already exclusive to another profile.');
   }

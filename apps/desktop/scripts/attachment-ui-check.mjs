@@ -16,6 +16,7 @@ import './renderer/styles.css';
 const attachment={id:'fixture',name:'Screenshot 2026-11-22 at 6.19.27 PM.png',mediaType:'image/png',size:42000,sha256:'a'.repeat(64),origin:'upload',preview:{dataBase64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jHXsAAAAASUVORK5CYII='}};
 window.imageUrl='data:image/png;base64,'+attachment.preview.dataBase64;
 window.calls=[]; window.imageCalls=[]; window.failure='';
+window.fileCalls=[]; window.invalidFiles=[];
 window.retryable=false; window.holdImages=false; window.revealAvailable=true;
 window.lucidityCode={platform:'darwin',subscribe(){return()=>{}},async request(method,input){
   window.calls.push(method);
@@ -27,6 +28,11 @@ window.lucidityCode={platform:'darwin',subscribe(){return()=>{}},async request(m
   }
   if(window.failure)throw Error(window.failure);
   if(method==='revealChatAttachment')return window.revealAvailable;
+  if(['chatAttachmentFileMenu','dragChatAttachment'].includes(method)){
+    window.fileCalls.push([method,input.attachment.id]);
+    return !window.invalidFiles.includes(input.attachment.id);
+  }
+  if(method==='quickLookAttachment')return true;
   if(['exportMessageImage','saveChatAttachment','copyChatImage'].includes(method))return true;
   return window.imageUrl;
 }};
@@ -35,7 +41,7 @@ const {MessageImages}=await import('./renderer/MessageImages');
 const {ExpandableMessage}=await import('./renderer/ExpandableMessage');
 const root=createRoot(document.getElementById('root'));
 const message='Please review this screenshot and make the unavailable state easier to understand.';
-window.renderAttachment=(overrides={},role='user',multiple=false)=>root.render(<main style={{padding:20,maxWidth:780,margin:'0 auto'}}><div className={"message "+role} style={{padding:18,margin:'30px auto'}}><ChatAttachments key={overrides.id||attachment.id} workspaceId="fixture" requestId="request" local={window.local===true} attachments={multiple?[{...attachment,...overrides},{...attachment,id:"second",name:"Second screenshot.png"}]:[{...attachment,...overrides}]}/>{role==='user'?<ExpandableMessage text={message}><p>{message}</p></ExpandableMessage>:<p>{message}</p>}</div></main>);
+window.renderAttachment=(overrides={},role='user',multiple=false)=>root.render(<main style={{padding:20,maxWidth:780,margin:'0 auto'}}><div className={"message "+role} style={{padding:18,margin:'30px auto'}}><ChatAttachments key={overrides.id||attachment.id} workspaceId="fixture" requestId="request" local={window.local===true} attachments={multiple?[{...attachment,...overrides},{...attachment,id:"second",name:"Second screenshot.png",origin:overrides.origin??attachment.origin}]:[{...attachment,...overrides}]}/>{role==='user'?<ExpandableMessage text={message}><p>{message}</p></ExpandableMessage>:<p>{message}</p>}</div></main>);
 window.renderMessageImage=name=>root.render(<main style={{padding:20,maxWidth:780,margin:'0 auto'}}><div className="message user" style={{padding:18,margin:'30px auto'}}><MessageImages workspaceId="fixture" images={[{requestId:'request',index:0,name,dataUrl:window.imageUrl}]} /><p>{message}</p></div></main>);
 window.sampleImage=(width,height)=>{
   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
@@ -121,7 +127,7 @@ try {
   };
   const key = async (key, code) => {
     for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent',{
-      type,key,code:key,windowsVirtualKeyCode:code,text:key==='Enter' && type==='keyDown' ? '\r' : undefined,
+      type,key,code:key === ' ' ? 'Space' : key,windowsVirtualKeyCode:code,text:key==='Enter' && type==='keyDown' ? '\r' : undefined,
     });
   };
   const selector = (label) => 'button[aria-label='+JSON.stringify(label)+']';
@@ -135,32 +141,45 @@ try {
   await click('.chat-attachment-open', false);
   await until(() => evaluate(`!!document.querySelector('.image-hover-preview img')`));
   assert.deepEqual(await evaluate('window.imageCalls'), [], 'mount and thumbnail hover never request originals');
+  await evaluate('window.imageUrl=window.sampleImage(2400,1600); window.holdImages=true');
   await click('.chat-attachment-open');
-  await until(() => evaluate(`!!document.querySelector('.chat-image-modal img')?.naturalWidth`));
+  await until(() => evaluate(`window.imageReleases?.length===1 && document.querySelector('.chat-image-modal img')?.naturalWidth===128`));
   assert.equal(await evaluate(`document.activeElement.getAttribute('aria-label')`), 'Close dialog');
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector('Previous image'))}).ariaDisabled`), 'true');
-  assert.deepEqual(await evaluate('window.imageCalls'), []);
+  assert.deepEqual(await evaluate('window.imageCalls'), ['fixture'], 'opening fetches only the current original');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.chat-image-filename .chat-image-loading')).display`), 'block');
+  await capture('attachment-viewer-loading.png');
+  await evaluate('window.holdImages=false; window.imageReleases.shift()()');
+  await until(() => evaluate(`document.querySelector('.chat-image-stage img')?.naturalWidth===2400 && !document.querySelector('.chat-image-stage[data-loading]')`));
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector('Reset zoom'))}).textContent`), '100%');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.chat-image-filename .chat-image-loading')).display`), 'none');
   await capture('attachment-viewer-wide.png');
   await key('ArrowLeft', 37);
   assert.equal(await evaluate(`document.querySelector('.chat-image-navigation span').textContent`),'1 of 2');
   await key('ArrowRight', 39);
   assert.equal(await evaluate(`document.querySelector('.chat-image-modal').ariaLabel`),'Second screenshot.png');
+  await until(() => evaluate(`document.querySelector('.chat-image-stage img')?.naturalWidth===2400 && !document.querySelector('.chat-image-stage[data-loading]')`));
   await key('ArrowRight', 39);
   assert.equal(await evaluate(`document.querySelector('.chat-image-navigation span').textContent`),'2 of 2');
   await click(selector('Previous image'));
   assert.equal(await evaluate(`document.querySelector('.chat-image-navigation span').textContent`),'1 of 2');
+  assert.deepEqual(await evaluate('window.imageCalls'), ['fixture', 'second'], 'returning to an opened image reuses its original');
 
-  await evaluate('window.imageUrl=window.sampleImage(2400,1600)');
   await click(selector('Zoom in'));
-  await until(() => evaluate(`document.querySelector('.chat-image-stage img')?.naturalWidth===2400`));
-  assert.deepEqual(await evaluate('window.imageCalls'), ['fixture'], 'zoom loads only the current original');
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector('Reset zoom'))}).textContent`), '125%');
+  await capture('attachment-viewer-zoom.png');
+  await click(selector('Zoom in'));
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector('Reset zoom'))}).textContent`), '150%');
   assert.ok(await evaluate(`(() => { const stage=document.querySelector('.chat-image-stage'); return stage.scrollWidth>stage.clientWidth && stage.scrollHeight>stage.clientHeight; })()`));
   const point = await evaluate(`(() => { const rect=document.querySelector('.chat-image-stage').getBoundingClientRect(); return {x:Math.round(rect.x+200),y:Math.round(rect.y+150)}; })()`);
   await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...point});
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',buttons:1,x:point.x-60,y:point.y-40});
   await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x:point.x-60,y:point.y-40});
   assert.ok(await evaluate(`document.querySelector('.chat-image-stage').scrollLeft>0 && document.querySelector('.chat-image-stage').scrollTop>0`),'pointer drag pans the zoomed image');
-  await capture('attachment-viewer-zoom.png');
+  await click(selector('Zoom out'));
+  await click(selector('Zoom out'));
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(selector('Reset zoom'))}).textContent`), '100%');
+  assert.equal(await evaluate(`document.querySelector('.chat-image-stage img').naturalWidth`), 2400);
   await click('.chat-image-tools button:nth-of-type(4)');
   await until(() => evaluate(`document.querySelector('.chat-image-notice')?.textContent.includes('Image copied')`));
   assert.equal(await evaluate('window.calls.at(-1)'),'copyChatImage');
@@ -176,10 +195,13 @@ try {
   await click('.chat-attachment-open');
   await until(() => evaluate(`window.imageReleases?.length===1`));
   await key('ArrowRight', 39);
-  await evaluate(`window.holdImages=false; window.imageReleases.shift()()`);
+  await until(() => evaluate(`window.imageReleases?.length===2`));
+  await evaluate(`window.holdImages=false; window.imageUrl=window.sampleImage(1200,800); window.imageReleases.pop()()`);
+  await until(() => evaluate(`document.querySelector('.chat-image-stage img')?.naturalWidth===1200`));
+  await evaluate(`window.imageUrl=window.sampleImage(2400,1600); window.imageReleases.shift()()`);
   await settle();
   assert.equal(await evaluate(`document.querySelector('.chat-image-stage img').alt`), 'Second screenshot.png');
-  assert.ok(await evaluate(`document.querySelector('.chat-image-stage img').classList.contains('is-thumbnail')`), 'a late original cannot replace the next image');
+  assert.equal(await evaluate(`document.querySelector('.chat-image-stage img').naturalWidth`), 1200, 'a late original cannot replace the next image');
   await key('Escape', 27);
   await evaluate(`window.renderAttachment({},'user',true)`);
   await until(() => evaluate(`!!document.querySelector('button[title="Download"]')`));
@@ -200,7 +222,6 @@ try {
   await until(() => evaluate(`!!document.querySelector('button[title="Save As"]')`));
   await checkLayout();
   await click('.chat-attachment-open');
-  await click(selector('Zoom in'));
   await until(() => evaluate(`document.querySelector('.chat-image-notice')?.textContent.includes('offline')`));
   assert.ok(await evaluate(`(() => {
     const d=document.querySelector('.chat-image-modal'); const rect=d.getBoundingClientRect();
@@ -238,5 +259,69 @@ try {
   await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.ariaLabel==='Show in Finder Reports.zip'`));
   await click('.chat-attachment-open');
   assert.equal(await evaluate('window.calls.at(-1)'),'revealChatAttachment');
-  console.log('PASS: no eager originals, thumbnail hover, viewer actions, bounded navigation, focus return, zoom/pan, offline retry, narrow layout, PDF/video previews, and save then reveal.');
+  await evaluate(`window.revealAvailable=true; window.renderAttachment({id:'generated-zip',name:'Build reports.zip',mediaType:'application/zip',origin:'generated'})`);
+  await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.ariaLabel==='Show in Finder Build reports.zip'`));
+  await click('.chat-attachment-open');
+  await until(() => evaluate("window.calls.at(-1)==='revealChatAttachment'"));
+  await click('button[title="File actions"]');
+  await until(() => evaluate("window.calls.at(-1)==='chatAttachmentFileMenu'"));
+  await evaluate(`document.querySelector('.chat-attachment-open').dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true}))`);
+  await until(() => evaluate("window.calls.at(-1)==='dragChatAttachment'"));
+  await evaluate('window.revealAvailable=false');
+  await click('.chat-attachment-open');
+  await until(() => evaluate(`document.querySelector('.chat-image-error')?.textContent.includes('original is unavailable')`));
+  assert.equal(await evaluate(`document.querySelector('.chat-attachment-open')?.ariaLabel`), 'Save As Build reports.zip');
+  assert.equal(await evaluate(`document.querySelector('.chat-attachment-open').draggable || !!document.querySelector('button[title="File actions"]')`), false);
+  await checkLayout();
+  await capture('attachment-local-source-changed.png');
+  const afterMissing = await evaluate('window.calls.length');
+  await click('.chat-attachment-open');
+  await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.ariaLabel==='Show in Finder Build reports.zip'`));
+  assert.deepEqual(await evaluate(`window.calls.slice(${afterMissing})`), ['saveChatAttachment']);
+  assert.equal(await evaluate(`document.querySelector('.chat-attachment-open').draggable && !!document.querySelector('button[title="File actions"]')`), true);
+  await evaluate('window.revealAvailable=true');
+  await click('.chat-attachment-open');
+  await until(() => evaluate("window.calls.at(-1)==='revealChatAttachment'"));
+  await evaluate(`window.renderAttachment({id:'generated-report',name:'Field notes.txt',mediaType:'text/plain',origin:'generated'})`);
+  await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.getAttribute('aria-keyshortcuts')==='Space'`));
+  await evaluate(`document.querySelector('.chat-attachment-open').focus()`);
+  await key(' ',32);
+  await until(() => evaluate("window.calls.at(-1)==='quickLookAttachment'"));
+  assert.ok(await evaluate(`document.activeElement.matches('.chat-attachment-open') && !document.querySelector('dialog')`));
+  await capture('attachment-local-keyboard.png');
+  await evaluate(`window.renderAttachment({id:'viewer-generated',name:'Generated image.png',origin:'generated'},'user',true)`);
+  await until(() => evaluate(`document.querySelector('.chat-attachment-open')?.ariaLabel==='Open Generated image.png'`));
+  const beforeViewer = await evaluate('window.calls.length');
+  await click('.chat-attachment-open');
+  const viewerMenu = '.chat-image-tools button[title="File actions"]';
+  await until(() => evaluate(`document.querySelector('${viewerMenu}')?.ariaLabel==='File actions for Generated image.png' && !document.querySelector('.chat-image-stage[data-loading]')`));
+  assert.deepEqual(await evaluate(`window.calls.slice(${beforeViewer})`), ['loadChatImage'], 'opening an image loads its original without invoking file actions');
+  await click(viewerMenu);
+  await until(() => evaluate(`window.fileCalls.at(-1)?.[1]==='viewer-generated'`));
+  await click(selector('Next image'));
+  await until(() => evaluate(`document.querySelector('${viewerMenu}')?.ariaLabel==='File actions for Second screenshot.png' && !document.querySelector('.chat-image-stage[data-loading]')`));
+  await click(viewerMenu);
+  await until(() => evaluate(`window.fileCalls.at(-1)?.[1]==='second'`));
+  await evaluate(`document.querySelector('${viewerMenu}').dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true}))`);
+  await until(() => evaluate(`window.fileCalls.at(-1)?.join('/')==='dragChatAttachment/second'`));
+  await key('ArrowLeft', 37);
+  await until(() => evaluate(`document.querySelector('${viewerMenu}')?.ariaLabel==='File actions for Generated image.png'`));
+  await evaluate(`window.invalidFiles=['viewer-generated'];`);
+  await evaluate(`document.querySelector('${viewerMenu}').focus()`);
+  await key('Enter', 13);
+  await until(() => evaluate(`window.fileCalls.at(-1)?.join('/')==='chatAttachmentFileMenu/viewer-generated'`));
+  await until(() => evaluate(`document.querySelector('.chat-image-notice')?.textContent.includes('original is unavailable')`));
+  assert.equal(await evaluate(`!!document.querySelector('${viewerMenu}')`), false);
+  assert.equal(await evaluate(`document.activeElement.textContent`), 'Save As');
+  await capture('attachment-viewer-source-changed.png');
+  await click(selector('Next image'));
+  await until(() => evaluate(`document.querySelector('${viewerMenu}')?.ariaLabel==='File actions for Second screenshot.png'`));
+  await capture('attachment-viewer-file-actions.png');
+  await click(selector('Previous image'));
+  assert.equal(await evaluate(`!!document.querySelector('${viewerMenu}')`), false, 'an unavailable image stays unavailable after navigation');
+  await click('.chat-image-tools button:last-child');
+  await until(() => evaluate(`document.querySelector('${viewerMenu}')?.ariaLabel==='File actions for Generated image.png'`));
+  await key('Escape', 27);
+  await until(() => evaluate(`document.activeElement.matches('.chat-attachment-open') && !document.querySelector('dialog')`));
+  console.log('PASS: attachment viewer and narrow states, chat and viewer file actions, Space focus, and save then reveal after missing originals.');
 } finally { socket?.close(); const exited = new Promise(resolve => chrome.once('exit', resolve)); chrome.kill(); await exited; server.close(); await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 200}); }

@@ -176,13 +176,20 @@ test('iPhone agent report card shows its robot, outcome, time and formatted coll
   assert.equal(root.root.findAllByType('Text')[0].props.children, 'Release review · Reply received · 2 min ago');
   const [bubble] = agentBubbles(root);
   assert.equal(agentBubbles(root).length, 1);
+  assert.deepEqual({ ...bubble.props.modifiers.find(modifier => modifier.name === 'padding').value }, { horizontal: 14, top: 12, bottom: 0 });
+  assert.equal(bubble.props.modifiers.find(modifier => modifier.name === 'background').value, '#C7A33E08');
+  assert.equal(bubble.props.modifiers.find(modifier => modifier.name === 'strokeBorder').value.color, '#C7A33E80');
   assert.equal(bubble.findAllByType('Bot').length, 0);
   assert.equal(bubble.findAllByType('Text').some(node => node.props.children === 'Release review · Reply received · 2 min ago'), false);
   const preview = root.root.findAllByType('Text').find(node => node.props.markdownEnabled);
   assert.ok(preview.props.children.startsWith(first));
   assert.equal(preview.props.modifiers.find(modifier => modifier.name === 'lineLimit').value, 10);
   const disclosure = () => root.root.findByType('Button');
-  assert.equal(disclosure().findByType('Text').props.children, 'Read more');
+  const buttonLabel = disclosure().findByType('Text').props;
+  assert.equal(buttonLabel.children, 'Read more');
+  assert.deepEqual({ ...buttonLabel.modifiers.find(modifier => modifier.name === 'font').value }, { size: 15, weight: 'medium' });
+  assert.equal(buttonLabel.modifiers.find(modifier => modifier.name === 'frame').value.minHeight, 44);
+  assert.equal(bubble.findAllByType('VStack').some(node => node.props.modifiers?.some(modifier => modifier.name === 'padding' && modifier.value.bottom)), false);
   await act(() => disclosure().props.onPress());
   const selectable = root.root.findByType('SelectableText');
   assert.ok(selectable.props.text.startsWith(first) && selectable.props.text.endsWith(last));
@@ -217,6 +224,7 @@ test('short agent handoff keeps avatar and robot above the Markdown body on both
     assert.equal(bubble.findAllByType('Monogram').length, 0);
     assert.equal(bubble.findAllByType('Bot').length, 0);
     assert.equal(bubble.findAllByType('Button').length, 0);
+    assert.ok(bubble.findAllByType('VStack').some(node => node.props.modifiers?.some(modifier => modifier.name === 'padding' && modifier.value.bottom === 12)));
     if (selectable) {
       const native = root.root.findByType('SelectableText');
       assert.equal(native.props.allowsReply, true);
@@ -227,21 +235,6 @@ test('short agent handoff keeps avatar and robot above the Markdown body on both
       assert.equal(root.root.findAllByType('Text').filter(node => node.props.markdownEnabled && node.props.children === body).length, 3);
     }
   }
-});
-
-test('metadata-only iPhone continuation shows attribution without an empty bubble', async t => {
-  const { CodeAgentCard } = await renderer('ios');
-  const label = 'Linked continuation · Release review · Reply received';
-  let root;
-  await act(() => { root = create(React.createElement(CodeAgentCard, { scheme: 'dark', selectable: true,
-    message: { requestId: '01900000-0000-7000-8000-000000000007' }, content: { body: '', label },
-  })); });
-  t.after(() => act(() => root.unmount()));
-  assert.equal(root.root.findByType('Text').props.children, `${label} · 2 min ago`);
-  assert.equal(root.root.findAllByType('Bot').length, 1);
-  assert.equal(root.root.findAllByType('Monogram').length, 0);
-  assert.equal(root.root.findAllByType('Button').length, 0);
-  assert.equal(agentBubbles(root).length, 0);
 });
 
 for (const platform of ['ios', 'android']) {

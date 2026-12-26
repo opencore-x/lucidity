@@ -1,8 +1,10 @@
+import { useViewedLanConversation } from '@/lib/pairedLanViewing';
 import { historyKey, useOlderHistory } from '@/lib/historyPages';
 import { worktreeActivity } from '@/lib/worktree-sync';
 import { desktopWorkspaceRepos, worktreeDisplayName, type WorkspaceMenuProps } from '@/lib/worktree-menu';
 import { apiClient } from '@/api/client';
-import { CodeTaskLinkContext, createCodeTaskLinks } from '@/lib/codeTaskLinks';
+import { CodeTaskLinkContext, createCodeTaskLinks, taskIdentifierResolver } from '@/lib/codeTaskLinks';
+import { CodeReferenceContext } from '@/lib/codeReferences';
 import { useAuth } from '@clerk/clerk-expo';
 import { usePendingCodingActivityStore } from '@/stores/pendingCodingActivityStore';
 import { activityLinkMatches } from '@/lib/codingActivity/link';
@@ -10,7 +12,7 @@ import { viewCodingConversation } from '@/lib/codingProgressNotification';
 import { stoppableTurn } from '@/lib/chat-transcript';
 import * as React from 'react';
 import { Alert, Keyboard, Platform, View } from 'react-native';
-import { sessionProvider, type WorkspaceMode } from '@lucidity/shared';
+import { githubRepository, sessionProvider, type WorkspaceMode } from '@lucidity/shared';
 import { Stack, useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StandaloneWorkspaceMenu, WorkspaceMenu } from '@/components/native/WorkspaceMenu';
@@ -92,6 +94,7 @@ export default function CodeScreen() {
     sessions,
     checkoutContexts,
     mainPages,
+    historyRefresh: mainHistoryRefresh,
     status,
     closeCode,
     yielded,
@@ -120,10 +123,12 @@ export default function CodeScreen() {
     dropQueued,
     steer,
     steerQueued,
+    resumeQueued,
     closeSession,
     clearSession,
     cloneRepo,
     getSnapshot,
+    getCodeConnection,
     getDiagLog,
     getLedger,
     sendIncident,
@@ -219,7 +224,16 @@ export default function CodeScreen() {
   const connState = useStableConnState(
     connStateOf(status, daemonConnected, closeCode, yielded),
   );
-  const [diagOpen, setDiagOpen] = React.useState(false);
+  const diagScope = JSON.stringify([activityAccount, computerId]);
+  const [inspectedScope, setInspectedScope] = React.useState<string>();
+  const diagOpen = inspectedScope === diagScope && !!isSignedIn;
+  React.useEffect(() => { setInspectedScope(undefined); }, [diagScope]);
+  const provider = worker ? sessionProvider(worker.resume) ?? pendingSwitch(messages)?.to : activeRepo ? providerOf(activeRepo) : undefined;
+  const readConnectionDetails = () => {
+    if (!isSignedIn || computerAccount !== activityAccount) return;
+    const input = getCodeConnection?.(computerId);
+    return input && { ...input, provider: provider ?? input.presence?.runtime?.defaults.code };
+  };
   const composerRef = React.useRef<LucidComposerHandle>(null);
 
   // One map holds the worktrees of every repo; the board on screen is only this repo's. Filter
@@ -346,6 +360,8 @@ export default function CodeScreen() {
       alive = false;
     };
   }, [workerId, activeRepo, computerId, hydrated, sending, inPlace, daemonConnected, status, modeFor, prepareMainCheckout, worktrees.refreshWorkers]);
+  const recovery = workerId ? worktrees.historyRefresh : mainHistoryRefresh;
+  const recoveryScope = activeRepo && historyKey(activityAccount, computerId, activeRepo, workerId ?? undefined);
   const olderHistory = useOlderHistory(workerId ? worktrees.historyPages : mainPages,
     activeRepo && computerId && (workerId ? !!worker?.registered : mainReady)
       ? historyKey(activityAccount, computerId, activeRepo, workerId ?? undefined) : undefined,
@@ -393,7 +409,9 @@ export default function CodeScreen() {
     (id, signal) => apiClient(`/api/tasks/${id}`, { signal }),
     reason => Alert.alert('Could not open task', reason === 'invalid' ? 'This Lucidity link is invalid.'
       : reason === 'unavailable' ? 'This task was deleted or your account does not have access.'
+      : reason === 'ambiguous' ? 'This identifier matches tasks in more than one project.'
       : 'Check your connection and try again.'),
+    taskIdentifierResolver((path, signal) => apiClient(path, { signal })),
   ), []);
 
   // Voice (#290/#291): mirror the Lucid tab — one mic in the composer, no mode toggle. Talk → the
@@ -420,10 +438,14 @@ export default function CodeScreen() {
         : undefined
       : checkout?.computerId === computerId ? { repoId: activeRepo, revision: checkout.revision } : undefined
     : undefined;
+  useViewedLanConversation(workspaceTarget);
   const allowTaskLinks = !!isSignedIn && !!activityAccount && activityAccount === computerAccount &&
     focused && !wheelVisible && !overviewOpen;
   React.useLayoutEffect(() => taskLinks.cancel,
     [taskLinks, allowTaskLinks, activityAccount, computerId, draftKey, workspaceTarget?.revision]);
+  // Issue numbers belong to the conversation's own repository, and only a trusted GitHub page names it.
+  const repoHtmlUrl = activeRow?.htmlUrl;
+  const codeReferences = React.useMemo(() => ({ repository: githubRepository(repoHtmlUrl) }), [repoHtmlUrl]);
   const shell = useShellCommands({
     enabled: Platform.OS === 'ios' && focused && !!activityAccount && activityAccount === computerAccount,
     target: workspaceTarget,
@@ -508,7 +530,6 @@ export default function CodeScreen() {
     worktrees.createWorker(activeRepo);
   };
   const workspaceMenu: WorkspaceMenuProps = {
-    restoring: worktrees.restoringWorkspaces,
     repoId: activeRepo ?? undefined,
     repoLabel: activeRepo ? shortRepo(activeRepo) : undefined,
     selectedWorker: workerId,
@@ -583,8 +604,10 @@ export default function CodeScreen() {
           headerStyle: { backgroundColor: 'transparent' },
           headerLeft: () => (
             <DiagDot
-              onPress={() => setDiagOpen(true)}
+              onPress={() => setInspectedScope(diagScope)}
               getSnapshot={getSnapshot}
+              getCodeConnection={readConnectionDetails}
+              restoringWorkspaces={focused && worktrees.restoringWorkspaces}
             />
           ),
           ...getOverviewHeaderOptions(activeRepo ? () => {
@@ -602,6 +625,7 @@ export default function CodeScreen() {
         // transparent header; `topInset` clears the first row (see ChatSurface). The scroll view
         // fades its own content out as it passes beneath the bar.
         <CodeTaskLinkContext.Provider value={allowTaskLinks ? taskLinks.open : null}>
+        <CodeReferenceContext.Provider value={codeReferences}>
           <ChatSwitchTransition key={draftKey} scheme={scheme}>
             {(onReady) => <ChatSurface
             onReady={onReady}
@@ -612,13 +636,14 @@ export default function CodeScreen() {
             draftKey={draftKey}
             supportsImages
             feature="code"
-            provider={worker ? sessionProvider(worker.resume) ?? pendingSwitch(messages)?.to : activeRepo ? providerOf(activeRepo) : undefined}
+            provider={provider}
             onContinueWith={
               workerId ? (to) => worktrees.continueWith(workerId, to) : activeRepo ? (to) => continueWith(activeRepo, to) : undefined
             }
             composerRole="code"
             messages={messages}
             olderHistory={olderHistory}
+            historyRefresh={recovery.scope === recoveryScope ? recovery : undefined}
             codeReply={codeReply}
             shell={Platform.OS === 'ios' && activeRepo ? shell : undefined}
             emptyHint=""
@@ -639,6 +664,9 @@ export default function CodeScreen() {
               : undefined}
             onSteerQueued={
               workerId ? (id) => worktrees.steerQueued(workerId, id) : activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
+            }
+            onResumeQueued={
+              workerId ? (id) => worktrees.resumeQueued(workerId, id) : activeRepo ? (id) => resumeQueued(activeRepo, id) : undefined
             }
             onStop={() => {
               if (workerId) worktrees.stopWorker(workerId);
@@ -727,6 +755,7 @@ export default function CodeScreen() {
             }
             />}
           </ChatSwitchTransition>
+        </CodeReferenceContext.Provider>
         </CodeTaskLinkContext.Provider>
       ) : null}
       <StatusBanner
@@ -741,11 +770,12 @@ export default function CodeScreen() {
         onReconnect={reconnect}
         colorScheme={scheme}
       />
-      <RoomDiagnostics
+      <RoomDiagnostics key={diagScope}
         focusRequestId={messages.findLast((message) => message.requestId)?.requestId}
         visible={diagOpen}
-        onClose={() => setDiagOpen(false)}
+        onClose={() => setInspectedScope(undefined)}
         getSnapshot={getSnapshot}
+        getCodeConnection={readConnectionDetails}
         getDiagLog={getDiagLog}
         getLedger={getLedger}
         sendIncident={sendIncident}
@@ -779,7 +809,7 @@ export default function CodeScreen() {
           onClose={() => setShowWheel(false)}
         />
       ) : null}
-      {wheelVisible && !activeRepo && (menuRepos.length > 0 || worktrees.restoringWorkspaces) ? (
+      {wheelVisible && !activeRepo && menuRepos.length > 0 ? (
         <View style={{ position: 'absolute', right: 20, bottom: insets.bottom + chrome.bottom + 52, zIndex: 3 }}>
           <StandaloneWorkspaceMenu {...workspaceMenu} />
         </View>

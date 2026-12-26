@@ -42,8 +42,24 @@ export function restoreCachedTurn(message: AskMessage, now = Date.now()): AskMes
 /** A partial answer is just as recoverable as a blank one. Settled candidates are
  * attempted once per foreground/connection by the caller; this never authorizes a resend. */
 export function needsReplyRecovery(message: AskMessage, now = Date.now()): boolean {
-  if (message.role !== 'lucid' || !message.requestId || message.observed) return false;
+  if (message.role !== 'lucid' || !message.requestId || message.observed || message.linkedAgentReply ||
+    hasSavedReplyOutcome(message)) return false;
   if (isActiveTurn(message) || isPendingTurn(message)) return true;
   return withinTurnLog(message, now) && (message.state === 'incomplete' ||
     ((message.state === 'done' || message.state === 'cancelled') && !hasTurnBody(message)));
+}
+
+export function hasSavedReplyOutcome(message: AskMessage): boolean {
+  return !!message.replySourceId &&
+    (message.state === 'done' || message.state === 'error' || message.state === 'cancelled');
+}
+
+/** A replay timer can expire after a history page has already supplied the result. */
+export function settleReplyRecovery(message: AskMessage): AskMessage {
+  return isActiveTurn(message) || isPendingTurn(message) ? { ...message, state: 'incomplete' } : message;
+}
+
+export function isIncompleteReply(message: AskMessage): boolean {
+  return message.role === 'lucid' && !message.linkedAgentReply &&
+    (message.state === 'interrupted' || message.state === 'incomplete');
 }

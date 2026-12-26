@@ -12,6 +12,12 @@ const packageName = '@opencorelabs/lucidity';
 const repository = 'git+https://github.com/opencore-x/lucidity.git';
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
 
+export function checkDaemonWorkspaceVersion(version, directory = root) {
+  const daemon = readJson(join(directory, 'apps/daemon/package.json'));
+  assert.equal(daemon.version, version, 'apps/daemon/package.json must match the version in npm/package.json.');
+  return daemon;
+}
+
 export function checkSource(version, directory = root) {
   assert.match(
     version,
@@ -31,6 +37,7 @@ export function checkSource(version, directory = root) {
     'Unexpected source repository.',
   );
   assert.equal(source.license, 'SEE LICENSE IN LICENSE', 'Expected commercial package license.');
+  checkDaemonWorkspaceVersion(source.version, directory);
   return source;
 }
 

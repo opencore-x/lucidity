@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HarnessRequestSchema, HarnessStreamEventSchema } from './harness.js';
+import { ControlResponseSchema, HarnessRequestSchema, HarnessStreamEventSchema } from './harness.js';
 
 const id = '019c3705-bee7-7d39-aed8-18bfd0344ae1';
 test('the relay preserves complete human reorder commands and rejects malformed moves', () => {
@@ -15,6 +15,15 @@ test('the relay preserves complete human reorder commands and rejects malformed 
     { expectedOrder: Array.from({ length: 101 }, (_, i) => '019c3705-bee7-7d39-aed8-' + String(i).padStart(12, '0')), targetId: '019c3705-bee7-7d39-aed8-000000000000' },
     { beforeId: targetId }, { beforeId: id }, { action: 'pause' }, { senderKind: 'agent' }, { activeId: id },
   ]) assert.equal(HarnessRequestSchema.safeParse({ ...move, ...patch }).success, false);
+});
+
+test('running queue state and control responses preserve structured steering denials', () => {
+  const frame = { type: 'queue_state', requestId: id, state: 'running', steeringBlocked: 'linked-reply' };
+  assert.deepEqual(HarnessStreamEventSchema.parse(frame), frame);
+  const denied = { kind: 'control', requestId: id, accepted: false };
+  for (const response of [denied, { ...denied, queueSteerUnavailable: 'linked-reply' },
+    { ...denied, queueSteerUnavailable: 'turn-changed' }])
+    assert.deepEqual(ControlResponseSchema.parse(response), response);
 });
 
 test('queue state preserves positions and accepts older receipts without one', () => {

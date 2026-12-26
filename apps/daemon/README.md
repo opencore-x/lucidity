@@ -26,11 +26,16 @@ logged output; it does not rerun an uncertain coding request. A phone may explic
 save a queued draft for an offline computer and manually review/send it later.
 See [behavior, release order and native acceptance](../../docs/optional-computer-validation.md).
 
-The public CLI `@opencorelabs/lucidity@0.9.6` requires Node.js 22+ and includes this
+The public CLI `@opencorelabs/lucidity` requires Node.js 22.13+ and includes this
 protocol, guided account pairing, and automatic Claude Code/Codex MCP setup. Run
-`npm install -g @opencorelabs/lucidity@0.9.6`, then `lucidity setup`; see the
-[package guide](../../npm/README.md). The checkout/manual configuration instructions
-below are for development and advanced setups. A signed consumer installer is later work.
+`npm install -g @opencorelabs/lucidity`, then `lucidity setup`. See the
+[package guide](../../npm/README.md) for setup and desktop downloads.
+
+The private daemon workspace mirrors the version in [the public npm manifest](../../npm/package.json).
+A checkout build reports that version from its own manifest. Development refreshes
+use a separate, content-addressed `<version>-dev-<hash>` installation slot.
+Managed releases get their provenance from the signed catalog and verified archive.
+The checkout and manual configuration instructions below are for development and advanced setups.
 
 ## Providers and subscription usage
 

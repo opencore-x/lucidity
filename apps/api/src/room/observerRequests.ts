@@ -3,7 +3,7 @@ const READ_KINDS = new Set([
   'repos', 'prs', 'journal', 'progress-check', 'attachment-read', 'attachment-peer', 'attachment-session',
 ]);
 const READ_WORKSPACE_ACTIONS = new Set([
-  'list', 'history', 'settings', 'model-settings', 'overview-source', 'message-source', 'message-image', 'pasted-text', 'delivery-status',
+  'list', 'history', 'settings', 'model-settings', 'overview-source', 'message-source', 'message-image', 'pasted-text', 'delivery-status', 'conversation-search',
 ]);
 
 /** Observing a workspace must not start setup, inference or a Git operation. */

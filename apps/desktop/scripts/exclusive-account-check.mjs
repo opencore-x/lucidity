@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 export async function checkExclusiveAccount({ workbench, connection, call, evaluate, until, captureRestore, click, hover, key, checkAlignment, bridge }) {
   const { presence } = connection.view;
   const health = { auth: 'authenticated', allowance: 'unknown' };
-  presence.runtime = { protocol: 1, features: ['provider-accounts', 'code', 'models', 'steer'], permissions: ['coding'],
+  presence.runtime = { protocol: 1, features: ['provider-accounts', 'code', 'models', 'steer', 'worktree-roles'], permissions: ['coding'],
     defaults: { chat: 'claude', code: 'claude' }, providers: { claude: health, codex: health } };
   const request = connection.client.request;
   const work = { provider: 'codex', id: '01900000-0000-7000-8000-000000000012', status: 'signed-in', label: 'Work', source: 'managed' };
@@ -15,7 +15,9 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   const workspaceId = workbench.snapshot.activeId;
   const repoId = workbench.snapshot.workspaces.find(w => w.id === workspaceId).repoId;
   let mainState = 'exclusive', workerState = 'exclusive';
+  const otherWorkspace = () => workbench.snapshot.workspaces.find(w => w.repoId !== repoId);
   const reads = [];
+  const activationReads = from => reads.slice(from).filter(batch => batch.some(scope => scope.repoId === repoId));
   const response = (scopes = []) => ({ kind: 'provider-accounts', accounts: { ...structuredClone(accounts),
     workspaceRoutes: scopes.map(scope => {
       if (scope.repoId !== repoId) return { ...scope, state: 'unknown' };
@@ -76,7 +78,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   assert.equal(dispatched.provider, 'codex');
   assert.equal(dispatched.handoff, undefined);
   delete connection.client.send;
-  assert.equal(workbench.snapshot.workspaces.find(w => w.repoId !== main.repoId).exclusiveAccount.state, 'repository-unknown');
+  assert.equal(otherWorkspace().exclusiveAccount.state, 'repository-unknown');
   await evaluate("document.querySelector('.composer-editor').focus()");
   await call('Input.insertText', { text: draft });
   await until(() => evaluate(`!${disabled}`));
@@ -90,6 +92,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   work.status = 'sign-in-needed';
   workbench.invalidateModelCatalogs();
   await until(() => evaluate(`${warning}?.includes('Start a new conversation')`));
+  assert.equal(otherWorkspace().exclusiveAccount.state, 'repository-unknown');
   assert.equal(await evaluate(pin), 'Work');
   assert.equal(await evaluate("document.querySelector('.exclusive-warning button').textContent"), 'New worktree');
   assert.equal(await evaluate("document.querySelector('.repository-lock').textContent"), 'Account restrictions');
@@ -115,19 +118,20 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   await click('.is-exclusive .workspace-delegated .workspace-select');
   await until(() => evaluate("!document.querySelector('.exclusive-pin') && !!document.querySelector('.workspace-delegated .selected')"));
   // The selection renders before the workbench batches its route checks.
-  await until(() => reads.length > beforeWorker);
+  await until(() => activationReads(beforeWorker).length);
   const workerId = workbench.snapshot.workspaces.find(w => w.id === workbench.snapshot.activeId).workerId;
   assert.ok(workerId);
-  assert.deepEqual(reads.slice(beforeWorker), [[{ repoId, workerId }]], 'activation rechecks only the changed scope');
+  assert.deepEqual(activationReads(beforeWorker), [[{ repoId, workerId }]], 'activation rechecks only the changed scope');
   mainState = 'exclusive';
   workerState = 'exclusive';
   work.status = 'signed-in';
   const beforeMain = reads.length;
   await click('.is-exclusive .workspace-select');
   await until(() => evaluate(`${pin} === 'Work'`));
-  await until(() => reads.length > beforeMain);
+  await until(() => activationReads(beforeMain).length);
   assert.equal(await evaluate("document.querySelector('.composer-editor').textContent"), draft);
-  assert.deepEqual(reads.slice(beforeMain), [[{ repoId }]]);
+  assert.deepEqual(activationReads(beforeMain), [[{ repoId }]]);
+  assert.equal(otherWorkspace().exclusiveAccount.state, 'repository-unknown');
 
   let release;
   const stale = response(reads[0]);
@@ -147,7 +151,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
   await until(() => evaluate("!document.querySelector('.settings-page')"));
   await click('.is-exclusive .repository-toggle');
   await until(() => evaluate("!document.querySelector('.is-exclusive .workspace-row')"));
-  assert.equal(await evaluate("document.querySelector('.repository-lock').textContent"), 'Work · Codex only');
+  assert.equal(await evaluate("document.querySelector('.repository-lock').textContent"), 'Work · Codex');
   work.status = 'unknown';
   workbench.invalidateModelCatalogs();
   await until(() => evaluate(`${warning}?.includes('Couldn’t verify Work')`));
@@ -185,7 +189,7 @@ export async function checkExclusiveAccount({ workbench, connection, call, evalu
 
 async function checkExclusiveHeader({ call, evaluate, until, captureRestore, click, hover, key }) {
   const toggle = '.is-exclusive .repository-toggle';
-  const action = '.is-exclusive .repository-row [aria-label="New worktree in lucidity"]';
+  const action = '.is-exclusive .repository-row [aria-label="New Orchestrator in lucidity"]';
   const layout = () => evaluate(`(() => {
     const button = document.querySelector('${toggle}');
     const name = button.querySelector('.repository-name');
@@ -195,28 +199,44 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     const [label, badge, bounds] = [name, lock, button].map(element => element.getBoundingClientRect());
     const controls = button.nextElementSibling;
     const actions = controls.getBoundingClientRect();
-    const style = getComputedStyle(button);
     return { height: button.parentElement.getBoundingClientRect().height, inline: Math.abs((label.top + label.bottom) - (badge.top + badge.bottom)) < 2,
-      after: badge.left - label.right, trailing: bounds.right - parseFloat(style.paddingRight) - badge.right,
-      leading: badge.left - bounds.left - parseFloat(style.paddingLeft),
-      iconGap: text.getBoundingClientRect().left - icon.right, textClipped: text.scrollWidth > text.clientWidth,
+      after: badge.left - label.right, trailing: bounds.right - badge.right,
+      lockVisible: icon.top >= badge.top && icon.bottom <= badge.bottom + 1 && icon.right <= badge.right + 1,
+      textVisible: text.getBoundingClientRect().top < badge.bottom - 1,
       clearOfActions: badge.right <= actions.left || badge.top >= actions.bottom,
       nameClipped: name.scrollWidth > name.clientWidth, controls: getComputedStyle(controls).opacity };
   })()`);
-  for (const [width, height, scale] of [[1280, 800, 1], [620, 650, 1.3]]) {
-    await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+  const originalSidebarWidth = await evaluate("document.querySelector('.workbench').style.getPropertyValue('--sidebar-width')");
+  const badgeColors = await evaluate(`(() => {
+    const badge = document.querySelector('.repository-lock');
+    const style = getComputedStyle(badge);
+    const context = document.createElement('canvas').getContext('2d');
+    const rgba = color => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return Array.from(context.getImageData(0, 0, 1, 1).data);
+    };
+    return { badge: rgba(style.color), repository: rgba(style.getPropertyValue('--repository-tint').trim()) };
+  })()`);
+  assert.deepEqual(badgeColors.badge, badgeColors.repository, 'the badge uses the repository’s assigned warm tint');
+  for (const [width, sidebarWidth, zoom] of [[1280, 350, 1], [1200, 250, 1.3]]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`document.body.style.zoom = ${zoom}; document.querySelector('.workbench').style.setProperty('--sidebar-width', '${sidebarWidth}px')`);
     await hover('.composer-editor');
     const idle = await layout();
     assert.equal(idle.controls, '0');
-    assert.ok(idle.inline && idle.after > 0 && idle.clearOfActions, JSON.stringify({ width, idle }));
-    assert.ok(Math.abs(idle.trailing) < 1);
-    assert.equal(await evaluate("document.querySelector('.repository-lock').title"), 'Work · Codex only');
+    assert.ok(idle.inline && idle.after > 0 && idle.lockVisible && idle.textVisible && !idle.nameClipped, JSON.stringify({ width, idle }));
+    assert.ok(Math.abs(idle.trailing - 5 * zoom) < 1);
+    assert.equal(await evaluate("document.querySelector('.repository-lock').title"), 'Work · Codex');
     await captureRestore(`exclusive-header-idle-${width}.png`);
 
     await hover(action);
     await until(async () => (await layout()).controls === '1');
     const hovered = await layout();
-    assert.deepEqual(hovered, { ...idle, controls: '1' }, 'hover does not shift or wrap the badge');
+    assert.equal(hovered.height, idle.height, 'hover keeps a single header row');
+    assert.ok(hovered.inline && hovered.lockVisible && hovered.clearOfActions && !hovered.nameClipped, JSON.stringify({ width, hovered }));
+    assert.equal(hovered.textVisible, width === 1280, 'only hide the account text when the actions leave too little space');
+    assert.ok(Math.abs(hovered.trailing - 5 * zoom) < 1);
     assert.ok(await evaluate(`(() => {
       const button = document.querySelector(${JSON.stringify(action)});
       const {x, y, width, height} = button.getBoundingClientRect();
@@ -234,7 +254,7 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     await until(() => evaluate("matchMedia('(hover: none)').matches"));
     const touch = await layout();
     assert.equal(touch.controls, '1');
-    assert.ok(touch.inline && touch.clearOfActions, JSON.stringify({ width, touch }));
+    assert.ok(touch.inline && touch.lockVisible && touch.clearOfActions, JSON.stringify({ width, touch }));
     await call('Emulation.setTouchEmulationEnabled', { enabled: false });
     await until(() => evaluate("matchMedia('(hover: hover)').matches"));
   }
@@ -244,10 +264,14 @@ async function checkExclusiveHeader({ call, evaluate, until, captureRestore, cli
     name.firstChild.data = 'a-very-long-repository-name-without-any-breaks'.repeat(3);
     return original;
   })()`);
+  await hover(action);
   const long = await layout();
-  assert.ok(long.inline && long.nameClipped && long.clearOfActions, 'a very long name truncates beside the lock');
+  assert.ok(long.inline && long.nameClipped && long.lockVisible && !long.textVisible && long.clearOfActions, 'a very long name truncates beside the lock');
   await evaluate(`document.querySelector('${toggle} .repository-name').firstChild.data = ${JSON.stringify(originalName)}`);
-  assert.equal(await evaluate("document.querySelector('.is-exclusive').getAttribute('aria-label')"), 'lucidity, Work · Codex only');
+  assert.equal(await evaluate("document.querySelector('.is-exclusive').getAttribute('aria-label')"), 'lucidity, restricted to Work in Codex');
   assert.equal(await evaluate("document.querySelector('.repository-lock').getAttribute('aria-hidden')"), 'true');
+  const title = await evaluate(`document.querySelector('${toggle}').title`);
+  assert.equal(title.split('\n')[1], 'Work · Codex');
+  await evaluate(`document.body.style.removeProperty('zoom'); document.querySelector('.workbench').style.setProperty('--sidebar-width', ${JSON.stringify(originalSidebarWidth)})`);
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
 }

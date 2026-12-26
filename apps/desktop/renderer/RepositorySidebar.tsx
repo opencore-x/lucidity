@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
@@ -26,16 +26,21 @@ function sidebarStatus(workspace: Workspace) {
   return workspace.providerTurnFailed ? 'Provider error stopped the turn' : workspaceStatusLabel[workspace.status];
 }
 
-export function RepositorySidebar({ workspaces, restoring, offline, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
-  workspaces: Workspace[]; restoring?: boolean; selected?: string; collapsed: Record<string, boolean>;
+export type NewRole = 'orchestrator' | 'worker';
+
+/** Memoised: typing in the composer re-renders App, and a long list of worktrees is slow to rebuild. */
+export const RepositorySidebar = memo(function RepositorySidebar({ workspaces, restoring, offline, unlisted, localAccessRefused, selected, collapsed, repositoryOrder, worktreeOrder, reviewedWorktreeRuns = {}, onReorder, creatingRepository, creatingWorkerFor, archiving, onToggle, onSelect, onNew, onBrowse, onAnnounce, onRequests, requestCounts, onClose, onArchive, onSettings }: {
+  workspaces: Workspace[]; restoring?: boolean; unlisted?: boolean; localAccessRefused?: boolean; selected?: string; collapsed: Record<string, boolean>;
   repositoryOrder: string[]; worktreeOrder: Record<string, string[]>;
   reviewedWorktreeRuns?: Record<string, string>;
   onReorder: (repo: string | undefined, ids: string[]) => void;
   creatingRepository?: string;
+  /** The Orchestrator row whose Worker is being created. */
+  creatingWorkerFor?: string;
   archiving: ReadonlySet<string>;
   onToggle: (repo: string) => void; onSelect: (workspace: Workspace) => void;
   offline?: boolean;
-  onNew: (workspace: Workspace) => void; onBrowse: () => void; onAnnounce?: () => void;
+  onNew: (workspace: Workspace, role: NewRole) => void; onBrowse: () => void; onAnnounce?: () => void;
   onRequests?: (repoId: string) => void;
   requestCounts?: RepositoryPendingCount;
   onClose: (workspace: Workspace) => void; onArchive: (workspace: Workspace) => void;
@@ -60,6 +65,9 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
     catch (cause) { setNameError(errorText(cause)); }
     finally { setRefreshing(previous => { const next = new Set(previous); next.delete(workspace.id); return next; }); }
   };
+  const canAddWorker = (item: Workspace) => item.orchestrationMode === 'orchestrator' && !item.orchestrationPending &&
+    !offline && !creatingRepository && !!item.canCreateRoles && !item.preparing && !item.preparationError &&
+    !workspaces.some(other => repositoryId(other) === repositoryId(item) && archiving.has(other.id));
   const rows = useWorkspaceMotion(workspaces);
   const motion = new Map(rows.map(row => [row.workspace.id, row.phase]));
   const reorder = useSidebarReorder((scope, ids) => {
@@ -104,9 +112,10 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         <span className="sr-only">Restoring repositories and worktrees</span>
       </>}</span>
     </span>
-      {onAnnounce && <IconButton label="Announce to agents" onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
+      {onAnnounce && <IconButton label="Announce to agents" disabled={unlisted} onClick={onAnnounce}><Megaphone size={16} /></IconButton>}
       <IconButton label="Open repository" disabled={offline} onClick={onBrowse}><FolderOpen size={16} /></IconButton>
     </div>
+    {localAccessRefused && <p className="repository-notice" role="status">This Mac refused offline access. Reconnect to Lucidity to restore it.</p>}
     <nav className="workspace-list" aria-label="Repositories and worktrees">
       {groups.map(([id, items]) => {
         const name = repositoryName(items[0]);
@@ -146,14 +155,14 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
         });
         const mixed = !uniform && items.some(item => item.exclusiveAccountDisplay || item.exclusiveAccount?.id ||
           item.exclusiveAccount?.state === 'conflict' || item.exclusiveAccount?.state === 'unverified');
-        const restriction = uniform ? `${lock.label} · Codex only` : mixed ? 'Account restrictions' : undefined;
+        const restriction = uniform ? `${lock.label} · Codex` : mixed ? 'Account restrictions' : undefined;
         return <section className={`repository-group${restriction ? ' is-exclusive' : ''}`} key={id}
           style={{ '--repository-tint': repositoryTint(id) } as CSSProperties}
-          aria-label={restriction && `${name}, ${restriction}`} {...reorder.containerProps(undefined, id, groupIds)}>
+          aria-label={restriction && `${name}, ${uniform ? `restricted to ${lock.label} in Codex` : restriction}`} {...reorder.containerProps(undefined, id, groupIds)}>
           <div className={`repository-row ${creatingRepository === id ? 'is-creating' : ''}`} aria-busy={creatingRepository === id}>
             <button className={`repository-toggle ${!expanded && items.some(workspaceNeedsAttention) ? 'has-status' : ''}`}
               {...reorder.props(undefined, id, groupIds, name)}
-              title={`${id}${statusSummary ? `\n${statusSummary}` : ''}`}
+              title={[id, restriction, statusSummary].filter(Boolean).join('\n')}
               aria-label={statusSummary ? `${name}, ${statusSummary}` : undefined}
               aria-expanded={expanded} onClick={() => onToggle(id)}>
               <span className="repository-label">
@@ -169,8 +178,10 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
             </button>
             <div className="sidebar-row-actions">
               <IconButton label={`Close ${name}`} title={`Close ${name} in this sidebar. Saved work is kept.`} disabled={pending} onClick={() => onClose(main)}><X size={15} /></IconButton>
-              <IconButton label={`New worktree in ${name}`} disabled={offline || !!creatingRepository || pending} onClick={() => onNew(main)}>
-                {creatingRepository === id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating worktree…" /> : <Plus size={15} />}
+              <IconButton label={`New Orchestrator in ${name}`}
+                title={main.canCreateRoles ? `New Orchestrator in ${name}` : 'Update Lucidity on your computer to create an Orchestrator here.'}
+                disabled={offline || !!creatingRepository || pending || !main.canCreateRoles} onClick={() => onNew(main, 'orchestrator')}>
+                {creatingRepository === id && !creatingWorkerFor ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating Orchestrator…" /> : <Plus size={15} />}
               </IconButton>
             </div>
             {main.repoId && onRequests && <button className={`repository-inbox-button${requestCount > 0 ? ' has-pending' : ''}`}
@@ -222,6 +233,12 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
                   {rowLock && <LockKeyhole className="workspace-account-lock" size={12} aria-hidden="true" />}
                 </button>
                 <div className="sidebar-row-actions">
+                  {orchestrator && <IconButton label={`New Worker for ${worktreeName(item)}`}
+                    title={item.canCreateRoles ? `New Worker for ${worktreeName(item)}` : 'Update Lucidity on your computer to add a Worker here.'}
+                    disabled={!canAddWorker(item)}
+                    onClick={() => onNew(item, 'worker')}>
+                    {creatingWorkerFor === item.id ? <LoaderCircle size={15} className="worktree-spinner" role="status" aria-label="Creating Worker…" /> : <Plus size={15} />}
+                  </IconButton>}
                   <IconButton label={`More actions for ${item.isolated ? worktreeName(item) : `Main in ${name}`}`} title="More actions" popup="menu"
                     onClick={event => {
                       const bounds = event.currentTarget.getBoundingClientRect();
@@ -244,7 +261,9 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
     </nav>
     <span className="sr-only" role="status">{reorder.announcement}</span>
     {menu && menuWorkspace && <WorkspaceContextMenu key={menuWorkspace.id} x={menu.x} y={menu.y} opener={menu.opener} onClose={closeMenu}
-      isolated={!!menuWorkspace.isolated} onSettings={() => onSettings(menuWorkspace)}
+      isolated={!!menuWorkspace.isolated} canOpenSettings={!unlisted} onSettings={() => onSettings(menuWorkspace)}
+      onNewWorker={menuWorkspace.orchestrationMode === 'orchestrator' && !menuWorkspace.orchestrationPending ? () => onNew(menuWorkspace, 'worker') : undefined}
+      canAddWorker={canAddWorker(menuWorkspace)}
       canRename={(menuWorkspace.orchestrationMode !== 'orchestrator' || !!menuWorkspace.orchestrationPending) &&
         !!menuWorkspace.canArchive && creatingRepository !== repositoryId(menuWorkspace) &&
         !workspaces.some(item => repositoryId(item) === repositoryId(menuWorkspace) && archiving.has(item.id))}
@@ -253,11 +272,13 @@ export function RepositorySidebar({ workspaces, restoring, offline, selected, co
     {renaming && <RenameWorktree key={renaming.id} workspace={renaming} onClose={() => setRenaming(undefined)} />}
     {nameError && <Modal title="Couldn’t refresh the name" onClose={() => setNameError('')}><p role="alert">{nameError}</p></Modal>}
   </>;
-}
+});
 
-function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onRefresh, isolated, canRename, refreshing }: {
+function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onRefresh, onNewWorker, canAddWorker, canOpenSettings, isolated, canRename, refreshing }: {
   x: number; y: number; opener: HTMLElement; onClose: () => void; onRename: () => void; onRefresh: () => void;
-  onSettings: () => void; isolated: boolean; canRename: boolean; refreshing: boolean;
+  /** Present on Orchestrator rows; touch layouts reach New Worker only here. */
+  onNewWorker?: () => void; canAddWorker: boolean;
+  onSettings: () => void; canOpenSettings: boolean; isolated: boolean; canRename: boolean; refreshing: boolean;
 }) {
   const menu = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
@@ -295,6 +316,8 @@ function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onR
         items[next]?.focus();
       }
     }}>
+    {onNewWorker && <button role="menuitem" tabIndex={-1} aria-disabled={!canAddWorker}
+      onClick={() => { if (canAddWorker) choose(onNewWorker); }}><Plus size={14} aria-hidden="true" />New Worker</button>}
     {isolated && <><button role="menuitem" tabIndex={-1} aria-disabled={!canRename}
       onClick={() => { if (canRename) choose(onRename); }}><Pencil size={14} />Rename…</button>
     <button role="menuitem" tabIndex={-1} aria-disabled={!canRename || refreshing}
@@ -302,7 +325,7 @@ function WorkspaceContextMenu({ x, y, opener, onClose, onSettings, onRename, onR
       {refreshing ? <LoaderCircle size={14} className="worktree-spinner" /> : <RefreshCw size={14} />}
       {refreshing ? 'Refreshing name…' : 'Rename automatically'}
     </button></>}
-    <button role="menuitem" tabIndex={-1} onClick={() => choose(onSettings)}><Settings2 size={14} aria-hidden="true" />Settings</button>
+    <button role="menuitem" tabIndex={-1} aria-disabled={!canOpenSettings || undefined} onClick={() => { if (canOpenSettings) choose(onSettings); }}><Settings2 size={14} aria-hidden="true" />Settings</button>
   </div>, document.body);
 }
 

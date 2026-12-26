@@ -12,7 +12,7 @@ import { AccountExecutor } from './providerAccounts/executor.js';
 import { ModelCatalog } from './models/modelCatalog.js';
 import { applyModelDefault, savedModelDefault } from './models/modelDefaults.js';
 import { effectiveModelLoadouts } from './models/loadouts.js';
-import { latestInFamily, MODEL_LOADOUT_ROLES, slotsForRole, type ModelLoadoutRole } from '@lucidity/shared';
+import { COMPUTER_PROTOCOL, latestInFamily, MODEL_LOADOUT_ROLES, slotsForRole, type ModelLoadoutRole } from '@lucidity/shared';
 import { COMPUTER_INSTALLATION_PROOF_FILE, loadOrCreateDeviceProof } from '@lucidity/shared/device-proof-file';
 import { AttachmentStore } from './attachments/store.js';
 import { attachmentInUse, startAttachmentCleanup } from './attachments/cleanup.js';
@@ -63,6 +63,9 @@ import { LaneQueue } from './queue.js';
 import { WorkAdmission } from './updates/admission.js';
 import { DevelopmentAdmission, developmentStartupNonce } from './updates/developmentAdmission.js';
 import { ManagedDaemonLifecycle, watchManagedPairing } from './updates/managedLifecycle.js';
+import { startDaemonHostReads } from './hostReads/lifecycle.js';
+import { startDaemonHostWrites } from './hostWrites/host.js';
+import { OfflineReadDenied } from './scopedReads.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { LucidRepositoryWorker } from './coding/lucidRouting.js';
@@ -234,13 +237,14 @@ async function main(): Promise<void> {
   await claudeToken.load(accountStore.view().accounts.filter(a => a.provider === 'claude').map(a => a.id)).catch(error => console.warn('[daemon] could not read the stored Claude token:', error instanceof Error ? error.message : error));
   const accountService = new ProviderAccountService(accountStore, nativeAccountDriver(() => config.oauthToken), (provider, id) => providers[provider].reset(id), claudeToken);
   const modelCatalog = new ModelCatalog({ file: join(CONFIG_DIR, 'model-catalog.json'),
+    runtimeVersions: { claude: CLAUDE_AGENT_SDK_VERSION },
     onError: (key, error) => console.warn('[models]', key, error instanceof Error ? error.message : error) });
   const accountExecutor = (provider: 'claude' | 'codex'): AccountExecutor => new AccountExecutor(provider, accountStore,
     id => new HealthAwareExecutor(new OwnedExecutor(new RecoveryExecutor(
       provider === 'claude' ? new ClaudeAgentExecutor({ ...sessionOptions(provider), ...(id === 'current' ? { oauthToken: config.oauthToken } : { configDirectory: accountStore.directory(provider, id), oauthToken: claudeToken.get(id) }) })
         : new CodexExecutor({ ...sessionOptions(provider), ...(id === 'current' ? {} : { home: accountStore.directory(provider, id) }) }),
       provider, turnLogs?.runtime), provider, ownership)),
-    id => accountService.verify(provider, id), id => accountService.signingIn(provider, id), { cache: modelCatalog,
+    (id, signal) => accountService.verify(provider, id, signal), id => accountService.signingIn(provider, id), { cache: modelCatalog,
       decorate: models => applyModelDefault(provider, models, savedModelDefault(config, provider)) });
   const providers = { claude: accountExecutor('claude'), codex: accountExecutor('codex') };
   for (const provider of Object.values(providers)) provider.warmModels();
@@ -552,6 +556,7 @@ async function main(): Promise<void> {
   });
   const agents = new AgentMessages({ store: turnLogs.runtime, workspaces,
     account: () => recall.binding(),
+    budgetMs: config.agentExchangeBudgetMs,
     identity: () => createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey })
       .request<import('@lucidity/shared').ParticipantIdentity>('/api/users/me', { signal: AbortSignal.timeout(5000), redirect: 'error' }),
     allowInPlace: () => config.allowInPlace,
@@ -560,6 +565,7 @@ async function main(): Promise<void> {
     batch: id => roomClient.batchQueued(id),
     waiting: scope => roomClient.waitingIn(scope),
     cancel: id => roomClient.cancelQueued(id),
+    stopActive: (id, attribution) => roomClient.stopActiveAgentTurn(id, attribution),
     routing: {
       active: () => repositoryPolicy.active(),
       transfer: (source, target, initial) => {
@@ -585,7 +591,7 @@ async function main(): Promise<void> {
       // "default" and "auto" mean the user's default, so a dispatch record names what they resolve to.
       const session = resume ? decodeSession(resume) : undefined;
       const selected = accountStore.selection(settings.provider, accountStore.repository(target.path), session && (session.accountId ?? 'current'));
-      const cached = modelCatalog.snapshot(ModelCatalog.key(settings.provider, selected.account.id));
+      const cached = modelCatalog.snapshot(modelCatalog.key(settings.provider, selected.account.id));
       const first = effectiveModelLoadouts(config).code[0]!;
       if (!resume && !initial?.provider && settings.provenance.model === 'role-default' && first.selection === 'family') {
         const model = cached && latestInFamily(cached.models, first.model);
@@ -683,10 +689,58 @@ async function main(): Promise<void> {
     providerRoles: providerRoles(effectiveModelLoadouts(config), movedJobs),
     speech: speech.view(),
   });
+  const installationProof = loadOrCreateDeviceProof(join(CONFIG_DIR, COMPUTER_INSTALLATION_PROOF_FILE));
+  const hostReadError = () => console.warn('[host-reads] The private read endpoint or enrollment could not be maintained.');
+  const hostReads = await startDaemonHostReads({
+    enabled: process.env.LUCIDITY_DAEMON_HOST_READS === '1',
+    root: CONFIG_DIR,
+    installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
+      version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
+    sources: {
+      config: speechConfigView,
+      history: scope => {
+        if (!scope.workerId && !config.allowInPlace) throw new OfflineReadDenied();
+        return workspaces.readScopedHistory(scope);
+      },
+      conversations: {
+        list: () => workspaces.offlineConversations(config.allowInPlace),
+        find: target => workspaces.offlineConversation(target, config.allowInPlace),
+      },
+    },
+    signal: managed?.shutdownSignal ?? roomController.signal,
+    onError: hostReadError,
+  }).catch(() => { hostReadError(); return undefined; });
+  const hostWriteError = () => console.warn('[host-writes] The private write endpoint or enrollment could not be maintained.');
+  const codeController = process.env.LUCIDITY_RELAY_CODE_CONTROLLER === '1';
+  // Same-Mac writes follow the relay's controller, so they need its observation switched on too.
+  const hostWrites = await startDaemonHostWrites({
+    enabled: codeController && process.env.LUCIDITY_DAEMON_HOST_WRITES === '1',
+    root: CONFIG_DIR,
+    installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
+      version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
+    accepting: () => admission.accepting,
+    signal: managed?.shutdownSignal ?? roomController.signal,
+    onError: hostWriteError,
+  }).catch(() => { hostWriteError(); return undefined; });
+  const pairedLanError = () => console.warn('[paired-lan] The local network host could not be maintained.');
+  // Loaded on demand: its certificate library slows startup and patches the global Reflect.
+  const pairedLan = process.env.LUCIDITY_DAEMON_PAIRED_LAN !== '1' ? undefined
+    : await import('./pairedLan/owner.js').then(({ startPairedLanOwner }) => startPairedLanOwner({
+    enabled: true,
+    root: CONFIG_DIR,
+    installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
+      version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
+    sources: { config: speechConfigView, history: scope => workspaces.readScopedHistory(scope) },
+    allowInPlace: () => config.allowInPlace,
+    signal: managed?.shutdownSignal ?? roomController.signal,
+    onError: pairedLanError,
+  })).catch(() => { pairedLanError(); return undefined; });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
+    ...(codeController ? { verifiedCodeController: hostWrites
+      ? { authority: hostWrites.authority, retainHolder: true } : {} } : {}),
     computerId: pairedComputerId,
-    installationProof: loadOrCreateDeviceProof(join(CONFIG_DIR, COMPUTER_INSTALLATION_PROOF_FILE)),
+    installationProof,
     modelLoadouts: true,
     workspaceIO: (command) => editor.command(command),
     memoryContext: query => recall.memoryContext(query),
@@ -694,9 +748,22 @@ async function main(): Promise<void> {
     recall: query => recallContext(recall, query),
     admission,
     updateReadiness: { managed: !!managed,
-      status: state => { relayStatus = state; },
+      status: state => {
+        relayStatus = state;
+        if (state === 'authentication' || state === 'compatibility') {
+          hostReads?.relayDenied();
+          hostWrites?.relayDenied();
+          pairedLan?.relayDenied();
+        }
+      },
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
-      changed: (ready, capabilities) => { managed?.relayChanged(ready, capabilities); development?.relayChanged(ready); } },
+      changed: (ready, capabilities) => {
+        managed?.relayChanged(ready, capabilities);
+        development?.relayChanged(ready);
+        hostReads?.setRelayAvailable(ready);
+        hostWrites?.setRelayAvailable(ready);
+        pairedLan?.setRelayAvailable(ready);
+      } },
     videos,
     attachments,
     attachmentSessions,
@@ -752,6 +819,7 @@ async function main(): Promise<void> {
     queue,
     // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
+    skipStoppedCode: request => !!agents.skipStoppedExecution(request),
     codeOrigin: (request, phase) => {
       agents.checkRouting(request);
       return codeOrigin(request, phase);
@@ -772,45 +840,89 @@ async function main(): Promise<void> {
       };
       await repositoryRequests.validate(code);
       await taskAgentRunner.begin(request);
-      const initial = await agents.prepareExecution({ ...request, kind: 'code' });
-      if (initial) workspaces.initializeAgentSettings(request, initial);
+      const prepared = await agents.prepareExecution(code);
+      if (prepared.terminal) {
+        ctx.send(prepared.terminal);
+        return;
+      }
+      if (prepared.initial) workspaces.initializeAgentSettings(request, prepared.initial);
       const linkedResult = agents.continuationContext({ ...request, kind: 'code' });
       const linkedReply = agents.isReply({ ...request, kind: 'code' });
-      const followUpsLeft = agents.followUpsLeft({ ...request, kind: 'code' });
-      return runCodeTurn({ ...request, linkedResult, linkedReply, followUpsLeft }, {
-        orchestrationMode: !request.scheduledTaskId && !request.teamRequest && (request.workerId || request.mode === 'in-place')
-          ? workspaces.orchestration.view(request).mode : undefined,
-        taskRunsComputer: computerId(),
-        agentSourceId: () => agents.sourceFor(request),
-        onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
-        recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
-        memoryContext: query => recall.memoryContext(query),
-        progress: progressChecks,
-        checkWorkspace,
-        uploadedFileContext: ids => attachments.context(ids),
-        onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
-        videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
-        prepareWorkspace: (request) => workspaces.prepare(request),
-        planContext: request => workspaces.planContext(request),
-        batchInstructions: () => configView(config).batchInstructions!,
-        workflowSessions: {
-          seen: session => turnLogs.runtime.get<string>('workflow-sessions', session),
-          record: (session, hash) => turnLogs.runtime.set('workflow-sessions', session, hash),
-          forget: session => turnLogs.runtime.delete('workflow-sessions', session),
-        },
-        replyContext: request => workspaces.replyContext(request),
-        recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
-        repos: listAllowlist(config),
-        executor,
-        mcp: codingMcp,
-        onApproval: (approval) =>
-          controls.request(request.id, approval, ctx.signal, ctx.send, null),
-        send: ctx.send,
-        signal: ctx.signal,
-        // ProviderRouter resolves live coding defaults and records their provenance.
-        modelPreferences: workspaces.modelPreferences(request, effectiveModelLoadouts(config).code[0]!.provider),
-        allowInPlace: config.allowInPlace,
-      });
+      const exchangePolicy = agents.replyPolicy(code);
+      const stopped = agents.skipStoppedExecution(code);
+      if (stopped) {
+        ctx.send(stopped);
+        return;
+      }
+      let execution;
+      try {
+        execution = agents.startExecution(code, ctx.signal);
+      } catch (error) {
+        const terminal = agents.skipStoppedExecution(code);
+        if (!terminal) throw error;
+        ctx.send(terminal);
+        return;
+      }
+      let terminal = false;
+      const send: typeof ctx.send = event => {
+        const frame = event && typeof event === 'object' ? event as Record<string, unknown> : undefined;
+        if (frame) execution.observe(frame);
+        if (frame?.type === 'done' || frame?.type === 'error' || frame?.type === 'cancelled') {
+          terminal = true;
+          execution.finish();
+          const exhausted = agents.budgetFailure(execution.signal);
+          if (exhausted && frame.queueAction !== 'cancel') {
+            ctx.send({ type: 'error', requestId: request.id, code: 'agent_exchange_budget', message: exhausted });
+            return;
+          }
+        }
+        ctx.send(event);
+      };
+      try {
+        await runCodeTurn({ ...request, linkedResult, linkedReply, exchangePolicy, previousStop: prepared.previousStop }, {
+          orchestrationMode: !request.scheduledTaskId && !request.teamRequest && (request.workerId || request.mode === 'in-place')
+            ? workspaces.orchestration.view(request).mode : undefined,
+          taskRunsComputer: computerId(),
+          agentSourceId: () => agents.suppressAgentTools(code) ? undefined : agents.sourceFor(request),
+          onExecutionSettings: request.agentMessage ? report => agents.recordExecution({ ...request, kind: 'code' }, report) : undefined,
+          recall: (query, repoId) => recallContext(recall, query, repoId ? codeRecallRepository(query, repoId) : undefined),
+          memoryContext: query => recall.memoryContext(query),
+          progress: progressChecks,
+          checkWorkspace,
+          uploadedFileContext: ids => attachments.context(ids),
+          onAttachment: async attachment => { await attachments.bind([attachment.id], request.id); },
+          videoContext: (ids, signal) => videoContext(videos, ids, speech, signal),
+          prepareWorkspace: (request) => workspaces.prepare(request),
+          planContext: request => workspaces.planContext(request),
+          batchInstructions: () => configView(config).batchInstructions!,
+          workflowSessions: {
+            seen: session => turnLogs.runtime.get<string>('workflow-sessions', session),
+            record: (session, hash) => turnLogs.runtime.set('workflow-sessions', session, hash),
+            forget: session => turnLogs.runtime.delete('workflow-sessions', session),
+          },
+          replyContext: request => workspaces.replyContext(request),
+          recoveryContext: (requestId) => workspaces.recoveryContext(requestId),
+          repos: listAllowlist(config),
+          executor,
+          mcp: codingMcp,
+          onApproval: (approval) => {
+            execution.approval();
+            return controls.request(request.id, approval, execution.signal, ctx.send, null);
+          },
+          send,
+          signal: execution.signal,
+          hold: ctx.hold,
+          // ProviderRouter resolves live coding defaults and records their provenance.
+          modelPreferences: workspaces.modelPreferences(request, effectiveModelLoadouts(config).code[0]!.provider),
+          allowInPlace: config.allowInPlace,
+          stopBeforeProvider: () => agents.skipStoppedExecution(code),
+        });
+      } catch (error) {
+        if (!agents.budgetFailure(execution.signal)) throw error;
+      } finally {
+        if (!terminal && agents.budgetFailure(execution.signal)) send({ type: 'cancelled', requestId: request.id });
+        execution.finish();
+      }
     },
     // Phone-initiated clone (#78) is enabled when a workspace root is configured.
     cloneRepository: (input, signal) => cloneRepository(input, { roots: config.repoRoots, signal, lucidityFolder: config.lucidityFolder }),
@@ -851,6 +963,7 @@ async function main(): Promise<void> {
       }, RESTART_ACK_FLUSH_MS);
     },
   });
+  hostWrites?.attach(roomClient.verifiedCodeAdmission);
 
   // Now that the socket exists, the publisher wired into the jobs above can actually reach the
   // phone. A board composed before this point is logged and dropped rather than queued (#320).
@@ -958,12 +1071,18 @@ async function main(): Promise<void> {
     roomClient.stop();
     editor.close();
     roomController.abort();
+    const stoppedHostReads = hostReads?.close().catch(hostReadError);
+    const stoppedHostWrites = hostWrites?.close().catch(hostWriteError);
+    const stoppedPairedLan = pairedLan?.close();
     accountService.dispose();
     cleaningUp = (async () => {
       await Promise.all([
         drained,
         stoppedAutomations,
         stoppedAttachmentCleanup,
+        stoppedHostReads,
+        stoppedHostWrites,
+        stoppedPairedLan,
         roomClient.drain(),
         lucidInvocations.drain(),
         repositoryRequests.drain(),

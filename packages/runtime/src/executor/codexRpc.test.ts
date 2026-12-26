@@ -54,3 +54,13 @@ test('RPC timeout has a distinct failure category', async t => {
   await rejected;
   t.mock.timers.reset();
 });
+
+test('aborting one RPC request leaves its connection usable', async t => {
+  const rpc = fixture(t);
+  const controller = new AbortController();
+  const pending = rpc.request('waiting', {}, controller.signal);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(rpc.isConnected, true);
+  await assert.rejects(rpc.request('turn/steer', {}), { failure: 'rejected' });
+});

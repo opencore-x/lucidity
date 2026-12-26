@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { CodexExecutor, codexRunConfig } from './codex.js';
 import { AsyncQueue } from './asyncQueue.js';
-import type { CodexConnection, RpcMessage } from './codexRpc.js';
+import { CodexAccountLookupError, CodexRpcError, type CodexConnection, type RpcMessage } from './codexRpc.js';
 import type { ExecutorRunInput } from './types.js';
 
 test('explicit remote design MCP maps HTTP auth and tool scopes without enabling inherited servers', () => {
@@ -1314,6 +1314,84 @@ test('retained Codex connections do not promote an earlier thread snapshot to cu
 function assertCodexIdentity(id: string | undefined) {
   if (id !== 'work') throw new Error('Wrong workspace');
 }
+
+test('guarded Codex retries a transient workspace lookup once on the same connection before sending work', async t => {
+  const rpc = new RetainedCodex();
+  rpc.workspaceId = 'work';
+  let reads = 0, connections = 0;
+  const request = rpc.request.bind(rpc);
+  rpc.request = async <T>(method: string, params: unknown) => {
+    const result = await request<T>(method, params);
+    if (method === 'account/read' && ++reads === 1)
+      throw new CodexRpcError('Workspace routing discovery timed out.', method, 'rejected');
+    return result;
+  };
+  const executor = new CodexExecutor({ connect: () => { connections++; return rpc; } });
+  t.after(() => executor.dispose());
+  await executor.run({ userPrompt: 'start', assertCodexIdentity });
+  assert.equal(connections, 1);
+  assert.deepEqual(rpc.calls.slice(0, 4).map(c => c.method), ['initialize', 'account/read', 'account/read', 'config/read']);
+  assert.equal(rpc.calls.filter(c => c.method === 'turn/start').length, 1);
+});
+
+test('guarded Codex separates verification failures and denies work before thread start', async t => {
+  for (const [scenario, fault, expected, attempts] of [
+    ['persistent routing rejection', new CodexRpcError('Workspace routing discovery timed out.', 'account/read', 'rejected'), /Could not read the Codex account/, 2],
+    ['other rejection', new CodexRpcError('private provider details', 'account/read', 'rejected'), /Could not read the Codex account/, 1],
+    ['disconnected', new CodexRpcError('private provider details', 'account/read', 'disconnected'), /Could not read the Codex account/, 1],
+    ['request timeout', new CodexRpcError('private provider details', 'account/read', 'timeout'), /Could not read the Codex account/, 1],
+    ['malformed response', {}, /Could not read the Codex account/, 1],
+    ['unknown account type', { account: { type: 'unexpected' } }, /Could not read the Codex account/, 1],
+    ['login required', { account: null }, /needs ChatGPT subscription login/, 1],
+    ['missing identity', { account: { type: 'chatgpt' } }, /usable workspace/, 1],
+    ['unusable identity', { account: { type: 'chatgpt' }, workspaceRouting: { chatgptAccountId: '  ' } }, /usable workspace/, 1],
+    ['workspace mismatch', { account: { type: 'chatgpt' }, workspaceRouting: { chatgptAccountId: 'private-workspace' } }, /different workspace/, 1],
+  ] as const) {
+    await t.test(scenario, async sub => {
+      const rpc = new RetainedCodex();
+      const request = rpc.request.bind(rpc);
+      rpc.request = async <T>(method: string, params: unknown) => {
+        const result = await request<T>(method, params);
+        if (method !== 'account/read') return result;
+        if (fault instanceof Error) throw fault;
+        return fault as T;
+      };
+      const executor = new CodexExecutor({ connect: () => rpc });
+      sub.after(() => executor.dispose());
+      await assert.rejects(executor.run({ userPrompt: 'start', assertCodexIdentity(id) {
+        throw Error(id === undefined ? 'Missing usable workspace' : 'Signed into a different workspace');
+      } }), error => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, expected);
+        assert.doesNotMatch(error.message, /private/);
+        if (fault instanceof CodexRpcError) {
+          assert.ok(error instanceof CodexAccountLookupError);
+          assert.equal(error.transient, scenario !== 'other rejection');
+        }
+        return true;
+      });
+      assert.deepEqual(rpc.calls.map(c => c.method), ['initialize', ...Array(attempts).fill('account/read')]);
+    });
+  }
+});
+
+test('cancelling a guarded Codex account read never retries or starts work', async t => {
+  const rpc = new FakeCodex();
+  const controller = new AbortController();
+  const request = rpc.request.bind(rpc);
+  rpc.request = async <T>(method: string, params: unknown) => {
+    const result = await request<T>(method, params);
+    if (method === 'account/read') {
+      controller.abort();
+      throw new CodexRpcError('Workspace routing discovery timed out.', method, 'rejected');
+    }
+    return result;
+  };
+  const executor = new CodexExecutor({ connect: () => rpc });
+  t.after(() => executor.dispose());
+  await assert.rejects(executor.run({ userPrompt: 'start', assertCodexIdentity, signal: controller.signal }), { name: 'AbortError' });
+  assert.deepEqual(rpc.calls.map(c => c.method), ['initialize', 'account/read']);
+});
 
 test('guarded Codex execution opts into workspace routing once and rechecks the pooled connection', async t => {
   const rpc = new RetainedCodex();
