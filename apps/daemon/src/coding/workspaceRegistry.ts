@@ -160,8 +160,16 @@ export class WorkspaceRegistry {
     }
     return runs;
   }
-  /** Shows an automation's result in a conversation. It runs no turn and is not the person's message. */
+  /**
+   * Shows an automation's result in a conversation. It runs no turn and is not the person's message.
+   * A chat that is mid-turn answers `waiting`; ask again with the same run once the turn ends.
+   */
   postAutomation(chat: { repoId: string; workerId?: string }, post: { runId: string; name: string; text: string }): AutomationChatPost {
+    const result = this.tryPostAutomation(chat, post);
+    if (result.status !== 'waiting') this.store.delete('automation-waiting-chats', post.runId);
+    return result;
+  }
+  private tryPostAutomation(chat: { repoId: string; workerId?: string }, post: { runId: string; name: string; text: string }): AutomationChatPost {
     const worker = chat.workerId ? this.store.get<SavedWorker>('workers', chat.workerId) : undefined;
     if (!this.repos().some(repo => repo.id === chat.repoId) || (chat.workerId && worker?.repoId !== chat.repoId))
       return { status: 'skipped', detail: 'That chat is no longer on this computer.' };
@@ -170,8 +178,13 @@ export class WorkspaceRegistry {
     const conversation = worker?.conversationId ?? conversationKey({ kind: 'code', repoId: chat.repoId, mode: 'in-place' });
     if (this.store.get('memory-hidden-conversations', conversation))
       return { status: 'skipped', detail: 'That chat is unavailable.' };
-    if (this.store.unfinished(conversation)) return { status: 'skipped', detail: 'That chat was busy.' };
     const revision = worker ? '0' : this.store.get<SavedCheckout>('checkout-conversations', conversation)?.revision ?? '0';
+    const waitingSince = this.store.get<string>('automation-waiting-chats', post.runId);
+    if (waitingSince !== undefined && waitingSince !== revision) return { status: 'skipped', detail: 'That chat was cleared.' };
+    if (this.store.unfinished(conversation)) {
+      this.store.set('automation-waiting-chats', post.runId, revision);
+      return { status: 'waiting', detail: 'It will be posted when the current turn ends.' };
+    }
     saveAutomationPost(this.store, conversation, revision, post);
     this.store.set('automation-latest-post', conversation, post.runId);
     this.changed();

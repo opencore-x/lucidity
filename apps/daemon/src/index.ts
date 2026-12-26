@@ -428,6 +428,7 @@ async function main(): Promise<void> {
         throw new Error('Choose a chat from a repository on this computer.');
     },
     postChat: (chat, post) => workspaces.postAutomation(chat, post),
+    onTurnEnd: (listener) => turnLogs.runtime.subscribeTerminal(listener),
     collectGrant: createGrantCollector(config),
     computerName: config.machineName,
     supportedSources: agentAutomation.supportedSources,

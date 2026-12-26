@@ -49,6 +49,7 @@ export function nextOccurrence(
 }
 
 const TRIGGERS = 'automation-triggers';
+const WAITING_POSTS = 'automation-waiting-posts';
 interface SavedTriggers {
   key?: string;
   since?: string;
@@ -76,6 +77,8 @@ export interface AutomationServiceDeps {
   collectGrant?: (jobId: string, hash: string) => Promise<boolean>;
   signals?: TriggerSignals;
   postChat?: (chat: { repoId: string; workerId?: string }, post: { runId: string; name: string; text: string }) => AutomationChatPost;
+  /** Calls back whenever a Code or chat turn ends; returns the unsubscribe. */
+  onTurnEnd?: (listener: () => void) => () => void;
   /** Refuses a plan this computer cannot carry out, before it is saved. */
   validatePlan?: (plan: NonNullable<AutomationJob['plan']>) => void;
   changed?: () => void;
@@ -90,6 +93,7 @@ export class AutomationService {
   >();
   private timer?: ReturnType<typeof setInterval>;
   private unsubscribeResume?: () => void;
+  private unsubscribeTurns?: () => void;
   private readonly now: () => Date;
   constructor(private readonly deps: AutomationServiceDeps) {
     this.now = deps.now ?? (() => new Date());
@@ -141,6 +145,8 @@ export class AutomationService {
       }
     };
     this.unsubscribeResume = this.deps.admission?.onResume(tick);
+    // After the turn's own bookkeeping has committed, and never once stopped.
+    this.unsubscribeTurns = this.deps.onTurnEnd?.(() => setImmediate(() => { if (this.timer) this.deliverPosts(); }));
     tick();
     this.timer = setInterval(tick, 30_000);
     this.timer.unref();
@@ -149,6 +155,7 @@ export class AutomationService {
     clearInterval(this.timer);
     this.timer = undefined;
     this.unsubscribeResume?.();
+    this.unsubscribeTurns?.();
     this.unsubscribeResume = undefined;
     const active = [...this.active.values()];
     for (const entry of active) entry.controller.abort();
@@ -593,6 +600,7 @@ export class AutomationService {
     if (this.deps.admission?.accepting === false) return;
     const now = this.now();
     this.resumeAccepted(now);
+    this.deliverPosts();
     void this.checkTriggers();
     for (const job of this.deps.store.jobs()) {
       if (!this.deps.scheduledWork() && job.id !== 'builtin:prune') continue;
@@ -772,20 +780,39 @@ export class AutomationService {
     this.postResult(run.id);
     this.endSeries(run.id, finishedAt);
   }
+  /** Results whose chat was mid-turn. Saved, so a restart loses none. */
+  deliverPosts() {
+    for (const runId of this.deps.store.runtime.list<string>(WAITING_POSTS).sort()) {
+      try {
+        this.postResult(runId);
+      } catch (error) {
+        this.deps.logger?.(`Could not post an automation result: ${String(error)}`);
+      }
+    }
+  }
   /** Puts a finished result in the chat the approved plan names. It stays in Automations either way. */
   private postResult(runId: string) {
     const run = this.deps.store.run(runId);
     const chat = run.plan?.chat;
+    const waiting = run.chatPost?.status === 'waiting';
+    if (!chat || (run.chatPost && !waiting) || !this.deps.postChat || !['completed', 'needs_review'].includes(run.status)) return;
     const job = this.deps.store.jobs().find((entry) => entry.id === run.jobId);
-    if (!chat || run.chatPost || !this.deps.postChat || !['completed', 'needs_review'].includes(run.status)) return;
-    // Only while the approval for exactly this plan still stands.
-    if (!job || this.awaitingApproval(job) || JSON.stringify(job.plan?.chat) !== JSON.stringify(chat)) return;
-    try {
+    // Only while the approval for exactly what this run was given still stands.
+    const approved = !!job && !!run.input && !this.awaitingApproval(job) &&
+      readApproval(this.deps.store, run.jobId)?.hash === planHash(run.input, run.plan!);
+    if (!approved && !waiting) return;
+    if (!approved) run.chatPost = { status: 'skipped', detail: 'Its approval changed before it could be posted.' };
+    else try {
       run.chatPost = this.deps.postChat(chat, { runId: run.id, name: run.jobName, text: run.summary });
     } catch (error) {
       run.chatPost = { status: 'failed', detail: (error instanceof Error ? error.message : String(error)).slice(0, 200) };
     }
-    this.deps.store.saveRun(run);
+    const { status } = run.chatPost;
+    this.deps.store.runtime.transaction(() => {
+      this.deps.store.saveRun(run);
+      if (status === 'waiting') this.deps.store.runtime.set(WAITING_POSTS, run.id, run.id);
+      else this.deps.store.runtime.delete(WAITING_POSTS, run.id);
+    });
   }
   /** A successful last run turns the automation off. A failed one is tried again next time. */
   private endSeries(runId: string, at: string) {

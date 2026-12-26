@@ -41,7 +41,7 @@ There are four actions: create a task, add a note, save an email draft as a note
 
 Each run records what it did, with links. Retrying a run uses the same IDs, so it cannot create a second task, note or pull request, and an action with the same title is skipped for 24 hours. **Run now** performs the approved actions too.
 
-To post results in a chat, open Automations on Desktop, select the automation (or its chat button) and pick a repository or worktree under **Post results in**. The post is labelled with the automation's name. It is not your message or an approval and does not start a turn. If the chat is archived, busy or gone, the result stays in Automations. The Lucid chat and the Ask chat cannot be picked.
+To post results in a chat, open Automations on Desktop, select the automation (or its chat button) and pick a repository or worktree under **Post results in**. The post is labelled with the automation's name. It is not your message or an approval and does not start a turn. If the chat is in the middle of a turn, the result waits and is posted when the turn ends, including after a daemon restart. It is dropped if the approval changed, or the chat was archived, removed or cleared in the meantime. A dropped result stays in Automations. The Lucid chat and the Ask chat cannot be picked.
 
 A daemon older than this keeps the plan but does not list or run the automation until it is updated. The relay and API have to accept the new plan fields, so this needs an API release.
 
