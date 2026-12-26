@@ -8,12 +8,9 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { archiveKey, archiveUrl } from './plan.mjs';
+import { MAX_BUCKET_BYTES, archiveKey, archiveUrl, size, total } from './plan.mjs';
 import { r2FromEnv } from './r2.mjs';
 
-export const MAX_BUCKET_BYTES = 8e9;
-export const size = bytes => `${(bytes / 1e9).toFixed(2)} GB`;
-const total = objects => objects.reduce((sum, object) => sum + object.bytes, 0);
 
 /** Every local file matches the declaration, and the declaration names the planned addresses. */
 export async function checkedArchives(release, files) {
