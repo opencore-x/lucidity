@@ -358,6 +358,15 @@ test('iPhone Code restores the same draft when a scroll settles anywhere without
   assert.equal(f.hidden(), false, 'settling at the newest message restores the composer');
 });
 
+test('automatic following leaves the legacy iPhone Code composer visible', async t => {
+  const f = await mount(t, { nativeSelection: false });
+  const draft = f.draft();
+  await f.scroll('animating', 300);
+  assert.equal(f.hidden(), false);
+  assert.equal(f.draft(), draft);
+  assert.equal(f.hidden(f.queue()), false);
+});
+
 test('compact iPhone Code stacks the workspace switcher above session actions and reserves the measured height', async t => {
   for (const keyboardUp of [false, true]) {
     const f = await mount(t, { keyboardUp });

@@ -1507,8 +1507,9 @@ export function ChatSurface({
       if (!directSelection) {
         // The legacy composer returns right at the end on a settled scroll.
         const nearBottom = remaining <= 48;
+        // Automatic following can briefly be far from the end during its animation.
         if (wideRef.current || (phase === 'idle' && nearBottom)) setLegacyComposerHidden(false);
-        else if (!nearBottom && phase !== 'idle') setLegacyComposerHidden(true);
+        else if (!nearBottom && (codeTranscript ? scrolling : phase !== 'idle')) setLegacyComposerHidden(true);
       }
 
       // The arrow's band is far wider (AT_END_SLACK) and it goes on ANY phase, so dragging into the
@@ -1529,7 +1530,7 @@ export function ChatSurface({
         setLimit((n) => Math.min(Math.max(n, limitRef.current) + WINDOW_STEP, totalRef.current));
       }
     },
-    [observeHistory, startHistoryDrag, stopHistoryDrag]
+    [codeTranscript, observeHistory, startHistoryDrag, stopHistoryDrag]
   );
 
   // On a wide iPad canvas, inset the transcript and composer into a centered column rather than
@@ -1572,7 +1573,8 @@ export function ChatSurface({
             // Chat reads bottom-up (newest by the composer); a replacement view reads top-down (status
             // groups from the top), so a short/empty board sits up top instead of floating low.
             defaultScrollAnchor(transcriptOverride ? 'top' : 'bottom'),
-            defaultScrollAnchorForRole(codeTranscript ? null : transcriptOverride ? 'top' : 'bottom', 'sizeChanges'),
+            // Keep Code layout updates from snapping straight to the bottom before following animates.
+            defaultScrollAnchorForRole(codeTranscript || transcriptOverride ? 'top' : 'bottom', 'sizeChanges'),
             scrollDismissesKeyboard('interactively'),
             onScrollPhaseChange(onScroll),
             observeScrollGeometry!,
