@@ -1,3 +1,4 @@
+import type { BackgroundRelease } from './types.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -1092,7 +1093,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 test('a waiting turn can be released and the next turn takes over its running job', async () => {
   const { state, fake } = waitingFake();
   const executor = new ClaudeAgentExecutor({ query: fake });
-  const waits: (undefined | (() => boolean))[] = [];
+  const waits: (BackgroundRelease | undefined)[] = [];
   const turn = (input: { userPrompt: string; resume?: string; appendedPrompt?: string }) => executor.run({ cwd: '/w', permissionMode: 'auto',
     userPrompt: input.userPrompt, resume: input.resume, systemPrompt: input.appendedPrompt, onBackgroundWait: (release) => waits.push(release) });
 
@@ -1102,7 +1103,8 @@ test('a waiting turn can be released and the next turn takes over its running jo
   state.send(reply('Uploading.', 1));
   await tick();
   assert.equal(waits.length, 1);
-  assert.equal(waits[0]!(), true);
+  const stopJobs = waits[0]!();
+  assert(stopJobs);
   assert.deepEqual(await first, { type: 'done', text: 'Uploading.', sessionId: 's', costUsd: 1 });
   assert.equal(state.closed, 0);
   assert.equal(waits.at(-1), undefined);
@@ -1111,6 +1113,8 @@ test('a waiting turn can be released and the next turn takes over its running jo
   // Different per-turn options must not cost the job its process.
   const second = turn({ userPrompt: 'what is 2+2?', resume: 's', appendedPrompt: 'changed' });
   await tick();
+  stopJobs();
+  assert.equal(state.closed, 0, 'jobs a turn has taken over are left to that turn');
   state.send(reply('4', 1.5));
   await tick();
   const offered = waits.at(-1);
@@ -1127,17 +1131,20 @@ test('a waiting turn can be released and the next turn takes over its running jo
 });
 
 test('a released job is stopped with the turn that was taking over, or with the computer', async () => {
-  for (const end of ['stop', 'dispose'] as const) {
+  for (const end of ['stop', 'stop before the provider', 'dispose'] as const) {
     const { state, fake } = waitingFake();
     const executor = new ClaudeAgentExecutor({ query: fake });
-    const first = executor.run({ userPrompt: 'start', cwd: '/w', onBackgroundWait: (release) => release && setImmediate(release) });
+    let stopJobs: false | (() => void) = false;
+    const first = executor.run({ userPrompt: 'start', cwd: '/w', onBackgroundWait: (release) => release && setImmediate(() => { stopJobs = release(); }) });
     await tick();
     state.send(jobs(1));
     state.send(reply('Started.', 0));
     await first;
     assert.equal(state.closed, 0);
     if (end === 'stop') await assert.rejects(executor.run({ userPrompt: 'next', cwd: '/w', resume: 's', signal: AbortSignal.abort() }));
-    else await executor.dispose();
+    else if (end === 'dispose') await executor.dispose();
+    else (stopJobs as unknown as () => void)();
+    await tick();
     assert.equal(state.closed, 1, end);
     await executor.dispose();
   }

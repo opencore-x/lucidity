@@ -1,3 +1,4 @@
+import type { BackgroundRelease } from '@lucidity/runtime';
 import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
 import { daemonCodeTrace } from '../codeTurnTrace.js';
 import {
@@ -96,7 +97,8 @@ export class DurableTurnQueue {
   private checks = new Map<string, { next: number; gap: number; since: number }>();
   private timer?: ReturnType<typeof setTimeout>;
   /** Running turns that only wait on background jobs, and how to end each. A restart ends them anyway. */
-  private waits = new Map<string, () => boolean>();
+  private waits = new Map<string, BackgroundRelease>();
+  private readonly handed = new Map<string, () => void>();
   /** What each running turn started with, to compare the next message against. */
   private startedWith = new Map<string, string | undefined>();
   constructor(
@@ -110,7 +112,7 @@ export class DurableTurnQueue {
       ready?: (request: Request) => boolean;
       skipStoppedCode?: (request: Code) => boolean;
       codeOrigin?: CodeOrigin;
-      execute: (request: Request, hold?: TurnHold, backgroundWait?: (release?: () => boolean) => void) => Promise<void>;
+      execute: (request: Request, hold?: TurnHold, backgroundWait?: (release?: BackgroundRelease) => void) => Promise<void>;
       /** Without this, a turn that cannot reach its provider fails as before. */
       offline?: OfflineOptions;
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
@@ -351,11 +353,14 @@ export class DurableTurnQueue {
         if (this.deps.ready?.({ ...next.request, resume }) === false) continue;
         this.checkOrigin(next, resume);
       } catch { continue; }
-      if (release()) this.waits.delete(id);
+      const stopJobs = release();
+      if (!stopJobs) continue;
+      this.waits.delete(id);
+      this.handed.set(next.request.id, stopJobs);
     }
   }
   /** The provider says a turn is now only waiting on background jobs, or has resumed work. */
-  backgroundWait(id: string, release?: () => boolean): void {
+  backgroundWait(id: string, release?: BackgroundRelease): void {
     const entry = this.entries.get(id);
     const waiting = this.waits.has(id);
     if (release) this.waits.set(id, release); else this.waits.delete(id);
@@ -655,6 +660,12 @@ export class DurableTurnQueue {
             else await execute();
           })
           .finally(() => {
+            // Stop can land before the turn taking over reaches the provider.
+            const stopJobs = this.startedWith.has(id) ? this.handed.get(id) : undefined;
+            if (stopJobs) {
+              this.handed.delete(id);
+              if (!this.stopped && this.terminal(id)?.type === 'cancelled') stopJobs();
+            }
             this.scheduled.delete(id);
             this.waits.delete(id);
             this.startedWith.delete(id);

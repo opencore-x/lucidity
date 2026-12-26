@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeAgentExecutor } from './claudeAgent.js';
-import type { ExecutorRunInput } from './types.js';
+import type { BackgroundRelease, ExecutorRunInput } from './types.js';
 
 type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: unknown };
 type Message = { role: string; content: string | { type: string; text?: string }[] };
@@ -76,7 +76,7 @@ for (const job of ['SHELL', 'AGENT'] as const) {
       return active;
     }) as typeof query });
     try {
-      let release: (() => boolean) | undefined;
+      let release: BackgroundRelease | undefined;
       const turn = async (input: Partial<ExecutorRunInput> & { userPrompt: string }, onWait?: () => void) => {
         for await (const event of executor.runStream({ cwd: join(root, 'work'), permissionMode: 'default', timeoutMs: null,
           onApproval: async () => true, onBackgroundWait: (next) => { release = next; if (next) onWait?.(); }, ...input }))

@@ -43,6 +43,9 @@ export interface ExecutionGuards {
   codexWorkspaceRequired?: () => boolean;
 }
 
+/** Ends a turn that only waits on jobs. See `onBackgroundWait`. */
+export type BackgroundRelease = () => false | (() => void);
+
 export interface ExecutorRunInput extends ExecutionGuards {
   /** Internal host profile identity; never an OAuth token. */
   accountId?: string;
@@ -51,8 +54,9 @@ export interface ExecutorRunInput extends ExecutionGuards {
   /** Local adapter boundaries for opt-in turn timing. Dispatch is the provider handoff. */
   /** Claude has answered and only background jobs keep the turn open. `release` ends the
    * turn now and leaves the jobs running for this conversation's next turn, which reports
-   * them. It returns false once Claude is working again. Called with nothing at that point. */
-  onBackgroundWait?: (release: (() => boolean) | undefined) => void;
+   * them. It returns false once Claude is working again, otherwise a function that stops the
+   * jobs if no turn has taken them over. Called with nothing once the wait is over. */
+  onBackgroundWait?: (release: BackgroundRelease | undefined) => void;
   onProviderTiming?: (stage: 'provider_setup_start' | 'provider_ready' | 'inference_dispatch') => void;
   /** A caller coordinating its own fallback disables the router's additional attempt. */
   automaticFallback?: boolean;
