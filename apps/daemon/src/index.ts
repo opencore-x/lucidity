@@ -74,6 +74,7 @@ import { startLucidInvocations } from './lucidInvocations.js';
 import { repositoryId } from './automations/routing.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
+import { createGrantCollector } from './automations/approval.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
 import { importJobHistory } from './automations/history.js';
@@ -390,6 +391,7 @@ async function main(): Promise<void> {
   });
   const automations = new AutomationService({
     admission,
+    collectGrant: createGrantCollector(config),
     computerName: config.machineName,
     supportedSources: agentAutomation.supportedSources,
     validateInput: (input) => {

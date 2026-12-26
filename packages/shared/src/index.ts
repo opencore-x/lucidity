@@ -473,6 +473,7 @@ export * from './commandLocal.js';
 export * from './reminderWords.js';
 export * from './spokenNames.js';
 export * from './voiceCapture.js';
+export * from './automationPlan.js';
 export * from './automations.js';
 export * from './automationTemplates.js';
 export * from './dayPlan.js';

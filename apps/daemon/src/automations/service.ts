@@ -9,7 +9,9 @@ import {
   type AutomationSnapshot,
   type AutomationInput,
   isDesignerInput,
+  planNeedsApproval,
 } from '@lucidity/shared';
+import { clearApproval, isApproved, planHash, readApproval, saveApproval } from './approval.js';
 import { AutomationStore } from './store.js';
 import { WorkflowInterrupted } from './workflow.js';
 import type { WorkAdmission } from '../updates/admission.js';
@@ -57,6 +59,7 @@ export interface AutomationServiceDeps {
   connections: () => AutomationSnapshot['connections'];
   scheduledWork: () => boolean;
   now?: () => Date;
+  collectGrant?: (jobId: string, hash: string) => Promise<boolean>;
   changed?: () => void;
   logger?: (message: string) => void;
 }
@@ -151,7 +154,7 @@ export class AutomationService {
         );
     const limit = Math.min(30, Math.max(1, options.limit ?? 20));
     return {
-      jobs: this.deps.store.jobs(),
+      jobs: this.deps.store.jobs().map((job) => this.withPlanState(job)),
       runs: all.slice(0, limit).map((run) =>
         options.runId
           ? run
@@ -160,6 +163,11 @@ export class AutomationService {
               guidance: undefined,
               tasteDraft: undefined,
               designDraft: undefined,
+              plan: undefined,
+              data: run.data && {
+                ...run.data,
+                script: run.data.script && { ...run.data.script, output: run.data.script.output.slice(-1000) },
+              },
               summary: run.summary.slice(0, 4000),
             },
       ),
@@ -197,12 +205,53 @@ export class AutomationService {
     const origin = bindRepository && job.input ? this.deps.repositoryOrigin?.(job.input) : undefined;
     store.runtime.transaction(() => {
       store.saveJob({ ...job, updatedAt: this.now().toISOString() });
+      // An approval is for exact content. Any change drops it, including a change back.
+      const approval = readApproval(store, job.id);
+      if (approval && !(job.plan && job.input && planHash(job.input, job.plan) === approval.hash))
+        clearApproval(store, job.id);
       if (bindRepository) {
         if (origin) store.runtime.set('automation-job-origin', job.id, origin);
         else store.runtime.delete('automation-job-origin', job.id);
       }
     });
     this.deps.changed?.();
+  }
+  private awaitingApproval(job: AutomationJob) {
+    return !!job.input && planNeedsApproval(job.plan) && !isApproved(this.deps.store, job.id, job.input, job.plan!);
+  }
+  private withPlanState(job: AutomationJob): AutomationJob {
+    if (!job.plan || !job.input) return job;
+    const hash = planHash(job.input, job.plan);
+    const approval = readApproval(this.deps.store, job.id);
+    return {
+      ...job,
+      planState: {
+        hash,
+        needsApproval: this.awaitingApproval(job),
+        ...(approval?.hash === hash ? { approvedAt: approval.approvedAt } : {}),
+      },
+    };
+  }
+  private async approve(jobId: string, hash: string, enable?: boolean) {
+    const current = () => {
+      const job = this.job(jobId);
+      if (!job.plan || !job.input || planHash(job.input, job.plan) !== hash)
+        throw new Error('This automation changed after you read it. Review it again before approving.');
+      return { ...job, input: job.input };
+    };
+    current();
+    if (!this.deps.collectGrant || !(await this.deps.collectGrant(jobId, hash)))
+      throw new Error('Only you can approve this, from the Lucidity app.');
+    // It may have been edited while the grant was being collected.
+    const job = current();
+    saveApproval(this.deps.store, jobId, { hash, approvedAt: this.now().toISOString() });
+    if (enable && job.schedule.frequency !== 'manual') {
+      this.deps.validateInput?.(job.input);
+      job.enabled = job.input.enabled = true;
+      job.pausedUntil = undefined;
+      job.nextRunAt = nextOccurrence(job.schedule, this.now());
+    }
+    this.saveJob(job);
   }
   private assertIdle(jobId: string) {
     if (this.active.has(jobId) || this.deps.store.runs().some((run) => run.jobId === jobId && run.status === 'running'))
@@ -243,6 +292,7 @@ export class AutomationService {
         kind: isDesignerInput(command.input) ? 'deck-designer' : 'agent',
         name: command.input.name,
         input: command.input,
+        ...(previous?.plan ? { plan: previous.plan } : {}),
         enabled: command.input.enabled,
         pausedUntil: command.input.enabled ? previous?.pausedUntil : undefined,
         catchUp: command.input.catchUp,
@@ -292,8 +342,20 @@ export class AutomationService {
         ),
       );
       this.saveJob(job);
+    } else if (command.action === 'plan') {
+      const job = this.job(command.jobId);
+      if (job.input?.workflow !== 'agent')
+        throw new Error('Scripts can be added to custom automations only.');
+      jobId = job.id;
+      this.saveJob({ ...job, plan: command.plan ?? undefined });
+    } else if (command.action === 'approve-plan') {
+      jobId = command.jobId;
+      await this.approve(command.jobId, command.hash, command.enable);
+      message = 'Approved.';
     } else if (command.action === 'run') {
       const job = this.job(command.jobId);
+      if (this.awaitingApproval(job))
+        throw new Error('Approve this automation in the Lucidity app before running it.');
       runId = this.launch(
         job,
         job.kind === 'builtin'
@@ -436,7 +498,8 @@ export class AutomationService {
         pausedUntil: undefined,
         nextRunAt: nextOccurrence(job.schedule, now),
       } };
-      if (this.hasAccepted(job.id) || (late && job.catchUp === 'skip')) {
+      const unapproved = this.awaitingApproval(job);
+      if (unapproved || this.hasAccepted(job.id) || (late && job.catchUp === 'skip')) {
         const at = now.toISOString();
         this.deps.store.admit({
           id: uuidv7(),
@@ -452,7 +515,9 @@ export class AutomationService {
           status: 'skipped',
           startedAt: at,
           finishedAt: at,
-          summary: this.hasAccepted(job.id)
+          summary: unapproved
+            ? 'Waiting for your approval. Open it in the Lucidity app to review what it can do.'
+            : this.hasAccepted(job.id)
             ? 'Previous run is still active.'
             : 'Scheduled time was missed while the computer was unavailable. Catch-up is disabled.',
           directions: [],
@@ -490,6 +555,7 @@ export class AutomationService {
       summary: 'Starting…',
       ...(this.deps.resumable?.(job) ? { workflow: { version: 1, attempts: 1, possibleAdditionalCost: false, steps: [] } } : {}),
       input: job.input,
+      plan: job.plan,
       parentRunId: parent?.id,
       feedback: parent?.feedback ?? [],
       directions: stage === 'implementation' ? (parent?.directions ?? []) : [],
