@@ -1521,6 +1521,7 @@ test('an automation result shows in the chosen chat without becoming a message o
     // Nothing was queued or started for it.
     assert.equal(f.store.unfinished(JSON.stringify(['code', 'repo', 'in-place'])), false);
     assert.equal(f.store.command(result!.requestId), undefined);
+    assert.deepEqual(f.registry.snapshot().automationPosts, [{ repoId: 'repo', workerId: undefined, runId: post.runId }]);
 
     assert.equal(f.registry.postAutomation({ repoId: 'repo', workerId }, post).status, 'posted');
     assert.equal((await f.registry.command({ action: 'history', repoId: 'repo', workerId })).runs?.length, 1);
