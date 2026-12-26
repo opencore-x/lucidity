@@ -1335,6 +1335,34 @@ test('queued controls identify the saved message and are acknowledged separately
   }
 });
 
+test('a paused queue reaches the message, and Resume reports refusal, a lost socket and no socket', async () => {
+  const { client, socket } = await makeClient();
+  try {
+    socket().open();
+    let held: unknown;
+    const queued = client.ask('later', { ...NOOP, onQueueState: (_state, _seq, next) => { held = next; } });
+    socket().message({ type: 'queue_state', requestId: queued, state: 'queued', paused: true, waiting: 'connection', message: 'Not sent.', seq: 1 });
+    assert.deepEqual(held, { blockedBy: undefined, message: 'Not sent.', paused: true, waiting: true });
+
+    const accepted = client.controlQueued(queued, 'resume');
+    const wire = JSON.parse(socket().sent.at(-1)!);
+    assert.deepEqual([wire.kind, wire.action, wire.targetId], ['queue-control', 'resume', queued]);
+    socket().message({ kind: 'control', requestId: wire.id, accepted: true });
+    await accepted;
+
+    const refused = client.controlQueued(queued, 'resume');
+    socket().message({ type: 'error', requestId: JSON.parse(socket().sent.at(-1)!).id, code: 'computer_offline', message: 'Your computer is offline.' });
+    await assert.rejects(refused, /offline/);
+
+    const lost = client.controlQueued(queued, 'resume');
+    socket().drop();
+    await assert.rejects(lost, /did not confirm/);
+    await assert.rejects(client.controlQueued(queued, 'resume'), /Reconnect to Lucid/);
+  } finally {
+    client.close();
+  }
+});
+
 test('happy path: a socket ask streams to done in the ledger', async () => {
   const { client, socket } = await makeClient();
   socket().open();

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { workerHistory, workerRunMessages } from './workerHistory';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { activityAfterLinkedReports, applyTranscriptTiming, createSendingTurn, interruptTurn, isQueuedTurn, settleQueuedMessage, transcriptMessages } from './chat-transcript';
+import { activityAfterLinkedReports, applyTranscriptTiming, createSendingTurn, interruptTurn, isQueuedTurn, queueSummary, settleQueuedMessage, transcriptMessages } from './chat-transcript';
 import { HistoryPages } from '@lucidity/shared';
 import { checkoutMessages } from './checkoutHistory';
 import { settleReplyRecovery, restoreCachedTurn } from './turnRecovery';
@@ -554,4 +554,34 @@ test('evicting raw pages preserves daemon admission order before the retained cu
     assert.deepEqual(cached.filter(message => message.role === 'user').map(message => message.text),
       runs.slice(index).map(run => run.prompt));
   }
+});
+
+test('reopening a conversation restores why its queue is held', () => {
+  const run = (tick: number, frame: Record<string, unknown>) => ({ requestId: request(tick), prompt: `Prompt ${tick}`,
+    terminated: false, frames: [{ seq: 1, type: 'queue_state', state: 'queued', at: clock + tick, ...frame }] });
+  const summary = (...frames: Record<string, unknown>[]) => {
+    const messages = workerHistory({ workers: [], runs: frames.map((frame, i) => run(i + 1, frame)) }, [], 'mac');
+    const queued = messages.filter(isQueuedTurn);
+    const { resumeId, ...rest } = queueSummary(queued);
+    return { ...rest, resumable: resumeId !== undefined };
+  };
+
+  assert.deepEqual(summary({ waiting: 'connection', message: 'Waiting for internet.' }),
+    { title: '1 waiting for internet', reason: 'Waiting for internet.', resumable: false });
+  // A day without a connection pauses the queue while the message is still marked as waiting.
+  assert.deepEqual(summary({ paused: true, waiting: 'connection', message: 'Not sent.' }, { paused: true }),
+    { title: '2 paused', reason: 'Not sent.', resumable: true });
+  // Paused from Desktop: no sentence comes with it.
+  assert.deepEqual(summary({ paused: true }), { title: '1 paused', reason: undefined, resumable: true });
+  // Held for review keeps its own line on the row.
+  assert.deepEqual(summary({ blockedBy: request(9), message: 'Held for review.' }),
+    { title: '1 queued', reason: undefined, resumable: false });
+});
+
+test('a message sent while idle moves to the queue once the computer holds it', () => {
+  const turn = createSendingTurn('lucid', request(1), []);
+  assert.equal(isQueuedTurn({ ...turn, state: 'queued' }), false);
+  assert.equal(isQueuedTurn({ ...turn, state: 'queued', waiting: true }), true);
+  assert.equal(isQueuedTurn({ ...turn, state: 'queued', paused: true }), true);
+  assert.equal(isQueuedTurn({ ...turn, state: 'streaming', paused: true }), false);
 });

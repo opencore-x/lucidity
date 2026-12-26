@@ -112,6 +112,8 @@ export function workerRunMessages(
       message.state = frame.state === 'running' ? 'streaming' : 'queued';
       message.blockedBy = typeof frame.blockedBy === 'string' ? frame.blockedBy : undefined;
       message.note = typeof frame.message === 'string' ? frame.message : undefined;
+        message.paused = frame.paused === true;
+        message.waiting = frame.waiting === 'connection';
     }
     if (frame.type === 'delta' && typeof frame.text === 'string') {
       message.text += frame.text;

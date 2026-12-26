@@ -123,6 +123,7 @@ export default function CodeScreen() {
     dropQueued,
     steer,
     steerQueued,
+    resumeQueued,
     closeSession,
     clearSession,
     cloneRepo,
@@ -663,6 +664,9 @@ export default function CodeScreen() {
               : undefined}
             onSteerQueued={
               workerId ? (id) => worktrees.steerQueued(workerId, id) : activeRepo ? (id) => steerQueued(activeRepo, id) : undefined
+            }
+            onResumeQueued={
+              workerId ? (id) => worktrees.resumeQueued(workerId, id) : activeRepo ? (id) => resumeQueued(activeRepo, id) : undefined
             }
             onStop={() => {
               if (workerId) worktrees.stopWorker(workerId);

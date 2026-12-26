@@ -56,9 +56,22 @@ export function createSendingTurn(id: string, requestId: string, messages: AskMe
   };
 }
 
-/** Idle sends keep their place in chat through receipt and startup, unless explicitly held. */
+/** Idle sends keep their place in chat through receipt and startup, unless the computer is holding them. */
 export function isQueuedTurn(message: AskMessage | undefined): boolean {
-  return isPendingTurn(message) && (!message?.submittedWhileIdle || !!message.blockedBy);
+  return isPendingTurn(message) && (!message?.submittedWhileIdle || !!message.blockedBy || !!message.paused || !!message.waiting);
+}
+
+/** What the queue header says, why, and which message can resume it. A paused queue outranks a wait for internet. */
+export function queueSummary(queued: AskMessage[]) {
+  const paused = queued.find((message) => message.paused);
+  const state = paused ? 'paused'
+    : queued.some((message) => message.waiting) ? 'waiting for internet'
+    : queued.some((message) => message.state === 'sending') ? 'pending' : 'queued';
+  return {
+    title: `${queued.length} ${state}`,
+    reason: queued.find((message) => (message.paused || message.waiting) && !message.blockedBy)?.note,
+    resumeId: paused?.id,
+  };
 }
 
 /** Queued attachments are already held by the computer and travel with the selected message. */

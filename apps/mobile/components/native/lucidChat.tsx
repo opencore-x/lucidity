@@ -1084,6 +1084,7 @@ export function ChatSurface({
   onSubmit,
   onSteer,
   onSteerQueued,
+  onResumeQueued,
   onStop,
   onChangeText,
   sending,
@@ -1129,6 +1130,7 @@ export function ChatSurface({
   /** Send a queued message to the running turn instead of starting a later turn. */
   onSteer?: (text: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
+  onResumeQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
   /**
    * Render the transcript alone: no composer, no queue strip, no interrupt fabs (#326).
@@ -1490,6 +1492,7 @@ export function ChatSurface({
       onEdit={queue.onEdit}
       onRetry={queue.onRetry}
       onSteer={onSteerQueued}
+      onResume={onResumeQueued}
       maxHeight={keyboardUp ? 100 : 180}
     />
   </>;

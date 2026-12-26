@@ -245,7 +245,7 @@ export interface AskCallbacks {
   onCompaction?: (phase: 'start' | 'end', seq?: number) => void;
   /** The provider is retrying a failed request by itself. Never sent by an older computer. */
   onRetry?: (retry: ProviderRetry, seq?: number) => void;
-  onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string }) => void;
+  onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string; paused?: boolean; waiting?: boolean }) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
   onUsage?: (usage: AiUsage) => void;
@@ -1400,7 +1400,7 @@ export class LucidRoomClient {
     payload:
       | { kind: 'progress-check'; targetId: string }
       | { kind: 'steer'; targetId: string; prompt: string }
-      | { kind: 'queue-control'; targetId: string; action: 'cancel' | 'steer'; activeId?: string }
+      | { kind: 'queue-control'; targetId: string; action: 'cancel' | 'steer' | 'resume'; activeId?: string }
       | { kind: 'permission'; targetId: string; approvalId: string; decision: 'allow' | 'deny' },
     id = uuidv7(),
   ): Promise<void> {
@@ -1411,6 +1411,9 @@ export class LucidRoomClient {
         onDelta: () => {},
         onDone: () => {},
         onError: (message) => reject(new Error(message)),
+        ...(payload.kind === 'queue-control' && payload.action === 'resume'
+          ? { onInterrupted: () => reject(new Error('Your computer did not confirm. Check the queue before trying again.')) }
+          : {}),
         onControl: (result) =>
           result.accepted ? resolve() : reject(new Error(result.message ?? 'The turn has ended.')),
       }, undefined, id);
@@ -1420,7 +1423,7 @@ export class LucidRoomClient {
     const id = uuidv7();
     return this.control({ kind: 'steer', targetId, prompt }, id).then(() => id);
   }
-  controlQueued(targetId: string, action: 'cancel' | 'steer', activeId?: string): Promise<void> {
+  controlQueued(targetId: string, action: 'cancel' | 'steer' | 'resume', activeId?: string): Promise<void> {
     return this.control({ kind: 'queue-control', targetId, action, activeId });
   }
   checkProgress(targetId: string): Promise<void> {
@@ -2122,7 +2125,7 @@ export class LucidRoomClient {
       if (retry) cb.onRetry?.(retry, seq);
     } else if (ev.type === 'queue_state') {
       this.clearTimeout(ev.requestId);
-      cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message });
+      cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message, paused: ev.paused, waiting: ev.waiting === 'connection' });
       // Not for a turn the watchdog asked about: its `running` is the answer to a question,
       // and a first-token clock on a turn that is quietly mid-build would mark it interrupted.
       const ask = this.probed.get(ev.requestId);
