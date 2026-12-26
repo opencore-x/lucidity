@@ -492,7 +492,13 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         if (!release || ended || owner.controller.signal.aborted) return false;
         released = true;
         release();
-        return true;
+        const held = session!;
+        return () => {
+          for (const [id, entry] of this.parked) if (entry.session === held) {
+            this.parked.delete(id);
+            void held.close();
+          }
+        };
       } : undefined);
     };
     const carried: string[] = [];

@@ -1011,7 +1011,7 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     /** The provider could not be reached and nothing has run. `message` says what happens next. */
     waiting: z.literal('connection').optional(),
     /** A running turn only waits on a background job, or a queued message stays behind one.
-     * `message` says which. Older apps show the message alone. */
+     * `message` says which. Older apps ignore the flag. */
     backgroundWait: z.literal(true).optional(),
   }),
   z.object({

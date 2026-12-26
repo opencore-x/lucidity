@@ -1,3 +1,4 @@
+import type { BackgroundRelease } from '@lucidity/runtime';
 import { COMPUTER_PROTOCOL, isHostedApiUrl, isOrdinaryCodeTraceRequest, RELAY_CODE_CONTROLLER_TYPE } from '@lucidity/shared';
 import { RelayCodeController } from './relayCodeController.js';
 import type { VerifiedCodeAdmission } from './verifiedCodeAdmission.js';
@@ -146,7 +147,7 @@ export type CodeHandler = (
   },
   ctx: { send: (obj: unknown) => void; signal?: AbortSignal; hold?: TurnHold;
     /** Told when the turn only waits on background jobs, with the way to end it early. */
-    backgroundWait?: (release?: () => boolean) => void },
+    backgroundWait?: (release?: BackgroundRelease) => void },
 ) => Promise<void>;
 
 /** Desktop clone into the person's repository folders: preview, or clone and reply once. */
@@ -186,7 +187,7 @@ export interface DispatchDeps {
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
   /** Set for queued turns: keeps a message that could not reach its provider. */
   hold?: TurnHold;
-  backgroundWait?: (release?: () => boolean) => void;
+  backgroundWait?: (release?: BackgroundRelease) => void;
   turnQueue?: DurableTurnQueue;
   recordAcceptance?: boolean;
   runtime?: () => ComputerRuntime;

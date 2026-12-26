@@ -1,3 +1,4 @@
+import type { BackgroundRelease } from '@lucidity/runtime';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -54,7 +55,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: Code
   const gates = new Map<string, ReturnType<typeof deferred>>();
   const failures = new Map<string, string>();
   /** Turns that answer and then only wait on a background job until released. */
-  const jobs = new Map<string, { released: number; report?: (release?: () => boolean) => void }>();
+  const jobs = new Map<string, { released: number; report?: (release?: BackgroundRelease) => void; stopped?: number }>();
   const settings = { value: 'default' };
   const queues: DurableTurnQueue[] = [];
   const create = (steer?: (id: string, prompt: string, images?: CodeRequest['images']) => Promise<void>) => {
@@ -74,7 +75,7 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: Code
         if (job) {
           logs.append(req.id, { type: 'session', requestId: req.id, sessionId: `session-${req.id}` });
           job.report = backgroundWait;
-          backgroundWait!(() => { job.released++; gates.get(req.id)!.resolve(); return true; });
+          backgroundWait!(() => { job.released++; gates.get(req.id)!.resolve(); return () => { job.stopped = (job.stopped ?? 0) + 1; }; });
         }
         await gates.get(req.id)?.promise;
         const failure = failures.get(req.id);
@@ -1370,7 +1371,7 @@ test('unlocked moves compare saved origins even when policy checks return no liv
 
 const states = (logs: TurnLogStore, turn: CodeRequest) => logs.read(turn.id).frames.filter(frame => frame.type === 'queue_state');
 function waitingTurn(f: ReturnType<typeof fixture>, turn: CodeRequest) {
-  const job = { released: 0 } as { released: number; report?: (release?: () => boolean) => void };
+  const job = { released: 0 } as { released: number; report?: (release?: BackgroundRelease) => void; stopped?: number };
   f.jobs.set(turn.id, job);
   f.gates.set(turn.id, deferred());
   return job;
@@ -1425,7 +1426,7 @@ test('work that resumes, or a paused queue, keeps the next message waiting', asy
     await q.control(a.id, 'resume');
     await new Promise(r => setTimeout(r, 30));
     assert.equal(job.released, 0);
-    job.report!(() => { job.released++; f.gates.get(a.id)!.resolve(); return true; });
+    job.report!(() => { job.released++; f.gates.get(a.id)!.resolve(); return () => {}; });
     await until(() => f.calls.length === 2);
     assert.equal(job.released, 1);
   } finally { f.close(); }
@@ -1459,6 +1460,27 @@ test('only a person\'s ordinary message ends a person\'s waiting turn, and a kep
       if (item.reason) assert.match(String(said), item.reason, item.name);
       else assert.equal(said, undefined, item.name);
       f.gates.get(a.id)!.resolve();
+    } finally { f.close(); }
+  }
+});
+
+test('stopping the turn that took over also stops the jobs it was given', async () => {
+  for (const stop of [true, false]) {
+    const f = fixture();
+    const a = request(), b = request(a.id);
+    try {
+      const q = f.create();
+      const job = waitingTurn(f, a);
+      f.gates.set(b.id, deferred());
+      q.enqueue(a);
+      await until(() => f.calls.length === 1);
+      q.enqueue(b);
+      await until(() => f.calls.length === 2);
+      // As when Stop lands before the provider is called: nothing there closes the session.
+      if (stop) f.logs.append(b.id, { type: 'cancelled', requestId: b.id });
+      f.gates.get(b.id)!.resolve();
+      await new Promise(r => setTimeout(r, 30));
+      assert.equal(job.stopped ?? 0, stop ? 1 : 0);
     } finally { f.close(); }
   }
 });

@@ -86,7 +86,7 @@ export { CODEX_RUNTIME_VERSION, CodexRpcError, CodexRpc, initializeCodex, bundle
   CodexAccountLookupError, readCodexAccount, codexWorkspaceId,
   unstartedConnectionFailure } from './executor/codexRpc.js';
 export { ProviderRouter, encodeSession, decodeSession } from './executor/providerRouter.js';
-export type { SteeringState, AgentProvider, ExecutorApproval, ExecutorModel, ProviderRunRef, ProviderInspection } from './executor/types.js';
+export type { BackgroundRelease, SteeringState, AgentProvider, ExecutorApproval, ExecutorModel, ProviderRunRef, ProviderInspection } from './executor/types.js';
 export { HealthAwareExecutor, providerFailure } from './executor/health.js';
 export { ProviderError, providerErrorFields } from './executor/providerError.js';
 export { ProviderFallback } from './executor/fallback.js';
