@@ -14,18 +14,21 @@ const when = (value: string) => new Date(value).toLocaleString(undefined, { date
 
 const every = (minutes: number) => minutes % 60 ? `${minutes} minutes` : minutes === 60 ? 'hour' : `${minutes / 60} hours`;
 
-function triggerText(trigger: AutomationTrigger) {
+/** A project by its name, or by its ID when the name cannot be read. */
+type ProjectLabel = (id: string) => string;
+
+function triggerText(trigger: AutomationTrigger, project: ProjectLabel) {
   const what = trigger.kind === 'disk-below' ? `Free disk space drops below ${trigger.gigabytes} GB`
     : trigger.kind === 'connection-down' ? `The internet has been down for ${trigger.minutes} minutes. It runs once the computer is back online`
     : trigger.kind === 'release' ? `A release is published on GitHub in ${trigger.repository}`
-    : trigger.projectId ? `A task in project ${trigger.projectId} is overdue` : 'A task is overdue';
+    : trigger.projectId ? `A task in ${project(trigger.projectId)} is overdue` : 'A task is overdue';
   return `${what} (at most once every ${every(trigger.cooldownMinutes)})`;
 }
 
-function actionText(action: AutomationAction) {
+function actionText(action: AutomationAction, project: ProjectLabel) {
   const count = (one: string, many: string) => action.limit === 1 ? `one ${one}` : `up to ${action.limit} ${many}`;
   if (action.kind === 'create-task')
-    return `Create ${count('task', 'tasks')} a run in ${action.projectId ? `project ${action.projectId}` : 'the Inbox'}`;
+    return `Create ${count('task', 'tasks')} a run in ${action.projectId ? project(action.projectId) : 'the Inbox'}`;
   if (action.kind === 'add-note') return `Add ${count('note', 'notes')} a run in the ${action.folder} notes folder`;
   if (action.kind === 'draft-email')
     return `Save ${count('email draft', 'email drafts')} a run in the ${action.folder} notes folder${action.to.length ? `, addressed to ${action.to.join(', ')}` : ''}. Nothing is sent`;
@@ -84,6 +87,15 @@ export function AutomationPlanDialog({ jobId, online, onChanged, onClose }: {
   const actions = (supported ? plan?.actions ?? [] : []) as AutomationAction[];
   const turnsOn = !!job && !job.enabled && (job.schedule.frequency !== 'manual' || !!triggers.length);
   const chat = plan?.chat as AutomationChat | undefined;
+  const namesProjects = triggers.some(trigger => trigger.kind === 'task-overdue' && !!trigger.projectId) ||
+    actions.some(action => action.kind === 'create-task' && !!action.projectId);
+  const [projects, setProjects] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => {
+    if (!namesProjects) return;
+    void api?.request('taskProjects', undefined).then(
+      items => setProjects(new Map(items.map(item => [item.id, item.name]))), () => {});
+  }, [namesProjects]);
+  const project: ProjectLabel = id => projects.has(id) ? `the project “${projects.get(id)}”` : `project ${id}`;
   const chatName = chats.find(option => chatKey(option) === chatKey(chat))?.name ?? (chat && 'A chat that is not open here');
 
   async function chooseChat(key: string) {
@@ -131,7 +143,7 @@ export function AutomationPlanDialog({ jobId, online, onChanged, onClose }: {
       {job.planState?.problem && <p role="alert" className="automation-plan-error">{job.planState.problem}</p>}
       {!!triggers.length && <section aria-label="Starts when">
         <h3>Starts when</h3>
-        <ul>{triggers.map((trigger, index) => <li key={index}>{triggerText(trigger)}</li>)}</ul>
+        <ul>{triggers.map((trigger, index) => <li key={index}>{triggerText(trigger, project)}</li>)}</ul>
       </section>}
       {plan && supported && planNeedsApproval(plan) && <section aria-label="What it may do">
         <h3>What it may do</h3>
@@ -140,7 +152,7 @@ export function AutomationPlanDialog({ jobId, online, onChanged, onClose }: {
           {input.sources.map(source => <li key={source}>Read: {source}</li>)}
           {input.repoId && <li>Repository: {input.repoId}</li>}
           {plan.script && <li>Run the {RUNTIMES[plan.script.runtime] ?? plan.script.runtime} script below, for at most {plan.script.timeoutSeconds} seconds</li>}
-          {actions.map(action => <li key={action.kind}>{actionText(action)}</li>)}
+          {actions.map(action => <li key={action.kind}>{actionText(action, project)}</li>)}
           {chat && <li>Post each result in {chatName}</li>}
         </ul>
         {!!actions.length && <p className="automation-plan-note">Running it yourself performs these too.</p>}

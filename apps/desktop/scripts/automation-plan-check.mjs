@@ -48,8 +48,10 @@ const chats=[{repoId:repo,name:'lucidity: Main'},{repoId:repo,workerId:'01a2b23a
 const watch={id:'disk',kind:'agent',name:'Low disk',enabled:false,catchUp:'skip',nextRunAt:null,createdAt:at,updatedAt:at,
 schedule:{frequency:'manual',time:'09:00',dayOfWeek:1,everyHours:4,timezone:'Asia/Kolkata'},
 input:{workflow:'agent',name:'Low disk',brief:'Tell me what is taking the space and make a task to clear it.',sources:[]},
-plan:{data:['disk'],triggers:[{kind:'disk-below',gigabytes:20,cooldownMinutes:360},{kind:'release',repository:'opencore-x/lucidity',cooldownMinutes:15}],
-actions:[{kind:'create-task',projectId:null,limit:1},{kind:'add-note',folder:'Reports/Disk',limit:1},{kind:'draft-email',folder:'Drafts',to:['team@example.com'],limit:1},{kind:'draft-pr',repoId:repo,folder:'docs/reports',limit:1}],chat:{repoId:repo}},
+plan:{data:['disk'],script:{runtime:'shell',source:script,timeoutSeconds:60},
+triggers:[{kind:'disk-below',gigabytes:20,cooldownMinutes:360},{kind:'release',repository:'opencore-x/lucidity',cooldownMinutes:15},
+{kind:'task-overdue',projectId:'019c3705-bee7-7d39-aed8-18bfd0344ae1',cooldownMinutes:60},{kind:'task-overdue',projectId:'019c3705-0000-7000-8000-000000000000',cooldownMinutes:60}],
+actions:[{kind:'create-task',projectId:'019c3705-bee7-7d39-aed8-18bfd0344ae1',limit:1},{kind:'add-note',folder:'Reports/Disk',limit:1},{kind:'draft-email',folder:'Drafts',to:['team@example.com'],limit:1},{kind:'draft-pr',repoId:repo,folder:'docs/reports',limit:1}],chat:{repoId:repo}},
 planState:{hash:'b'.repeat(64),needsApproval:true}};
 const done={id:'disk1',jobId:'disk',jobName:watch.name,stage:'agent',trigger:'scheduled',status:'completed',startedAt:'2026-12-27T04:10:00.000Z',
 summary:['Build caches are using most of the space.','','**Actions**','','- Created the task “Clear old build caches”.'].join('\\n'),
@@ -66,6 +68,7 @@ window.lucidityCode={platform:'darwin',subscribe:()=>()=>{},request:async(method
 if(method==='connection')return {auth:'signed-in',account:{id:'fixture'},connected:true,presence:{daemonConnected:true,computer:{id:'mac',name:'Mac mini'},runtime:{protocol:1,features:['ask'],permissions:[],defaults:{chat:'claude',code:'claude'},providers:{claude:{auth:'authenticated'},codex:{auth:'authenticated'}}}}};
 if(method==='automationJobs')return rows();
 if(method==='automationChats')return chats;
+if(method==='taskProjects')return [{id:'019c3705-bee7-7d39-aed8-18bfd0344ae1',name:'Lucidity'}];
 if(method==='automationSetChat'){window.chosen.push(input);plain={...plain,plan:{data:[],chat:input.chat},planState:{hash:'c'.repeat(64),needsApproval:true}};return;}
 if(method==='webhookAutomations')return [];
 if(method==='automationPlan')return views[input.jobId]();
@@ -186,9 +189,9 @@ try {
   await click('dialog header button');
   await until(() => evaluate(`!document.querySelector('dialog')`));
   await evaluate(`document.querySelectorAll('.automation-overlay-row')[1].click()`);
-  await until(async () => (await dialogText()).includes('Starts when'));
+  await until(async () => (await dialogText()).includes('A task in the project “Lucidity”'));
   const watching = await dialogText();
-  for (const text of ['No set time', 'below 20 GB', 'opencore-x/lucidity', 'Create one task a run in the Inbox', 'Reports/Disk', 'Nothing is sent',
+  for (const text of ['No set time', 'below 20 GB', 'opencore-x/lucidity', 'Create one task a run in the project “Lucidity”', 'A task in the project “Lucidity” is overdue', 'A task in project 019c3705-0000-7000-8000-000000000000 is overdue', 'Reports/Disk', 'Nothing is sent',
     'Nothing is merged', 'Post each result in lucidity: Main', 'Running it yourself performs these too', 'Started because', 'Posted in the chat'])
     assert.ok(watching.includes(text), `the review shows ${text}`);
   await capture('triggers-actions.png');
