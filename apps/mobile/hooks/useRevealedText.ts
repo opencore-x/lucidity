@@ -6,14 +6,13 @@ const REVEAL_DIVISOR = 5;
 
 /**
  * Smoothly reveal `target` a frame at a time while a reply streams, decoupling the on-screen
- * cadence from the lumpy arrival of tokens. Only a reply that is already streaming when this bubble
- * mounts animates. A settled/historical bubble shows its full text at once, so reopening a
- * transcript never re-types it. Interrupted and settled replies show all saved text immediately;
- * resuming a stream restarts the reveal loop.
+ * cadence from the lumpy arrival of tokens. Start with the text already present when a
+ * bubble mounts, including saved text from an active turn when the chat is reopened.
+ * Interrupted and settled replies show all saved text immediately.
  */
 export function useRevealedText(target: string, streaming: boolean): string {
   const animatedRef = React.useRef(streaming);
-  const [shown, setShown] = React.useState(streaming ? '' : target);
+  const [shown, setShown] = React.useState(target);
   const shownRef = React.useRef(shown);
   const targetRef = React.useRef(target);
   const streamingRef = React.useRef(streaming);

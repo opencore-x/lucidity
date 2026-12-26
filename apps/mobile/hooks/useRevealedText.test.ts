@@ -118,6 +118,7 @@ test('history and interrupted replies show complete text without replaying the a
   assert.equal(history.shown(), 'Restored answer');
   await history.unmount();
   const active = await setup(t, 'Streaming answer');
+  assert.equal(active.shown(), 'Streaming answer');
   await active.frame();
   await active.update('Streaming answer', false);
   assert.equal(active.shown(), 'Streaming answer');
