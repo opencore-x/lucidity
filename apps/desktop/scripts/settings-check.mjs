@@ -46,7 +46,7 @@ export async function checkSettings({ fixture, evaluate, click, text, button, wa
   assert.equal(fixture.writes.length, 0);
   await text('#computer-timezone', 'Asia/Kolkata'); await text('#briefing-time', '09:30');
   await button('Save & restart Lucid'); await confirm('Save & restart');
-  await until(() => evaluate(`document.querySelector('.settings-message[role=status]')?.textContent.includes('restarted')`));
+  await until(() => evaluate(`document.querySelector('.settings-message[role=status]')?.textContent.includes('Computer reconnected')`));
   assert.equal(fixture.writes.length, 1);
   assert.deepEqual(fixture.writes[0].patch, { briefingTime: '09:30', machineName: 'Studio desktop', timezone: 'Asia/Kolkata' });
   assert.equal(fixture.writes[0].restart, true);
