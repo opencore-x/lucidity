@@ -41,6 +41,24 @@ export function approvedPath(folder: string, file: string): string {
   return posix.join(folder, file);
 }
 
+type Git = (args: string[]) => Promise<string>;
+
+/** One commit on top of the base branch that only adds or changes plain files in the approved folder. */
+async function ownWork(git: Git, commit: string, base: string, folder: string): Promise<boolean> {
+  const [, ...parents] = (await git(['rev-list', '--parents', '-n', '1', commit])).split(' ');
+  if (parents.length !== 1 || (await git(['merge-base', parents[0]!, base]).catch(() => '')) !== parents[0]) return false;
+  const changes = (await git(['diff-tree', '-r', '-z', '--no-renames', parents[0]!, commit])).split('\0').filter(Boolean);
+  const prefix = posix.join(folder, '/');
+  return changes.length > 0 && changes.every((entry, index) => {
+    // Entries alternate between ":oldMode newMode oldBlob newBlob status" and the path.
+    if (index % 2) return true;
+    const [, mode, , , status] = entry.split(' ');
+    const path = changes[index + 1] ?? '';
+    return mode === '100644' && (status === 'A' || status === 'M') && path.startsWith(prefix) &&
+      !path.includes('\\') && path.slice(prefix.length).split('/').every((part) => !!part && !part.startsWith('.'));
+  });
+}
+
 export function createDraftPr(repoRoot: (repoId: string) => string, command: Command = run): DraftPullRequest {
   return async (proposal, action, { branch, jobName }, signal) => {
     const cwd = repoRoot(action.repoId);
@@ -56,6 +74,22 @@ export function createDraftPr(repoRoot: (repoId: string) => string, command: Com
     ).defaultBranchRef.name as string;
     await git(['fetch', '--no-tags', 'origin', base]);
     const parent = await git(['rev-parse', 'FETCH_HEAD']);
+    const open = async (title: string, body: string) => {
+      const url = await command('gh', ['pr', 'create', '--draft', '--base', base, '--head', branch,
+        '--title', title, '--body', body], { cwd, signal });
+      return { status: 'done', url: url.split('\n').at(-1), detail: `Branch ${branch}` };
+    };
+    // An earlier attempt may have pushed the branch and then failed to open the pull request.
+    const [pushed] = (await git(['ls-remote', 'origin', `refs/heads/${branch}`])).split(/\s+/);
+    if (pushed) {
+      await git(['fetch', '--no-tags', 'origin', `refs/heads/${branch}`]);
+      if (!(await ownWork(git, pushed, parent, action.folder)))
+        return { status: 'refused', detail: `Branch ${branch} on origin holds other work, so no pull request was opened.` };
+      // The title and description that were pushed with these files, not the retry's wording.
+      const [title, ...body] = (await git(['log', '-1', '--format=%B', pushed])).split('\n');
+      return open(title!, body.join('\n').trim());
+    }
+    const description = `${proposal.body}\n\nOpened as a draft by the automation “${jobName}”. Review it before merging.`;
     const scratch = await mkdtemp(join(tmpdir(), 'lucid-pr-'));
     try {
       const env = { GIT_INDEX_FILE: join(scratch, 'index') };
@@ -67,15 +101,12 @@ export function createDraftPr(repoRoot: (repoId: string) => string, command: Com
       const tree = await git(['write-tree'], { env });
       if (tree === (await git(['rev-parse', `${parent}^{tree}`])))
         return { status: 'skipped', detail: 'The files already read that way.' };
-      const commit = await git(['commit-tree', tree, '-p', parent, '-m', proposal.title]);
+      const commit = await git(['commit-tree', tree, '-p', parent, '-m', proposal.title, '-m', description]);
       // Hooks belong to the person's own work and could run anything.
       await git(['-c', `core.hooksPath=${devNull}`, 'push', 'origin', `${commit}:refs/heads/${branch}`]);
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
-    const url = await command('gh', ['pr', 'create', '--draft', '--base', base, '--head', branch,
-      '--title', proposal.title, '--body', `${proposal.body}\n\nOpened as a draft by the automation “${jobName}”. Review it before merging.`],
-      { cwd, signal });
-    return { status: 'done', url: url.split('\n').at(-1), detail: `Branch ${branch}` };
+    return open(proposal.title, description);
   };
 }
