@@ -148,7 +148,7 @@ test('the run checks the approval again against its own copy', async (t) => {
   await f.approve();
   // Edited behind the service's back, after approval.
   const stored = f.store.jobs()[0]!;
-  f.store.saveJob({ ...stored, plan: { script: { ...script, source: 'console.log("swapped")' } } });
+  f.store.saveJob({ ...stored, plan: { data: [], script: { ...script, source: 'console.log("swapped")' } } });
   await assert.rejects(f.run(), /Approve this automation/);
   assert.equal(f.prompts.length, 0);
 });

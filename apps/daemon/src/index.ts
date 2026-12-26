@@ -75,6 +75,8 @@ import { repositoryId } from './automations/routing.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
 import { createGrantCollector } from './automations/approval.js';
+import { createComputerReader } from './automations/measure.js';
+import { ConnectionHistory } from './connectionHistory.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
 import { importJobHistory } from './automations/history.js';
@@ -382,7 +384,14 @@ async function main(): Promise<void> {
     store: automationStore,
     providers,
   });
+  const connectionHistory = new ConnectionHistory(turnLogs.runtime);
+  connectionHistory.start();
   const agentAutomation = createAgentAutomation({
+    computer: createComputerReader({
+      history: connectionHistory,
+      openRuns: () => turnLogs.runtime.openRuns(),
+      version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+    }),
     policy: repositoryPolicy,
     config,
     directory: CONFIG_DIR,
@@ -759,7 +768,9 @@ async function main(): Promise<void> {
         }
       },
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
-      changed: (ready, capabilities) => {
+      changed: (ready, capabilities, closeCode) => {
+        if (ready) connectionHistory.up();
+        else connectionHistory.down(closeCode);
         managed?.relayChanged(ready, capabilities);
         development?.relayChanged(ready);
         hostReads?.setRelayAvailable(ready);
@@ -1061,6 +1072,7 @@ async function main(): Promise<void> {
     const drained = admission.pause();
     speech.dispose();
     const stoppedAutomations = automations.stop();
+    connectionHistory.stop();
     chatServer.close();
     branchWatcher?.stop();
     clearInterval(mergedSweep);

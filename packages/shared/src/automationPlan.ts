@@ -10,12 +10,23 @@ export const AutomationScriptSchema = z.object({
   source: z.string().min(1).max(20000),
   timeoutSeconds: z.number().int().min(1).max(300).default(60),
 });
+/** Readings the computer takes about itself. They are not sources: the model never queries them. */
+export const AUTOMATION_DATA = ['connection', 'disk', 'daemon'] as const;
+export const AUTOMATION_DATA_LABELS: Record<(typeof AUTOMATION_DATA)[number], string> = {
+  connection: 'Internet connection history',
+  disk: 'Disk space',
+  daemon: 'Lucidity daemon and worker status',
+};
 export const AutomationPlanInputSchema = z
-  .object({ script: AutomationScriptSchema.optional() })
+  .object({
+    data: z.array(z.enum(AUTOMATION_DATA)).max(AUTOMATION_DATA.length).default([]),
+    script: AutomationScriptSchema.optional(),
+  })
   .strict()
-  .refine((plan) => !!plan.script, 'Add something for this automation to do');
+  .refine((plan) => !!plan.script || !!plan.data.length, 'Add something for this automation to do');
 /** Read side. Kinds added later must not make an older app reject the snapshot. */
 export const AutomationPlanSchema = z.object({
+  data: z.array(z.string()).default([]),
   script: z
     .object({ runtime: z.string(), source: z.string(), timeoutSeconds: z.number() })
     .optional(),
@@ -26,6 +37,33 @@ export const AutomationPlanStateSchema = z.object({
   approvedAt: z.string().datetime().optional(),
 });
 export const AutomationRunDataSchema = z.object({
+  window: z.object({ from: z.string().datetime(), to: z.string().datetime() }).optional(),
+  connection: z
+    .object({
+      drops: z.number(),
+      downSeconds: z.number(),
+      longestSeconds: z.number(),
+      daemonRestarts: z.number(),
+      serverRestarts: z.number(),
+      sleeps: z.number(),
+      unknown: z.number(),
+      /** Time in the window that cannot be judged: nothing recorded, or an outage of unclear cause. */
+      unknownSeconds: z.number(),
+      recordedFrom: z.string().datetime().optional(),
+      outages: z.array(z.object({ at: z.string().datetime(), seconds: z.number() })),
+    })
+    .optional(),
+  disk: z.object({ freeBytes: z.number(), totalBytes: z.number() }).optional(),
+  daemon: z
+    .object({
+      version: z.string(),
+      uptimeSeconds: z.number(),
+      starts: z.number(),
+      unexpectedStops: z.number(),
+      running: z.number(),
+      queued: z.number(),
+    })
+    .optional(),
   script: z
     .object({
       exitCode: z.number().nullable(),
@@ -43,7 +81,8 @@ export type AutomationPlanInput = z.infer<typeof AutomationPlanInputSchema>;
 export type AutomationPlanState = z.infer<typeof AutomationPlanStateSchema>;
 export type AutomationRunData = z.infer<typeof AutomationRunDataSchema>;
 
-export const planNeedsApproval = (plan: AutomationPlan | undefined) => !!plan?.script;
+export const planNeedsApproval = (plan: AutomationPlan | undefined) =>
+  !!plan?.script || !!plan?.data?.length;
 
 /**
  * The exact text whose SHA-256 a person approves. The app hashes what it showed and the computer
@@ -58,6 +97,7 @@ export function automationApprovalContent(
     brief: input.brief,
     sources: [...(input.sources ?? [])].sort(),
     repoId: input.repoId ?? null,
+    data: [...(plan.data ?? [])].sort(),
     script: plan.script
       ? {
           runtime: plan.script.runtime,
