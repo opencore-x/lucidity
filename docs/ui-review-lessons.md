@@ -1071,4 +1071,6 @@ scroll targets kept the measured row in place. Measure the same visible row
 before and after a delayed page fetch. Exercise latest-message following and a
 reconnect while reading up separately. Anchor the start of the viewport so a
 reply expanding near its end leaves the reading position alone. Fade newly
-loaded rows after their full text has taken its place in the layout.
+loaded rows after their full text has taken its place in the layout. Include a
+short chat with a queued draft. Programmatic following briefly reports a gap to
+the bottom, so the Code composer should tuck away only during a user gesture.
