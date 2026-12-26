@@ -43,9 +43,10 @@ test('an abrupt owner exit releases the lock without stale PID files or manual d
   const dir = mkdtempSync(join(tmpdir(), 'lucid-owner-crash-'));
   const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `
     import { DaemonLease } from ${JSON.stringify(new URL('./daemonLease.ts', import.meta.url).href)};
+    // Used in the timer, or garbage collection can close the database and drop the lock.
     const lease = new DaemonLease(${JSON.stringify(dir)});
+    setInterval(() => lease.owner, 1000);
     process.stdout.write('ready');
-    setInterval(() => {}, 1000);
   `], { stdio: ['ignore', 'pipe', 'pipe'] });
   const closed = once(child, 'close');
   try {
