@@ -24,6 +24,27 @@ Scripts (`node`, `shell` or `python`; no shell on Windows) get a minimal environ
 
 The daemon keeps up to 35 days of connection events. Time it did not record, or cannot explain, is reported as unknown rather than counted as a drop or as healthy.
 
+## Triggers, approved actions and posting to a chat
+
+A plan can also start an automation on an event, let it change a few named things, and post its result in a Code chat. All three need the same approval as readings and scripts, and adding or changing any of them asks again. An existing approval stays valid as long as nothing about what it allows has changed.
+
+Triggers work beside the schedule, or replace it when the schedule is manual. There are four:
+
+- `disk-below`: free space falls under a number of gigabytes. It fires again only after space has recovered to 105% of the limit.
+- `connection-down`: an outage longer than some minutes, from the daemon's connection history. It can only be noticed locally and the run needs AI and the API, so it runs once the computer is back online and the result says so.
+- `release`: a GitHub release is published in one repository (drafts and prereleases don't count). The daemon reads it with `gh api repos/OWNER/NAME/releases` every 5 minutes, using your `gh` sign-in.
+- `task-overdue`: a task from the API's today list passes its due date, optionally in one project. It is checked every 10 minutes. Subtasks are not watched.
+
+Each trigger has a cooldown. What has been seen is saved, so a restart does not fire it again, and nothing that happened before the approval or while the automation was off counts. Releases and overdue tasks that already existed are taken as the starting point. A trigger that cannot be checked says why on the automation.
+
+There are four actions: create a task, add a note, save an email draft as a note, and open a draft pull request. The plan lists each one with its project, notes folder or repository and at most five per run. The model only returns a proposal. The daemon checks it against the approved plan and does the work itself, so the model never gets a write tool. Email is never sent. A pull request is always a draft, only adds or replaces files under the approved folder, is built without touching your checkout, and is never merged. Opening it runs whatever CI the repository runs for pull requests. Sending, merging and publishing are not actions.
+
+Each run records what it did, with links. Retrying a run uses the same IDs, so it cannot create a second task, note or pull request, and an action with the same title is skipped for 24 hours. **Run now** performs the approved actions too.
+
+To post results in a chat, open Automations on Desktop, select the automation (or its chat button) and pick a repository or worktree under **Post results in**. The post is labelled with the automation's name. It is not your message or an approval and does not start a turn. If the chat is archived, busy or gone, the result stays in Automations. The Lucid chat and the Ask chat cannot be picked.
+
+A daemon older than this keeps the plan but does not list or run the automation until it is updated. The relay and API have to accept the new plan fields, so this needs an API release.
+
 ## Chat, MCP and the optional skill
 
 Lucid chat has a separate **Automations** capability, independent of Tasks and Memory. Enable it in the hub's **Create from chat** section or computer settings. Changing chat capabilities restarts Lucid. Code chat supplies the automation tools directly.
@@ -60,7 +81,7 @@ See [UI designer setup and review](deck-designer.md). Product dimensions and sty
 
 The daemon owns `~/.lucidity/automations/`. The mobile app uses its authenticated room; MCP and CLI use authenticated loopback HTTP. Observers may read history but must control the computer to change jobs. No automation source credentials are saved in the repo or sent to the phone.
 
-This first version saves results in the hub; it does not add a push notification for every custom result. It uses the paired computer, not a hosted/cloud worker. General workflows are reports/research; additional write integrations need dedicated execution policies before they can be scheduled.
+This first version saves results in the hub; it does not add a push notification for every custom result. It uses the paired computer, not a hosted/cloud worker. General workflows are reports/research, plus the four approved actions above; other write integrations need dedicated execution policies before they can be scheduled.
 
 ## Restarting accepted briefings
 
