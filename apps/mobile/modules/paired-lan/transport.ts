@@ -4,9 +4,9 @@ import {
 } from '@lucidity/shared/paired-lan-reads';
 import type { CodeReadScope } from '@lucidity/shared';
 import type { PairedLanKeys } from '../../lib/pairedLanEnrollmentOwner';
-import { MobileLanPermissionDenied, type MobileLanOwner } from '../../lib/mobileLanReads';
+import type { MobileLanOwner } from '../../lib/mobileLanReads';
 import { appliedLanGrant } from '../../lib/pairedLanGrant';
-import type { MobileLanEnrollment, MobileLanTransport } from '../../lib/pairedLanReadRoute';
+import { MobileLanPermissionDenied, type MobileLanEnrollment, type MobileLanTransport } from '../../lib/pairedLanReadRoute';
 
 export interface PairedLanNative {
   resolve(id: string, handle: string, hostname: string): Promise<string[]>;
