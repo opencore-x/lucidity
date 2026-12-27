@@ -3,7 +3,7 @@ import { lstat } from 'node:fs/promises';
 import { request } from 'node:http';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, HOST_WRITE_CONTROL_PATH, HOST_WRITE_RENEW_MS,
-  HOST_WRITE_WORKTREES, HostWriteOfferSchema, HostWriteOutputReplySchema, HostWriteReplySchema, isHostedApiUrl, SAME_HOST_OFFLINE_WRITE_MS,
+  HOST_WRITE_WORKTREES, HostWriteActionReplySchema, HostWriteOfferSchema, HostWriteOutputReplySchema, HostWriteReplySchema, isHostedApiUrl, SAME_HOST_OFFLINE_WRITE_MS,
   type CodeReadScope, type CodeSendReply, type FrozenCodeSend, type HostWriteWorktree, type HostWriteOutput,
 } from '@lucidity/shared';
 import { discoverHostReadSocket } from '@lucidity/shared/host-read-discovery';
@@ -28,7 +28,10 @@ export type HostWriteRoute = {
   receipt(input: FrozenCodeSend): Promise<CodeSendReply>;
   /** What the named turns of this worktree have saved since each cursor, or nothing when unreachable. */
   output(turns: HostWriteOutput['turns']): Promise<HostWriteFrame[] | undefined>;
+  /** Stop, steer, a queue action or an approval. `unjudged` means nothing happened. */
+  act(request: { id: string }): Promise<HostWriteAnswer>;
 };
+export type HostWriteAnswer = z.infer<typeof HostWriteActionReplySchema> | 'unjudged' | 'uncertain';
 export type HostWriteFrame = Record<string, unknown> & { requestId: string; seq: number };
 
 /** How long one direct attempt may take to find the agent, and then to be answered. */
@@ -293,7 +296,17 @@ export class DesktopHostWrites {
         const parsed = HostWriteOutputReplySchema.safeParse(reply.body);
         return parsed.success ? parsed.data.frames : undefined;
       };
-      return { scope: peer, send: input => exchange('/send', input), receipt: input => exchange('/receipt', input), output };
+      const act: HostWriteRoute['act'] = async request => {
+        if (lifecycle.aborted) return 'unjudged';
+        const reply = await post(socket, token, '/action', { repoId: target.repoId, workerId: target.workerId, request },
+          AbortSignal.timeout(limits.answer + Math.ceil(JSON.stringify(request).length / 20_000)), outputLimit);
+        if (!reply) { this.found = undefined; return 'uncertain'; }
+        // The grant ended or control could not be judged, so the agent did nothing.
+        if (reply.status === 403 || reply.status === 503) return 'unjudged';
+        const parsed = reply.status === 200 ? HostWriteActionReplySchema.safeParse(reply.body) : undefined;
+        return parsed?.success ? parsed.data : 'uncertain';
+      };
+      return { scope: peer, send: input => exchange('/send', input), receipt: input => exchange('/receipt', input), output, act };
     }
   }
 }

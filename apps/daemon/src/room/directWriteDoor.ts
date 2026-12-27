@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { CodeSendReply, CodeSendRoute, FrozenCodeSend, HostWriteWorktree } from '@lucidity/shared';
+import type { CodeSendReply, CodeSendRoute, FrozenCodeSend, HarnessRequest, HostWriteWorktree } from '@lucidity/shared';
 import type { CodeWriteAuthority } from './codeWriteSessions.js';
 import type { CodeHolder } from './relayCodeController.js';
 
@@ -27,6 +27,8 @@ export type DirectController = {
   readonly fence: string;
   holder(): CodeHolder | undefined;
   route(kind: CodeSendRoute['kind'], sessionId: string): CodeSendRoute;
+  /** Runs a control request through the same handler as the relay's, and returns its answer. */
+  act?(request: HarnessRequest): Promise<Record<string, unknown>>;
 };
 
 /** `unknown` is not a refusal: nothing was judged, and the caller may use another route. */
@@ -92,6 +94,16 @@ export function createDirectWriteDoor(options: { accepting(): boolean; now?: () 
     } finally { channels.delete(sessionId); }
   }
 
+  /** Stop, steer, a queue action or an approval. `owned` says the transport placed every turn it
+   * names in `target`. */
+  async function act(grant: () => DirectGrant | undefined, target: HostWriteWorktree, request: HarnessRequest, owned: boolean) {
+    const allowed = access(grant(), target);
+    if (allowed !== 'allowed') return allowed;
+    if (!controller?.act) return 'unknown';
+    if (!owned) return { kind: 'control', requestId: request.id, accepted: false, message: 'That turn is not part of this worktree.' };
+    return controller.act(request);
+  }
+
   return {
     /** For the room client's gate. */
     authority,
@@ -99,6 +111,7 @@ export function createDirectWriteDoor(options: { accepting(): boolean; now?: () 
     /** Who holds Code control now, for a transport binding a new grant. */
     holder: () => controller?.holder(),
     access,
+    act,
     send: (route: DirectRoute, grant: () => DirectGrant | undefined, message: DirectMessage) =>
       judge('send', route, grant, message),
     receipt: (route: DirectRoute, grant: () => DirectGrant | undefined, message: DirectMessage) =>

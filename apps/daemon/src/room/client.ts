@@ -339,6 +339,19 @@ async function resolveSteering(req: Extract<HarnessRequest, { kind: 'steer' }>, 
  * capturing `send`. Unparseable input is dropped (no id to correlate a reply);
  * a mid-run failure becomes a correlated `error` stream event.
  */
+/** Runs a control request that did not come through the relay, and returns what would have answered it. */
+export async function answerControl(request: HarnessRequest,
+  dispatch: (raw: string, send: DispatchDeps['send']) => Promise<void>, pass: DispatchDeps['send']) {
+  // Stop answers with the turn's own frames, so it has no control reply to capture.
+  let answer: Record<string, unknown> = { kind: 'control', requestId: request.id, accepted: true };
+  await dispatch(JSON.stringify(request), frame => {
+    const event = frame as Record<string, unknown>;
+    if (event.requestId !== request.id) return pass(frame);
+    answer = event.type === 'error' ? { kind: 'control', requestId: request.id, accepted: false, message: event.message } : event;
+  });
+  return answer;
+}
+
 export async function dispatchRequest(
   raw: string,
   deps: DispatchDeps,
@@ -1292,7 +1305,8 @@ export interface RoomClientOptions {
 }
 
 export interface RoomClientHandle {
-  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'> & Pick<RelayCodeController, 'holder'>;
+  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'> & Pick<RelayCodeController, 'holder'> &
+    { act(request: import('@lucidity/shared').HarnessRequest): Promise<Record<string, unknown>> };
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
@@ -1967,6 +1981,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     get fence() { return gate.fence; },
     holder: () => relayCodeController!.holder(),
     route: gate.route.bind(gate),
+    act: (request: import('@lucidity/shared').HarnessRequest) =>
+      answerControl(request, (raw, send) => dispatch(raw, { send }), turnSend),
   };
   return { stop, push: sendRaw, pushRepos, verifiedCodeAdmission, enqueueCode(request) {
     if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');

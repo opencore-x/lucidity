@@ -44,6 +44,8 @@ const ASK_AGAIN_MS = 1500;
 /** With the relay up, a direct attempt that is this slow is left to it. */
 /** How often output is read from this Mac while the relay is down. */
 const FOLLOW = { fast: 200, quiet: 2000, unreachable: 5000 };
+/** A control action may wait on the provider, so it gets longer to answer than a send. */
+const ACT_DIRECT = { open: 200, answer: 5000 };
 const QUICK_DIRECT = { open: 200, answer: 1000 };
 const DIRECT_REFUSAL = 'Your computer did not accept this message, so it was not sent. It is saved here. Retry to send it.';
 
@@ -373,13 +375,14 @@ export class RemoteWorkbench {
         hasActiveTurn: !!view.activeId,
         activeTurnId: view.activeId,
         stopping: !!view.activeId && this.stops.has(view.activeId),
-        canPauseQueue: !!(this.ready && control && entry.workspace.writable && !this.archiving.has(entry) &&
-          connection.presence?.runtime?.features.includes('queue-pause')),
-        canBatch: !!(this.ready && control && entry.workspace.writable && !this.archiving.has(entry) &&
-          connection.presence?.runtime?.features.includes('queue-batch')),
+        canStopHere: this.actsHere(entry),
+        canPauseQueue: !!(((this.ready && control) || this.actsHere(entry)) && entry.workspace.writable && !this.archiving.has(entry) &&
+          this.features?.includes('queue-pause')),
+        canBatch: !!(((this.ready && control) || this.actsHere(entry)) && entry.workspace.writable && !this.archiving.has(entry) &&
+          this.features?.includes('queue-batch')),
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
           connection.presence?.runtime?.features.includes('queue-draft')),
-        canSteerQueued: !!(allowed && this.ready && control && entry.workspace.writable && this.steeringAvailable &&
+        canSteerQueued: !!(allowed && ((this.ready && control) || this.actsHere(entry)) && entry.workspace.writable && this.steeringAvailable &&
           view.activeId && !view.queueSteeringBlocked && !view.queueBlocked && !view.reviewRequestId),
         queueSteeringBlocked: view.queueSteeringBlocked,
         composerNotice: entry.local && !this.ready
@@ -1514,12 +1517,42 @@ export class RemoteWorkbench {
       throw new Error(CONTROL_UNAVAILABLE_MESSAGE);
     if (entry) this.requireWritableCheckout(entry);
   }
+  /** Stop, steer, approvals and queue actions can reach the agent on this Mac. With the relay up,
+   * a Desktop without control uses it, which takes control back. With it down, the agent decides. */
+  private triesDirect(entry: Conversation) {
+    return !!this.connection.hostWrites && (!this.ready || this.holdsControl) && this.coveredHere(entry);
+  }
+  /** The same, while the relay cannot carry them. */
+  private actsHere(entry: Conversation) { return !this.ready && this.triesDirect(entry); }
+  private requireActing(entry: Conversation): void {
+    if (this.actsHere(entry)) this.requireWritableCheckout(entry);
+    else this.requireControl(entry);
+  }
+  private async actHere(entry: Conversation, input: { id: string }) {
+    const { repoId, workerId } = entry.workspace;
+    const route = await this.connection.hostWrites?.route({ repoId: repoId!, workerId: workerId! }, ACT_DIRECT).catch(() => undefined);
+    const answer = route ? await route.act(input) : 'unjudged' as const;
+    this.followDelay = FOLLOW.fast;
+    this.followHere();
+    return answer;
+  }
+  /** This Mac first. The relay carries it when the agent judged nothing. An unconfirmed
+   * attempt is never sent again, and is checked the way a lost relay reply is. */
+  private async act(entry: Conversation, input: HarnessRequestInput & { id: string }): Promise<HarnessResponse> {
+    if (!this.triesDirect(entry)) return this.request(input);
+    const answer = await this.actHere(entry, input);
+    if (answer === 'unjudged') return this.request(input);
+    if (answer === 'uncertain') throw new RoomRequestTimeoutError(input);
+    return answer as unknown as HarnessResponse;
+  }
   private requireWritableCheckout(entry: Conversation): void {
     if (this.archiving.has(entry)) throw new Error('This worktree is being archived.');
     if (!entry.workspace.writable) throw new Error('This checkout is unavailable for changes. Create a worktree or enable Main checkout coding on your computer.');
   }
+  /** What the computer can do, remembered from before a dropped relay link. */
+  private get features() { return this.connection.view.presence?.runtime?.features ?? this.knownFeatures; }
   private get steeringAvailable(): boolean {
-    const features = this.connection.view.presence?.runtime?.features;
+    const features = this.features;
     return !!(features?.includes('queue-control') && features.includes('steer'));
   }
   private mcpKey(entry: Conversation): string {
@@ -1933,7 +1966,7 @@ export class RemoteWorkbench {
   }
   private async queueControl(entry: Conversation, input: Extract<HarnessRequestInput, { kind: 'queue-control' }>): Promise<HarnessResponse> {
     const epoch = this.epoch;
-    try { return await this.request(input); }
+    try { return await this.act(entry, input as typeof input & { id: string }); }
     catch (error) {
       if (!(error instanceof RoomRequestTimeoutError) || input.action === 'draft' || this.closed || epoch !== this.epoch || this.entries.get(entry.workspace.id) !== entry) throw error;
       return new Promise((resolve, reject) => {
@@ -2253,8 +2286,17 @@ export class RemoteWorkbench {
       if (Date.now() - started >= 15_000) {
         finish(new Error('Stop has not been confirmed. The agent may still be stopping. Try again.')); return;
       }
-      try { this.requireControl(entry); this.connection.client!.send(request); }
-      catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
+      const failed = (error: unknown) => finish(error instanceof Error ? error : new Error(String(error)));
+      const relay = () => { this.requireControl(entry); this.connection.client!.send(request); };
+      try {
+        this.requireActing(entry);
+        if (!this.triesDirect(entry)) return relay();
+        // Stopping the same turn twice is harmless, so the next tick can try again.
+        void this.actHere(entry, request).then(answer => {
+          if (answer === 'unjudged') relay();
+          else if (answer !== 'uncertain' && !answer.accepted) failed(String(answer.message ?? 'The computer did not accept this action.'));
+        }).catch(failed);
+      } catch (error) { failed(error); }
     };
     // Retry only this turn. A lost cancellation or terminal frame must never stop its successor.
     const timer = setInterval(send, 1000);
@@ -2949,7 +2991,7 @@ export class RemoteWorkbench {
         entry.workspace.runCommand = values.runCommand;
       }
     } else if (method === 'steer') {
-      this.requireControl(entry);
+      this.requireActing(entry);
       const queueIfUnavailable = !this.requireAccount(entry) && args.queueIfUnavailable === true;
       if ((args.files !== undefined && (!Array.isArray(args.files) || args.files.length)) || (args.uploadedFiles !== undefined && (!Array.isArray(args.uploadedFiles) || args.uploadedFiles.length)))
         throw new Error('Documents cannot be sent into a running turn. Press Enter to queue this message with its files.');
@@ -2958,9 +3000,9 @@ export class RemoteWorkbench {
       const parsed = CodeRequestSchema.shape.images.safeParse(args.images);
       if (!parsed.success) throw new Error('Attach up to 6 supported images, each within the image size limit.');
       const images = parsed.data?.length ? parsed.data : undefined;
-      if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('steer'))
+      if (!(this.ready || this.actsHere(entry)) || !this.features?.includes('steer'))
         throw new Error('Steering is unavailable on your paired computer.');
-      if (images && !this.connection.view.presence?.runtime?.features.includes('steer-images'))
+      if (images && !this.features?.includes('steer-images'))
         throw new Error('Update Lucidity on your paired computer to send images to a running turn. Press Enter to queue them meanwhile.');
       if (!view.activeId || view.reviewRequestId) {
         if (queueIfUnavailable) return this.call('send', args);
@@ -2971,7 +3013,7 @@ export class RemoteWorkbench {
       if (!text || text.length > 8000) throw new Error('Write a message of up to 8,000 characters.');
       if (this.queueControls.has(entry)) throw new Error('Wait for the current message action to finish.');
       let uploadedImages: string[] | undefined;
-      if (images && this.connection.view.presence?.runtime?.features.includes('chat-attachments')) {
+      if (images && this.ready && this.connection.view.presence?.runtime?.features.includes('chat-attachments')) {
         await this.imageUploads.prepare(images);
         this.requireControl(entry);
         uploadedImages = this.imageUploads.ready(images);
@@ -2992,7 +3034,7 @@ export class RemoteWorkbench {
       this.publish();
       let queueRejected = false, confirming = false;
       try {
-        const response = await this.request({ id, kind: 'steer', targetId, prompt: text, imageOnly, ...(uploadedImages ? { uploadedImages } : images ? { images } : {}) });
+        const response = await this.act(entry, { id, kind: 'steer', targetId, prompt: text, imageOnly, ...(uploadedImages ? { uploadedImages } : images ? { images } : {}) });
         // Older daemons also hide uncertain RPC failures behind the generic message.
         // Only an opted-in daemon's unavailable receipt permits a new delivery.
         // A timeout or lost response could mean the correction was already applied.
@@ -3020,30 +3062,31 @@ export class RemoteWorkbench {
       if (confirming) this.background(this.confirmSteering(entry, targetId, id), entry, true);
       if (queueRejected) return this.call('send', args);
     } else if (method === 'stop') {
-      this.requireControl(entry); const view = this.project(entry);
+      this.requireActing(entry); const view = this.project(entry);
       const targetId = view.activeId;
       if (!targetId) throw new Error('No running turn. Remove a queued message to cancel it.');
       await this.stopTurn(entry, targetId);
     } else if (method === 'approve') {
-      this.requireControl(entry);
+      this.requireActing(entry);
       const view = this.project(entry);
       if (!view.activeId || !view.approvals.some((a) => a.id === args.approvalId)) throw new Error('This approval is no longer pending.');
       const approvalId = String(args.approvalId);
       let response: HarnessResponse;
-      try { response = await this.request({ id: uuidv7(), kind: 'permission', targetId: view.activeId, approvalId, decision: args.allow === true ? 'allow' : 'deny' }); }
+      try { response = await this.act(entry, { id: uuidv7(), kind: 'permission', targetId: view.activeId, approvalId, decision: args.allow === true ? 'allow' : 'deny' }); }
       catch (error) {
         await this.settle(error, async () => { await this.history(entry); return !this.project(entry).approvals.some(a => a.id === approvalId); },
           'Your computer didn’t receive that answer. Choose again.');
         response = { kind: 'control', requestId: approvalId, accepted: true };
       }
       if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
-      await this.history(entry);
+      // With the relay down, the answered request leaves as the turn's output is read.
+      if (this.ready) await this.history(entry);
     } else if (method === 'reorderQueued') {
       await this.reorderQueued(entry, args);
     } else if (method === 'setQueuePaused') {
       if (args.paused === false) this.requireAccount(entry);
-      this.requireControl(entry);
-      if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('queue-pause'))
+      this.requireActing(entry);
+      if (!(this.ready || this.actsHere(entry)) || !this.features?.includes('queue-pause'))
         throw new Error('Update Lucidity on your computer to pause queued messages.');
       if (typeof args.paused !== 'boolean') throw new Error('Choose whether to pause or resume the queue.');
       if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
@@ -3053,11 +3096,11 @@ export class RemoteWorkbench {
       try {
         const response = await this.queueControl(entry, { id: uuidv7(), kind: 'queue-control', targetId: target.id, action: args.paused ? 'pause' : 'resume' });
         if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
-        await this.refreshHistory(entry);
+        if (this.ready) await this.refreshHistory(entry);
       } finally { this.queueControls.delete(entry); }
     } else if (method === 'setBatchMode') {
-      this.requireControl(entry);
-      if (!this.ready || !this.connection.view.presence?.runtime?.features.includes('queue-batch'))
+      this.requireActing(entry);
+      if (!(this.ready || this.actsHere(entry)) || !this.features?.includes('queue-batch'))
         throw new Error('Update Lucidity on your computer to change batch mode.');
       const mode = args.mode;
       if (mode !== 'auto' && mode !== 'on' && mode !== 'off') throw new Error('Choose a batch mode.');
@@ -3069,10 +3112,11 @@ export class RemoteWorkbench {
       try {
         const response = await this.queueControl(entry, { id: uuidv7(), kind: 'queue-control', targetId, action: `batch-${mode}` });
         if (response.kind !== 'control' || !response.accepted) throw new Error(response.kind === 'control' ? response.message ?? 'The computer did not accept this action.' : 'Unexpected control response.');
-        await this.refreshHistory(entry);
+        if (this.ready) await this.refreshHistory(entry);
       } finally { this.queueControls.delete(entry); }
     } else if (method === 'dropQueued' || method === 'steerQueued' || method === 'editQueued') {
-      this.requireControl(entry);
+      if (method === 'editQueued') this.requireControl(entry);
+      else this.requireActing(entry);
       if (this.queueControls.has(entry)) throw new Error('Wait for the queued message action to finish.');
       const view = this.project(entry);
       const queued = view.queue.find(row => row.id === args.promptId);
@@ -3087,7 +3131,7 @@ export class RemoteWorkbench {
       if (this.receipts.has(String(args.promptId)) || this.deliveries.has(String(args.promptId))) throw new Error('Waiting for the computer to receive this message.');
       if (method === 'steerQueued') {
         this.requireAccount(entry);
-        if (!this.ready || !this.steeringAvailable) throw new Error('Steering is unavailable on your paired computer.');
+        if (!(this.ready || this.actsHere(entry)) || !this.steeringAvailable) throw new Error('Steering is unavailable on your paired computer.');
         if (view.queueBlocked || view.reviewRequestId) throw new Error('Review the interrupted turn before using this follow-up.');
         if (!view.activeId) throw new Error('This conversation has no running turn. The message is still queued.');
       }
@@ -3127,7 +3171,7 @@ export class RemoteWorkbench {
           return { snapshot: this.snapshot, ...draft };
         }
         // A stale steering attempt was refused before mutation. Refresh without replaying it.
-        try { await this.refreshHistory(entry); } catch (error) { if (!steerUnavailable) throw error; }
+        try { if (this.ready) await this.refreshHistory(entry); } catch (error) { if (!steerUnavailable) throw error; }
       } finally { this.queueControls.delete(entry); }
     } else {
       if (method === 'createFolder' && !this.connection.view.presence?.runtime?.features.includes('workspace-folders'))
