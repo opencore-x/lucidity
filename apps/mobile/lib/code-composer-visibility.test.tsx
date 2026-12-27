@@ -325,7 +325,7 @@ function testBackgroundWait(platform: 'iPhone' | 'Android') {
     const f = await mount(t, { android, messages, elapsedSeconds: 5 });
     const orbs = () => f.view.root.findAll(isHost('ThinkingOrb')).map(node => [node.props.state, node.props.paused]);
     const shows = (text: string) => f.view.root.findAll(node => isHost('Text')(node) && node.props.children === text).length > 0;
-    assert.deepEqual(orbs(), [['working', true]]);
+    assert.deepEqual(orbs(), [['searching', true]]);
     assert.ok(shows(label));
     if (android) assert.equal(f.view.root.findAll(isHost('Text'))
       .find(node => node.props.children === label)?.props.accessibilityLiveRegion, 'polite');
@@ -334,7 +334,7 @@ function testBackgroundWait(platform: 'iPhone' | 'Android') {
 
     const waiting = messages.at(-1)!;
     await f.updateRecovery(undefined, [...messages.slice(0, -1), { ...waiting, text: '', tools: [], jobWait: scheduledLabel }]);
-    assert.deepEqual(orbs(), [['working', true]]);
+    assert.deepEqual(orbs(), [['searching', true]]);
     assert.ok(shows(scheduledLabel));
 
     await f.updateRecovery(undefined, [...messages.slice(0, -1), { ...waiting, compacting: true }]);
@@ -365,7 +365,7 @@ function testBackgroundWait(platform: 'iPhone' | 'Android') {
     assert.equal(shows(label), false);
     assert.ok(orbs().every(([, paused]) => !paused));
     await f.updateRecovery(undefined, workerRunMessages(run, cached));
-    assert.deepEqual(orbs(), [['working', true]]);
+    assert.deepEqual(orbs(), [['searching', true]]);
     assert.ok(shows(label));
 
     const settled = workerRunMessages({ ...run, terminated: true, frames: [

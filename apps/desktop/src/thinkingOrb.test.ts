@@ -24,7 +24,7 @@ test('background wait uses a neutral still orb and the daemon label until live w
   const otherWait = 'New messages run after it.';
   for (const text of [waitingOnJob, otherWait]) {
     await update({ waitingOnJob: text });
-    assert.deepEqual(orb(), { state: 'working', paused: true });
+    assert.deepEqual(orb(), { state: 'searching', paused: true });
     assert.equal(label(), text);
     assert.equal(elapsed(), 0);
   }

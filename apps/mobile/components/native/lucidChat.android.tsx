@@ -806,7 +806,7 @@ const LucidBubble = React.memo(function LucidBubble({
       : <WorkingGlyph />;
   const jobStatus = jobWait ? (
     <View style={styles.inlineRow}>
-      <WorkingGlyph paused />
+      <WorkingGlyph state="searching" paused />
       <Text accessibilityLiveRegion="polite" style={[styles.thinking, styles.shrink]}>{jobWait}</Text>
     </View>
   ) : null;
