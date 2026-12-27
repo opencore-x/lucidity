@@ -97,19 +97,25 @@ export async function workspaceBase(repoRoot: string, configured?: string): Prom
     if (configured) throw new Error('The configured workspace base requires an origin remote.');
     return localBase(repoRoot);
   }
-  await git(repoRoot, ['fetch', 'origin']);
   let ref = configured;
-  if (!ref) {
-    const remoteHead = await git(repoRoot, ['ls-remote', '--symref', 'origin', 'HEAD']);
-    const branch = /^ref: refs\/heads\/(.+)\s+HEAD$/m.exec(remoteHead)?.[1];
-    if (branch) ref = `origin/${branch}`;
+  if (ref) {
+    await git(repoRoot, ['fetch', 'origin']);
+  } else {
+    const [fetch, remote] = await Promise.allSettled([
+      git(repoRoot, ['fetch', 'origin']),
+      git(repoRoot, ['ls-remote', '--symref', 'origin', 'HEAD', 'refs/heads/*']),
+    ]);
+    if (fetch.status === 'rejected') throw fetch.reason;
+    if (remote.status === 'rejected') throw remote.reason;
+    const branch = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(remote.value)?.[1];
+    if (branch) ref = branch;
     else {
-      const heads = (await git(repoRoot, ['ls-remote', '--heads', 'origin'])).trim().split('\n').filter(Boolean);
-      if (!heads.length && !remoteHead.trim()) return localBase(repoRoot);
-      const only = heads.length === 1 && /^[0-9a-f]+\s+refs\/heads\/(.+)$/.exec(heads[0]!)?.[1];
-      if (!only) throw new Error('Origin has no usable default branch. Choose a base branch in repository settings.');
-      ref = `origin/${only}`;
+      const heads = [...remote.value.matchAll(/^[0-9a-f]+\trefs\/heads\/(.+)$/gm)];
+      if (!remote.value.trim()) return localBase(repoRoot);
+      if (heads.length !== 1) throw new Error('Origin has no usable default branch. Choose a base branch in repository settings.');
+      ref = heads[0]![1]!;
     }
+    ref = `origin/${ref}`;
   }
   if (!ref.startsWith('origin/')) ref = `origin/${ref}`;
   const sha = (await git(repoRoot, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
