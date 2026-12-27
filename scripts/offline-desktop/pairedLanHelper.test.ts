@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID, X509Certificate } from 'node:crypto';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -34,7 +35,11 @@ test('a Secure Enclave key in the Desktop helper enrolls with the agent and read
   };
   const first = helper();
   try { await first.native.discard('probe', (await first.native.prepare()).handle); }
-  catch { return t.skip('This Mac has no usable Secure Enclave.'); }
+  catch {
+    // The key is usable only while the screen is unlocked, and the helper reports both the same way.
+    return t.skip(execFileSync('/usr/sbin/ioreg', ['-n', 'Root', '-d1'], { encoding: 'utf8' }).includes('"IOConsoleLocked" = Yes')
+      ? 'The screen is locked, which refuses key creation.' : 'This Mac has no usable Secure Enclave.');
+  }
 
   const identity = await openLanIdentity(root, 'c'.repeat(64));
   const generation = 'a'.repeat(64);
