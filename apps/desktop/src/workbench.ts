@@ -1531,11 +1531,21 @@ export class RemoteWorkbench {
       const confirmed = created?.orchestration && (role === 'worker'
         ? created.orchestration.mode === 'worker' && this.workspaceId(repoId, created.orchestration.parentWorkerId) === parentId
         : created.orchestration.mode === 'orchestrator' && !created.orchestration.pending);
-      if (!created || !confirmed) throw new Error('The computer did not confirm this worktree’s role. Refresh repositories before trying again.');
+      if (!worker || !created || !confirmed) throw new Error('The computer did not confirm this worktree’s role. Refresh repositories before trying again.');
       if (this.activeId !== from) return;
       this.activeId = created.workspace.id; created.workspace.opened = true;
-      await this.history(created);
+      await this.openCreatedConversation(created, worker);
     } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
+  }
+  private async openCreatedConversation(entry: Conversation, worker: WorkerWorkspace): Promise<void> {
+    if (!worker.historyEmpty || entry.resume || entry.runs.size || entry.legacy?.length) {
+      await this.history(entry);
+      return;
+    }
+    // The create result already established the empty transcript. Hydrate any
+    // newer activity and the standard conversation settings in the background.
+    entry.loaded = true;
+    this.background(this.refreshHistory(entry), entry);
   }
   /** Read a change back after its reply was lost; see settleLostReply. */
   private settle(error: unknown, landed: () => Promise<boolean>, failure: string): Promise<void> {
@@ -2974,7 +2984,7 @@ export class RemoteWorkbench {
             throw new Error('Worktree created. Check its model and role before handing over. The original conversation is still available.');
           }
         }
-        if (this.activeId === id) await this.history(this.entry(id));
+        if (this.activeId === id) await this.openCreatedConversation(this.entry(id), worker);
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
     } else if (method === 'providerMcpStatus') {
       const provider = this.exclusive(entry)?.id ? 'codex' : this.provider(entry);

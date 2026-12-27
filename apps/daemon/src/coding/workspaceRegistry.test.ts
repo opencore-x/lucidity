@@ -917,14 +917,16 @@ test('setup pushes running and settled snapshots on success and failure', async 
     for (const failed of [false, true]) {
       f.store.set('repo-settings', 'repo', { copy: [], setup: failed ? 'echo fixture-setup-failed >&2; exit 1' : 'echo ready > setup-result' });
       const workerId = uuidv7();
-      const updates: Array<{ revision: number; setup?: string; error?: string }> = [];
+      const updates: Array<{ revision: number; state: WorkerWorkspace['state']; setup?: string; error?: string }> = [];
       const unsubscribe = f.registry.subscribe(() => {
         const snapshot = f.registry.snapshot();
         const worker = snapshot.workers.find(w => w.workerId === workerId);
-        if (worker) updates.push({ revision: snapshot.scope!.revision, setup: worker.setup, error: worker.error });
+        if (worker) updates.push({ revision: snapshot.scope!.revision, state: worker.state, setup: worker.setup, error: worker.error });
       });
       try {
-        await f.registry.create('repo', workerId);
+        const worker = await f.registry.create('repo', workerId);
+        assert.equal(worker.historyEmpty, true);
+        assert.equal(updates.find(update => update.state === 'ready')?.setup, 'running');
         await f.registry.prepare({ id: uuidv7(), repoId: 'repo', workerId, prompt: 'work' });
         const running = updates.find(update => update.setup === 'running');
         assert.ok(running, 'subscribers see setup start without another request');
@@ -932,6 +934,8 @@ test('setup pushes running and settled snapshots on success and failure', async 
         assert.equal(settled.setup, failed ? 'failed' : undefined);
         assert.ok(settled.revision > running.revision, 'the final push supersedes the running state');
         if (failed) assert.match(settled.error!, /fixture-setup-failed/);
+        f.store.accept({ id: uuidv7(), kind: 'code', senderKind: 'human', repoId: 'repo', workerId, prompt: 'fixture turn' });
+        assert.equal(f.registry.snapshot('repo').workers.find(w => w.workerId === workerId)?.historyEmpty, undefined);
       } finally { unsubscribe(); }
     }
   } finally { f.close(); }
