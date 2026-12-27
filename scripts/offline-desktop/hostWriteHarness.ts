@@ -287,15 +287,17 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   const client = new RoomClient({ url: 'https://fixture.invalid/api/room', deviceId: desktop.installationId,
     automaticControl: true, release: 'fixture-release', retryMs: 20, socket: connect,
     requestId: () => `01900000-0000-7000-9000-${String(++request).padStart(12, '0')}` });
-  let signedIn = true;
-  const view = (): ConnectionView => ({ auth: signedIn ? 'signed-in' : 'signed-out', account: signedIn ? account : undefined,
+  const otherAccount = randomUUID();
+  let signedIn = true, signedInAs = account;
+  const view = (): ConnectionView => ({ auth: signedIn ? 'signed-in' : 'signed-out', account: signedIn ? signedInAs : undefined,
     connected: client.connected, presence: client.presence, workReady: true, localComputerId: computerId,
     device: { id: desktop.installationId, name: 'Synthetic desktop', kind: 'desktop' } } as ConnectionView);
-  const writes = new DesktopHostWrites({ apiUrl: HOSTED_API_URL, release: 'fixture-release',
+  const openWrites = () => new DesktopHostWrites({ apiUrl: HOSTED_API_URL, release: 'fixture-release',
     directory: join(root, 'offline-writes'), now,
     current: () => ({ view: view(), credential: signedIn ? desktopCredential : undefined }),
     localLink: async () => ({ id: computerId, proof: computerProof }),
     fetch: (url, init) => { calls.push('offer'); return controlFetch(url, init); } });
+  let writes = openWrites();
   const registration = { credential: desktopCredential, deviceId: desktop.installationId, installationProof: desktopProof,
     link: { id: computerId, proof: computerProof } };
   const encryption = { available: async () => true, encrypt: async (value: string) => Buffer.from(value),
@@ -312,11 +314,12 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     remove: (identity: string, id: string) => { acceptedAt.set(id, performance.now()); return outbox.remove(identity, id); },
   };
   const connection: WorkbenchConnection & { hostWrites: DesktopHostWrites } = {
-    get view() { return view(); }, client, hostWrites: writes,
+    get view() { return view(); }, client, get hostWrites() { return writes; },
     subscribe: listener => client.subscribe(event => { void writes.update(registration); listener(event); }),
   };
   client.subscribe(() => {});
-  const workbench = new RemoteWorkbench(connection, () => {}, () => true, { store, retryMs: 25 });
+  const openWorkbench = () => new RemoteWorkbench(connection, () => {}, () => true, { store, retryMs: 25 });
+  let workbench = openWorkbench();
   teardown.push(async () => {
     workbench.close(); client.close();
     await writes.invalidate(); writes.close();
@@ -345,7 +348,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
 
   const rowFor = (workerId: string) => rows().find(row => row.workerId === workerId)!;
   return {
-    root, workers, workbench, writes, client, logs, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
+    root, workers, client, logs, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
     door, queue, published, now, requests, controls, inFlight, steered,
     outputReads: () => outputReads,
     /** One saved frame, also put on the relay when the computer is connected to it. */
@@ -355,6 +358,22 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     },
     rowFor, enrol, daemonUp, daemonDown, desktopUp, desktopDown, installed, repoId, registration,
     get host() { return host; },
+    get workbench() { return workbench; },
+    get writes() { return writes; },
+    /** A new Desktop process: what it saved survives, the grants it held in memory don't. */
+    restartDesktop() {
+      workbench.close();
+      writes.close();
+      writes = openWrites();
+      workbench = openWorkbench();
+      workbench.reconcile();
+    },
+    /** The same Desktop signed in to someone else, or back again. */
+    async switchAccount(other: boolean) {
+      signedInAs = other ? { ...account, id: otherAccount } : account;
+      writes.observe();
+      workbench.reconcile();
+    },
     /** The computer's socket reopens but has not registered, so the relay has yet to name anyone. */
     daemonOpened: () => controller.opened(),
     daemonLost: () => controller.disconnect(),
