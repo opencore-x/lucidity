@@ -1036,6 +1036,49 @@ test('failed archive keeps the worktree and a restart never replays a running ar
   } finally { f.close(); }
 });
 
+test('a running archive hook leaves other worktrees free to create and archive', async () => {
+  const f = fixture();
+  const release = join(f.repo, 'release-hook');
+  let sweep: Promise<void> | undefined;
+  try {
+    const repoId = 'repo', workerId = uuidv7();
+    await f.registry.create(repoId, workerId);
+    const path = sessionWorktreePath(repoId, f.base, workerId);
+    await f.registry.command({ action: 'save-settings', repoId, settings: {
+      copy: [], archiveScript: 'touch hook-started; for i in $(seq 1 200); do [ ! -f "$LUCIDITY_ROOT_PATH/release-hook" ] || exit 0; sleep 0.05; done; exit 1',
+    } });
+    const request = { action: 'archive' as const, id: uuidv7(), repoId, workerId };
+    f.registry.requestLifecycle(request);
+    sweep = f.registry.processLifecycle();
+    for (let i = 0; i < 200 && !existsSync(join(path, 'hook-started')); i++)
+      await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(existsSync(join(path, 'hook-started')));
+    assert.throws(() => f.registry.editorWorkspace({ repoId, workerId }), /not ready for editing/);
+
+    await f.registry.command({ action: 'save-settings', repoId, settings: { copy: [] } });
+    const otherId = uuidv7();
+    await f.registry.create(repoId, otherId);
+    const other = { ...request, id: uuidv7(), workerId: otherId };
+    f.registry.requestLifecycle(other);
+    await f.registry.processLifecycle();
+    assert.equal(f.registry.requestLifecycle(other).state, 'done');
+    assert.equal(existsSync(sessionWorktreePath(repoId, f.base, otherId)), false);
+    assert.equal(f.registry.requestLifecycle(request).state, 'running');
+    assert.ok(existsSync(path));
+
+    writeFileSync(release, '');
+    await sweep;
+    assert.equal(f.registry.requestLifecycle(request).state, 'done');
+    assert.equal(existsSync(path), false);
+    await f.registry.command({ action: 'restore', repoId, workerId });
+    assert.ok(existsSync(join(path, 'hook-started')));
+  } finally {
+    writeFileSync(release, '');
+    await sweep;
+    f.close();
+  }
+});
+
 test('a long follow-up queue cannot hide the active turn and its pending approval', async () => {
   const f = fixture();
   try {
