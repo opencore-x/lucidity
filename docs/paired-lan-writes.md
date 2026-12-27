@@ -2,37 +2,38 @@
 
 LUCI-642. A contract for Desktop, iPhone and Android. Nothing here is built, no write lease is issued today, and the switches stay off.
 
-It adds a transport, not a second set of write rules. Clients already freeze a message and reconcile it with `freezeCodeSend`, `deliverFrozenCode` and `codeReceiptDecision`, where `lan` is a route kind between `same-host` and `relay`. The agent already decides every direct write through `CodeWriteAuthority` and `VerifiedCodeAdmission`, or the transport-independent door that replaces them. Sending over Wi-Fi means supplying a `lan` channel and grant to that door, and a `lan` `VerifiedCodeWriteProvider` to the client.
+It adds a transport, not a second set of write rules. The agent admits every message that skips the relay in one door, `createDirectWriteDoor`, described in `docs/direct-sends.md` (LUCI-643). Clients already freeze a message and reconcile it with `freezeCodeSend`, `deliverFrozenCode` and `codeReceiptDecision`, where `lan` is a route kind between `same-host` and `relay`. Sending over Wi-Fi means a transport that authenticates the client, holds its grant and calls the door, and a `lan` `VerifiedCodeWriteProvider` on the client. Where this page and the door disagree, the door wins.
 
 ## What can be sent
 
-The same as a same-Mac send: a plain text follow-up, queued and streamed, from a person, to a Worker (`isVerifiedWorktreeText`). No Main, attachments, slash commands, stop, approvals or new worktrees.
+Whatever the shared door allows for same-Mac sends. Today that is queued text for a Worker. Anything the door does not take, such as stop, steering or attachments until it does, goes over the relay.
 
-## What a write lease proves
+## What the grant proves
 
-A write lease is part of the enrollment lease, so one client certificate names it and the agent finds it by the TLS peer. A read lease never implies it. It binds:
+A write permission is part of the enrollment lease, so one client certificate names it and the agent finds it by the TLS peer. A read lease never implies it. From it the transport builds the door's `DirectGrant`:
 
-- account, client installation, computer and protocol
-- the pairing generation, agent release and client release
-- `scope: 'code:write'` and an explicit list of up to 64 `{ repoId, workerId }`
-- `controllerDeviceId`, the identity the relay names when this device holds Code control
-- an expiry no later than the read lease's, so five minutes at most
+- account, computer, protocol and agent release
+- `deviceId`, the identity the relay uses for this device when it holds Code control (its installation group)
+- `pairingGeneration`, which changes whenever the pairing does
+- `controllerGeneration`, the control tenure at the moment the grant was made
+- an explicit list of up to 64 `{ repoId, workerId }`
+- an expiry no later than the lease's, so 24 hours at most
 
-The client asks for it in the enrollment offer (`write: { worktrees }`). The control plane puts it in the lease only if this device holds control at that moment, and names `controllerDeviceId` itself. The agent accepts it only if its own relay view names the same device, and records that tenure's generation, as `HostWriteGrants.acceptRelay` does. A request never supplies any of these. One write lease is live on a computer at a time, and it lives in memory only, so an agent restart or update ends it.
+The client asks for it in the enrollment offer (`write: { worktrees }`). The control plane names `deviceId` itself. The agent makes the grant only while `door.holder()` names that account and device. A request never supplies any of these. The transport reads the grant live on every check, so withdrawing it takes effect before a message is saved.
 
 ## Who holds control
 
-The same single controller as the relay. While the agent has a relay socket the relay is the only writer: the Wi-Fi endpoint answers `unavailable` and admits nothing. While the relay is away the agent keeps the device it named last.
+The same single controller as the relay, checked by the same generation rule, whether the relay is up or down. Direct comes first and the relay is the backup, so a Wi-Fi send is admitted while the agent has a relay socket too. The relay sends the agent a change of holder before it forwards anything from the new device, so the old one loses both routes together.
 
-Control cannot be taken over Wi-Fi. Taking it needs the relay, and a new tenure has a new generation, which every earlier write lease fails against. Getting control back needs a new lease. An ended lease is never revived.
+While the agent's relay socket is down or silent, the device named last keeps control. Control cannot be taken over Wi-Fi. A tenure that left and came back needs a new grant, so a client enrolls again when it takes control. An agent restart during an outage ends Wi-Fi sends until the relay names a holder again, though reads continue.
 
-One limit to accept: if the Mac is offline and another device takes control through the relay, the Mac does not hear of it, and the old holder can keep sending over Wi-Fi until its lease expires, at most five minutes.
+The limit that comes with this: if the Mac is offline and another device takes control through the relay, or this device is removed from the account, the Mac does not hear of it. The old device can keep sending to the listed Workers over Wi-Fi until the lease expires, up to 24 hours.
 
 ## What ends it
 
-Any of these, checked again synchronously at the moment of queueing: expiry; a controller generation that no longer matches; a changed pairing generation, computer, account, agent release or protocol; a revocation the agent has learned; a Worker outside the list or a conversation revision that moved; sign-out, unpairing, agent drain, restart or update; the listener closing. A removal made while the Mac is offline cannot reach it, so expiry is the bound.
+Expiry, a changed pairing generation, computer, account, agent release or protocol, a revocation the agent has learned, a Worker outside the list or a conversation revision that moved, sign-out, unpairing, agent drain, restart or update, and the listener closing. A removal ends access at the agent's next status check when the Mac is online. Offline, expiry is the bound.
 
-The client withdraws on sign-out, account or computer change, a refusal, or losing control.
+The client withdraws on sign-out, account or computer change, or a refusal.
 
 ## Wire
 
@@ -43,13 +44,13 @@ The same listener, pinned server and client certificate as reads, TLS 1.3, `POST
 { "kind": "paired-lan-receipt", "binding": {}, "message": {} }
 ```
 
-`message` is `HostWriteSendSchema` (`id`, `repoId`, `workerId`, `revision`, `body`, `digest`) and the reply is `HostWriteReplySchema`. The binding only narrows the verified session and carries no authority. The request limit for these kinds is 256 KiB, not the 16 KiB used for reads. Each request is its own channel, with an ID the agent makes.
+`message` is the door's `DirectMessage` (`id`, `repoId`, `workerId`, `revision`, `body`, `digest`, as in `HostWriteSendSchema`) and the reply is `HostWriteReplySchema`. The binding only narrows the verified session and carries no authority. The request limit for these kinds is 256 KiB, not the 16 KiB used for reads. Each request is its own channel, with an ID the agent makes.
 
 ## Receipts and double sends
 
-The message ID is a UUIDv7 the client makes once. The client saves the frozen body, digest, scope and conversation revision before the first dispatch, and resends exactly those bytes on every route. The agent queues by ID, so a repeat cannot run twice.
+The message ID is a UUIDv7 the client makes once. The client saves the frozen body, digest, scope and conversation revision before the first dispatch, and resends exactly those bytes on every route. The agent queues by ID, so a message that arrives twice runs once.
 
-After any outcome it cannot be sure of (timeout, dropped connection, app relaunch, route change) the client asks for a receipt before sending anything:
+After any outcome it cannot be sure of (timeout, dropped connection, app relaunch, `unavailable`, a change of route) the client asks for a receipt before sending anything:
 
 | Receipt | Client does |
 | --- | --- |
@@ -61,18 +62,12 @@ After any outcome it cannot be sure of (timeout, dropped connection, app relaunc
 
 ## Route rules for clients
 
-Try the relay when nothing could have been sent: discovery or connection failed, or the Mac answered `unavailable`. A TLS failure, a 401 or 403 and a `denied` are final. A lookup must fail within 1.5 seconds and a connection within 800 ms so the chat never waits on Wi-Fi. Show a message as sent only on an `accepted` receipt.
+Wi-Fi first while a grant is ready, the relay when nothing could have been sent: discovery or connection failed, or the Mac answered `unavailable`. A TLS failure, a 401 or 403 and a `denied` are final. A lookup must fail within 1.5 seconds and a connection within 800 ms so the chat never waits on Wi-Fi. Show a message as sent only on an `accepted` receipt.
 
 ## What each side needs
 
-- Agent: the `lan` channel and grant in the write door, the two request kinds, and the lease fields.
-- Control plane: `write` in the offer and lease, with the control check.
+- Agent: a Wi-Fi transport that holds grants and calls `door.access`, `door.send('lan', ...)` and `door.receipt('lan', ...)`, and its switch in the `directWrites` condition.
+- Control plane: `write` in the offer and lease, and the device's control identity.
 - iPhone and Mac: `PairedLanHTTPS` refuses anything but reads today, so it needs the two new kinds and the larger limit. Desktop's helper is compiled from the same file.
 - Android: the same in its native transport.
 - Desktop, iPhone and Android: a `lan` `VerifiedCodeWriteProvider` whose grant is ready only while the applied lease lists that Worker.
-
-## Open decisions
-
-Whether Wi-Fi should also accept sends while the Mac is online but the client is not. The agent sees the controller live then, so the generation check still holds, but it changes the rule that the relay is the only writer while it is up, for same-Mac sends too.
-
-Whether a write lease should be shorter than the read lease, given the control limit above.
