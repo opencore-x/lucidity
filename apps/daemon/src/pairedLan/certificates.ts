@@ -2,12 +2,13 @@ import { createPublicKey, verify, X509Certificate } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import {
-  lanProofMessage, PAIRED_LAN_CLOCK_SKEW_MS, type LanRequest,
+  lanProofMessage, PAIRED_LAN_CLOCK_SKEW_MS, PAIRED_LAN_LEASE_MS, type LanRequest,
 } from '@lucidity/shared/paired-lan-enrollment';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
 import { lanSigningKey, lanSubject, signLanCertificate } from './x509.js';
 
-const clientLifetimeMs = 24 * 60 * 60_000;
+// TLS must not end a connection before the lease does.
+const clientLifetimeMs = PAIRED_LAN_LEASE_MS + 60 * 60_000;
 
 export function lanClientKey(request: LanRequest) {
   try {

@@ -1,7 +1,7 @@
 import { samePairedLanScope } from './pairedLanReads.js';
 import {
   LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_CLOCK_SKEW_MS,
-  PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS, grantsLanRead, lanProofMessage, sameLanPair, sameLanRead,
+  PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS, PAIRED_LAN_RENEW_AFTER_MS, grantsLanRead, lanProofMessage, sameLanPair, sameLanRead,
 } from './pairedLanEnrollment.js';
 import { pairedLanControlClient, type LanControlIdentity } from './pairedLanControlClient.js';
 
@@ -121,7 +121,8 @@ export function pairedLanClientEnrollment(options: {
           return;
         }
         if (!valid()) return;
-        if (status.status !== 204 || saved.enrollment.lease.expiresAt > now() + 60_000) return;
+        const { issuedAt, expiresAt } = saved.enrollment.lease;
+        if (status.status !== 204 || (now() < issuedAt + PAIRED_LAN_RENEW_AFTER_MS && expiresAt > now() + 60_000)) return;
       }
       const key = await store.prepare(revision);
       let installed = false;
