@@ -1,5 +1,5 @@
 import type { ProviderHealth } from '@lucidity/shared';
-import type { ExecutionGuards, AgentExecutor, ExecutorRunInput, ProviderRunRef, ProviderInspection } from './types.js';
+import type { ExecutionGuards, AgentExecutor, ExecutorRunInput, SteeringOptions, ProviderRunRef, ProviderInspection } from './types.js';
 import { ProviderError } from './providerError.js';
 
 export function providerFailure(
@@ -142,10 +142,10 @@ export class HealthAwareExecutor implements AgentExecutor {
     }
   }
   steeringState(id: string) { return this.executor.steeringState?.(id) ?? 'unknown'; }
-  steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
+  steer(requestId: string, text: string, images?: ExecutorRunInput['images'], options?: SteeringOptions) {
     if (!this.executor.steer)
       return Promise.reject(new Error('Steering is unavailable.'));
-    return this.executor.steer(requestId, text, images);
+    return this.executor.steer(requestId, text, images, options);
   }
   async interrupt(requestId: string) {
     return (await this.executor.interrupt?.(requestId)) ?? false;
