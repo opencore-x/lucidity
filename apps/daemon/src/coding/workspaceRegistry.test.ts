@@ -677,6 +677,21 @@ test('new workers fetch the remote base without changing a dirty feature checkou
   } finally { f.close(); }
 });
 
+test('new workers use the current remote default even when the local default points elsewhere', async () => {
+  const f = fixture();
+  try {
+    git(f.remote, 'checkout', '-qb', 'dev');
+    writeFileSync(join(f.remote, 'dev-only'), 'new default');
+    git(f.remote, 'add', '.'); git(f.remote, 'commit', '-qm', 'new default');
+    assert.equal(git(f.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD'), 'refs/remotes/origin/main');
+    const workerId = uuidv7();
+    const worker = await f.registry.create('repo', workerId);
+    assert.equal(worker.baseRef, 'origin/dev');
+    assert.equal(worker.baseSha, git(f.remote, 'rev-parse', 'HEAD'));
+    assert.equal(readFileSync(join(sessionWorktreePath('repo', f.base, workerId), 'dev-only'), 'utf8'), 'new default');
+  } finally { f.close(); }
+});
+
 test('archive frees the folder and restore brings back committed and uncommitted work', async () => {
   const f = fixture();
   try {
