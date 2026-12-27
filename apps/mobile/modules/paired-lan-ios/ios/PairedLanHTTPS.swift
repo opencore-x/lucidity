@@ -4,6 +4,7 @@ import Security
 
 enum PairedLanFailure: String, Error {
   case denied = "LAN_DENIED"
+  case permissionDenied = "LAN_PERMISSION_DENIED"
   case failed = "LAN_FAILED"
   case unreachable = "LAN_UNREACHABLE"
 }
@@ -177,9 +178,9 @@ final class PairedLanHTTPS {
         }
         if !self.sent { self.send(bytes) }
       case .waiting(let error), .failed(let error):
-        if let path = self.connection?.currentPath, path.status == .unsatisfied,
+        if !phase.connected, let path = self.connection?.currentPath, path.status == .unsatisfied,
            path.unsatisfiedReason == .localNetworkDenied {
-          self.finish(.failure(.denied))
+          self.finish(.failure(.permissionDenied))
           return
         }
         self.finish(.failure(Self.classify(error, afterTCP: phase.connected)))

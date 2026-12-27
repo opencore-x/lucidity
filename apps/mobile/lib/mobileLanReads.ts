@@ -4,13 +4,10 @@ import {
 } from '@lucidity/shared/paired-lan-reads';
 import { uuidv7 } from 'uuidv7';
 import type { LanGrant } from './pairedLanGrant';
-import { probeMobileLanReadRoute, retireMobileLanReadRoute, type MobileLanEnrollment, type MobileLanTransport } from './pairedLanReadRoute';
+import { localNetworkDenied, MobileLanPermissionDenied, probeMobileLanReadRoute, retireMobileLanReadRoute,
+  type MobileLanEnrollment, type MobileLanTransport } from './pairedLanReadRoute';
 
 export type MobileLanSelection = { enrollment: MobileLanEnrollment; transport: MobileLanTransport };
-
-export class MobileLanPermissionDenied extends PairedLanReadError {
-  constructor() { super('denied'); }
-}
 
 export type MobileLanOwner = {
   /** What the applied lease covers. Nothing else is asked of the computer. */
@@ -31,7 +28,6 @@ type Attempt = { result: CodeReadResult; asked?: true };
 
 const retired = { state: 'denied', reason: 'The paired LAN selection changed.' } as const;
 const denied = { state: 'denied', reason: 'The paired LAN selection could not be verified.' } as const;
-const localNetworkDenied = { state: 'denied', reason: 'Local network permission was denied.' } as const;
 const historyScope = WorkspaceSnapshotSchema.pick({ checkout: true, workers: true });
 const historyMismatch = { state: 'denied', reason: 'The history response did not match the requested workspace and revision.' } as const;
 const uncovered = { state: 'denied', reason: 'Could not verify the paired LAN read.' } as const;
@@ -97,6 +93,7 @@ export class MobileLanReads {
   private target = new AbortController();
   private selection?: Promise<Prepared>;
   private lookupFailedAt?: number;
+  private localNetworkBlocked = false;
   private preparing = 0;
   private foreground = true;
   private readonly unsubscribe: () => void;
@@ -147,6 +144,7 @@ export class MobileLanReads {
     this.lifetime = new AbortController();
     this.selection = undefined;
     this.lookupFailedAt = undefined;
+    this.localNetworkBlocked = false;
     this.preparing = 0;
     this.routes.bind();
     retireMobileLanReadRoute(this.routes);
@@ -258,6 +256,12 @@ export class MobileLanReads {
       if (relayServes(relay, scope)) return { result: await this.readOverRelay(request, scope, relay, signal) };
       return { result: coverage === 'outside' ? uncovered : denied };
     }
+    const readWithPermissionOff = async (): Promise<Attempt> => {
+      this.localNetworkBlocked = true;
+      return { result: relayServes(relay, scope)
+        ? await this.readOverRelay(request, scope, relay, signal) : localNetworkDenied };
+    };
+    if (this.localNetworkBlocked) return readWithPermissionOff();
     if (this.lookupFailedAt !== undefined && Date.now() - this.lookupFailedAt < LOOKUP_RETRY_MS &&
         relayServes(relay, scope)) return { result: await this.readOverRelay(request, scope, relay, signal) };
     const lifetime = this.lifetime.signal;
@@ -276,7 +280,7 @@ export class MobileLanReads {
         if (lanCoverage(request, scope, this.owner.granted()) !== 'covered') return { result: retired, asked: true };
         return { result: relayServes(relay, scope) ? await this.readOverRelay(request, scope, relay, signal) : denied };
       }
-      if (selected === localNetworkDenied) return { result: selected };
+      if (selected === localNetworkDenied) return readWithPermissionOff();
       if (selected.state !== 'ready') return { result: selected, asked: true };
       const currentSelection = async () => {
         if (reading.signal.aborted || (selected.value.leaseExpiresAt ?? Infinity) <= Date.now()) return false;
@@ -295,7 +299,9 @@ export class MobileLanReads {
         },
       }, reading.signal), reading.interrupted]);
       if (signal) throwIfLanReadAborted(signal);
-      return { result: lifetime.aborted ? retired : result, asked: true };
+      if (lifetime.aborted) return { result: retired, asked: true };
+      if (result === localNetworkDenied) return readWithPermissionOff();
+      return { result, asked: true };
     } catch (error) {
       if (lifetime.aborted) return { result: retired, asked: true };
       throw error;

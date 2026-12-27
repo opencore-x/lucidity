@@ -40,50 +40,60 @@ test('Android enrollment needs API 34 and a complete native bridge, with both pl
   assert.equal(eligiblePairedLanKeys(true, 'ios', '17.0', () => native), native);
 });
 
-test('eligible phones observe once and an explicit Android permission refusal ends the read', async () => {
-  const scope = { accountId: 'fixture-account', deviceId: 'fixture-device', computerId: 'fixture-host', protocol: 1 };
-  for (const [platform, version] of [['android', 34], ['android', 37], ['ios', '17.0']] as const) {
-    const permissionDenied = platform === 'android' && version === 37;
-    let loads = 0, observations = 0, selections = 0, removals = 0;
-    const native: PairedLanSelectionNative = {
-      addListener() { observations++; return { remove() { removals++; } }; },
-      async select(...args) {
-        assert.deepEqual(args, [scope.accountId, scope.deviceId, scope.computerId, scope.protocol]);
+for (const stage of ['select', 'discovery', 'post', 'read', 'host'] as const) {
+  test(stage === 'host' ? 'a host permission refusal never reaches the relay' :
+    `native permission denial at ${stage} leaves the read to the bound relay`, async t => {
+    const scope = { accountId: 'fixture-account', deviceId: 'fixture-device', computerId: 'fixture-host', protocol: 1 };
+    const expiry = Date.now() + 60_000;
+    const request = { kind: 'getConfig', id: '01900000-0000-7000-8000-000000000010' } as const;
+    let relays = 0, selections = 0;
+    let invalidate!: () => void;
+    const refuse = () => { throw Object.assign(new Error('Local access is off'), { code: 'LAN_PERMISSION_DENIED' }); };
+    const owner = eligiblePairedLanOwner(true, 'android', 37, () => ({
+      addListener(_event, listener) { invalidate = listener; return { remove() {} }; },
+      async select() {
         selections++;
-        throw Object.assign(new Error('Native selection refused'), {
-          code: permissionDenied ? 'LAN_PERMISSION_DENIED' : 'LAN_DENIED',
-        });
+        if (stage === 'select') refuse();
+        return { identityHandle: handle, hostname: endpoint.hostname, port: endpoint.port };
       },
-      async resolve() { return assert.fail('permission denial started discovery'); },
-      async post() { return assert.fail('permission denial dialed LAN'); },
+      async resolve() {
+        if (stage === 'discovery') refuse();
+        return [endpoint.address];
+      },
+      async post(_id, _handle, _host, _port, _address, payload) {
+        if (stage === 'host') return { status: 403, body: '' };
+        if (stage === 'post' || (stage === 'read' && JSON.parse(payload).kind === 'paired-lan-read')) refuse();
+        return { status: 200, body: JSON.stringify({ scope, leaseId: 'fixture-lease', expiresAt: expiry }) };
+      },
       cancel() {},
-    };
-    const owner = eligiblePairedLanOwner(true, platform, version, () => { loads++; return native; });
-    assert.ok(owner);
-    assert.equal(loads, 1);
-    assert.equal(observations, 0);
-    if (permissionDenied) owner.replacement = async () => assert.fail('permission denial waited for lease renewal');
+    }))!;
     const reads = new MobileLanReads(new CodeReadRoutes(), owner);
-    // A lease the phone holds, so the refusal comes from the native module.
-    appliedLanGrant.set({ id: 'fixture-lease', scope, read: { settings: true }, expiresAt: Date.now() + 60_000 });
-    try {
-      reads.bind(scope);
-      assert.equal(observations, 1);
-      const request = { kind: 'getConfig', id: '01900000-0000-7000-8000-000000000010' } as const;
-      const refused = await reads.read(request, { pair: () => undefined, read: async () => assert.fail('the relay is closed') });
-      assert.equal(refused.state, 'denied');
-      let relays = 0;
-      const result = await reads.read(request, { pair: () => scope, read: async () => { relays++; return { state: 'unavailable' }; } });
-      assert.equal(result.state, permissionDenied ? 'denied' : 'unavailable');
-      assert.equal(relays, permissionDenied ? 0 : 1);
-      assert.equal(selections, 2);
-    } finally {
-      reads.close();
-      appliedLanGrant.withdraw();
+    appliedLanGrant.set({ id: 'fixture-lease', scope, read: { settings: true }, expiresAt: expiry });
+    t.after(() => { reads.close(); appliedLanGrant.withdraw(); });
+    reads.bind(scope);
+    const relay = { pair: () => scope, read: async () => { relays++; return { state: 'unavailable' } as const; } };
+    if (stage === 'host') {
+      assert.equal((await reads.read(request, relay)).state, 'denied');
+      assert.equal(relays, 0);
+      return;
     }
-    assert.equal(removals, 1);
-  }
-});
+    assert.equal((await reads.read(request, relay)).state, 'unavailable');
+    const selected = selections;
+    assert.equal((await reads.read(request, relay)).state, 'unavailable');
+    assert.deepEqual(await reads.read(request, { ...relay, pair: () => undefined }),
+      { state: 'denied', reason: 'Local network access is off.' });
+    assert.equal(selections, selected);
+    assert.equal(relays, 2);
+    invalidate();
+    assert.equal((await reads.read(request, relay)).state, 'unavailable');
+    assert.ok(selections > selected);
+    const afterChange = selections;
+    reads.setForeground(false);
+    reads.setForeground(true);
+    assert.equal((await reads.read(request, relay)).state, 'unavailable');
+    assert.ok(selections > afterChange);
+  });
+}
 
 test('absent native enrollment stays disabled and endpoint input cannot select credentials', async () => {
   const calls: unknown[][] = [];

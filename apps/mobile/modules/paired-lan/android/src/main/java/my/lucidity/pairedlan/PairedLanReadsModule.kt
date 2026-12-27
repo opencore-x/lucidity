@@ -11,10 +11,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.OsConstants
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.net.Socket
+import java.net.SocketException
 import java.util.UUID
 import java.util.concurrent.Executors
 import org.json.JSONObject
@@ -62,11 +65,7 @@ class PairedLanReadsModule : Module() {
     OnActivityEntersForeground { handler.post { foreground = true; invalidateSelection() } }
     AsyncFunction("select") { account: String, device: String, computer: String, protocol: Int, promise: Promise ->
       handler.post {
-        if (!destroyed && foreground && stopNetworkObservation != null && !networkApproved()) {
-          promise.reject(PERMISSION_DENIED, PERMISSION_DENIED, null)
-          return@post
-        }
-        val selected = if (!destroyed && foreground && stopNetworkObservation != null && networkApproved())
+        val selected = if (!destroyed && foreground && stopNetworkObservation != null)
           enrollment.selection(PairedLanEnrollmentLookup.Scope(account, device, computer, protocol))
         else null
         if (selected == null) {
@@ -78,6 +77,7 @@ class PairedLanReadsModule : Module() {
           val loaded = enrollment.load(selected) != null
           handler.post {
             if (!loaded || !isCurrent(handle, selected)) promise.reject(DENIED, DENIED, null)
+            else if (!networkApproved()) promise.reject(PERMISSION_DENIED, PERMISSION_DENIED, null)
             else promise.resolve(mapOf("identityHandle" to handle,
               "hostname" to selected.record.hostname, "port" to selected.record.port))
           }
@@ -223,16 +223,16 @@ class PairedLanReadsModule : Module() {
   private fun networkApproved(): Boolean {
     val context = appContext.reactContext ?: return false
     // No service picker, permission request or multicast lock is initiated here.
-    return Build.VERSION.SDK_INT >= MIN_LAN_SDK && (Build.VERSION.SDK_INT < 37 ||
+    return Build.VERSION.SDK_INT >= MIN_LAN_SDK && (Build.VERSION.SDK_INT < 37 || context.applicationInfo.targetSdkVersion < 37 ||
       context.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") == PackageManager.PERMISSION_GRANTED)
   }
 
   private fun selection(handle: String, hostname: String): PairedLanEnrollmentLookup.Selection? =
-    if (foreground && handle == token && stopNetworkObservation != null && networkApproved())
+    if (foreground && handle == token && stopNetworkObservation != null)
       enrollment.selectionForEndpoint(hostname) else null
 
   private fun isCurrent(handle: String, selected: PairedLanEnrollmentLookup.Selection): Boolean =
-    handle == token && networkApproved() && enrollment.isCurrent(selected)
+    handle == token && enrollment.isCurrent(selected)
 
   private fun start(id: String, promise: Promise): Job? {
     if (destroyed || jobs.size >= 8 || id in jobs) {
@@ -258,6 +258,7 @@ class PairedLanReadsModule : Module() {
       handler.post {
         if (jobs[id] !== job) return@post
         if (!available || !isCurrent(handle, selected)) finish(job, error = DENIED)
+        else if (!networkApproved()) finish(job, error = PERMISSION_DENIED)
         else discover(job, handle, selected)
       }
     }
@@ -271,7 +272,8 @@ class PairedLanReadsModule : Module() {
     var watching = false
     var browsing = false
     fun discoveryFailure(code: Int) = finish(job, error =
-      if (code == NSD_PERMISSION_DENIED || !networkApproved()) PERMISSION_DENIED else FAILED)
+      if (!isCurrent(handle, selected)) DENIED
+      else if (code == NSD_PERMISSION_DENIED || !networkApproved()) PERMISSION_DENIED else FAILED)
     val info = object : NsdManager.ServiceInfoCallback {
       override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) =
         discoveryFailure(errorCode)
@@ -280,6 +282,7 @@ class PairedLanReadsModule : Module() {
       override fun onServiceUpdated(service: NsdServiceInfo) {
         if (jobs[id] !== job) return
         if (!isCurrent(handle, selected)) return finish(job, error = DENIED)
+        if (!networkApproved()) return finish(job, error = PERMISSION_DENIED)
         if (service.serviceName != enrolled.serviceName || service.port != enrolled.port) return
         val network = service.network ?: return
         val addresses = service.hostAddresses.mapNotNull { it.hostAddress }
@@ -315,7 +318,11 @@ class PairedLanReadsModule : Module() {
       if (browsing) runCatching { nsd.stopServiceDiscovery(discovery) }
     }
     job.timer = Runnable {
-      finish(job, error = if (isCurrent(handle, selected)) UNREACHABLE else DENIED)
+      finish(job, error = when {
+        !isCurrent(handle, selected) -> DENIED
+        !networkApproved() -> PERMISSION_DENIED
+        else -> UNREACHABLE
+      })
     }.also { handler.postDelayed(it, 1500) }
     try {
       nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, null as Network?, context.mainExecutor, discovery)
@@ -340,24 +347,29 @@ class PairedLanReadsModule : Module() {
       body.length !in 1..PairedLanHttps.REQUEST_LIMIT) return finish(job, error = DENIED)
     val bytes = body.toByteArray(Charsets.UTF_8)
     if (bytes.size > PairedLanHttps.REQUEST_LIMIT || !isRead(body, enrolled.scope)) return finish(job, error = DENIED)
+    if (!networkApproved()) return finish(job, error = PERMISSION_DENIED)
     val socket: Socket = try { discovery.network.socketFactory.createSocket() }
+    catch (_: SecurityException) { return finish(job, error = PERMISSION_DENIED) }
     catch (_: Exception) { return finish(job, error = FAILED) }
     job.cancel = { runCatching { socket.close() } }
     job.timer = Runnable { finish(job, error = FAILED) }.also { handler.postDelayed(it, 6500) }
     worker.execute {
-      val current = { !socket.isClosed && isCurrent(handle, selected) }
+      val current = { !socket.isClosed && isCurrent(handle, selected) && networkApproved() }
       try {
         val client = enrollment.load(selected) ?: throw PairedLanHttps.Failure(DENIED)
         val reply = PairedLanHttps.post(socket, numeric, hostname, port, budget, bytes,
           client, enrolled.clientCertificate, enrolled.root, enrolled.peer, current)
         handler.post {
-          if (!isCurrent(handle, selected)) finish(job, error = DENIED)
+          if (!isCurrent(handle, selected) || !networkApproved()) finish(job, error = DENIED)
           else finish(job, mapOf("status" to reply.status, "body" to reply.body))
         }
       } catch (error: Exception) {
+        val errno = (error as? SocketException)?.cause as? ErrnoException
+        val permission = !socket.isConnected && (error is SecurityException ||
+          errno?.errno == OsConstants.EACCES || errno?.errno == OsConstants.EPERM || !networkApproved())
         handler.post {
           val code = if (!isCurrent(handle, selected)) DENIED else
-            (error as? PairedLanHttps.Failure)?.code ?: FAILED
+            if (permission) PERMISSION_DENIED else (error as? PairedLanHttps.Failure)?.code ?: FAILED
           finish(job, error = code)
         }
       }
