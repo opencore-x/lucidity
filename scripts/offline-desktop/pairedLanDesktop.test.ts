@@ -172,6 +172,26 @@ test('Desktop enrolls with its paired Mac, reads over Wi-Fi and leaves the rest 
   });
   t.after(reads.close);
 
+  // A locked Mac, or one without a Secure Enclave: no key, no error, and no retry on every read.
+  const keyless = softwareHelper();
+  let attempts = 0;
+  keyless.helper.native.prepare = async () => { attempts++; throw new PairedLanReadError('failed'); };
+  const directory = await mkdtemp(join(root, 'keyless-'));
+  const without = desktopPairedLan({
+    apiUrl, release, directory, helper: keyless.helper, fetch: fetcher,
+    encryption: { available: async () => true, encrypt: async value => Buffer.from(value),
+      decrypt: async value => value.toString('utf8') },
+    view: () => view, credential: () => clientCredential.credential,
+    installationProof: () => clientCredential.installationProof,
+  });
+  t.after(without.close);
+  await without.tick();
+  await without.tick();
+  assert.equal(attempts, 1);
+  assert.equal((await without.read({ id: '01900000-0000-7000-8000-000000000005', kind: 'getConfig' },
+    AbortSignal.timeout(3000))).status, 'unavailable');
+  without.close();
+
   let relayed = 0;
   const relaySnapshot = { workers: [], checkout: { repoId: 'fixture', revision: '1', conversationId: 'from-relay' } };
   const relay = async () => { relayed++; return relaySnapshot as unknown as WorkspaceSnapshot; };
