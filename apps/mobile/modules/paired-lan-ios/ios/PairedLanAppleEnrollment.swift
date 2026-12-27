@@ -28,6 +28,7 @@ struct PairedLanAppleEnrollment {
   let serverCertificate: SecCertificate
   let anchor: SecCertificate
   let expiresAt: Date
+  let deadline: UInt64
 
   init?(json: String, scope: PairedLanAppleScope, publicKey: Data, now: Date) {
     guard json.utf8.count <= 32 * 1024, scope.valid,
@@ -35,10 +36,13 @@ struct PairedLanAppleEnrollment {
           let pair = root["pair"] as? [String: Any], scope.matches(pair["peer"] as? [String: Any]),
           let endpoint = root["endpoint"] as? [String: Any], let hostname = endpoint["hostname"] as? String,
           PairedLanCredential.validHostname(hostname), let port = endpoint["port"] as? Int, (1...65535).contains(port),
-          let lease = root["lease"] as? [String: Any], let issued = lease["issuedAt"] as? Double,
-          let expires = lease["expiresAt"] as? Double else { return nil }
+          let lease = root["lease"] as? [String: Any], let id = lease["id"] as? String,
+          let issued = lease["issuedAt"] as? Double, let expires = lease["expiresAt"] as? Double else { return nil }
     let time = now.timeIntervalSince1970 * 1000
     guard issued <= time + Self.skew, expires > time, expires > issued, expires - issued <= Self.lease else { return nil }
+    let deadline = PairedLanLeaseClock.deadline(lease: "\(id):\(expires)",
+      seconds: min(expires - time, expires - issued) / 1000)
+    guard PairedLanLeaseClock.now() < deadline else { return nil }
     func certificate(_ key: String) -> (Data, SecCertificate)? {
       guard let encoded = root[key] as? String, let data = Data(base64Encoded: encoded), (1...6144).contains(data.count),
             let value = SecCertificateCreateWithData(nil, data as CFData),
@@ -60,6 +64,7 @@ struct PairedLanAppleEnrollment {
     self.serverCertificate = server.1
     self.anchor = anchor.1
     self.expiresAt = Date(timeIntervalSince1970: expires / 1000)
+    self.deadline = deadline
   }
 
   private static func trusted(_ leaf: SecCertificate, anchor: SecCertificate, policy: SecPolicy, now: Date) -> Bool {
@@ -109,7 +114,8 @@ final class PairedLanAppleEnroller {
           let reference = keys.reference(handle, client: checked.client) else { return false }
     let record = PairedLanAppleRecord(handle: handle.uuidString, scope: scope, hostname: checked.hostname,
       port: checked.port, identityReference: reference, clientCertificate: checked.clientCertificate,
-      serverCertificate: checked.serverCertificate, anchor: checked.anchor, expiresAt: checked.expiresAt)
+      serverCertificate: checked.serverCertificate, anchor: checked.anchor, expiresAt: checked.expiresAt,
+      deadline: checked.deadline)
     // The system asks for local network access at the first discovery.
     return lookup.replace(revision: revision, active: scope, localNetworkApproved: true, record: record)
   }

@@ -103,3 +103,16 @@ export function lanProofMessage(challenge: LanChallenge) {
     offer.read.settings ?? false, offer.read.history?.repoId ?? null, offer.read.history?.revision ?? null,
     offer.read.history?.workerId ?? null, issuedAt, deadline]);
 }
+
+const leaseDeadlines = new Map<string, number>();
+
+/** Whether a lease is still running. What remains at the first look is also counted on the monotonic
+ * clock, so setting the wall clock back cannot extend it while this process lives. */
+export function pairedLanLeaseLive(lease: Pick<LanEnrollment['lease'], 'id' | 'issuedAt' | 'expiresAt'>,
+  now = Date.now(), elapsed = performance.now()) {
+  if (lease.expiresAt <= now) return false;
+  const key = lease.id + ':' + lease.expiresAt;
+  const deadline = leaseDeadlines.get(key) ?? elapsed + Math.min(lease.expiresAt - now, lease.expiresAt - lease.issuedAt);
+  leaseDeadlines.set(key, deadline);
+  return elapsed < deadline;
+}

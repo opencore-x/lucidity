@@ -30,7 +30,7 @@ A client replaces a lease that is more than an hour old whenever the server answ
 
 The price is revocation delay. A device that was removed, lost or stolen can keep reading what its lease covers for up to 24 hours while the Mac is offline.
 
-The control plane stamps the challenge with its own clock. A device or Mac up to 60 seconds behind it still accepts the challenge and the lease. A device or Mac more than 90 seconds ahead of it fails to enroll, because the request's deadline has already passed there.
+The control plane stamps the challenge with its own clock. A device or Mac up to 60 seconds behind it still accepts the challenge and the lease. A device or Mac more than 90 seconds ahead of it fails to enroll, because the request's deadline has already passed there. Each reader also counts what remains of a lease on a monotonic clock from its first look, so setting the date back does not extend it while that process lives.
 
 Desktop's key lives only as long as its helper, so a Desktop restart during an outage ends direct reads until the server is reachable again. Keeping the key would need the entitlement and provisioning profile described below, and that is not planned.
 

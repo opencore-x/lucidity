@@ -273,6 +273,17 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   assert.equal(third.enrollment.lease.expiresAt, permissionUntil);
   const revoked = transport(third);
   assert.equal((await revoked.probe(peer, signal)).state, 'ready');
+  const monotonic = performance.now.bind(performance);
+  let passed = 0;
+  t.mock.method(performance, 'now', () => monotonic() + passed);
+  const wall = now;
+  passed = 12 * 60_000;
+  now = third.enrollment.lease.issuedAt;
+  assert.equal(await enrollment.active(), undefined, 'setting the clock back does not extend the device lease');
+  assert.equal((await revoked.probe(peer, signal)).state, 'denied', 'nor the Mac grant');
+  passed = 0;
+  now = wall;
+  assert.equal((await revoked.probe(peer, signal)).state, 'ready');
   runtime.revision = 'runtime-replaced';
   assert.equal((await revoked.probe(peer, signal)).state, 'denied');
   await listener.close();
