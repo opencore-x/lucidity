@@ -4948,3 +4948,24 @@ test('a rule added while away keeps a waiting message off the wrong account', as
     assert.equal(sent().length, 0);
   } finally { await f.close(); }
 });
+
+test('a lost receipt lookup after a drop is asked again', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current()?.messages.length);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    f.holdAcceptance();
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Sent as the connection failed' });
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    await until(() => sent().length === 1);
+    let lookups = 0;
+    f.onDeliveryCheck(finish => { if (++lookups > 1) finish('missing'); });
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    f.resumeAcceptance();
+    const recovered = performance.now();
+    f.daemonOnline();
+    await until(() => sent().length === 2, 400);
+    assert.ok(performance.now() - recovered < 3000);
+  } finally { await f.close(); }
+});

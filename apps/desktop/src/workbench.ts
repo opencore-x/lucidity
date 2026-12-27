@@ -112,8 +112,9 @@ export class RemoteWorkbench {
   /** The read of conversations someone is waiting on, ahead of the full one. */
   private urgentRead?: AbortController;
   private urgentTimer?: ReturnType<typeof setTimeout>;
-  /** Messages waiting on the account check, so they can go as soon as those pass. */
+  /** Messages waiting on this device's own checks, so they can go as soon as those pass. */
   private held = new Set<string>();
+  private controlled = false;
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
   private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
@@ -478,7 +479,10 @@ export class RemoteWorkbench {
       this.accountRoutes.disconnect(ready);
     else if (restoreWorkspaces || !hadAccounts)
       void this.refreshAccounts(hadAccounts && !changedComputer ? 'reconnect' : 'reset');
-    for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, cameOnline && !isShellDelivery(delivery) ? 0 : undefined);
+    const regained = ready && view.presence?.readOnly === false && !this.controlled;
+    this.controlled = ready && view.presence?.readOnly === false;
+    for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery,
+      !isShellDelivery(delivery) && (cameOnline || (regained && this.held.delete(delivery.request.id))) ? 0 : undefined);
     this.publish();
     if (cameOnline) {
       for (const read of this.historyRecovery.values()) read.resume();
@@ -970,7 +974,8 @@ export class RemoteWorkbench {
       if (!first) {
         const lookup = this.codeTrace.enabled && isOrdinaryCodeTraceRequest(item.request)
           ? this.codeTrace.next(id, 'delivery_status_start') : undefined;
-        const saved = await this.command({ action: 'delivery-status', ...this.scope(entry), requestId: id });
+        const status = { action: 'delivery-status' as const, ...this.scope(entry), requestId: id };
+        const saved = await askAgain(signal => this.command(status, signal), this.askAgainMs, this.latestHistoryReads.signal);
         if (!current() || !this.ready || connection !== this.attachmentReconnect) return;
         const receipt = saved.delivery;
         const digest = item.request.recoveryOf
@@ -999,6 +1004,7 @@ export class RemoteWorkbench {
       if (!this.ready) return;
       if (this.connection.view.presence?.readOnly !== false) {
         this.deliveryChecks.set(id, checks - 1);
+        this.held.add(id);
         return;
       }
       if (!entry.workspace.writable || this.archiving.has(entry)) {
