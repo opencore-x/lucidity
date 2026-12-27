@@ -1010,6 +1010,9 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     message: z.string().optional(),
     /** The provider could not be reached and nothing has run. `message` says what happens next. */
     waiting: z.literal('connection').optional(),
+    /** A running turn only waits on a background job, or a queued message stays behind one.
+     * `message` says which. Older apps ignore the flag. */
+    backgroundWait: z.literal(true).optional(),
   }),
   z.object({
     // Durable receipt written before execution; recovery only pulls saved output.

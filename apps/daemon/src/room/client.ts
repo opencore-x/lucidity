@@ -1,3 +1,4 @@
+import type { BackgroundRelease } from '@lucidity/runtime';
 import { COMPUTER_PROTOCOL, isHostedApiUrl, isOrdinaryCodeTraceRequest, RELAY_CODE_CONTROLLER_TYPE } from '@lucidity/shared';
 import { RelayCodeController } from './relayCodeController.js';
 import type { VerifiedCodeAdmission } from './verifiedCodeAdmission.js';
@@ -144,7 +145,9 @@ export type CodeHandler = (
     mode?: WorkspaceMode;
     expectedBranch?: string;
   },
-  ctx: { send: (obj: unknown) => void; signal?: AbortSignal; hold?: TurnHold },
+  ctx: { send: (obj: unknown) => void; signal?: AbortSignal; hold?: TurnHold;
+    /** Told when the turn only waits on background jobs, with the way to end it early. */
+    backgroundWait?: (release?: BackgroundRelease) => void },
 ) => Promise<void>;
 
 /** Desktop clone into the person's repository folders: preview, or clone and reply once. */
@@ -184,6 +187,7 @@ export interface DispatchDeps {
   captures?: Pick<VoiceCaptureService, 'submit' | 'status'>;
   /** Set for queued turns: keeps a message that could not reach its provider. */
   hold?: TurnHold;
+  backgroundWait?: (release?: BackgroundRelease) => void;
   turnQueue?: DurableTurnQueue;
   recordAcceptance?: boolean;
   runtime?: () => ComputerRuntime;
@@ -1163,7 +1167,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
             workerId: req.workerId,
             ...(req.recoveryOf ? { recoveryOf: req.recoveryOf } : {}),
           },
-          { send, signal, ...(deps.hold ? { hold: deps.hold } : {}) },
+          { send, signal, ...(deps.hold ? { hold: deps.hold } : {}),
+            ...(deps.backgroundWait ? { backgroundWait: deps.backgroundWait } : {}) },
         ),
       );
     } else {
@@ -1220,7 +1225,7 @@ export interface RoomClientOptions {
     /** Development refreshes probe readiness without managed client admission. */
     managed: boolean;
     version: string;
-    changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }) => void;
+    changed: (ready: boolean, capabilities?: { computerId: string; features: string[] }, closeCode?: number) => void;
   };
   admission?: WorkAdmission;
   videos?: VideoStore;
@@ -1252,6 +1257,8 @@ export interface RoomClientOptions {
   handshakeTimeoutMs?: number;
   logger?: (msg: string) => void;
   /** Handle `code` turns (M7). Absent → coding disabled. */
+  /** The model choices a queued Code message would run with, compared before a turn is ended early. */
+  turnSettings?: (request: Extract<HarnessRequest, { kind: 'code' }>) => string;
   codeHandler?: CodeHandler;
   /** Serialises room turns per lane — see `DispatchDeps.queue`. Share the daemon's one instance
    *  so room turns also serialise against scheduled briefings and the local chat server. */
@@ -1675,12 +1682,14 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       }
     },
     offline: { reachable: opts.providerReachable ?? providerReachable },
-    execute: (request, hold) =>
+    execute: (request, hold, backgroundWait) =>
       dispatch(JSON.stringify(request), {
         recordAcceptance: false,
         queue: undefined,
         hold,
+        backgroundWait,
       }),
+    settings: opts.turnSettings,
     steer: opts.controls
       ? (targetId, prompt, images) => opts.controls!.steer(targetId, prompt, images)
       : undefined,
@@ -1869,7 +1878,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       socket = null;
       if (code === 4400 || code === 4401 || code === 4403) relayCodeController?.revoke();
       else relayCodeController?.disconnect();
-      opts.updateReadiness?.changed(false);
+      opts.updateReadiness?.changed(false, undefined, code);
       readiness?.status?.(code === 4401 || code === 4403 ? 'authentication' :
         code === 4400 ? 'compatibility' : code === 1011 || registrationTimedOut ? 'registration_failed' : 'network');
       const why = reason?.length

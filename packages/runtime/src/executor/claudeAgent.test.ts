@@ -1,3 +1,4 @@
+import type { BackgroundRelease } from './types.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -1057,4 +1058,94 @@ test('network codes only count when no response came back', () => {
   assert.equal(claudeErrorKind('server_error', 'API Error: 500 internal error'), 'busy');
   assert.equal(claudeErrorKind('server_error'), 'busy');
   assert.equal(claudeErrorKind('unknown', 'something else'), undefined);
+});
+
+function waitingFake() {
+  const state = { factories: 0, closed: 0, send: (_: SDKMessage) => {} };
+  const fake = ((args: Parameters<typeof query>[0]) => {
+    state.factories++;
+    const events: SDKMessage[] = [];
+    let wake: (() => void) | undefined, done = false;
+    state.send = (event) => { events.push(event); wake?.(); };
+    // Echo each prompt the way the CLI does, so the turn knows it was taken.
+    void (async () => {
+      for await (const prompt of args.prompt as AsyncIterable<SDKUserMessage>)
+        state.send({ type: 'user', uuid: prompt.uuid, parent_tool_use_id: null, message: { role: 'user', content: '' } } as unknown as SDKMessage);
+    })();
+    const generator = (async function* () {
+      for (;;) {
+        while (events.length) yield events.shift()!;
+        if (done) return;
+        await new Promise<void>((resolve) => { wake = resolve; });
+      }
+    })();
+    return Object.assign(generator, { close() { state.closed++; done = true; wake?.(); },
+      accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) });
+  }) as unknown as typeof query;
+  return { state, fake };
+}
+const reply = (text: string, cost: number, origin?: string) => ({ type: 'result', subtype: 'success', is_error: false, result: text,
+  session_id: 's', total_cost_usd: cost, ...(origin ? { origin: { kind: origin } } : {}) }) as unknown as SDKMessage;
+const jobs = (count: number) => ({ type: 'system', subtype: 'background_tasks_changed', session_id: 's',
+  tasks: Array.from({ length: count }, (_, i) => ({ task_id: `t${i}`, task_type: 'local_bash', description: 'job' })) }) as unknown as SDKMessage;
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test('a waiting turn can be released and the next turn takes over its running job', async () => {
+  const { state, fake } = waitingFake();
+  const executor = new ClaudeAgentExecutor({ query: fake });
+  const waits: (BackgroundRelease | undefined)[] = [];
+  const turn = (input: { userPrompt: string; resume?: string; appendedPrompt?: string }) => executor.run({ cwd: '/w', permissionMode: 'auto',
+    userPrompt: input.userPrompt, resume: input.resume, systemPrompt: input.appendedPrompt, onBackgroundWait: (release) => waits.push(release) });
+
+  const first = turn({ userPrompt: 'start the upload' });
+  await tick();
+  state.send(jobs(1));
+  state.send(reply('Uploading.', 1));
+  await tick();
+  assert.equal(waits.length, 1);
+  const stopJobs = waits[0]!();
+  assert(stopJobs);
+  assert.deepEqual(await first, { type: 'done', text: 'Uploading.', sessionId: 's', costUsd: 1 });
+  assert.equal(state.closed, 0);
+  assert.equal(waits.at(-1), undefined);
+  assert.equal(waits[0]!(), false);
+
+  // Different per-turn options must not cost the job its process.
+  const second = turn({ userPrompt: 'what is 2+2?', resume: 's', appendedPrompt: 'changed' });
+  await tick();
+  stopJobs();
+  assert.equal(state.closed, 0, 'jobs a turn has taken over are left to that turn');
+  state.send(reply('4', 1.5));
+  await tick();
+  const offered = waits.at(-1);
+  assert(offered, 'the inherited job should keep the next turn waiting');
+  // Claude starts reporting on its own, so it is busy again and cannot be released.
+  state.send({ type: 'system', subtype: 'init', session_id: 's' } as unknown as SDKMessage);
+  await tick();
+  assert.equal(offered(), false);
+  state.send(jobs(0));
+  state.send(reply('Upload finished.', 1.75, 'task-notification'));
+  assert.deepEqual(await second, { type: 'done', text: '4\n\nUpload finished.', sessionId: 's', costUsd: 0.75 });
+  assert.equal(state.factories, 1);
+  await executor.dispose();
+});
+
+test('a released job is stopped with the turn that was taking over, or with the computer', async () => {
+  for (const end of ['stop', 'stop before the provider', 'dispose'] as const) {
+    const { state, fake } = waitingFake();
+    const executor = new ClaudeAgentExecutor({ query: fake });
+    let stopJobs: false | (() => void) = false;
+    const first = executor.run({ userPrompt: 'start', cwd: '/w', onBackgroundWait: (release) => release && setImmediate(() => { stopJobs = release(); }) });
+    await tick();
+    state.send(jobs(1));
+    state.send(reply('Started.', 0));
+    await first;
+    assert.equal(state.closed, 0);
+    if (end === 'stop') await assert.rejects(executor.run({ userPrompt: 'next', cwd: '/w', resume: 's', signal: AbortSignal.abort() }));
+    else if (end === 'dispose') await executor.dispose();
+    else (stopJobs as unknown as () => void)();
+    await tick();
+    assert.equal(state.closed, 1, end);
+    await executor.dispose();
+  }
 });

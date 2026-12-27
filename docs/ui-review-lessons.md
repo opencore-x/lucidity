@@ -1061,3 +1061,25 @@ a 402 pt chat grew to 434 pt. Let the transcript accept the width inside its
 padding and align shorter rows to the leading edge. At 320 and 402 pt, check
 both sides of the composer, the floating controls and the text gutters.
 Repeat in the full app to check native tab transitions and actual row sizes.
+
+## Keep the Code reading position when history grows
+
+The 26 December iPhone Code fixture measured a 1,398-point displacement when
+18 older rows were inserted above the reader. The eager SwiftUI stack kept
+the same content offset, even with stable row IDs. The lazy stack with stable
+scroll targets kept the measured row in place. Measure the same visible row
+before and after a delayed page fetch. Exercise latest-message following and a
+reconnect while reading up separately. Anchor the start of the viewport so a
+reply expanding near its end leaves the reading position alone. Fade newly
+loaded rows after their full text has taken its place in the layout. Include a
+short chat with a queued draft. Programmatic following briefly reports a gap to
+the bottom, so the Code composer should tuck away only during a user gesture.
+
+## Use visible hold feedback as the Send cutoff
+
+Separate tap and hold deadlines left a gap where lifting a finger did nothing.
+In Code, use the start of the ring as the cutoff for ordinary Send. Start its
+delay when the zero-duration recognizer activates. In the iPhone fixture,
+starting from its begin callback let a 500 ms press queue, even though the
+timing tests passed. Check a slow release with no turn, a release before the
+ring, a release while it fills, and the completed hold with a running turn.

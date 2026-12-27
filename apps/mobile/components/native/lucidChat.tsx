@@ -1,4 +1,6 @@
 import { historyGapLabel, historyGapRow } from '@/lib/historyGap';
+import { useTranscriptRows } from '@/components/code/use-transcript-rows';
+import { useReducedMotion } from 'react-native-reanimated';
 import { useHistoryScroll } from '@/components/code/use-history-scroll';
 import type { OlderHistory } from '@/lib/historyPages';
 import { CodeTaskLinkContext, codeTaskLink } from '@/lib/codeTaskLinks';
@@ -33,7 +35,7 @@ import { watchFrames } from '@/lib/perfMonitor';
 import { useDockedKeyboard } from '@/hooks/useDockedKeyboard';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { useOutboxQueue } from '@/hooks/useOutboxQueue';
-import { activityAfterLinkedReports, canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { activityAfterLinkedReports, canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, stoppableTurn, transcriptMessages } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import { DecisionDetails, DecisionDock, DecisionProvider, DecisionSummary, useDecisionComposer } from '@/components/native/decisions';
 import { readyToSend } from '@/lib/readyToSend';
@@ -56,6 +58,7 @@ import {
   Host,
   ZStack,
   VStack,
+  LazyVStack,
   HStack,
   ScrollView,
   Image,
@@ -66,6 +69,7 @@ import {
   Spacer,
   Text as UIText,
   useNativeState,
+  withAnimation,
   type ScrollGeometry,
   type ScrollPhase,
 } from '@expo/ui/swift-ui';
@@ -79,6 +83,7 @@ import {
   glassEffect,
   scrollDismissesKeyboard,
   defaultScrollAnchor,
+  defaultScrollAnchorForRole,
   scrollTargetLayout,
   scrollPosition,
   id,
@@ -88,6 +93,7 @@ import {
   onScrollPhaseChange,
   useScrollGeometryChange,
   onGeometryChange,
+  onAppear,
   offset,
   opacity,
   animation,
@@ -157,8 +163,8 @@ const fullWidthLeading = frame({ maxWidth: Infinity, alignment: 'leading' });
 // How much of a transcript we render. Every bubble expands into 10-40 native SwiftUI views, and
 // a plain VStack builds all of them before first paint — so a long chat took seconds to open
 // while a short one was instant. We render a window of the newest messages and grow it as the
-// user scrolls back. `defaultScrollAnchor('bottom')` keeps the bottom edge fixed when the
-// content size changes, so messages added above don't shift what's on screen.
+// user scrolls back. The Code transcript gives SwiftUI stable lazy row targets
+// so inserting a page leaves the existing reading position where it was.
 const WINDOW_SIZE = 40;
 const WINDOW_STEP = 50;
 /** Grow the window once the user scrolls within this many points of the top. */
@@ -169,13 +175,12 @@ const LOAD_EARLIER_THRESHOLD = 600;
  *  A translate (never an opacity/scale fade) is deliberate: opacity/scaleEffect on a SwiftUI Menu
  *  misaligns its tap region, which is what dropped taps through in the reverted first attempt. */
 const FAB_HIDE_OFFSET = FAB_DIAMETER + 64;
-// The compact iPhone Code jump control is paused while its scrolling behavior is reviewed.
-const SHOW_COMPACT_IPHONE_CODE_JUMP = false;
 /** How much of the transcript's tail counts as "the end is in view" for the jump-to-newest fab.
  *  Deliberately far wider than the 48pt edge the composer returns on: the arrow only means "take me
  *  back to the newest message", so once the last section is on screen it has nothing left to offer,
  *  and a live control hovering over the final bubble is just something to fat-finger. */
 const AT_END_SLACK = 220;
+const FOLLOW_END_SLACK = 48;
 /** What the transcript reserves at its end before the floating stack has been measured — roughly a
  *  composer plus one fab. The real value replaces it on the first layout pass. */
 const BOTTOM_RESERVE_MIN = 154;
@@ -191,12 +196,17 @@ export const fabGlass = (diameter: number = FAB_DIAMETER) => [
   glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
 ];
 
-/** The 1pt sentinel pinned below the transcript's bottom padding — the id a re-enabled
- *  scroll-to-bottom arrow would target. Anchoring is otherwise owned by `defaultScrollAnchor`. */
-const BOTTOM_ID = 'transcript-bottom';
+function CodeTranscriptRow({ rowId, fade, children }: React.PropsWithChildren<{ rowId: string; fade: boolean }>) {
+  const [visible, setVisible] = React.useState(!fade);
+  return <VStack alignment="leading" modifiers={[
+    fullWidthLeading, id(rowId), opacity(visible ? 1 : 0),
+    animation(Animation.easeInOut({ duration: 0.18 }), visible),
+    onAppear(() => setVisible(true)),
+  ]}>{children}</VStack>;
+}
 
-/** The counterpart sentinel at the head of the transcript. Exists only so `scrollPosition` has a
- *  second view to resolve to — see the note at its render site. */
+/** Scroll targets for the true tail and the leading edge of the legacy transcript. */
+const BOTTOM_ID = 'transcript-bottom';
 const TOP_ID = 'transcript-top';
 
 /**
@@ -866,14 +876,14 @@ const LucidBubble = React.memo(function LucidBubble({
   const liveStatus = !hasBody ? (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
       <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
-      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</UIText>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait ?? `${thinkingWord}…`}</UIText>
       <Spacer />
       <ElapsedLabel secs={elapsed} />
     </HStack>
   ) : <>
     {!hasTools ? <HStack modifiers={[fullWidthLeading]}><WorkingGlyph size={20} state="shaping" /></HStack> : null}
-    {msg.compacting || retrying ? <HStack spacing={7} modifiers={[fullWidthLeading]}>
-      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying}</UIText>
+    {msg.compacting || retrying || msg.jobWait ? <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait}</UIText>
       <Spacer /><ElapsedLabel secs={elapsed} />
     </HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} />}
   </>;
@@ -1047,7 +1057,7 @@ function JumpToNewestFab({
 }) {
   if (endInView) return null;
   return (
-    <Button onPress={onPress} modifiers={[buttonStyle('plain')]}>
+    <Button onPress={onPress} modifiers={[buttonStyle('plain'), accessibilityLabel('Jump to newest')]}>
       <Image
         systemName="arrow.down"
         size={FAB_ICON_SIZE}
@@ -1128,7 +1138,7 @@ export function ChatSurface({
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false | Promise<void | false>;
   /** Send a queued message to the running turn instead of starting a later turn. */
-  onSteer?: (text: string) => Promise<void>;
+  onSteer?: (text: string, expectedTurnId?: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
   onResumeQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
@@ -1202,7 +1212,7 @@ export function ChatSurface({
   const directSelection = shouldSelectCodeText(feature, readOnly);
   const iPhoneCode = feature === 'code' && Platform.OS === 'ios' && !Platform.isPad;
   const compactIPhoneCode = iPhoneCode && !wide;
-  const showJumpToNewest = !transcriptOverride && (!compactIPhoneCode || SHOW_COMPACT_IPHONE_CODE_JUMP);
+
   const showComposer = React.useCallback(() => setLegacyComposerHidden(false), []);
   // The session fabs slide fully off the right edge while the transcript is being actively
   // scrolled, and return where the scroll settles. Translate and disable the column because
@@ -1317,26 +1327,40 @@ export function ChatSurface({
   // arrow has to survive that. Starts true so a freshly mounted (bottom-anchored) transcript doesn't
   // flash it.
   const [endInView, setEndInView] = React.useState(true);
-  // Writing this native state scrolls the SwiftUI ScrollView to the view carrying that `id()`,
-  // via the `scrollPosition(scrollTarget, { anchor: 'bottom' })` binding on the ScrollView below.
+  const [hasNewer, setHasNewer] = React.useState(false);
+  const showJumpToNewest = !transcriptOverride && (!compactIPhoneCode || hasNewer);
+  const codeTranscript = feature === 'code' && !transcriptOverride;
+  const reduceMotion = useReducedMotion();
   const scrollTarget = useNativeState<string | null>(null);
-  // `scheduleOnUI` hops the write to the UI runtime, which is what @expo/ui's docs ask for (a
-  // JS-thread write still scrolls, but trips Main Thread Checker). The null-then-rearm across a
-  // frame is the part that matters: a write only scrolls when the value CHANGES, and the two
-  // halves in a single tick would coalesce into one no-op. What makes the change real is TOP_ID —
-  // without a second scroll target the binding never holds anything but BOTTOM_ID. See #116.
+  const followEnd = React.useRef(true);
+  const lastGeometry = React.useRef<ScrollGeometry | undefined>(undefined);
+  const lastPhase = React.useRef<ScrollPhase>('idle');
+  const pendingEnd = React.useRef<number | undefined>(undefined);
   const scrollToBottom = React.useCallback(() => {
+    followEnd.current = true;
+    setHasNewer(false);
+    if (pendingEnd.current !== undefined) return;
+    // Clear on a separate frame so a previous BOTTOM_ID binding can be written again.
     scheduleOnUI(() => {
       'worklet';
       scrollTarget.value = null;
     });
-    requestAnimationFrame(() => {
-      scheduleOnUI(() => {
-        'worklet';
-        scrollTarget.value = BOTTOM_ID;
-      });
+    pendingEnd.current = requestAnimationFrame(() => {
+      pendingEnd.current = undefined;
+      if (!followEnd.current) return;
+      if (codeTranscript && !reduceMotion) {
+        withAnimation(Animation.easeInOut({ duration: 0.2 }), () => {
+          'worklet';
+          scrollTarget.value = BOTTOM_ID;
+        });
+      } else {
+        scheduleOnUI(() => {
+          'worklet';
+          scrollTarget.value = BOTTOM_ID;
+        });
+      }
     });
-  }, [scrollTarget]);
+  }, [codeTranscript, reduceMotion, scrollTarget]);
 
   // Only the newest `limit` messages are rendered; scrolling near the top grows the window.
   // Everything is already in memory, so growing it is instant — no spinner, no fetch.
@@ -1353,16 +1377,31 @@ export function ChatSurface({
     setWindowedSession(sessionKey);
     setLimit(WINDOW_SIZE);
     growingRef.current = false;
+    followEnd.current = true;
+    lastGeometry.current = undefined;
     // The new transcript opens at its end (`defaultScrollAnchor('bottom')`), so a stale "scrolled
     // up" from the session you just left would otherwise strand the jump-to-newest fab on screen
     // until the next scroll.
     setEndInView(true);
+    setHasNewer(false);
   }
 
   const transcript = React.useMemo(() => perf.time('transcript.build', () => {
     const rows = transcriptMessages(messages);
     return iPhoneCode ? visibleCodeAgentMessages(rows) : rows;
   }), [messages, iPhoneCode]);
+  const tail = transcript.at(-1);
+  const latestId = tail?.id;
+  const latestText = tail?.text;
+  const previousTail = React.useRef<{ sessionKey: string; id?: string; text?: string } | undefined>(undefined);
+  React.useEffect(() => {
+    const previous = previousTail.current;
+    previousTail.current = { sessionKey, id: latestId, text: latestText };
+    if (compactIPhoneCode && !followEnd.current && previous?.sessionKey === sessionKey &&
+      previous.id && (previous.id !== latestId || previous.text !== latestText)) {
+      setHasNewer(true);
+    }
+  }, [compactIPhoneCode, latestId, latestText, sessionKey]);
   // The stutter meter (#504): what this chat holds, how often it redraws, and JS frame time
   // while it is on screen.
   React.useEffect(() => {
@@ -1383,7 +1422,8 @@ export function ChatSurface({
     }
     setHistoryHead({ session: sessionKey, id: firstId });
   }
-  const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
+  const { shown, earlierCount } = useTranscriptRows(transcript, limit, sessionKey,
+    codeTranscript && !followEnd.current);
   const gapLabel = gapRow && olderHistory ? historyGapLabel(olderHistory.status) : undefined;
   const { start: startHistoryDrag, stop: stopHistoryDrag, observe: observeHistory, showControl } =
     useHistoryScroll(transcriptOverride || gapRow ? undefined : olderHistory, shown.length === transcript.length);
@@ -1396,7 +1436,7 @@ export function ChatSurface({
   // rather than closing over them.
   const limitRef = React.useRef(limit);
   const totalRef = React.useRef(transcript.length);
-  limitRef.current = limit;
+  limitRef.current = shown.length;
   totalRef.current = transcript.length;
   // Same reason: whether this surface is one of the bar-docked ones (see `bottomInset`).
   const barDockedRef = React.useRef(bottomInset > 0);
@@ -1417,10 +1457,25 @@ export function ChatSurface({
     growingRef.current = false;
   }, [limit]);
 
+  React.useEffect(() => () => {
+    if (pendingEnd.current !== undefined) cancelAnimationFrame(pendingEnd.current);
+    pendingEnd.current = undefined;
+  }, [sessionKey]);
+
   const observeScrollGeometry = useScrollGeometryChange(React.useCallback((geo: ScrollGeometry) => {
     observeHistory(geo.contentOffsetY, geo.contentHeight, geo.containerHeight);
-  }, [observeHistory]));
-  const lastPhase = React.useRef<ScrollPhase>('idle');
+    const previous = lastGeometry.current;
+    lastGeometry.current = geo;
+    if (!codeTranscript) return;
+    const remaining = geo.contentHeight - geo.containerHeight - geo.contentOffsetY;
+    const phase = lastPhase.current;
+    if (phase === 'interacting' || phase === 'decelerating') {
+      followEnd.current = remaining <= FOLLOW_END_SLACK;
+    } else if (phase !== 'tracking' && followEnd.current && remaining > 1 && previous &&
+      (previous.contentHeight !== geo.contentHeight || previous.containerHeight !== geo.containerHeight)) {
+      scrollToBottom();
+    }
+  }, [codeTranscript, observeHistory, scrollToBottom]));
   const onScroll = React.useCallback(
     (
       phase: ScrollPhase,
@@ -1447,11 +1502,14 @@ export function ChatSurface({
       if (barDockedRef.current) useTabBarStore.getState().setHidden(!wideRef.current && scrolling, directSelection);
 
       const remaining = geo.contentHeight - geo.containerHeight - geo.contentOffsetY;
+      if (dragging) followEnd.current = remaining <= FOLLOW_END_SLACK;
+      if (phase === 'idle' && remaining <= FOLLOW_END_SLACK) setHasNewer(false);
       if (!directSelection) {
         // The legacy composer returns right at the end on a settled scroll.
         const nearBottom = remaining <= 48;
+        // Automatic following can briefly be far from the end during its animation.
         if (wideRef.current || (phase === 'idle' && nearBottom)) setLegacyComposerHidden(false);
-        else if (!nearBottom && phase !== 'idle') setLegacyComposerHidden(true);
+        else if (!nearBottom && (codeTranscript ? scrolling : phase !== 'idle')) setLegacyComposerHidden(true);
       }
 
       // The arrow's band is far wider (AT_END_SLACK) and it goes on ANY phase, so dragging into the
@@ -1462,19 +1520,17 @@ export function ChatSurface({
       if (remaining <= AT_END_SLACK) setEndInView(true);
       else if (scrolling) setEndInView(false);
 
-      // Reveal older messages before the user reaches the very top, so the window grows
-      // beneath the scroll rather than after it bottoms out against it. The bottom anchor
-      // absorbs the inserted height, so the rows under the finger stay put.
+      // Reveal buffered history before the user hits the edge of the rendered window.
       if (
         geo.contentOffsetY < LOAD_EARLIER_THRESHOLD &&
         !growingRef.current &&
         limitRef.current < totalRef.current
       ) {
         growingRef.current = true;
-        setLimit((n) => Math.min(n + WINDOW_STEP, totalRef.current));
+        setLimit((n) => Math.min(Math.max(n, limitRef.current) + WINDOW_STEP, totalRef.current));
       }
     },
-    [observeHistory, startHistoryDrag, stopHistoryDrag]
+    [codeTranscript, observeHistory, startHistoryDrag, stopHistoryDrag]
   );
 
   // On a wide iPad canvas, inset the transcript and composer into a centered column rather than
@@ -1483,6 +1539,7 @@ export function ChatSurface({
   // useIsLargeScreen() is false), so this is a no-op there. The board's pile reads the same hook
   // for the column width it has to draw itself into.
   const { gutter } = useCodeColumn();
+  const TranscriptStack = feature === 'code' ? LazyVStack : VStack;
   const aboveComposer = <>
     {transcriptOverride ? null : <DecisionDock scheme={scheme} keyboardUp={keyboardUp} />}
     <QueueStrip
@@ -1516,19 +1573,18 @@ export function ChatSurface({
             // Chat reads bottom-up (newest by the composer); a replacement view reads top-down (status
             // groups from the top), so a short/empty board sits up top instead of floating low.
             defaultScrollAnchor(transcriptOverride ? 'top' : 'bottom'),
+            // Keep Code layout updates from snapping straight to the bottom before following animates.
+            defaultScrollAnchorForRole(codeTranscript || transcriptOverride ? 'top' : 'bottom', 'sizeChanges'),
             scrollDismissesKeyboard('interactively'),
             onScrollPhaseChange(onScroll),
             observeScrollGeometry!,
             codeTaskLinks(codeTaskLink.source, openTaskLink),
-            // Bottom-anchored so it agrees with `defaultScrollAnchor('bottom')` rather than fighting
-            // it (GH #116). Unconditional per the note above. It costs the board nothing: the
-            // binding holds null until the jump-to-newest arrow writes it, and that arrow is the
-            // thing gated to chat now — so the board's 'top' anchor has nothing to fight.
-            scrollPosition(scrollTarget, { anchor: 'bottom' }),
+            // Anchor the start of the visible reading area. Pinning its last row would
+            // move earlier text when a reply above that last row grows during recovery.
+            scrollPosition(scrollTarget, { anchor: codeTranscript ? 'top' : 'bottom' }),
           ]}>
-          {/* `scrollTargetLayout` registers this stack's children as scroll targets; only the
-              trailing Spacer carries an `id()`, so no per-message ids and no extra view per bubble. */}
-          <VStack
+          {/* Stable row targets let SwiftUI keep the same content visible when a page prepends. */}
+          <TranscriptStack
             spacing={12}
             alignment="leading"
             modifiers={[
@@ -1554,13 +1610,7 @@ export function ChatSurface({
                 }),
               ] : []),
             ]}>
-            {/* Second scroll target, and the reason the arrow works at all (GH #116).
-                `scrollPosition(id:)` only scrolls when the bound value CHANGES, and it resolves
-                against the identified views in the target layout. With the bottom sentinel as the
-                ONLY id, the binding latched to it permanently, so writing BOTTOM_ID wrote the value
-                it already held — a no-op, which is exactly what a dead arrow looks like. A second
-                id gives it something else to resolve to while scrolled up, so the write is a real
-                change. 1pt and empty: cheaper than putting an id on every bubble. */}
+            {/* A second target lets the legacy transcript write BOTTOM_ID again after it scrolls away. */}
             <HStack modifiers={[frame({ maxWidth: Infinity, height: 1 }), id(TOP_ID)]}>
               <Spacer />
             </HStack>
@@ -1638,8 +1688,8 @@ export function ChatSurface({
                 ) : null}
               </VStack>
             ) : (
-              shown.flatMap((m) => {
-                const row = m.role === 'notice' ? (
+              shown.flatMap((m, index) => {
+                const bubble = m.role === 'notice' ? (
                   <NoticeRow key={m.id} text={m.text} />
                 ) : m.role === 'user' || m.linkedAgentReply ? (
                   <UserBubble attachmentMessage={m} key={m.id} text={m.text} images={m.images} scheme={scheme} handoff={m.agentHandoff}
@@ -1654,6 +1704,11 @@ export function ChatSurface({
                       active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                   </VStack>
                 );
+                const row = feature === 'code' ? (
+                  <CodeTranscriptRow key={m.id} rowId={m.id} fade={index < earlierCount && !reduceMotion}>
+                    {bubble}
+                  </CodeTranscriptRow>
+                ) : bubble;
                 return m.id === gapRow && gapLabel && olderHistory ? [
                   <Button key="history-gap" label={gapLabel} onPress={olderHistory.load}
                     modifiers={[buttonStyle('borderless'), frame({ minHeight: 44 }), disabled(olderHistory.status === 'loading')]} />,
@@ -1670,9 +1725,7 @@ export function ChatSurface({
             {showShell && !transcriptOverride && <ShellCommandResults shell={shell} />}
             {/* Reserves the room the composer + fabs float over — their measured height, so the
                 newest message clears the fab column instead of hiding behind it. Doubles as the
-                scroll target:
-                anchoring THIS to the container's bottom lands on the true end of the scroll. An id
-                on the last bubble instead would park it under the composer.
+                scroll target. It reaches the end of the scroll so the last bubble clears the composer.
 
                 A real HStack, not a bare `Spacer` — SwiftUI's `Spacer` is a layout primitive, and
                 `scrollPosition(id:)` resolves against identified *views* in the target layout. */}
@@ -1680,7 +1733,7 @@ export function ChatSurface({
               modifiers={[frame({ maxWidth: Infinity, height: bottomReserve }), id(BOTTOM_ID)]}>
               <Spacer />
             </HStack>
-          </VStack>
+          </TranscriptStack>
         </ScrollView>
         </React.Profiler>
         {messages.length === 0 && !showShell && !transcriptOverride && emptyTip && !keyboardUp ? (
@@ -1745,9 +1798,10 @@ export function ChatSurface({
                     return onSubmit?.(reply ? quoteCodeSelection(text, reply.selectedText) : decisions.prepare(text), images, later, reply);
                   }}
                   shell={shell}
-                  onSteer={onSteer && (async text => {
+                  steerTurnId={stoppableTurn(messages)?.requestId}
+                  onSteer={onSteer && (async (text, expectedTurnId) => {
                     if (codeReply?.prepare(text)) throw new Error('Use Send to queue your tagged reply.');
-                    await onSteer(text);
+                    await onSteer(text, expectedTurnId);
                   })}
                   onStop={sending && !stopInNavbar ? onStop : undefined}
                   onChangeText={onChangeText}
@@ -1799,7 +1853,7 @@ export function ChatSurface({
                     <Image systemName="xmark" size={FAB_ICON_SIZE} color={ACCENT} modifiers={fabGlass()} />
                   </Button>
                 ) : null}
-                {showJumpToNewest ? <JumpToNewestFab endInView={endInView} onPress={scrollToBottom} /> : null}
+                {showJumpToNewest ? <JumpToNewestFab endInView={compactIPhoneCode ? !hasNewer : endInView} onPress={scrollToBottom} /> : null}
               </FabStack>
               <Spacer />
               <SessionFabStack

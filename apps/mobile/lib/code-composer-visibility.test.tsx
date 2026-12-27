@@ -8,6 +8,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import ts from 'typescript';
 import MarkdownIt from 'markdown-it';
 import type { ScrollGeometry, ScrollPhase } from '@expo/ui/swift-ui';
+import { useTranscriptRows } from '../components/code/use-transcript-rows';
 import { useHistoryScroll } from '../components/code/use-history-scroll';
 import type { ChatSurface as NativeChatSurface } from '@/components/native/lucidChat';
 import type { LucidComposerHandle } from '@/components/native/LucidComposer';
@@ -83,11 +84,15 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       Easing: { inOut: noOp }, Keyboard: { isVisible: () => false, addListener: () => ({ remove: noOp }) },
       Platform: { OS: android ? 'android' : 'ios', isPad }, useWindowDimensions: () => ({ width: 390 }) },
     'expo-clipboard': { setStringAsync: noOp },
+    'react-native-reanimated': { default: { View: 'AnimatedView' }, FadeIn: { duration: noOp }, useReducedMotion: () => false },
     'react-native-worklets': { scheduleOnUI: (callback: () => void) => callback() },
     '@expo/ui/swift-ui': new Proxy({
       ContextMenu: Object.assign(({ children }: React.PropsWithChildren) => children, { Items: 'MenuItems', Trigger: 'MenuTrigger' }),
       useNativeState: () => React.useRef(null),
+      LazyVStack: 'VStack',
+      withAnimation: (_animation: unknown, callback: () => void) => callback(),
     }, { get: (values, name) => Reflect.get(values, name) ?? name }),
+    '@/components/code/use-transcript-rows': { useTranscriptRows },
     '@/components/code/use-history-scroll': { useHistoryScroll },
     '@/lib/historyGap': historyGap,
     '@/lib/ui/modifiers': new Proxy({
@@ -351,6 +356,15 @@ test('iPhone Code restores the same draft when a scroll settles anywhere without
   assert.equal(f.hidden(), true);
   await f.scroll('idle', 10);
   assert.equal(f.hidden(), false, 'settling at the newest message restores the composer');
+});
+
+test('automatic following leaves the legacy iPhone Code composer visible', async t => {
+  const f = await mount(t, { nativeSelection: false });
+  const draft = f.draft();
+  await f.scroll('animating', 300);
+  assert.equal(f.hidden(), false);
+  assert.equal(f.draft(), draft);
+  assert.equal(f.hidden(f.queue()), false);
 });
 
 test('compact iPhone Code stacks the workspace switcher above session actions and reserves the measured height', async t => {
@@ -706,4 +720,27 @@ test('the reconnect gap is actionable between cached and verified rows', async t
   await f.updateHistory({ ...history, status: 'end', boundary: undefined });
   assert.deepEqual(visible(), [cached, newest]);
   assert.equal(f.draft().props.text, 'Keep this draft');
+});
+
+test('newer rows keep the rendered head while reading a full Code window', async t => {
+  const messages: Props['messages'] = Array.from({ length: 45 }, (_, index) => ({
+    id: `message-${index}`, role: 'user', text: `Message ${index}`,
+  }));
+  const f = await mount(t, { messages });
+  const hasRow = (id: string) => f.transcript().findAll(node =>
+    isHost('VStack')(node) && f.modifiers(node)?.some(modifier => modifier.name === 'id' && modifier.value === id)
+  ).length === 1;
+  assert.equal(hasRow('message-4'), false);
+  assert.equal(hasRow('message-5'), true);
+  await f.scroll('interacting', 800);
+  await f.scroll('idle', 800);
+  await f.updateHistory(undefined, [...messages, { id: 'newer', role: 'user', text: 'Newer' }]);
+  assert.equal(hasRow('message-5'), true);
+  assert.equal(hasRow('newer'), true);
+  const jump = f.jumpButton();
+  assert.ok(jump, 'incoming content offers a jump on compact iPhone');
+  await act(() => jump.props.onPress());
+  await f.flushFocus();
+  assert.equal(f.jumpButton(), undefined);
+  assert.equal(f.focus.mock.callCount(), 0);
 });

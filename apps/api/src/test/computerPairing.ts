@@ -1,4 +1,4 @@
-import { describe, it, before } from 'node:test';
+import { describe, it, before, beforeEach, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
@@ -30,6 +30,10 @@ export function registerComputerPairingTests() {
           `UPDATE users SET clerk_id = '${id}' WHERE id = '${user.id}'`,
         );
       getUser = (await import('../lib/apiKeyAuth.js')).getUserByApiKey;
+      await buildApp();
+    });
+    /** A fresh app also refills the pairing route's rate limit. */
+    const buildApp = async () => {
       const { createComputerPairingRouter } =
         await import('../routes/computerPairing.js');
       const { isAppError } = await import('../lib/errors.js');
@@ -37,8 +41,9 @@ export function registerComputerPairingTests() {
       const sockets = createNodeWebSocket({ app });
       injectWebSocket = sockets.injectWebSocket;
       app.use('*', async (c, next) => {
+        const userId = c.req.header('x-test-user') || null;
         c.set('clerkAuth', (() => ({
-          userId: c.req.header('x-test-user') || null,
+          userId, sessionId: userId && 'session_' + userId, sessionClaims: userId && { iss: 'https://clerk.harness.test' },
         })) as never);
         await next();
       });
@@ -53,9 +58,10 @@ export function registerComputerPairingTests() {
       const { createUpdateHandler } = await import('../room/updates.js');
       app.route('/api/computer-setup', computerSetupRouter);
       app.route('/api/devices', (await import('../routes/accountDevices.js')).default);
+      app.route('/api/agent-requests', (await import('../routes/repositoryRequests.js')).default);
       app.get('/api/room', createRoomHandler(sockets.upgradeWebSocket));
       app.get('/api/computer-updates', createUpdateHandler(sockets.upgradeWebSocket));
-    });
+    };
     const call = async (
       path: string,
       body?: unknown,
@@ -427,6 +433,166 @@ export function registerComputerPairingTests() {
         phone.frames.at(-1).computer?.id === 'shared-host' &&
         phone.frames.at(-1).computer?.pairedAt !== installed.body.pairedAt);
       assert.equal(recovered.socket.readyState, WebSocket.OPEN);
+    });
+
+    describe("a computer's own key", () => {
+      const listen = async (t: TestContext) => {
+        const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
+        injectWebSocket(server);
+        t.after(() => { server.close(); });
+        if (!server.listening) await once(server, 'listening');
+        const address = server.address();
+        assert.ok(address && typeof address !== 'string');
+        // A string is a luc_ key; otherwise it is the Clerk stub's user.
+        return (path: string, token: string | { clerk: string }) => {
+          const socket = new WebSocket(`ws://127.0.0.1:${address.port}${path}`, {
+            headers: typeof token === 'string' ? { Authorization: 'Bearer ' + token } : { 'x-test-user': token.clerk } });
+          const frames: any[] = [], closed: number[] = [];
+          socket.on('message', data => frames.push(JSON.parse(data.toString())));
+          socket.on('close', code => closed.push(code));
+          t.after(() => { socket.terminate(); });
+          return { socket, frames, closed };
+        };
+      };
+      const until = async (check: () => boolean | Promise<boolean>) => {
+        for (let i = 0; i < 300 && !await check(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+        assert.ok(await check(), 'expected fixture state');
+      };
+      const room = (role: 'daemon' | 'phone', device: string) =>
+        `/api/room?role=${role}&device=${device}&deviceName=Fixture&deviceKind=desktop`;
+      const updates = (role: 'supervisor' | 'phone', device: string) =>
+        `/api/computer-updates?role=${role}&device=${device}&protocol=1`;
+      const standalone = async () => {
+        const requested = await begin();
+        assert.equal((await call('/approve', { code: requested.code }, 'clerk_carol')).status, 200);
+        return requested.key as string;
+      };
+      const hostIs = async (id: string) => {
+        const { computerStore } = await import('../room/computers.js');
+        await until(async () => (await computerStore.get(CAROL.id))?.id === id);
+      };
+      const joined = (socket: { closed: number[]; frames: any[] }, type: string) =>
+        until(() => socket.closed.length > 0 || socket.frames.some(f => f.type === type));
+      const appRoutes = async (token: string | { clerk: string }) => {
+        const headers: Record<string, string> = typeof token === 'string'
+          ? { Authorization: 'Bearer ' + token } : { 'x-test-user': token.clerk };
+        const devices = await app.request('/api/devices', { headers });
+        const share = await app.request('/api/agent-requests/destinations', {
+          method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, body: '{}' });
+        return { devices: devices.status, share: share.status };
+      };
+      /** Both app sockets, the device list and repository sharing all work for this sign-in. */
+      const worksAsApp = async (receive: Awaited<ReturnType<typeof listen>>, token: string | { clerk: string }, device: string) => {
+        const phone = receive(room('phone', device), token);
+        await joined(phone, 'presence');
+        assert.deepEqual(phone.closed, []);
+        // Clerk reaches update control; a Desktop key does too.
+        const update = receive(updates('phone', device), token);
+        await joined(update, 'update_state');
+        assert.deepEqual(update.closed, []);
+        // 400: past the sign-in check, refused only for the empty body.
+        assert.deepEqual(await appRoutes(token), { devices: 200, share: 400 });
+        return { phone, update };
+      };
+
+      beforeEach(async () => {
+        await buildApp();
+        for (const table of ['computers', 'computer_credentials', 'account_devices'])
+          await db.execute(`DELETE FROM ${table} WHERE user_id = '${CAROL.id}'`);
+        // Pairing caps the rows it keeps, and this file creates many.
+        await db.execute('DELETE FROM computer_pairings');
+      });
+
+      it('cannot answer an approval by joining as a phone', async t => {
+        const key = await standalone();
+        const receive = await listen(t);
+        const daemon = receive(room('daemon', 'approval-host'), key);
+        await hostIs('approval-host');
+        const phone = receive(room('phone', 'local-program'), key);
+        await joined(phone, 'presence');
+        if (!phone.closed.length) {
+          daemon.socket.send(JSON.stringify({ type: 'approval_request', requestId: 'turn', id: 'approval' }));
+          await until(() => phone.frames.some(f => f.type === 'approval_request'));
+          phone.socket.send(JSON.stringify({ kind: 'permission', id: 'answer', targetId: 'turn', approvalId: 'approval', decision: 'allow' }));
+          await until(() => daemon.frames.some(f => f.kind === 'permission'));
+        }
+        assert.equal(daemon.frames.some(f => f.kind === 'permission'), false, "the computer's key answered an approval");
+        assert.deepEqual(phone.closed, [4401]);
+        assert.deepEqual(daemon.closed, []);
+      });
+
+      it('has no app access to updates, devices or repositories, and still runs the computer', async t => {
+        const key = await standalone();
+        const receive = await listen(t);
+        const daemon = receive(room('daemon', 'own-host'), key);
+        await hostIs('own-host');
+        const supervisor = receive(updates('supervisor', 'own-host'), key);
+        await joined(supervisor, 'update_connected');
+        const update = receive(updates('phone', 'local-program'), key);
+        await joined(update, 'update_state');
+        assert.deepEqual(update.closed, [4401]);
+        assert.deepEqual(await appRoutes(key), { devices: 401, share: 403 });
+        assert.deepEqual([daemon.closed, supervisor.closed], [[], []]);
+      });
+
+      it('stays refused after another computer replaces it', async t => {
+        const first = await standalone(), second = await standalone();
+        const receive = await listen(t);
+        const earlier = receive(room('daemon', 'first-host'), first);
+        await hostIs('first-host');
+        earlier.socket.close();
+        await until(() => earlier.closed.length > 0);
+        receive(room('daemon', 'second-host'), second);
+        await hostIs('second-host');
+        const phone = receive(room('phone', 'local-program'), first);
+        await joined(phone, 'presence');
+        assert.deepEqual(phone.closed, [4401]);
+        assert.deepEqual(await appRoutes(first), { devices: 401, share: 403 });
+      });
+
+      it('loses the app sockets it already holds when it becomes the computer', async t => {
+        const key = await standalone();
+        const receive = await listen(t);
+        const phone = receive(room('phone', 'early-program'), key);
+        const update = receive(updates('phone', 'early-program'), key);
+        await joined(phone, 'presence');
+        await joined(update, 'update_state');
+        assert.deepEqual([phone.closed, update.closed], [[], []]);
+        const daemon = receive(room('daemon', 'late-host'), key);
+        await until(() => phone.closed.length > 0 && update.closed.length > 0);
+        assert.deepEqual([phone.closed, update.closed, daemon.closed], [[4401], [4401], []]);
+      });
+
+      for (const [name, intent] of [
+        ['a marked Desktop sign-in', { desktop: true }],
+        ['a Desktop sign-in from before the marker', undefined],
+      ] as const)
+        it(`leaves ${name} working beside the computer`, async t => {
+          const computer = await standalone();
+          const receive = await listen(t);
+          receive(room('daemon', 'beside-host'), computer);
+          await hostIs('beside-host');
+          const requested = await begin(intent);
+          // An unmarked Desktop can only be approved once the computer has connected.
+          assert.equal((await call('/approve', { code: requested.code }, 'clerk_carol')).status, 200);
+          const first = await worksAsApp(receive, requested.key, 'this-desktop');
+          first.phone.socket.close();
+          first.update.socket.close();
+          await until(() => first.phone.closed.length > 0 && first.update.closed.length > 0);
+          await worksAsApp(receive, requested.key, 'this-desktop');
+        });
+
+      it('leaves a phone with a Clerk session working beside the computer', async t => {
+        const computer = await standalone();
+        const receive = await listen(t);
+        const daemon = receive(room('daemon', 'phone-host'), computer);
+        await hostIs('phone-host');
+        const { phone } = await worksAsApp(receive, { clerk: 'clerk_carol' }, 'this-phone');
+        daemon.socket.send(JSON.stringify({ type: 'approval_request', requestId: 'turn', id: 'approval' }));
+        await until(() => phone.frames.some(f => f.type === 'approval_request'));
+        phone.socket.send(JSON.stringify({ kind: 'permission', id: 'answer', targetId: 'turn', approvalId: 'approval', decision: 'allow' }));
+        await until(() => daemon.frames.some(f => f.kind === 'permission'));
+      });
     });
   });
 }

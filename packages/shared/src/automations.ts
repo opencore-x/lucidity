@@ -1,4 +1,15 @@
 import { z } from 'zod';
+import {
+  AutomationPlanInputSchema,
+  AutomationPlanSchema,
+  AutomationPlanStateSchema,
+  AutomationRunDataSchema,
+  AutomationRunSeriesSchema,
+  AutomationSeriesSchema,
+  AutomationRunEventSchema,
+  AutomationRunActionSchema,
+  AutomationChatPostSchema,
+} from './automationPlan.js';
 
 const id = z.string().min(1).max(120);
 const parseUrl = (value: string) => {
@@ -144,6 +155,9 @@ export const AutomationJobSchema = z.object({
   updatedAt: z.string().datetime(),
   input: AutomationInputSchema.optional(),
   configSignature: z.string().optional(),
+  plan: AutomationPlanSchema.optional(),
+  planState: AutomationPlanStateSchema.optional(),
+  series: AutomationSeriesSchema.optional(),
 });
 export const DesignDirectionSchema = z.object({
   id: z.string().min(1).max(40),
@@ -255,6 +269,12 @@ export const AutomationRunSchema = z.object({
   error: z.string().optional(),
   parentRunId: id.optional(),
   input: AutomationInputSchema.optional(),
+  plan: AutomationPlanSchema.optional(),
+  data: AutomationRunDataSchema.optional(),
+  series: AutomationRunSeriesSchema.optional(),
+  event: AutomationRunEventSchema.optional(),
+  actions: z.array(AutomationRunActionSchema).optional(),
+  chatPost: AutomationChatPostSchema.optional(),
   acknowledgedAt: z.string().datetime().optional(),
   directions: z.array(DesignDirectionSchema).default([]),
   tasteDraft: z.string().optional(),
@@ -306,6 +326,14 @@ export const AutomationCommandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('implement'), runId: id }),
   z.object({ action: z.literal('save-guidance'), runId: id }),
   z.object({ action: z.literal('acknowledge'), runId: id }),
+  z.object({ action: z.literal('plan'), jobId: id, plan: AutomationPlanInputSchema.nullable() }),
+  // Only asks the computer to collect a grant; the grant itself comes from the API.
+  z.object({
+    action: z.literal('approve-plan'),
+    jobId: id,
+    hash: z.string().regex(/^[a-f0-9]{64}$/),
+    enable: z.boolean().optional(),
+  }),
 ]);
 export const AutomationSnapshotSchema = z.object({
   jobs: z.array(AutomationJobSchema),

@@ -117,6 +117,17 @@ export class RuntimeStore {
     this.write(() => this.db.prepare('INSERT INTO records VALUES (?, ?, ?) ON CONFLICT(bucket,id) DO UPDATE SET value=excluded.value')
       .run(bucket, id, JSON.stringify(value)));
   }
+  /** Turns not finished yet: how many are working and how many are waiting. */
+  openRuns(): { running: number; queued: number } {
+    const rows = this.db.prepare(`SELECT state, COUNT(*) AS count FROM runs
+      WHERE command IS NOT NULL AND COALESCE(terminal,'')='' GROUP BY state`).all() as { state: string; count: number }[];
+    const count = (match: (state: string) => boolean) =>
+      rows.filter((row) => match(row.state)).reduce((total, row) => total + row.count, 0);
+    return {
+      running: count((state) => state === 'running' || state === 'accepted'),
+      queued: count((state) => state === 'queued' || state === 'held'),
+    };
+  }
   delete(bucket: string, id: string): void {
     this.write(() => this.db.prepare('DELETE FROM records WHERE bucket=? AND id=?').run(bucket, id));
   }

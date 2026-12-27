@@ -242,6 +242,8 @@ export const WorkspaceSnapshotSchema = z.object({
   checkoutRevisions: z.array(z.object({ repoId: z.string(), revision: z.string() })).optional(),
   /** Main conversations opened on a client or containing saved work. List replies only. */
   openedCheckouts: z.array(z.string()).optional(),
+  /** The newest automation result in each chat, so an open one knows to read its history again. */
+  automationPosts: z.array(z.object({ repoId: z.string(), workerId: z.string().optional(), runId: z.string() })).optional(),
   /** Last published desktop sidebar for this paired computer. Full lists only. */
   desktopOpenRepos: DesktopNavigationSchema.shape.openRepos.optional(),
   operations: z.array(WorktreeOperationSchema).optional(),

@@ -74,6 +74,11 @@ import { startLucidInvocations } from './lucidInvocations.js';
 import { repositoryId } from './automations/routing.js';
 import { AutomationStore } from './automations/store.js';
 import { AutomationService } from './automations/service.js';
+import { createGrantCollector } from './automations/approval.js';
+import { createComputerReader } from './automations/measure.js';
+import { computerSignals } from './automations/triggers.js';
+import { createDraftPr } from './automations/draftPr.js';
+import { ConnectionHistory } from './connectionHistory.js';
 import { createDeckDesigner } from './automations/designer.js';
 import { createAgentAutomation } from './automations/agent.js';
 import { importJobHistory } from './automations/history.js';
@@ -381,15 +386,50 @@ async function main(): Promise<void> {
     store: automationStore,
     providers,
   });
+  const connectionHistory = new ConnectionHistory(turnLogs.runtime);
+  connectionHistory.start();
   const agentAutomation = createAgentAutomation({
+    computer: createComputerReader({
+      history: connectionHistory,
+      openRuns: () => turnLogs.runtime.openRuns(),
+      version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+    }),
+    actions: {
+      api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+      notesPath: config.notesPath,
+      draftPr: createDraftPr((id) => {
+        const repo = resolveRepo(id, listAllowlist(config));
+        if (!repo) throw new Error('That repository is not available on this computer.');
+        return repo.root;
+      }),
+    },
     policy: repositoryPolicy,
     config,
     directory: CONFIG_DIR,
     store: automationStore,
     providers,
   });
+  const automationZone = config.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const automations = new AutomationService({
     admission,
+    signals: computerSignals({
+      history: connectionHistory,
+      api: createApiClient({ apiUrl: config.apiUrl, apiKey: config.apiKey }),
+      timezone: automationZone,
+    }),
+    validatePlan: (plan) => {
+      for (const action of plan.actions ?? []) {
+        if (action.kind === 'draft-pr' && !resolveRepo(String(action.repoId), listAllowlist(config)))
+          throw new Error('Choose a repository on this computer for the draft PR.');
+        if ((action.kind === 'add-note' || action.kind === 'draft-email') && !config.notesPath)
+          throw new Error('Set a notes folder on this computer before adding notes or email drafts.');
+      }
+      if (plan.chat && !resolveRepo(plan.chat.repoId, listAllowlist(config)))
+        throw new Error('Choose a chat from a repository on this computer.');
+    },
+    postChat: (chat, post) => workspaces.postAutomation(chat, post),
+    onTurnEnd: (listener) => turnLogs.runtime.subscribeTerminal(listener),
+    collectGrant: createGrantCollector(config),
     computerName: config.machineName,
     supportedSources: agentAutomation.supportedSources,
     validateInput: (input) => {
@@ -757,7 +797,9 @@ async function main(): Promise<void> {
         }
       },
       version: managedVersion ?? JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
-      changed: (ready, capabilities) => {
+      changed: (ready, capabilities, closeCode) => {
+        if (ready) connectionHistory.up();
+        else connectionHistory.down(closeCode);
         managed?.relayChanged(ready, capabilities);
         development?.relayChanged(ready);
         hostReads?.setRelayAvailable(ready);
@@ -820,6 +862,9 @@ async function main(): Promise<void> {
     // Evaluate repository setup per turn so a first folder scan can enable coding live.
     progressChecks,
     skipStoppedCode: request => !!agents.skipStoppedExecution(request),
+    // Only Claude keeps a turn open for background jobs.
+    turnSettings: request => JSON.stringify([workspaces.modelPreferences({ ...request, resume: undefined, provider: 'claude' }, 'claude'),
+      effectiveModelLoadouts(config).code]),
     codeOrigin: (request, phase) => {
       agents.checkRouting(request);
       return codeOrigin(request, phase);
@@ -912,6 +957,7 @@ async function main(): Promise<void> {
           send,
           signal: execution.signal,
           hold: ctx.hold,
+          onBackgroundWait: ctx.backgroundWait,
           // ProviderRouter resolves live coding defaults and records their provenance.
           modelPreferences: workspaces.modelPreferences(request, effectiveModelLoadouts(config).code[0]!.provider),
           allowInPlace: config.allowInPlace,
@@ -1059,6 +1105,7 @@ async function main(): Promise<void> {
     const drained = admission.pause();
     speech.dispose();
     const stoppedAutomations = automations.stop();
+    connectionHistory.stop();
     chatServer.close();
     branchWatcher?.stop();
     clearInterval(mergedSweep);

@@ -1392,6 +1392,7 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 .queue-header-controls { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .queue-heading-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-steering-notice { margin: 0; padding: 6px 14px 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.queue-message-note { margin: 0 0 2px; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .queue[data-collapsed='true'] .queue-heading { border-bottom: 0; }
 .queue-control { display: inline-flex; flex-shrink: 0; }
 .queue-control .icon-button { width: 26px; height: 26px; padding: 0; }

@@ -148,6 +148,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
       data-linked={prompt.agentHandoff?.continuationOf ? true : undefined}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel at={prompt.at} handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
+        {prompt.note && <p className="queue-message-note">{prompt.note}</p>}
         {prompt.delivery?.retryable && <InlineNotice className="message-delivery" text={prompt.delivery.label}
           actions={<>
             <button disabled={accountBlocked || !!pending || !workspace.writable} title="Retry sending this message." onClick={() => void run('retryDelivery', prompt.id)}>Try again</button>

@@ -78,7 +78,9 @@
 }
 .automation-overlay-row:hover:not(:disabled) { background: #ffffff0a; }
 .automation-overlay-row:focus-visible { outline-offset: -2px; }
-.automation-overlay-row:last-child { border-bottom: 0; }
+.automation-overlay-row:last-child:not(.automation-overlay-row-group > *), .automation-overlay-row-group:last-child > .automation-overlay-row { border-bottom: 0; }
+.automation-overlay-row-group { display: flex; align-items: center; }
+.automation-overlay-row-group > .automation-overlay-row { flex: 1; min-width: 0; }
 .automation-overlay-row svg { color: var(--accent); }
 .automation-overlay-row span, .automation-overlay-form p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .automation-overlay-row small, .automation-overlay-rows p, .automation-overlay-form p { color: var(--muted); font-size: 11px; }
@@ -180,3 +182,23 @@
 .automation-model-menu button { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: 5px; color: var(--text); font-size: 12px; text-align: left; }
 .automation-model-menu button svg { color: var(--accent); }
 .automation-model-effort { text-transform: capitalize; }
+
+.modal.automation-plan { width: min(640px, calc(100vw - 48px)); }
+.automation-plan .modal-body { overflow-x: hidden; font-size: 13px; user-select: text; }
+/* Only the body scrolls, so Approve stays in view however long the plan is. */
+.modal.automation-plan[open] { display: flex; flex-direction: column; overflow: hidden; }
+.automation-plan > :is(header, footer) { flex: none; }
+.automation-plan > .modal-body { min-height: 0; overflow-y: auto; }
+.automation-plan > footer p { flex: 1; min-width: 0; margin: 0; align-self: center; }
+.automation-plan h3 { margin: 16px 0 6px; font-size: 12px; font-weight: 600; }
+.automation-plan ul { margin: 0; padding-left: 18px; }
+.automation-plan section pre { max-height: 240px; margin: 8px 0; padding: 10px; overflow: auto; border: 1px solid var(--overlay-border); border-radius: 7px; font-size: 12px; }
+.automation-plan-schedule, .automation-plan .automation-plan-note { color: var(--muted); font-size: 12px; }
+.automation-plan-brief { white-space: pre-wrap; overflow-wrap: anywhere; }
+.automation-plan .automation-plan-error { color: #ffaaa4; }
+.automation-plan details { padding: 6px 0; border-top: 1px solid var(--overlay-border); }
+.automation-plan summary { cursor: pointer; }
+.automation-plan .automation-plan-chat { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 16px 0 6px; font-size: 12px; font-weight: 600; text-align: left; }
+.automation-plan-chat select { min-width: 0; font-weight: 400; }
+.automation-plan .markdown-table table { font-size: 12px; }
+.automation-plan .markdown-table :is(th, td) { min-width: 0; padding: 6px 8px; }

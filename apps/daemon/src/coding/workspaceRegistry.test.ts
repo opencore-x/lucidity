@@ -1496,3 +1496,53 @@ test('an explicit direct first chat stays direct and synthetic messages never ta
     assert.equal(f.registry.orchestration.view({ repoId, workerId: uuidv7() }).mode, 'direct');
   } finally { f.close(); }
 });
+
+test('an automation result shows in the chosen chat without becoming a message or a turn', async () => {
+  const f = fixture();
+  try {
+    const workerId = uuidv7();
+    await f.registry.command({ action: 'create', repoId: 'repo', workerId });
+    const turn = { id: uuidv7(), kind: 'code' as const, mode: 'in-place' as const, senderKind: 'human' as const, repoId: 'repo', prompt: 'Watch the disk' };
+    f.store.accept(turn);
+    const post = { runId: uuidv7(), name: 'Low disk', text: 'Build caches use most of the space.' };
+    assert.equal(f.registry.postAutomation({ repoId: 'repo' }, post).status, 'waiting');
+    assert.equal((await f.registry.command({ action: 'history', repoId: 'repo', checkout: true })).runs?.length, 1);
+    f.store.append(turn.id, { type: 'done', text: 'I will.' });
+    assert.equal(f.registry.postAutomation({ repoId: 'repo' }, post).status, 'posted');
+    assert.equal(f.registry.postAutomation({ repoId: 'repo' }, post).status, 'posted');
+
+    const history = WorkspaceSnapshotSchema.parse(await f.registry.command({ action: 'history', repoId: 'repo', checkout: true }));
+    const [asked, result, ...rest] = history.runs!;
+    assert.equal(asked!.requestId, turn.id);
+    assert.deepEqual(rest, []);
+    assert.equal(result!.prompt, '');
+    assert.equal(result!.terminated, true);
+    assert.deepEqual(result!.linkedCompletion, { handoffId: post.runId });
+    assert.match(String((result!.frames[0] as { text?: unknown }).text), /^Automation · Low disk\n\nBuild caches/);
+    // Nothing was queued or started for it.
+    assert.equal(f.store.unfinished(JSON.stringify(['code', 'repo', 'in-place'])), false);
+    assert.equal(f.store.command(result!.requestId), undefined);
+    assert.deepEqual(f.registry.snapshot().automationPosts, [{ repoId: 'repo', workerId: undefined, runId: post.runId }]);
+
+    assert.equal(f.registry.postAutomation({ repoId: 'repo', workerId }, post).status, 'posted');
+    assert.equal((await f.registry.command({ action: 'history', repoId: 'repo', workerId })).runs?.length, 1);
+    await f.registry.command({ action: 'archive', repoId: 'repo', workerId });
+    assert.deepEqual(f.registry.postAutomation({ repoId: 'repo', workerId }, { ...post, runId: uuidv7() }),
+      { status: 'skipped', detail: 'That chat is archived.' });
+    assert.equal(f.registry.postAutomation({ repoId: 'gone' }, post).status, 'skipped');
+  } finally { f.close(); }
+});
+
+test('a result that was waiting for a chat is dropped once that chat has been cleared', async () => {
+  const f = fixture();
+  try {
+    const turn = { id: uuidv7(), kind: 'code' as const, mode: 'in-place' as const, senderKind: 'human' as const, repoId: 'repo', prompt: 'Watch' };
+    f.store.accept(turn);
+    const post = { runId: uuidv7(), name: 'Low disk', text: 'Full.' };
+    assert.equal(f.registry.postAutomation({ repoId: 'repo' }, post).status, 'waiting');
+    f.store.append(turn.id, { type: 'done', text: 'Done.' });
+    await f.registry.command({ action: 'clear-history', repoId: 'repo', checkout: true, revision: '0' });
+    assert.deepEqual(f.registry.postAutomation({ repoId: 'repo' }, post), { status: 'skipped', detail: 'That chat was cleared.' });
+    assert.deepEqual((await f.registry.command({ action: 'history', repoId: 'repo', checkout: true })).runs, []);
+  } finally { f.close(); }
+});

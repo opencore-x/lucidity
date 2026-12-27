@@ -4849,3 +4849,24 @@ test('account usage binds to the open checkout and rejects late replies after ch
     assert.equal(reads.length, 2);
   } finally { await f.close(); }
 });
+
+test('the open chat reads its history again when an automation posts a result', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop();
+    await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    await until(() => !(d.workbench as any).listing && !(d.workbench as any).entries.get(d.current().id).loading);
+    const historyCount = () => f.requests.filter(r => r.kind === 'workspaces' && (r.command as any).action === 'history').length;
+    const post = (runId: string) => f.workspaceUpdate({ workers: f.workers, scope: { repoIds: ['repo', 'unused'], revision: 0 },
+      automationPosts: [{ repoId: d.current().repoId!, workerId: d.current().workerId, runId }] });
+    const runId = uuidv7(), before = historyCount();
+    post(runId);
+    await until(() => historyCount() > before);
+    await until(() => !(d.workbench as any).entries.get(d.current().id).loading);
+    const after = historyCount();
+    post(runId);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(historyCount(), after, 'the same post is not read twice');
+  } finally { await f.close(); }
+});

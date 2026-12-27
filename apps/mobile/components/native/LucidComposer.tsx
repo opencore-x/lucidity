@@ -16,6 +16,8 @@ import {
 } from '@/lib/agentCommands';
 import { useNativeTextChange } from '@/hooks/useNativeTextChange';
 import { useRouter } from 'expo-router';
+import { CodeSendButton } from './CodeSendButton';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { ComposerCard } from './ComposerCard';
 import { composerKeyboard } from '../../modules/composer-keyboard';
 import { useComputerAvailability, useComputerStore } from '@/stores/computerStore';
@@ -27,6 +29,7 @@ import * as React from 'react';
 import { AppState, useWindowDimensions } from 'react-native';
 import {
   HStack,
+  RNHostView,
   VStack,
   ZStack,
   Button,
@@ -67,7 +70,7 @@ import {
   autocorrectionDisabled,
   textInputAutocapitalization,
 } from '@/lib/ui/modifiers';
-import { effortLabel } from '@lucidity/shared';
+import { effortLabel, parseAgentCommand } from '@lucidity/shared';
 import { useColorScheme } from '@/hooks/useColorScheme';
 import {
   useDaemonConfigStore,
@@ -250,7 +253,8 @@ export const LucidComposer = React.forwardRef<
     validateReply?: (text: string) => void;
     shell?: Pick<ShellCommandsView, 'run' | 'label' | 'useHere'>;
     /** A live turn can accept text immediately instead of queueing a follow-up. */
-    onSteer?: (text: string) => Promise<void>;
+    onSteer?: (text: string, expectedTurnId?: string) => Promise<void>;
+    steerTurnId?: string;
     /** Present while a turn can be stopped; independent of whether sending is disabled. */
     onStop?: () => void;
     disabled?: boolean;
@@ -273,6 +277,7 @@ export const LucidComposer = React.forwardRef<
     validateReply,
     shell,
     onSteer,
+    steerTurnId,
     onStop,
     disabled = false,
     voice,
@@ -531,12 +536,12 @@ export const LucidComposer = React.forwardRef<
     disabled, supportsImages, images, text: () => valueRef.current, availability,
     pickerBusy: videoWork.busy, upload: videoWork.upload, cancelUpload: videoWork.cancel,
     submit: onSubmit, clear: clearDraft, notice: setNotice,
-    steer: onSteer,
+    steer: onSteer, steerTurnId,
   });
   const attachmentStatus = submission.phase === 'sending' ? 'Sending message…'
     : videoWork.status || (submission.phase === 'preparing' ? 'Preparing to send…' : '');
   const cancelAttachment = submission.phase === 'preparing' ? submission.cancel : videoWork.cancel;
-  const submit = async (intent: 'send' | 'steer' = 'send') => {
+  const submit = async (intent: 'send' | 'steer' = 'send', held?: { turnId?: string }) => {
     if (submission.isSubmitting() || disabled) return;
     setNotice(null);
     const v = valueRef.current.trim();
@@ -545,7 +550,11 @@ export const LucidComposer = React.forwardRef<
       setNotice({ text: error instanceof Error ? error.message : 'Review the message reference before sending.' });
       return;
     }
-    const command = shell && shellDraftCommand(v);
+    const command = shellDraftCommand(v);
+    if (intent === 'steer' && command !== undefined) {
+      setNotice({ text: shell ? 'Use Run command to run this shell command.' : 'Shell commands can’t be sent to the current turn.' });
+      return;
+    }
     if (command !== undefined && shell) {
       if (shellSubmission.current) return;
       const problem = !command ? 'Type a shell command after !.'
@@ -578,11 +587,11 @@ export const LucidComposer = React.forwardRef<
       images: images.length,
       ...commandCatalog,
     });
-    if (problem) {
-      setNotice({ text: problem });
+    if (problem || (intent === 'steer' && parseAgentCommand(v))) {
+      setNotice({ text: problem ?? 'Use Send to run this command.' });
       return;
     }
-    await submission.send(intent);
+    await submission.send(intent, held);
   };
 
   // The mic that opens a session: offered while the field is empty.
@@ -746,7 +755,7 @@ export const LucidComposer = React.forwardRef<
               padding({ all: 4 }),
               ...(shellMode ? [autocorrectionDisabled(), textInputAutocapitalization('never'), accessibilityLabel('Shell command')] : []),
               // Handle hardware Return natively so Shift+Return cannot also submit the draft.
-              composerKeyboard(() => submit(), () => submit('steer'), keepKeyboardFocus, !!shell),
+              composerKeyboard(() => submit(), () => submit(feature === 'code' && steerTurnId ? 'steer' : 'send'), keepKeyboardFocus, !!shell),
             ]}
           />
         )}
@@ -856,6 +865,26 @@ export const LucidComposer = React.forwardRef<
                     modifiers={micHitSlop()}
                   />
                 </Button>
+              ) : feature === 'code' ? (
+                <HStack modifiers={[padding({ all: (CONTROL_BOX - HIT_BOX) / 2 })]}>
+                  <RNHostView matchContents>
+                    <CodeSendButton
+                      key={draftKey}
+                      disabled={disabled || !!submission.phase || (shellMode && runningShell)}
+                      hasDraft={hasContent}
+                      label={submission.phase ? 'Sending message' : shellMode ? 'Run command' : 'Send message'}
+                      color={ICON_BLUE}
+                      turnId={steerTurnId}
+                      onPress={() => void submit()}
+                      onSteer={turnId => void submit('steer', { turnId })}>
+                      <Svg width={28} height={28} viewBox="0 0 28 28">
+                        <Circle cx={14} cy={14} r={13} fill={hasContent && !disabled && !submission.phase ? ICON_BLUE : MUTED_GRAY} />
+                        <Path d="M14 20V8m-5 5 5-5 5 5" fill="none" stroke="white" strokeWidth={2}
+                          strokeLinecap="round" strokeLinejoin="round" />
+                      </Svg>
+                    </CodeSendButton>
+                  </RNHostView>
+                </HStack>
               ) : (
                 <Button
                   onPress={() => submit()}

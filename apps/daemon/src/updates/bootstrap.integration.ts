@@ -141,6 +141,26 @@ test('bundled bootstrap copies the verified runtime without npm or an archive do
   assert.deepEqual(calls, [config.feedUrl, config.feedUrl, config.feedUrl]);
 }));
 
+test('an installer whose hosted agent archive was deleted still sets up from its bundled copy', () => fixture(async ({ config, catalog, fetch, calls, bundle, publish }) => {
+  config.bundledRuntime = await bundle();
+  await publish('0.11.0');
+  catalog.clients.push({ id: 'macos-0.5.0', generation: 1, platform: 'macos', appVersion: '0.5.0', protocols: [1],
+    minimumDaemon: '0.10.0', recommendedDaemon: '0.10.0', supported: false });
+  const deleted = config.release.runtimeArchives![platform]!.archiveUrl;
+  const afterCleanup = (async (input: any, init?: any) => {
+    if (String(input) !== deleted) return fetch(input, init);
+    calls.push(deleted);
+    return new Response('not found', { status: 404 });
+  }) as typeof globalThis.fetch;
+  await prepareUpdateBootstrap(config, { fetch: afterCleanup });
+  assert.equal(calls.includes(deleted), false);
+  // Without the bundled copy the same setup needs the hosted file, and fails.
+  const { bundledRuntime: _, ...download } = config;
+  await assert.rejects(prepareUpdateBootstrap({ ...download, directory: `${config.directory}-download` }, { fetch: afterCleanup }),
+    /did not return the expected archive/);
+  assert.equal(calls.includes(deleted), true);
+}));
+
 test('corrupt bundled bytes fail without falling back to npm and a repaired bundle can retry', () => fixture(async ({ config, fetch, calls, bundle }) => {
   config.bundledRuntime = await bundle();
   const file = join(config.bundledRuntime.directory, 'lucidity/dist/index.js'), original = await readFile(file);

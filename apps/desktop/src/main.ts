@@ -28,6 +28,7 @@ import { startDesktopAppUpdates } from './desktopAppUpdates.js';
 import type { AppUpdateState, AppUpdateStatus } from './appUpdates.js';
 import { DesktopConnection } from './connection.js';
 import { readWebhookRows } from './automations.js';
+import { postAutomationGrant } from './automationApproval.js';
 import { AutomationChatTransport } from './automationChat.js';
 import { RemoteWorkbench } from './workbench.js';
 import { snapshotPushes } from './snapshotPush.js';
@@ -158,6 +159,10 @@ const rendererMethods = new Set([
   'updateWorktreePlan',
   'notificationHealth',
   'automationJobs',
+  'automationPlan',
+  'automationChats',
+  'automationSetChat',
+  'automationApprove',
   'overviewSource',
   'files',
   'read',
@@ -586,6 +591,11 @@ app.whenReady().then(async () => {
           const credential = connection.auth.credential;
           return auth === 'signed-in' && account && credential ? { accountId: account.id, credential } : undefined;
         });
+      if (method === 'automationApprove') {
+        // The grant goes to the API from here, then the computer is told to collect it.
+        const grant = await postAutomationGrant(API_URL, () => ({ credential: connection.auth.credential }), input);
+        return workbench.call('automationApprove', grant);
+      }
       if (method === 'automationChatSend') return automationChat.send(input);
       if (method === 'automationChatWatch') return automationChat.watch(input);
       if (method === 'automationChatApprove') return automationChat.approve(input);

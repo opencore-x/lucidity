@@ -61,6 +61,8 @@ export interface Message {
   compacting?: boolean;
   /** The provider is retrying a failed request; shown under the orb until the turn moves on. */
   retrying?: ProviderRetry;
+  /** The reply is finished and only a background job holds the turn open. */
+  waitingOnJob?: string;
   startedAt?: number;
   finishedAt?: number;
   stopped?: boolean;
@@ -92,6 +94,8 @@ export interface QueuedPrompt {
   delivery?: Message['delivery'];
   replyTo?: ConversationSource;
   waitingForInternet?: boolean;
+  /** Why this message still waits although the agent only waits on a background job. */
+  note?: string;
   agentHandoff?: import('@lucidity/shared').AgentHandoff;
   fileNames?: string[];
   imageCount?: number;
@@ -252,6 +256,10 @@ export type RepositoryFolderScan = {
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
   publishDesktopNavigation: { input: NonNullable<Snapshot['desktopNavigation']> & { openRepos: string[] }; output: void };
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
+  automationPlan: { input: { jobId: string }; output: import('./automations.js').AutomationPlanView };
+  automationChats: { input: void; output: import('./automations.js').AutomationChatOption[] };
+  automationSetChat: { input: { jobId: string; chat: { repoId: string; workerId?: string } | null }; output: void };
+  automationApprove: { input: import('zod').input<typeof import('./automationApproval.js').ApproveAutomationSchema>; output: void };
   webhookAutomations: { input: void; output: import('./automations.js').WebhookRow[] };
   automationChatSend: { input: { scope: string; id: string; text: string; resume?: string; model?: import('@lucidity/shared').WorkspaceModelPreferences; webhook?: import('./automations.js').WebhookChatContext }; output: void };
   automationChatWatch: { input: { scope: string; id: string; seq: number }; output: void };

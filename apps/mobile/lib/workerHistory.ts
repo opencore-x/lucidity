@@ -114,6 +114,7 @@ export function workerRunMessages(
       message.note = typeof frame.message === 'string' ? frame.message : undefined;
         message.paused = frame.paused === true;
         message.waiting = frame.waiting === 'connection';
+      message.jobWait = frame.backgroundWait === true ? message.note : undefined;
     }
     if (frame.type === 'delta' && typeof frame.text === 'string') {
       message.text += frame.text;

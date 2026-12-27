@@ -124,6 +124,8 @@ export interface RunCodeTurnDeps {
   planContext?: (request: CodeTurnRequest) => string;
   /** The static workflow hash each provider session has received. Absent: send it every turn. */
   workflowSessions?: { seen(session: string): string | undefined; record(session: string, hash: string): void; forget(session: string): void };
+  /** Claude has answered and only background jobs keep this turn open. */
+  onBackgroundWait?: import('@lucidity/runtime').ExecutorRunInput['onBackgroundWait'];
   /** The owner's batch mode wording, read when each turn starts. */
   batchInstructions?: () => string;
   replyContext?: (request: CodeTurnRequest) => { text: string; images: HarnessImage[] };
@@ -437,6 +439,7 @@ export async function runCodeTurn(
       timeoutMs: null,
       // As long as Claude keeps trying on its own.
       ...(hold ? { releaseWhenOffline: { afterMs: deps.releaseOfflineAfterMs ?? 180_000 } } : {}),
+      onBackgroundWait: deps.onBackgroundWait,
     });
 
   try {

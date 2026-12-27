@@ -205,7 +205,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     if (anchored.has(run.requestId)) continue;
     let text = '', state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' = 'queued';
     let failure: string | undefined, progress: string | undefined, blocked = false, paused = false, runBatch: BatchView | undefined;
-    let offline: string | undefined;
+    let offline: string | undefined, jobWait: string | undefined;
     let failureInfo: Message['failure'];
     let providerError = false;
     let timing: import('@lucidity/shared').TurnTiming = {};
@@ -277,6 +277,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
         offline = frame.waiting === 'connection' && typeof frame.message === 'string' ? frame.message : undefined;
         runBatch = batchView(frame.batch) ?? runBatch;
         if (typeof frame.message === 'string') progress = frame.message;
+        jobWait = frame.backgroundWait === true && typeof frame.message === 'string' ? frame.message : undefined;
       }
       if (frame.type === 'delta' && typeof frame.text === 'string') { text += frame.text; state = 'running'; }
       if (frame.type === 'coding_progress' && frame.progress && typeof frame.progress === 'object' &&
@@ -325,6 +326,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
     if (waiting && (!run.submittedWhileIdle || blocked || paused || offline)) {
       if (run.prompt) queue.push({ id: run.requestId, at, replyTo: run.replyTo, ...(offline ? { waitingForInternet: true } : {}),
         ...(queuePosition === undefined ? {} : { queuePosition }),
+        ...(jobWait ? { note: jobWait } : {}),
         text: run.agentHandoff?.message ?? userContent(run, run.requestId).text, agentHandoff: run.agentHandoff, fileNames: run.fileNames, ...((run.imageCount ?? run.images?.length) ? { imageCount: run.imageCount ?? run.images?.length } : {}) });
       queuePaused ||= blocked || paused;
       queueManuallyPaused ||= paused;
@@ -340,6 +342,7 @@ export function conversationView(workspaceId: string, runs: ConversationRun[], l
       if (!waiting && queueAction !== 'steer' && !(state === 'failed' && failure && nothingProduced)) turnMessages.push({ id: `${run.requestId}:reply`, role: 'assistant', text, ...(attachments.length ? { attachments, attachmentRequestId: run.requestId } : {}), ...(decisions.length ? { decisions } : {}), provider, at: segmentAt, ...timing, canReply: run.terminated && !!text.trim(),
         compacting: !run.terminated && state === 'running' && compacting,
         ...(retry && !run.terminated && state === 'running' ? { retrying: retry } : {}),
+        ...(jobWait && !run.terminated && state === 'running' ? { waitingOnJob: jobWait } : {}),
         live: !run.terminated && state === 'running', stopped: state === 'cancelled', tools, changes });
       if (failure) turnMessages.push({ id: `${run.requestId}:error`, role: 'notice', text: failure, at: segmentAt, ...(failureInfo ? { failure: failureInfo, provider } : {}) });
       if (freshStart) turnMessages.push({ id: `${run.requestId}:fresh`, role: 'notice', text: 'The provider started a new conversation without its previous session memory.', at: segmentAt });

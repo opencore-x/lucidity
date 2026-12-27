@@ -1,4 +1,6 @@
 import { historyGapLabel, historyGapRow } from '@/lib/historyGap';
+import { useTranscriptRows } from '@/components/code/use-transcript-rows';
+import Reanimated, { FadeIn, useReducedMotion } from 'react-native-reanimated';
 import { useHistoryScroll } from '@/components/code/use-history-scroll';
 import type { OlderHistory } from '@/lib/historyPages';
 import { CodeReplyDraftPreview, SentCodeReplyReference } from '@/components/code/CodeReplyReference';
@@ -25,7 +27,7 @@ import { noteChatRender, perf } from '@/lib/perfMeter';
 import { watchFrames } from '@/lib/perfMonitor';
 import { useQueuedMessageEditing } from '@/hooks/useQueuedMessageEditing';
 import { useOutboxQueue } from '@/hooks/useOutboxQueue';
-import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages } from '@/lib/chat-transcript';
+import { canResendTurn, isActiveTurn, isPendingTurn, isQueuedTurn, transcriptMessages, stoppableTurn } from '@/lib/chat-transcript';
 import { QueueStrip } from '@/components/native/queued-messages';
 import * as React from 'react';
 import {
@@ -822,7 +824,7 @@ const LucidBubble = React.memo(function LucidBubble({
     return (
       <View style={styles.inlineRow}>
         <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
-        <Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</Text>
+        <Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait ?? `${thinkingWord}…`}</Text>
         <View style={styles.grow} />
         <ElapsedLabel secs={elapsed} />
       </View>
@@ -873,7 +875,7 @@ const LucidBubble = React.memo(function LucidBubble({
             <WorkingGlyph size={20} state="shaping" />
           </View>
         ) : null}
-        {working ? msg.compacting || retrying ? <View style={styles.inlineRow}><Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying}</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {working ? msg.compacting || retrying || msg.jobWait ? <View style={styles.inlineRow}><Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait}</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
         {abnormal ? connectionStatus : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}
@@ -1051,7 +1053,7 @@ export function ChatSurface({
   placeholder?: string;
   onSubmit?: (text: string, images?: ComposerImage[], later?: string, reply?: CodeReplyDraft) => void | false | Promise<void | false>;
   /** Send a queued message to the running turn instead of starting a later turn. */
-  onSteer?: (text: string) => Promise<void>;
+  onSteer?: (text: string, expectedTurnId?: string) => Promise<void>;
   onSteerQueued?: (lucidId: string) => Promise<void>;
   onResumeQueued?: (lucidId: string) => Promise<void>;
   onStop?: () => void;
@@ -1226,6 +1228,8 @@ export function ChatSurface({
 
   // Only the newest `limit` messages are rendered; scrolling near the top grows the window.
   // Everything is already in memory, so growing it is instant — no spinner, no fetch.
+  const codeTranscript = feature === 'code' && !transcriptOverride;
+  const reduceMotion = useReducedMotion();
   const [limit, setLimit] = React.useState(WINDOW_SIZE);
   const growingRef = React.useRef(false);
 
@@ -1235,6 +1239,7 @@ export function ChatSurface({
   // during render makes React re-run this function before it renders any children.
   const sessionKey = olderHistory?.scope ?? (feature === 'code' ? draftKey : messages[0]?.id) ?? '';
   const [windowedSession, setWindowedSession] = React.useState(sessionKey);
+  const pinnedRef = React.useRef(true);
   // Drives the jump-to-newest fab: is the tail of the transcript on screen? Deliberately NOT
   // `composerHidden`, which a transcript tap clears while the user is still scrolled far up — the
   // arrow has to survive that. Starts true so a freshly mounted transcript doesn't flash it.
@@ -1243,6 +1248,7 @@ export function ChatSurface({
     setWindowedSession(sessionKey);
     setLimit(WINDOW_SIZE);
     growingRef.current = false;
+    pinnedRef.current = true;
     // The new transcript opens at its end, so a stale "scrolled up" from the session you just
     // left would otherwise strand the jump-to-newest fab on screen until the next scroll.
     setEndInView(true);
@@ -1279,7 +1285,8 @@ export function ChatSurface({
     setHistoryHead({ session: sessionKey, id: firstId, gap: gapRow,
       anchor: gapMoved ? gapLayout.current : prepended ? firstRow.current : undefined });
   }
-  const shown = transcript.length > limit ? transcript.slice(-limit) : transcript;
+  const { shown, earlierCount } = useTranscriptRows(transcript, limit, sessionKey,
+    codeTranscript && !pinnedRef.current);
   const gapLabel = gapRow && olderHistory ? historyGapLabel(olderHistory.status) : undefined;
   const { start: startHistoryDrag, stop: stopHistoryDrag, observe: observeHistory, showControl } =
     useHistoryScroll(transcriptOverride || gapRow ? undefined : olderHistory, shown.length === transcript.length);
@@ -1289,7 +1296,7 @@ export function ChatSurface({
   // closing over them.
   const limitRef = React.useRef(limit);
   const totalRef = React.useRef(transcript.length);
-  limitRef.current = limit;
+  limitRef.current = shown.length;
   totalRef.current = transcript.length;
   const barDockedRef = React.useRef(bottomInset > 0);
   barDockedRef.current = bottomInset > 0;
@@ -1299,21 +1306,22 @@ export function ChatSurface({
   anchorBottomRef.current = !transcriptOverride;
 
   const offsetRef = React.useRef(0);
-  const pinnedRef = React.useRef(true);
+  const windowAnchor = React.useRef<typeof firstRow.current>(undefined);
   /** Content height captured the moment the window grew, so the next layout can scroll by exactly
    *  what was inserted above and leave the rows under the finger where they were. */
   const grewAtRef = React.useRef<number | null>(null);
   const contentHeight = React.useRef(0);
   const viewportHeight = React.useRef(0);
   const layoutRow = (id: string, first: boolean) => {
-    const anchor = historyHead.anchor;
-    if (!olderHistory || (!first && gapRow !== id && anchor?.id !== id)) return;
+    const anchor = windowAnchor.current ?? historyHead.anchor;
+    if ((!olderHistory && !codeTranscript) || (!first && gapRow !== id && anchor?.id !== id)) return;
     return (event: LayoutChangeEvent) => {
       const { y } = event.nativeEvent.layout;
       if (first) firstRow.current = { id, y };
       if (gapRow === id) gapLayout.current = { id, y };
       if (anchor?.id !== id || restored.current === anchor) return;
       restored.current = anchor;
+      if (windowAnchor.current === anchor) windowAnchor.current = undefined;
       if (!pinnedRef.current && y !== anchor.y)
         scrollRef.current?.scrollTo({ y: Math.max(0, offsetRef.current + y - anchor.y), animated: false });
     };
@@ -1360,7 +1368,9 @@ export function ChatSurface({
     viewportHeight.current = layoutMeasurement.height;
     observeHistory(contentOffset.y, contentSize.height, layoutMeasurement.height);
     const remaining = contentSize.height - layoutMeasurement.height - contentOffset.y;
-    pinnedRef.current = remaining <= PINNED_SLACK;
+    // Content can grow during a programmatic scroll. Only a reading gesture changes
+    // whether future messages should follow it.
+    if (!codeTranscript || scrollingRef.current) pinnedRef.current = remaining <= PINNED_SLACK;
 
     if (!pinnedRef.current && scrollingRef.current) setComposerHidden(true);
 
@@ -1381,10 +1391,11 @@ export function ChatSurface({
       limitRef.current < totalRef.current
     ) {
       growingRef.current = true;
-      grewAtRef.current = contentSize.height;
-      setLimit((n) => Math.min(n + WINDOW_STEP, totalRef.current));
+      if (codeTranscript && firstRow.current) windowAnchor.current = firstRow.current;
+      else grewAtRef.current = contentSize.height;
+      setLimit((n) => Math.min(Math.max(n, limitRef.current) + WINDOW_STEP, totalRef.current));
     }
-  }, [observeHistory]);
+  }, [codeTranscript, observeHistory]);
 
   /**
    * The manual replacement for SwiftUI's `defaultScrollAnchor('bottom')`.
@@ -1396,6 +1407,7 @@ export function ChatSurface({
    */
   const onContentSizeChange = React.useCallback((_w: number, h: number) => {
     onReady?.();
+    const mounted = contentHeight.current > 0;
     contentHeight.current = h;
     observeHistory(offsetRef.current, h, viewportHeight.current);
     const grewFrom = grewAtRef.current;
@@ -1406,13 +1418,14 @@ export function ChatSurface({
         return;
       }
     }
-    if (anchorBottomRef.current && pinnedRef.current)
-      scrollRef.current?.scrollToEnd({ animated: false });
-  }, [observeHistory, onReady]);
+    if (anchorBottomRef.current && pinnedRef.current && (!codeTranscript || !scrollingRef.current))
+      scrollRef.current?.scrollToEnd({ animated: codeTranscript && mounted && !reduceMotion });
+  }, [codeTranscript, observeHistory, onReady, reduceMotion]);
 
   const scrollToBottom = React.useCallback(() => {
-    scrollRef.current?.scrollToEnd({ animated: true });
-  }, []);
+    pinnedRef.current = true;
+    scrollRef.current?.scrollToEnd({ animated: !reduceMotion });
+  }, [reduceMotion]);
 
   const onScrollBeginDrag = React.useCallback(() => {
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
@@ -1614,13 +1627,14 @@ export function ChatSurface({
           ) : (
             shown.flatMap((m, index) => {
               const onLayout = layoutRow(m.id, index === 0);
-              const row = m.role === 'notice' ? (
-                <NoticeRow key={m.id} text={m.text} onLayout={onLayout} />
+              const bubbleLayout = codeTranscript ? undefined : onLayout;
+              const bubble = m.role === 'notice' ? (
+                <NoticeRow key={m.id} text={m.text} onLayout={bubbleLayout} />
               ) : m.role === 'user' || m.linkedAgentReply ? (
                 <UserBubble
                   attachmentMessage={m}
                   key={m.id}
-                  onLayout={onLayout}
+                  onLayout={bubbleLayout}
                   text={m.text}
                   handoff={m.agentHandoff}
                   images={m.images}
@@ -1629,7 +1643,7 @@ export function ChatSurface({
                   replyId={replyId(m)} replyToMessage={replyToMessage} openReplySource={codeReply ? openReplySource : undefined}
                 />
               ) : (
-                <View key={m.id} style={{ gap: 12 }} onLayout={onLayout}>
+                <View key={m.id} style={{ gap: 12 }} onLayout={bubbleLayout}>
                   <LucidBubble
                     msg={m}
                     scheme={scheme}
@@ -1643,6 +1657,12 @@ export function ChatSurface({
                     active={isActiveTurn(m)} readOnly={readOnly} dark={dark} /> : null}
                 </View>
               );
+              const row = codeTranscript ? (
+                <Reanimated.View key={m.id} onLayout={onLayout}
+                  entering={index < earlierCount && !reduceMotion ? FadeIn.duration(180) : undefined}>
+                  {bubble}
+                </Reanimated.View>
+              ) : bubble;
               return m.id === gapRow && gapLabel && olderHistory ? [
                 <Pressable key="history-gap" accessibilityRole="button" onPress={olderHistory.load}
                   disabled={olderHistory.status === 'loading'}
@@ -1755,7 +1775,11 @@ export function ChatSurface({
                 placeholder={placeholder ?? ''}
                 validateReply={codeReply?.prepare}
                 onSubmit={(text, images, later) => onSubmit?.(text, images, later, codeReply?.prepare(text))}
-                onSteer={onSteer}
+                steerTurnId={stoppableTurn(messages)?.requestId}
+                onSteer={onSteer && (async (text, expectedTurnId) => {
+                  if (codeReply?.prepare(text)) throw new Error('Use Send to queue your tagged reply.');
+                  await onSteer(text, expectedTurnId);
+                })}
                 onStop={sending ? onStop : undefined}
                 onChangeText={onChangeText}
                 voice={voice}

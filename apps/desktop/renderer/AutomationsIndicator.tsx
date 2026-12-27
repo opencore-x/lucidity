@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Clock, Eraser, LoaderCircle, Square, Webhook, Zap } from 'lucide-react';
+import { ArrowUp, Clock, Eraser, LoaderCircle, MessageSquare, Square, Webhook, Zap } from 'lucide-react';
 import { computerAvailability } from '@lucidity/shared';
 import type { ConnectionView } from '../src/protocol';
 import { automationRowPrompt, automationScope, webhookRowPrompt } from '../src/automationChat';
@@ -7,6 +7,7 @@ import { webhookStatus } from '../src/automations';
 import { acceleratorLabel, desktopCommands } from '../src/commands';
 import { api } from './api';
 import { AutomationModelPicker } from './AutomationModelPicker';
+import { AutomationPlanDialog } from './AutomationPlanDialog';
 import { MessageMarkdown } from './MessageMarkdown';
 import { Popover } from './Popover';
 import { ThinkingOrb } from './ThinkingOrb';
@@ -126,17 +127,24 @@ function AutomationOverlay({ chat, rows, online, choosesModel, canSend, unavaila
   const shortcut = acceleratorLabel(desktopCommands.toggleAutomations.accelerator,
     api?.platform ?? (navigator.platform.includes('Mac') ? 'darwin' : 'linux'));
   const date = (value?: string | null) => value ? new Date(value).toLocaleString() : undefined;
+  const [reviewing, setReviewing] = useState<string>();
   return <div className="automation-overlay-layout" data-wide={showTranscript || undefined}>
+    {reviewing && <AutomationPlanDialog key={reviewing} jobId={reviewing} online={online}
+      onChanged={refresh} onClose={() => setReviewing(undefined)} />}
     <div className="automation-overlay-list">
     <div className="automation-overlay-heading">
       <strong className="automation-overlay-title"><Zap size={14} aria-hidden="true" />Automations</strong>
       {loading && <span className="automation-spinner" role="status"><LoaderCircle size={14} aria-hidden="true" /><span className="sr-only">Loading automations</span></span>}
     </div>
     <div className="automation-overlay-rows" aria-label="Saved automations">
-      {computerRows.map(job => <button type="button" className="automation-overlay-row" key={job.id} title={date(job.latestRun)}
-        onClick={() => ask(automationRowPrompt(job.name, job.status))}>
-        <Clock size={14} aria-hidden="true" /><span title={job.name}>{job.name}</span><small>{job.status}</small>
-      </button>)}
+      {computerRows.map(job => <div className="automation-overlay-row-group" key={job.id}>
+        <button type="button" className="automation-overlay-row" title={date(job.latestRun)}
+          onClick={() => job.plan ? setReviewing(job.id) : ask(automationRowPrompt(job.name, job.status))}>
+          <Clock size={14} aria-hidden="true" /><span title={job.name}>{job.name}</span><small>{job.status}</small>
+        </button>
+        {job.custom && !job.plan && <button type="button" className="automation-overlay-tool" aria-label={`Choose where ${job.name} posts results`}
+          title="Post results in a chat" onClick={() => setReviewing(job.id)}><MessageSquare size={14} aria-hidden="true" /></button>}
+      </div>)}
       {webhookRows.map(rule => {
         return <button type="button" className="automation-overlay-row" key={rule.id} title={date(rule.lastDeliveryAt)}
           onClick={() => ask(webhookRowPrompt(rule), rule.id)}>

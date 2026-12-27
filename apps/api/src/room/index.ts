@@ -20,7 +20,7 @@ import {
   type ComputerRuntime,
 } from '@lucidity/shared';
 import { computerStore, type ComputerStore } from './computers.js';
-import { trackCredential, credentialEpoch } from './credentialSockets.js';
+import { trackCredential, credentialEpoch, trackAppSocket, appEpoch, disconnectAppSockets } from './credentialSockets.js';
 import { CaptureBridge } from './captureBridge.js';
 import { refuseSocket, relayLimits, type RelayLimits } from './limits.js';
 import { closeUpdateAccountConnections, closeUpdateConnections, hostReadUpdateReady, sweepUpdateConnections, updateWorkState } from './updates.js';
@@ -79,6 +79,10 @@ const defaultAuthenticate: RoomAuthenticator = async (c) => {
     const { devicePrincipal } = await import('../lib/devicePrincipal.js');
     const auth = devicePrincipal(c);
     if (c.req.query('role') === 'phone' && auth?.authKind === 'api-key') return null;
+    if (c.req.query('role') !== 'daemon' && auth?.authKind === 'credential') {
+      const { isComputerKey } = await import('../lib/computerHostAuth.js');
+      if (await isComputerKey(user.id, auth.principal)) return null;
+    }
     let verifiedCodeDevice: string | undefined, verifiedCodeHost: string | undefined;
     if (auth && c.req.query('role') !== 'daemon') {
       const { registerDevice, deviceRegistrationProofs } = await import('../lib/accountDevices.js');
@@ -346,7 +350,7 @@ export function createRoomHandler(
   return upgradeWebSocket(async (c) => {
     const deviceGeneration = deviceEpoch();
     const credential = c.req.header('Authorization')?.slice(7);
-    const epoch = credentialEpoch(credential);
+    const epoch = credentialEpoch(credential), appKeyEpoch = appEpoch(credential);
     const deletionEpoch = accountEpoch;
     limits.admitNetwork(c);
     const user = await authenticate(c);
@@ -419,6 +423,8 @@ export function createRoomHandler(
                 await registerDevice(userId, auth, { installationId: current.id, name: current.name, kind: 'desktop', appVersion: (runtime ?? runtimes.get(userId))?.appVersion }, 'computer', proofs);
               }
             });
+            // This key is now a computer's, so anything it opened as an app ends.
+            if (host?.kind === 'credential') disconnectAppSockets(host.hash);
           } else await computers.observe(userId, current.id, current.name);
           if (registry.peer(userId, 'daemon') !== joined) return;
           if (runtime) {
@@ -469,6 +475,13 @@ export function createRoomHandler(
           if (epoch !== credentialEpoch(credential)) {
             refuseSocket(ws, 4401, 'Computer disconnected');
             return;
+          }
+          if (role === 'phone') {
+            trackAppSocket(credential, ws.raw);
+            if (appKeyEpoch !== appEpoch(credential)) {
+              refuseSocket(ws, 4401, 'unauthorized');
+              return;
+            }
           }
         }
         // Turned away because another device holds the room: `join` has already told it so
