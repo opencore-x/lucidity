@@ -6,7 +6,7 @@ A message that reaches the computer without going through the relay is admitted 
 
 Only the device holding Code control. The relay decides who that is and tells the computer, and it sends a change of holder before it forwards anything from the new one, so the old device loses both routes together. While the computer's relay socket is down or silent, the device named last keeps control. Once the socket reopens, nobody holds control until the computer has registered and the relay has named someone, because the relay can already forward another device's message in that gap.
 
-If only that device's relay link drops while the computer stays connected, the relay names nobody and direct sends wait until it names someone again.
+If only that device's relay link is lost while the computer stays connected, the relay keeps naming it, under the same generation, for five minutes or until another device takes control. That covers only a socket that ended without a close frame. A clean close, removing or signing out the device, unpairing, deleting the account, or a changed release or protocol ends it at once. Five minutes rides over several reconnects (the heartbeat reaps a dead socket in 15 s and clients back off to about 30 s) and is the longest a device that signed out while offline, which the relay never hears about, could keep direct control. This is relay behaviour, behind `LUCIDITY_RELAY_CODE_CONTROLLER`, so it needs an API release.
 
 ## Answers
 

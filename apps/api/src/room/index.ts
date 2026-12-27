@@ -133,6 +133,7 @@ export const refreshDevicePresence = async (userId: string) => { await refreshPr
 let liveComputerIdentity: ((userId: string) => string | undefined) | undefined;
 export let hostReadRuntime: ((userId: string, computerId: string) => ComputerRuntime | undefined) | undefined;
 let removeLiveComputer: ((userId: string) => void) | undefined;
+let forgetCodeController: ((userId: string) => void) | undefined;
 export const disconnectRoomComputer = (userId: string) => removeLiveComputer?.(userId);
 export const liveComputerSetupState = (userId: string) => ({
   computerId: liveComputerIdentity?.(userId),
@@ -152,6 +153,7 @@ let accountEpoch = 0;
 export function closeAccountConnections(userId: string): void {
   accountEpoch++;
   closeUpdateAccountConnections(userId);
+  forgetCodeController?.(userId);
   registry.forgetAccount(userId);
   codingActivityRelay.forget(userId);
 }
@@ -267,6 +269,7 @@ export function createRoomHandler(
   const codeControllers = codeControl.enabled ? new RelayCodeControllerPublisher(registry,
     (id, binding, access) => canRoute(id, binding.computerId) && matchesCodeControllerRuntime(runtimes.get(id), binding) &&
       !!access.releaseId && codeControl.ready(id, binding.computerId, access.installationId, access.releaseId, binding.version, binding.protocol)) : undefined;
+  forgetCodeController = userId => codeControllers?.forget(userId);
   const expanded = new WeakSet<object>();
   const presenceReads = new Map<string, symbol>();
   const pushPresence = async (userId: string) => {
@@ -341,6 +344,7 @@ export function createRoomHandler(
     removeLiveComputer = userId => {
       const current = registry.peer(userId, 'daemon');
       if (current) codeControllers?.detach(userId, current);
+      codeControllers?.forget(userId);
       const daemon = registry.detachComputer(userId);
       if (daemon) codingActivityRelay.disconnect(userId, daemon);
       runtimes.delete(userId);
@@ -773,7 +777,7 @@ export function createRoomHandler(
         }
       },
 
-      onClose() {
+      onClose(evt) {
         stopObservingSetup?.();
         if (userId && role && joined) {
           if (role === 'daemon' && registry.peer(userId, role) === joined) {
@@ -782,7 +786,7 @@ export function createRoomHandler(
             codingActivityRelay.disconnect(userId, joined);
           }
           registry.leave(userId, role, joined);
-          if (role === 'phone') codeControllers?.publish(userId);
+          if (role === 'phone') { codeControllers?.dropped(userId, joined, evt.code); codeControllers?.publish(userId); }
           void pushPresence(userId); // daemon dropped → tell the phone it's offline
         }
       },

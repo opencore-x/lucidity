@@ -125,6 +125,17 @@ test('a phone that held control when the daemon dropped keeps it, and a returned
   assert.equal(await f.writes.route(target), undefined, 'the earlier grant belongs to an earlier tenure');
 });
 
+test('when only Desktop loses the relay, it keeps control and sends from this Mac', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  f.desktopLost();
+  await until(() => !f.client.connected, 'Desktop to drop');
+  await f.send(f.workers[0]!);
+  await until(() => f.acceptedAt.size === 1, 'acceptance from this Mac', 15_000);
+  assert.deepEqual(f.relayed, []);
+  f.takeControlOnPhone();
+  assert.equal(await f.writes.route({ repoId: f.repoId, workerId: f.workers[0]! }), undefined, 'a phone takes it away');
+});
+
 for (const [name, revoke] of [
   ['sign-out', (f: Fixture) => f.signOut()],
   ['unpairing', async (f: Fixture) => { (await import('node:fs')).rmSync(`${f.root}/config.json`); }],
