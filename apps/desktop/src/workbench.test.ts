@@ -2662,6 +2662,30 @@ test('linked reply state disables queued steering and a stale click leaves the m
   } finally { await f.close(); }
 });
 
+test('a running agent reply without a steering block accepts the queued prompt', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    const linked = uuidv7(), continuationOf = uuidv7();
+    const prompt = `Another agent replied: "Reviewer", request ${continuationOf}.`;
+    f.accept({ id: linked, prompt }, 'queued');
+    f.runs.get(linked)!.agentHandoff = { sender: 'Lucidity', message: prompt, continuationOf };
+    f.append(linked, { type: 'queue_state', state: 'running' });
+    await until(() => d.current().activeTurnId === linked && !!d.current().canSteerQueued);
+    assert.equal(d.current().queueSteeringBlocked, undefined);
+
+    await d.workbench.call('send', { workspaceId, text: 'Use this new instruction' });
+    await until(() => d.current().queue.length === 1);
+    const promptId = d.current().queue[0]!.id;
+    await d.workbench.call('steerQueued', { workspaceId, promptId, expectedActiveId: linked });
+    const result = f.requests.find(request => request.kind === 'queue-control');
+    assert.deepEqual([result?.action, result?.targetId, result?.activeId], ['steer', promptId, linked]);
+    assert.equal(d.current().messages.filter(message => message.text === 'Use this new instruction').length, 1);
+  } finally { await f.close(); }
+});
+
 test('queued steering rejects observers, other conversations, held queues, old hosts and ended turns', async () => {
   const f = await fixture();
   try {

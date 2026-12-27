@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { uuidv7 } from 'uuidv7';
-import { AgentMessageCommandSchema, ParticipantIdentitySchema, type ParticipantIdentity, type AgentExecutionSettings, type AgentInitialSettings, type AgentMessage, type AgentModelOption, type CodeRequest, type WorkspaceRun } from '@lucidity/shared';
+import { AgentMessageCommandSchema, parseAgentCommand, ParticipantIdentitySchema, type ParticipantIdentity, type AgentExecutionSettings, type AgentInitialSettings, type AgentMessage, type AgentModelOption, type CodeRequest, type WorkspaceRun } from '@lucidity/shared';
+import { STEER_UNAVAILABLE } from '../agentControls.js';
 import { canNameWorker } from './workerNamingTurn.js';
 import { cancellationStatus, type StopAttribution } from './turnCancellation.js';
 import { initialAgentSettings, validateAgentSettings } from './agentSettings.js';
@@ -32,6 +33,7 @@ const runningTurns = 'agent-current-turn';
 const exchangeEvidence = 'agent-exchange-evidence';
 const exchangeSourceEvidence = 'agent-exchange-source-evidence';
 const budgetError = new Error(exchangeStopMessage('budget'));
+const humanInstruction = 'Lucidity received this request from the person. The automatic exchange limits no longer apply to this turn. Ordinary permissions and approvals still apply.';
 /** A sent message that joined the target's running turn, keyed by message, valued by that turn. */
 const steeredInto = 'agent-steered';
 const reports = (sourceId: string) => `agent-completions:${sourceId}`;
@@ -48,6 +50,12 @@ export class AgentMessages {
    * handed it again. Kept in memory: after a restart the turn is delivered, never dropped. */
   private readonly seen = new Set<string>();
   private readonly guard: ExchangeGuard;
+  // Authority belongs to a live execution. Durable receipts still record delivery,
+  // but a restarted daemon must never restore this permission.
+  private readonly linkedSteering = new Map<string, {
+    humanJoined: boolean;
+    steer: (prompt: string, deliver: (text: string) => Promise<void>) => Promise<void>;
+  }>();
   private readonly evidenceReaders = new Map<string, () => ExchangeEvidence | undefined>();
   private admitting?: { id: string; chainId: string; round: number; parentTurn?: string; origins?: unknown; evidence?: ExchangeEvidence };
   constructor(private readonly deps: {
@@ -207,11 +215,18 @@ export class AgentMessages {
 
   /** The exchange a send from this conversation continues, read from the turn it is running.
    * A turn a person started has none, so its sends open new exchanges. */
-  private sendingExchange(conversationId: string) {
+  private currentExchange(conversationId: string) {
     const turnId = this.deps.store.get<string>(runningTurns, conversationId);
     const turn = turnId ? this.deps.store.command(turnId) : undefined;
     if (turn?.kind !== 'code') return undefined;
     return this.exchangeFor(turn);
+  }
+
+  async steerLinkedReply(turnId: string, prompt: string, deliver: (text: string) => Promise<void>): Promise<void> {
+    const live = this.linkedSteering.get(turnId);
+    if (!live) throw new Error(STEER_UNAVAILABLE);
+    if (parseAgentCommand(prompt)) throw new Error('Send commands after the current response finishes.');
+    await live.steer(prompt, deliver);
   }
 
   private exchangeFor(turn: CodeRequest) {
@@ -241,7 +256,7 @@ export class AgentMessages {
   }
 
   /** The round a new message would take, or why it cannot be sent. */
-  private nextRound(exchange: NonNullable<ReturnType<AgentMessages['sendingExchange']>>, targetId: string, continuation: boolean) {
+  private nextRound(exchange: NonNullable<ReturnType<AgentMessages['currentExchange']>>, targetId: string, continuation: boolean) {
     if (exchange.linked === 'continuation') throw new Error('An authorized continuation cannot start another handoff. Nothing was sent.');
     if (exchange.linked === 'reply' && (targetId !== exchange.repliedBy || continuation))
       throw new Error('A delivered reply can only be followed up with the agent that sent it, without a continuation. Nothing was sent. Ask the person first.');
@@ -306,12 +321,48 @@ export class AgentMessages {
     const scopedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
     let failure: string | undefined;
     let finished = false;
+    let budgetActive = true;
+    const endBudget = () => {
+      if (!budgetActive) return;
+      this.guard.end(exchange.id);
+      clearTimeout(timer);
+      budgetActive = false;
+    };
+    if (request.agentContinuationOf) {
+      const live = {
+        humanJoined: false,
+        steer: async (prompt: string, deliver: (text: string) => Promise<void>) => {
+          if (finished || scopedSignal.aborted || this.deps.store.status(request.id).terminated ||
+              (budgetActive && this.guard.status(exchange.id, exchange.round).remainingMs === 0))
+            throw new Error(STEER_UNAVAILABLE);
+          try {
+            await deliver(live.humanJoined ? prompt : `${humanInstruction}\n\n${prompt}`);
+          } catch (error) {
+            if (scopedSignal.aborted && error instanceof Error && error.name === 'AbortError')
+              throw new Error(STEER_UNAVAILABLE);
+            throw error;
+          }
+          // A provider can acknowledge after the turn has ended. Delivery still
+          // counts, but it cannot change the permissions of a finished turn.
+          if (finished || scopedSignal.aborted || live.humanJoined) return;
+          try {
+            endBudget();
+            live.humanJoined = true;
+          } catch (error) {
+            // The message reached the provider. A storage error cannot authorize
+            // new sends or turn an accepted delivery into a retry.
+            console.error('[agent-exchange] could not release the exchange budget:', (error as Error).message);
+          }
+        },
+      };
+      this.linkedSteering.set(request.id, live);
+    }
     const evidence = () => actor ? { participant: actor, before, after: path ? tree(path) : undefined, failure } : undefined;
     this.evidenceReaders.set(request.id, evidence);
     return {
       signal: scopedSignal,
       observe: (event: Record<string, unknown>) => {
-        if (event.type === 'cancelled' || event.code === 'interrupted_unknown' || event.code === 'agent_exchange_interrupted')
+        if (budgetActive && (event.type === 'cancelled' || event.code === 'interrupted_unknown' || event.code === 'agent_exchange_interrupted'))
           this.guard.stop(exchange.id, this.budgetFailure(scopedSignal) ? 'budget' : 'interrupted');
         if (event.type === 'tool_call' && event.phase === 'end' && event.outcome === 'failed') {
           if (event.name === 'Bash' || event.name === 'Shell') failure = 'tool:shell';
@@ -319,22 +370,23 @@ export class AgentMessages {
         }
         if (event.type === 'error' && (event.kind === 'busy' || event.kind === 'connection' || event.kind === 'context_full'))
           failure = `provider:${event.kind}`;
-        if (event.type === 'error' && (event.kind === 'sign_in' || event.kind === 'usage_limit' || event.kind === 'model_unavailable'))
+        if (budgetActive && event.type === 'error' && (event.kind === 'sign_in' || event.kind === 'usage_limit' || event.kind === 'model_unavailable'))
           this.guard.stop(exchange.id, 'blocked');
       },
-      approval: () => this.guard.stop(exchange.id, 'approval'),
+      approval: () => { if (budgetActive) this.guard.stop(exchange.id, 'approval'); },
       finish: () => {
         if (finished) return;
         finished = true;
         clearTimeout(timer);
+        this.linkedSteering.delete(request.id);
         this.evidenceReaders.delete(request.id);
         try {
           if (controller.signal.aborted) this.guard.stop(exchange.id, 'budget');
-          else if (signal?.aborted) this.guard.stop(exchange.id, 'interrupted');
+          else if (budgetActive && signal?.aborted) this.guard.stop(exchange.id, 'interrupted');
           const observed = request.agentMessage && evidence();
           if (observed) this.deps.store.set(exchangeEvidence, request.id, observed);
         } finally {
-          this.guard.end(exchange.id);
+          endBudget();
         }
       },
     };
@@ -386,7 +438,7 @@ export class AgentMessages {
     const command = AgentMessageCommandSchema.parse(input);
     const source = this.resolve(command.sourceId);
     if (command.action === 'finish-exchange') {
-      const exchange = this.sendingExchange(source.conversationId);
+      const exchange = this.currentExchange(source.conversationId);
       if (!exchange || this.deps.store.status(exchange.turnId).terminated)
         throw new Error('This conversation has no running linked exchange to finish.');
       const turn = this.deps.store.command(exchange.turnId);
@@ -485,7 +537,8 @@ export class AgentMessages {
       return this.assignment(source, target, command.assign, this.read(source.id, command.requestId, 0));
     }
     const sendingTurn = this.deps.store.get(runningTurns, source.conversationId);
-    const exchange = this.sendingExchange(source.conversationId);
+    const exchange = typeof sendingTurn === 'string' && this.linkedSteering.get(sendingTurn)?.humanJoined
+      ? undefined : this.currentExchange(source.conversationId);
     if (exchange && command.steer)
       throw new Error('Automatic follow-ups need their own queued turn so the exchange budget can be enforced.');
     const followUp = () => exchange ? this.nextRound(exchange, target.id, !!command.continuation) : 1;

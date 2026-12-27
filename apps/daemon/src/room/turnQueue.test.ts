@@ -58,13 +58,14 @@ function fixture(admission?: WorkAdmission, lanes?: LaneQueue, codeOrigin?: Code
   const jobs = new Map<string, { released: number; report?: (release?: BackgroundRelease) => void; stopped?: number }>();
   const settings = { value: 'default' };
   const queues: DurableTurnQueue[] = [];
-  const create = (steer?: (id: string, prompt: string, images?: CodeRequest['images']) => Promise<void>) => {
+  type Steer = (id: string, prompt: string, images?: CodeRequest['images']) => Promise<void>;
+  const create = (steer?: Steer, steerLinkedReply?: Steer) => {
     const queue = new DurableTurnQueue({
       dir: logs.queueDirectory(),
       logs,
       lanes: lanes ?? new LaneQueue(),
       admission, codeOrigin,
-      steer,
+      steer, steerLinkedReply,
       settings: () => settings.value,
       sendRaw: (frame) => {
         if (phoneConnected) received.push(frame);
@@ -376,6 +377,27 @@ test('a queued human instruction keeps its own turn after an automatic reply', a
     assert.equal(f.logs.read(human.id).frames.find(frame => frame.type === 'queue_state' && frame.state === 'running')?.steeringBlocked,
       undefined, 'normal turns do not inherit the linked reply restriction');
   } finally { f.close(); }
+});
+
+test('an authenticated queue action cannot promote an automatic message into a linked reply', async () => {
+  const f = fixture(), gate = deferred();
+  try {
+    const q = f.create(undefined, async () => assert.fail('Only a human message can join'));
+    const reply = { ...request(), senderKind: 'agent' as const, agentContinuationOf: uuidv7() };
+    const agent = { ...request(reply.id), senderKind: 'agent' as const };
+    const marked = request(reply.id);
+    const untrusted = request(reply.id);
+    f.logs.runtime.set('queue-markers', marked.id, true);
+    f.gates.set(reply.id, gate);
+    for (const item of [reply, agent, marked, untrusted]) q.enqueue(item);
+    await until(() => f.calls.length === 1);
+    await assert.rejects(q.control(agent.id, 'steer', reply.id, true), { reason: 'linked-reply' });
+    await assert.rejects(q.control(marked.id, 'steer', reply.id, true), { reason: 'linked-reply' });
+    await assert.rejects(q.control(untrusted.id, 'steer', reply.id), { reason: 'linked-reply' });
+    for (const item of [agent, marked, untrusted]) assert.equal(await q.cancelUnstarted(item.id), true);
+    gate.resolve();
+    await until(() => f.logs.read(reply.id).terminated);
+  } finally { gate.resolve(); f.close(); }
 });
 
 test('steering owns the queued message even when the active turn finishes before acknowledgement', async () => {

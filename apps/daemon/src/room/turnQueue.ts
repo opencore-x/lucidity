@@ -1,4 +1,5 @@
-import type { BackgroundRelease } from '@lucidity/runtime';
+import { CodexRpcError, SteeringDeliveryUnknown, type BackgroundRelease } from '@lucidity/runtime';
+import { STEER_UNAVAILABLE, type AgentControls } from '../agentControls.js';
 import { isOrdinaryCodeTraceRequest, separateTurnBlocksDraft, separateTurnMessage, type SeparateTurnReason } from '@lucidity/shared';
 import { daemonCodeTrace } from '../codeTurnTrace.js';
 import {
@@ -26,7 +27,7 @@ export class QueuedSteeringUnavailable extends Error {
   constructor(readonly reason: 'linked-reply' | 'turn-changed', message: string) { super(message); }
 }
 
-function linkedReply(request: Request | undefined) {
+function linkedReply(request: HarnessRequest | undefined) {
   return request?.kind === 'code' && !!request.agentContinuationOf;
 }
 
@@ -133,6 +134,7 @@ export class DurableTurnQueue {
       execute: (request: Request, hold?: TurnHold, backgroundWait?: (release?: BackgroundRelease) => void) => Promise<void>;
       /** Without this, a turn that cannot reach its provider fails as before. */
       offline?: OfflineOptions;
+      steerLinkedReply?: AgentControls['steer'];
       steer?: (targetId: string, prompt: string, images?: Request['images']) => Promise<void>;
       /** The model and related choices this message would run with, as one comparable value. */
       settings?: (request: Code) => string;
@@ -396,7 +398,7 @@ export class DurableTurnQueue {
     return {
       type: 'queue_state',
       state: entry.state === 'running' ? 'running' : 'queued',
-      ...(entry.state === 'running' && linkedReply(entry.request) ? { steeringBlocked: 'linked-reply' as const } : {}),
+      ...(entry.state === 'running' && linkedReply(entry.request) && !this.deps.steerLinkedReply ? { steeringBlocked: 'linked-reply' as const } : {}),
       ...(position === undefined ? {} : { queuePosition: position }),
       ...(restriction ? { separateTurn: restriction } : {}),
       paused: this.paused(entry.request),
@@ -656,7 +658,7 @@ export class DurableTurnQueue {
                 });
                 if (daemonCodeTrace.enabled && isOrdinaryCodeTraceRequest(current.request)) daemonCodeTrace.first(id, 'queue_started');
                 this.publish(id, { type: 'queue_state', state: 'running',
-                  ...(linkedReply(current.request) ? { steeringBlocked: 'linked-reply' } : {}),
+                  ...(linkedReply(current.request) && !this.deps.steerLinkedReply ? { steeringBlocked: 'linked-reply' } : {}),
                   ...(current.request.kind === 'code' ? { batch: this.batchView(turnLane(current.request)) } : {}) });
                 await this.deps.execute({
                   ...current.request,
@@ -912,6 +914,7 @@ export class DurableTurnQueue {
     id: string,
     action: 'cancel' | 'steer' | 'pause' | 'resume' | 'batch-on' | 'batch-off' | 'batch-auto',
     activeId?: string,
+    authenticatedHuman = false,
   ): Promise<void> {
     const entry = this.entries.get(id);
     if (!entry) throw new Error('This message is not in the computer queue.');
@@ -951,11 +954,9 @@ export class DurableTurnQueue {
       const restriction = separateTurn(entry.request);
       if (restriction) throw new Error(separateTurnMessage(restriction));
       if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');
-      if (!activeId || !this.deps.steer)
+      if (!activeId)
         throw new Error('There is no active turn to influence.');
       const active = this.entries.get(activeId);
-      if (linkedReply(active?.request))
-        throw new QueuedSteeringUnavailable('linked-reply', 'An agent reply is running. Your message will stay queued for its own turn.');
       if (
         active
           ? !sameConversation(active.request, entry.request) ||
@@ -969,6 +970,12 @@ export class DurableTurnQueue {
       // message must preserve its speed and exact Fast binding. A worker's
       // initial turn can be running outside the queue, with only a receipt.
       const target = active?.request ?? this.deps.logs.runtime.command(activeId);
+      const linked = linkedReply(target);
+      if (linked && (!this.deps.steerLinkedReply || !authenticatedHuman || !personal(entry.request) ||
+           this.deps.logs.runtime.get('queue-markers', id)))
+        throw new QueuedSteeringUnavailable('linked-reply', 'An agent reply is running. Your message will stay queued for its own turn.');
+      const steer = linked ? this.deps.steerLinkedReply : this.deps.steer;
+      if (!steer) throw new Error('There is no active turn to influence.');
       const runningFast = target?.kind === 'code' ? target.fastMode : undefined;
       const queuedFast = entry.request.kind === 'code' ? entry.request.fastMode : undefined;
       if (runningFast?.provider !== queuedFast?.provider || runningFast?.model !== queuedFast?.model)
@@ -979,10 +986,22 @@ export class DurableTurnQueue {
         throw new Error('Cannot verify the active turn’s Git origin. The message will stay queued.');
       this.save({ ...entry, state: 'steering' });
       try {
-        await this.deps.steer(activeId, entry.request.prompt, this.deps.logs.runtime.images(entry.request));
+        await steer(activeId, entry.request.prompt, this.deps.logs.runtime.images(entry.request));
       } catch (error) {
-        this.save(entry);
+        if (linked && (error instanceof SteeringDeliveryUnknown ||
+            (error instanceof CodexRpcError && error.method === 'turn/steer' && error.failure !== 'rejected'))) {
+          // A timeout or disconnect can follow delivery. Keep the row for
+          // review instead of replaying the input as an independent turn.
+          this.save({ ...entry, state: 'held', blockedBy: activeId });
+          this.confirm(id);
+          throw new Error('Could not confirm delivery. This message is held for review.');
+        }
+        // A refused human correction remains a normal queued message even if
+        // the automatic predecessor fails at its exchange deadline.
+        this.save(linked && link(entry).afterRequestId === activeId ? this.afterLoss(entry, activeId) : entry);
         this.wake();
+        if (linked && error instanceof Error && error.message === STEER_UNAVAILABLE)
+          throw new QueuedSteeringUnavailable('turn-changed', 'That turn ended. Your message is still queued.');
         throw error;
       }
     }

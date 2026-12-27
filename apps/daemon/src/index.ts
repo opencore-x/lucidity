@@ -821,6 +821,8 @@ async function main(): Promise<void> {
     automations,
     harness,
     controls,
+    steerLinkedReply: (id, prompt, images, controlId) =>
+      agents.steerLinkedReply(id, prompt, text => controls.steer(id, text, images, controlId, { requireProviderAck: true })),
     models: (provider, context, sessionId) => {
       const session = sessionId ? decodeSession(sessionId) : undefined;
       return providers[provider].models({ userPrompt: '', ...commandContext(context, config),
