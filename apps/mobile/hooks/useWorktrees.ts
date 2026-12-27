@@ -259,6 +259,7 @@ export function useWorktrees() {
             paused: held?.paused,
             waiting: held?.waiting,
             jobWait: held?.jobWait,
+            separateTurn: held?.separateTurn,
             lastSeq: seq ?? m.lastSeq,
           }));
         },

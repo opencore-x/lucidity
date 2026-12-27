@@ -1,7 +1,7 @@
 /** The renderer never receives filesystem or process handles. */
 import type { DesktopCommand } from './commands.js';
 import type { ConversationOverviewState, ConversationSource, ConversationSourceResult } from '@lucidity/shared';
-import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand, ProviderRetry } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand, ProviderRetry, SeparateTurnReason } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
@@ -90,6 +90,7 @@ export interface QueueMove {
 }
 export interface QueuedPrompt {
   queuePosition?: number;
+  separateTurn?: SeparateTurnReason;
   at?: number;
   delivery?: Message['delivery'];
   replyTo?: ConversationSource;

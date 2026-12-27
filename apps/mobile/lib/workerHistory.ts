@@ -1,4 +1,4 @@
-import { ChatAttachmentSchema, DecisionSetSchema, withAttachment, withDecisions, applyTurnTiming, providerFailureFromFrame } from '@lucidity/shared';
+import { ChatAttachmentSchema, DecisionSetSchema, withAttachment, withDecisions, applyTurnTiming, providerFailureFromFrame, SeparateTurnReasonSchema } from '@lucidity/shared';
 import { CodingProgressSchema, ArtifactSchema, withArtifact } from '@lucidity/shared';
 import { compactDiff, type DiffChanges } from './diffChanges';
 import type { HistoryRetainedRange, WorkspaceRun, WorkspaceSnapshot } from '@lucidity/shared';
@@ -109,6 +109,7 @@ export function workerRunMessages(
       if (parsed.success) message.artifacts = withArtifact(message.artifacts, parsed.data);
     }
     if (frame.type === 'queue_state') {
+      message.separateTurn = SeparateTurnReasonSchema.safeParse(frame.separateTurn).data;
       message.state = frame.state === 'running' ? 'streaming' : 'queued';
       message.blockedBy = typeof frame.blockedBy === 'string' ? frame.blockedBy : undefined;
       message.note = typeof frame.message === 'string' ? frame.message : undefined;
