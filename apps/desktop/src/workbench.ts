@@ -1,7 +1,7 @@
 import { AccountRoutes, checkingAccountRoute, type AccountRouteReadMode, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
-import { separateTurnBlocksDraft, separateTurnMessage, codeReceiptDecision, deliverFrozenCode, freezeCodeSend, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE } from '@lucidity/shared';
-import { isVerifiedWorktreeText, restoreFrozenCodeSend, verifiedCodeRoutes, type VerifiedCodeWriteProvider } from '@lucidity/shared/client-code-writes';
+import { separateTurnBlocksDraft, separateTurnMessage, codeReceiptDecision, deliverFrozenCode, freezeCodeSend, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE, DIRECT_SEND_LIMIT } from '@lucidity/shared';
+import { isDirectWorktreeSend, isVerifiedWorktreeText, restoreFrozenCodeSend, verifiedCodeRoutes, type VerifiedCodeWriteProvider } from '@lucidity/shared/client-code-writes';
 import { computerIssue } from './workbenchNotices.js';
 import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOrder.js';
 import { settleLostReply } from './lostReply.js';
@@ -382,8 +382,7 @@ export class RemoteWorkbench {
         composerNotice: entry.local && !this.ready
           ? 'Offline. Reading from this Mac, read-only.'
           : canQueue && !this.ready
-          ? entry.workspace.repoId && entry.workspace.workerId && this.takesSameMac(entry) &&
-            this.connection.hostWrites?.covers({ repoId: entry.workspace.repoId, workerId: entry.workspace.workerId })
+          ? this.coveredHere(entry)
             ? 'Relay unreachable. Messages go straight to this Mac.'
             : 'Your computer is away. Messages send when it is back.'
           : !this.online
@@ -1091,13 +1090,23 @@ export class RemoteWorkbench {
     return !entry.local && !!entry.workspace.workerId && entry.workspace.mode !== 'in-place' && !!entry.workspace.writable &&
       !this.archiving.has(entry) && !this.exclusive(entry);
   }
+  private coveredHere(entry: Conversation) {
+    const { repoId, workerId } = entry.workspace;
+    return !!repoId && !!workerId && this.takesSameMac(entry) && !!this.connection.hostWrites?.covers({ repoId, workerId });
+  }
   /** The worktree this message could be offered to on this Mac, when a grant covers it. */
   private directTarget(item: Delivery, entry: Conversation) {
     const writes = this.connection.hostWrites;
     const { repoId, workerId } = entry.workspace;
-    if (writes && !item.frozen && repoId && workerId && !item.needsImageUpload && this.takesSameMac(entry) &&
-        item.request.repoId === repoId && item.request.workerId === workerId && isVerifiedWorktreeText(item.request) &&
+    if (writes && !item.frozen && repoId && workerId && this.takesSameMac(entry) && item.request.repoId === repoId &&
+        item.request.workerId === workerId && isDirectWorktreeSend(item.request) && this.fitsDirect(item.request) &&
         writes.covers({ repoId, workerId })) return { repoId, workerId };
+  }
+  /** Only attachments can make a message large. They cross the socket with it, so no upload is needed. */
+  private fitsDirect(request: Delivery['request']) {
+    const inline = [...request.images ?? [], ...request.files ?? []]
+      .reduce((size, item) => size + item.dataBase64.length, 0);
+    return inline + (request.handoff?.transcript.length ?? 0) * 3 + request.prompt.length * 3 < DIRECT_SEND_LIMIT - 65_536;
   }
   /** Offer the message to the agent on this Mac, whether or not the relay is up. A refusal is final.
    * Anything that may have left is checked by receipt before either route sends it again. */
@@ -1120,7 +1129,8 @@ export class RemoteWorkbench {
       if (item.unsent || this.firstSends.has(id)) {
         if (item.unsent) {
           // Persist before dispatch. A crash after this is checked, never replayed blindly.
-          const sent = { ...item, unsent: undefined };
+          const sent = { ...item, unsent: undefined, needsImageUpload: undefined,
+            ...(item.needsImageUpload ? { previewImages: item.request.images } : {}) };
           this.savingDeliveries.add(id);
           try { await this.deliveryStore.put(sent); }
           finally { this.savingDeliveries.delete(id); }
@@ -2235,12 +2245,16 @@ export class RemoteWorkbench {
     const supports = (feature: string) =>
       !!(queue ? this.knownFeatures : this.connection.view.presence?.runtime?.features)?.includes(feature);
     const replyTo = CodeRequestSchema.shape.replyTo.parse(replyInput);
+    // With the relay away, the agent on this Mac checks the tagged message when the turn runs.
+    const directReply = !!replyTo && queue && !this.ready && this.coveredHere(entry) && !!this.knownFeatures?.includes('message-replies');
     if (replyTo) {
-      if (queue) throw new Error('Tagged messages need your computer. Remove the tag, or send when it is back.');
-      this.requireMessageReplies();
+      if (queue && !directReply) throw new Error('Tagged messages need your computer. Remove the tag, or send when it is back.');
+      if (!directReply) this.requireMessageReplies();
       if (text.trim().startsWith('/')) throw new Error('Remove the tagged message before running a command.');
-      const result = await this.command({ action: 'message-source', ...this.scope(entry), source: replyTo });
-      if (result.sourceResult?.status !== 'available') throw new Error('The original message changed or is no longer available. Tag that message again.');
+      if (!directReply) {
+        const result = await this.command({ action: 'message-source', ...this.scope(entry), source: replyTo });
+        if (result.sourceResult?.status !== 'available') throw new Error('The original message changed or is no longer available. Tag that message again.');
+      }
     }
     const parsed = CodeRequestSchema.shape.images.safeParse(imageInput);
     if (!parsed.success) throw new Error('Attach up to 6 supported images, each within the image size limit.');
@@ -2311,7 +2325,7 @@ export class RemoteWorkbench {
       this.requireControl(entry);
       if (!this.imageUploads.ready(images)) throw new Error('Wait for the images to finish uploading.');
     }
-    if (replyTo) {
+    if (replyTo && !directReply) {
       this.requireMessageReplies();
       this.requireControl(entry);
       if (this.entries.get(entry.workspace.id) !== entry) throw new Error('The connection changed. Reopen the conversation.');

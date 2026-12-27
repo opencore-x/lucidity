@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
-  HOST_WRITE_CONTROL_PATH, HostWriteEvidenceSchema, HostWriteSendSchema, HostWriteWorktreeSchema,
+  DIRECT_SEND_LIMIT, HOST_WRITE_CONTROL_PATH, HostWriteEvidenceSchema, HostWriteSendSchema, HostWriteWorktreeSchema,
   type HostWriteEvidence,
 } from '@lucidity/shared';
 import { COMPUTER_INSTALLATION_PROOF_FILE } from '@lucidity/shared/device-proof-file';
@@ -14,8 +14,8 @@ import type { DirectGrant, DirectWriteDoor } from '../room/directWriteDoor.js';
 import { HostWriteGrants, type HostWriteGrant } from './grants.js';
 
 const defaultPollMs = 15_000;
-// The body is a JSON string inside JSON, and up to 65,536 characters of any width.
-const sendLimit = 256 * 1024;
+// The body is a JSON string inside JSON, so leave room for its escaping.
+const sendLimit = DIRECT_SEND_LIMIT + 1024 * 1024;
 
 const direct = (grant: HostWriteGrant): DirectGrant => ({ accountId: grant.accountId, computerId: grant.computerId,
   deviceId: grant.controllerDeviceId, protocol: grant.protocol, version: grant.version,

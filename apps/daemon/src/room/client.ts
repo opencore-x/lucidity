@@ -289,7 +289,7 @@ function sendStreamEvent(
  * attachment store so they outlive the video cache. An already accepted request resolves nothing,
  * so a replayed acceptance never rereads an upload that may have expired since.
  */
-async function resolveAttachments(req: HarnessRequest, deps: DispatchDeps): Promise<
+async function resolveAttachments(req: HarnessRequest, deps: Pick<DispatchDeps, 'turnLogs' | 'attachments' | 'videos' | 'askAttachments'>): Promise<
   { images?: HarnessImage[]; files?: FileUploadMetadata[]; attachments: ChatAttachment[]; ids: string[]; bound: string[] } | undefined> {
   if ((req.kind !== 'code' && req.kind !== 'ask') || deps.turnLogs.runtime.command(req.id)) return undefined;
   const imageIds = req.uploadedImages ?? [];
@@ -1705,6 +1705,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     admission: opts.admission!, workspaces: opts.workspaces!, logs: turnLogs, queue: durableQueue,
     authority: opts.verifiedCodeController?.authority,
     retainHolder: opts.verifiedCodeController?.retainHolder,
+    async uploads(request) {
+      const resolved = await resolveAttachments(request as HarnessRequest, { turnLogs, attachments: opts.attachments });
+      return resolved && { ...resolved, async release() {
+        if (resolved.bound.length && !turnLogs.runtime.command(request.id)) await opts.attachments!.unbind(resolved.bound, request.id);
+      } };
+    },
   }) : undefined;
 
   if (opts.speech) {

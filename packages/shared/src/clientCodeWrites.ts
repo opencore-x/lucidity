@@ -25,6 +25,17 @@ export function isVerifiedWorktreeText(wire: CodeRequest) {
     Object.entries(wire).every(([key, value]) => value === undefined || textFields.has(key));
 }
 
+const directFields = new Set([...textFields, 'replyTo', 'fastMode', 'provider', 'handoff', 'uploadedImages', 'uploadedFiles',
+  'expectedBranch']);
+
+/** What the agent takes without the relay: a queued message for a worktree, with its attachments,
+ * reply tag and model choices. Commands, videos and resumed runs stay on the relay. */
+export function isDirectWorktreeSend(wire: CodeRequest) {
+  return !!wire.workerId && wire.mode !== 'in-place' && wire.senderKind === 'human' && !!wire.queue && !!wire.stream &&
+    !!wire.expectedConversationRevision && !wire.videos?.length && !wire.prompt.trimStart().startsWith('/') &&
+    Object.entries(wire).every(([key, value]) => value === undefined || directFields.has(key));
+}
+
 function sameScope(a: CodeReadScope, b: CodeReadScope) {
   return a.accountId === b.accountId && a.computerId === b.computerId &&
     a.deviceId === b.deviceId && a.protocol === b.protocol;
