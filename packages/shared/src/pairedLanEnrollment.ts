@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HOST_WRITE_WORKTREES, HostWriteWorktreeSchema } from './hostWriteControl.js';
 import { PairedLanBindingSchema, pairedLanTarget } from './pairedLanReads.js';
 
 export const PAIRED_LAN_ENROLLMENT_PATH = '/api/paired-lan-enrollment';
@@ -25,11 +26,17 @@ export const LanReadPermission = z.strictObject({
   history: z.strictObject({ repoId: z.string().min(1).max(300), revision: z.string().min(1).max(256),
     workerId: z.uuidv7().optional() }).optional(),
 }).refine(value => !!(value.settings || value.history));
+/** The Workers a lease may send to. A read permission never implies one. */
+export const LanWritePermission = z.strictObject({
+  worktrees: z.array(HostWriteWorktreeSchema).min(1).max(HOST_WRITE_WORKTREES),
+  // The list travels in control requests and replies, which are capped at PAIRED_LAN_CONTROL_REQUEST_BYTES.
+}).refine(value => JSON.stringify(value.worktrees).length <= 12 * 1024);
 export const LanOffer = z.strictObject({
   computerId: LanPeer.shape.computerId,
   release,
   publicKey: bytes(180),
   read: LanReadPermission,
+  write: LanWritePermission.optional(),
 });
 export const LanPair = z.strictObject({
   peer: LanPeer,
@@ -47,6 +54,8 @@ export const LanChallenge = z.strictObject({
   offer: LanOffer,
   issuedAt: instant,
   deadline: instant,
+  /** Named by the control plane for a write offer: this device as the relay names it when it holds Code control. */
+  controllerDeviceId: id.optional(),
 });
 export const LanProof = z.strictObject({ signature: bytes(112) });
 export const LanRequest = LanChallenge.extend(LanProof.shape);
@@ -61,6 +70,7 @@ export const LanLease = z.strictObject({
   issuedAt: instant,
   expiresAt: instant,
   read: LanReadPermission,
+  write: LanWritePermission.optional(),
 });
 export const LanEnrollment = z.strictObject({
   pair: LanPair,
@@ -89,19 +99,26 @@ export function sameLanRead(a: LanOffer['read'], b: LanOffer['read']) {
     a.history?.revision === b.history?.revision && a.history?.workerId === b.history?.workerId;
 }
 
+export function sameLanWrite(a: LanOffer['write'], b: LanOffer['write']) {
+  return a?.worktrees.length === b?.worktrees.length && (a?.worktrees ?? []).every((item, index) =>
+    item.repoId === b!.worktrees[index]!.repoId && item.workerId === b!.worktrees[index]!.workerId);
+}
+
 /** A host may grant less than was asked, but only the Settings part alone. */
 export function grantsLanRead(asked: LanOffer['read'], granted: LanOffer['read']) {
   return sameLanRead(asked, granted) || (!!asked.settings && sameLanRead({ settings: true }, granted));
 }
 
-/** Canonical UTF-8 message signed with the private half of the TLS client key. */
+/** Canonical UTF-8 message signed with the private half of the TLS client key. A read offer signs the
+ * same bytes as before writes existed. */
 export function lanProofMessage(challenge: LanChallenge) {
-  const { id, pair, offer, issuedAt, deadline } = challenge;
+  const { id, pair, offer, issuedAt, deadline, controllerDeviceId } = challenge;
   const { peer, generation, deviceRecord, clientRelease, daemonRelease } = pair;
   return JSON.stringify(['lucidity-paired-lan-enrollment-v1', id, peer.accountId, peer.deviceId, peer.computerId,
     peer.protocol, generation, deviceRecord, clientRelease, daemonRelease, offer.publicKey,
     offer.read.settings ?? false, offer.read.history?.repoId ?? null, offer.read.history?.revision ?? null,
-    offer.read.history?.workerId ?? null, issuedAt, deadline]);
+    offer.read.history?.workerId ?? null, issuedAt, deadline,
+    ...(offer.write ? [controllerDeviceId ?? null, offer.write.worktrees.map(item => [item.repoId, item.workerId])] : [])]);
 }
 
 const leaseDeadlines = new Map<string, number>();
