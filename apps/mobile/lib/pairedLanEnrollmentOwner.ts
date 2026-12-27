@@ -3,9 +3,10 @@ import {
   loadLanClientPairing, type LanClientSelection, type pairedLanClientEnrollment,
 } from '@lucidity/shared/paired-lan-client-enrollment';
 import type { pairedLanClientStore } from '@lucidity/shared/paired-lan-client-store';
-import type { LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
-import { LanOffer, sameLanRead, type LanPair } from '@lucidity/shared/paired-lan-enrollment';
+import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
+import { LanOffer, sameLanPair, sameLanRead, type LanPair } from '@lucidity/shared/paired-lan-enrollment';
 import { appliedLanGrant } from './pairedLanGrant';
+import type { LanLeaseClock, OfflineSelection } from './pairedLanOfflineEnrollment';
 
 /** The native module's key and enrollment operations. Private keys stay behind it. */
 export type PairedLanKeys = {
@@ -19,6 +20,7 @@ export type PairedLanKeys = {
   applyEnrollment(revision: number, handle: string, enrollment: string, account: string, device: string,
     computer: string, protocol: number): Promise<boolean>;
   withdrawEnrollment(revision: number): boolean;
+  leaseClock?(): LanLeaseClock | null;
 };
 
 export type PairedLanConversation = Readonly<{ repoId: string; revision: string; workerId?: string }>;
@@ -27,9 +29,11 @@ type Scope = LanClientSelection['scope'];
 export type PairedLanInput =
   /** Signed out, computer unpaired or no longer compatible. Withdraws. */
   | { state: 'gone' }
-  /** A dropped connection or a backgrounded app. Nothing is requested and nothing is withdrawn. */
-  | { state: 'waiting'; accountId: string; computerId?: string }
-  | { state: 'ready'; scope: Scope; daemonRelease: string; release: string; conversation?: PairedLanConversation };
+  /** A backgrounded app or unverified relay presence. A foreground app can check the saved pairing. */
+  | { state: 'waiting'; accountId: string; computerId?: string;
+      installation?: { deviceId: string; release: string }; online?: true; conversation?: PairedLanConversation }
+  | { state: 'ready'; scope: Scope; daemonRelease: string; release: string; conversation?: PairedLanConversation;
+      fromStoredPairing?: true };
 
 export function pairedLanInput(app: {
   accountId?: string | null; deviceId?: string | null; presence: ComputerPresence | null;
@@ -40,22 +44,32 @@ export function pairedLanInput(app: {
   const computerId = presence?.computer?.id;
   const runtime = presence?.runtime;
   if (!app.online || !app.foreground || !deviceId || !computerId || !presence?.daemonConnected || !runtime)
-    return { state: 'waiting', accountId, computerId };
+    return { state: 'waiting', accountId, computerId,
+      ...(app.foreground && deviceId && computerId ? { installation: { deviceId, release }, conversation } : {}),
+      ...(app.foreground && app.online ? { online: true } : {}) };
   if (runtime.managedUpdates !== 1 || !runtime.appVersion) return { state: 'gone' };
   return { state: 'ready', scope: { accountId, deviceId, computerId, protocol: runtime.protocol },
     daemonRelease: runtime.appVersion, release, conversation };
 }
 
 type Ready = Extract<PairedLanInput, { state: 'ready' }>;
-type Provisioning = ReturnType<typeof pairedLanClientEnrollment>;
+type Provisioning = ReturnType<typeof pairedLanClientEnrollment> & {
+  restore?(): Promise<OfflineSelection | undefined>;
+  retireStored?(accountId: string, handle?: string): Promise<void>;
+  renew?(): Promise<void>;
+};
 type Bound = { key: string; revision: string; input: Ready; read: LanClientSelection['read'] };
 
 export function pairedLanEnrollmentOwner(options: {
   enabled: boolean;
   apiUrl: string;
+  accountId?: string;
   keys(): PairedLanKeys | null | undefined;
   provision(input: Omit<Parameters<typeof pairedLanClientEnrollment>[0], 'protectedClient'> &
-    Pick<Parameters<typeof pairedLanClientStore>[0], 'native'>): Provisioning;
+    Pick<Parameters<typeof pairedLanClientStore>[0], 'native'> & {
+      leaseClock?(): LanLeaseClock | null | undefined;
+    }): Provisioning;
+  onRestored?(scope?: Scope): void;
   identity(): Promise<LanControlIdentity | undefined>;
   fetch?: typeof fetch;
   now?: () => number;
@@ -70,6 +84,8 @@ export function pairedLanEnrollmentOwner(options: {
   let applied: string | undefined;
   /** A key installed by the current attempt. Retiring the applied one then is a renewal. */
   let installed: string | undefined;
+  let restored: OfflineSelection | undefined;
+  let restoreTarget: string | undefined;
   let waiting = true;
   let sequence = 0;
   let nativeRevision = 0;
@@ -90,17 +106,29 @@ export function pairedLanEnrollmentOwner(options: {
     keys?.withdrawEnrollment(nextRevision());
   }
 
+  function protectedStore() {
+    keys ??= options.keys() ?? undefined;
+    if (keys) provisioning ??= provision(keys);
+    return provisioning;
+  }
+
   function retire() {
-    const handle = applied;
+    const handle = applied ?? restored?.handle;
+    const account = restored?.enrollment.pair.peer.accountId ?? bound?.input.scope.accountId ?? options.accountId;
     bound = selection = pair = undefined;
+    restored = restoreTarget = undefined;
     provisioning?.cancel();
+    const store = account ? protectedStore() : undefined;
     withdraw();
-    if (handle) void keys?.discardIdentity(handle).catch(() => {});
+    if (account) void store?.retireStored?.(account, handle).catch(() => {});
+    options.onRestored?.();
+    if (handle && !store?.retireStored) void keys?.discardIdentity(handle).catch(() => {});
   }
 
   function provision(native: PairedLanKeys) {
     return options.provision({
       enabled: options.enabled, apiUrl: options.apiUrl, signal: lifetime.signal, fetch: options.fetch, now,
+      leaseClock: () => native.leaseClock?.(),
       current: () => selection,
       native: {
         prepare: () => {
@@ -128,41 +156,86 @@ export function pairedLanEnrollmentOwner(options: {
     });
   }
 
+  async function restore(input: Extract<PairedLanInput, { state: 'waiting' }>, target: string) {
+    const native = protectedStore();
+    const saved = await native?.restore?.();
+    if (!saved || !keys || !input.installation || restoreTarget !== target || lifetime.signal.aborted) return;
+    const { pair, lease } = saved.enrollment;
+    const scope = pair.peer;
+    if (scope.accountId !== input.accountId || scope.deviceId !== input.installation.deviceId ||
+        scope.computerId !== input.computerId || pair.clientRelease !== input.installation.release) {
+      await native?.retireStored?.(scope.accountId, saved.handle);
+      return;
+    }
+    const revision = nextRevision();
+    const ok = await keys.applyEnrollment(revision, saved.handle, JSON.stringify(saved.enrollment),
+      scope.accountId, scope.deviceId, scope.computerId, scope.protocol);
+    if (!ok || restoreTarget !== target || lifetime.signal.aborted) return;
+    restored = saved;
+    applied = saved.handle;
+    if (!saved.current()) { retire(); return; }
+    appliedLanGrant.set({ id: lease.id, scope, read: lease.read, expiresAt: lease.expiresAt, current: saved.current,
+      refused: () => { if (restored === saved) retire(); } });
+    appliedLanGrant.viewing(input.conversation);
+    options.onRestored?.(scope);
+  }
+
   async function run() {
     const mine = bound;
     if (!mine || waiting || lifetime.signal.aborted) return;
-    keys ??= options.keys() ?? undefined;
-    if (!keys) return;
+    const native = protectedStore();
+    if (!keys || !native) return;
     const identity = await within(options.identity());
     if (!identity || mine !== bound) return;
     const { scope, release } = mine.input;
-    const loaded = pair ?? await loadLanClientPairing(options.apiUrl, identity, { scope, release },
-      AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]), options.fetch);
-    if (!loaded || mine !== bound) return;
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]);
+    const reopened = restored;
+    if (reopened) {
+      // Revocation is available even when the Mac has no live compatibility record.
+      const status = await pairedLanControlClient(options.apiUrl, options.fetch)(identity, '/self', 'POST', signal,
+        reopened.enrollment.pair);
+      if (mine !== bound) return;
+      if (status.status === 401 || status.status === 403) { retire(); return; }
+      if (status.status !== 204) return;
+    }
+    let refused = false;
+    const loaded = pair ?? await loadLanClientPairing(options.apiUrl, identity, { scope, release }, signal, async (url, init) => {
+      const response = await (options.fetch ?? fetch)(url, init);
+      refused = response.status === 401 || response.status === 403;
+      return response;
+    });
+    if (mine !== bound) return;
+    if (refused) { retire(); return; }
+    if (!loaded) return;
+    if (reopened && !sameLanPair(reopened.enrollment.pair, loaded)) { retire(); return; }
     pair = loaded;
     selection = { revision: mine.revision, scope, generation: pair.generation, daemonRelease: pair.daemonRelease,
       release, read: mine.read, identity };
-    provisioning ??= provision(keys);
     installed = undefined;
     // A failed renewal leaves the current lease in place until it expires.
-    await provisioning.refresh()?.catch(() => {});
-    const active = await provisioning.active();
+    await (reopened ? native.renew?.() ?? native.refresh() : native.refresh())?.catch(() => {});
+    const active = await native.active();
     if (mine !== bound) return;
     if (!active) {
       // The computer may have been paired again, so ask for the pairing next time.
       pair = undefined;
       return;
     }
+    if (reopened?.handle === active.handle && !reopened.current()) { retire(); return; }
     if (active.handle === applied) return;
     const { accountId, deviceId, computerId, protocol } = scope;
     const ok = await keys.applyEnrollment(nextRevision(), active.handle, JSON.stringify(active.enrollment),
       accountId, deviceId, computerId, protocol);
     // A change of target withdraws with a later revision, so only the bookkeeping is left.
     if (!ok || bound?.key !== mine.key) return;
+    restored = undefined;
     applied = active.handle;
     const { id, read, expiresAt } = active.enrollment.lease;
-    appliedLanGrant.set({ id, scope, read, expiresAt });
+    appliedLanGrant.set({ id, scope, read, expiresAt,
+      ...(reopened?.handle === active.handle ? { current: reopened.current } : {}),
+      ...(native.retireStored ? { refused: () => { if (applied === active.handle) retire(); } } : {}) });
     appliedLanGrant.viewing(bound.read.history);
+    if (reopened) options.onRestored?.(mine.input.fromStoredPairing ? scope : undefined);
   }
 
   /** Call on a timer well inside the lease. Safe to call at any time. */
@@ -183,20 +256,53 @@ export function pairedLanEnrollmentOwner(options: {
 
   function update(input: PairedLanInput): Promise<void> {
     if (!options.enabled || lifetime.signal.aborted) return Promise.resolve();
+    if (input.state === 'waiting' && input.online && input.installation) {
+      const saved = restored?.enrollment.pair;
+      if (saved && saved.peer.accountId === input.accountId && saved.peer.deviceId === input.installation.deviceId &&
+          saved.peer.computerId === input.computerId && saved.clientRelease === input.installation.release) {
+        // The control plane can verify the saved pairing before the Mac reports relay presence.
+        input = { state: 'ready', scope: saved.peer, daemonRelease: saved.daemonRelease, release: saved.clientRelease,
+          conversation: input.conversation, fromStoredPairing: true };
+      }
+    }
     const resumed = waiting;
     waiting = input.state !== 'ready';
     if (input.state === 'gone') {
-      if (bound) retire();
+      if (bound || restored || restoreTarget || options.accountId) retire();
       return Promise.resolve();
     }
     if (input.state === 'waiting') {
-      const current = bound?.input.scope;
+      const current = bound?.input.scope ?? restored?.enrollment.pair.peer;
       if (current && (current.accountId !== input.accountId ||
-          (input.computerId && current.computerId !== input.computerId))) retire();
+          (input.computerId && current.computerId !== input.computerId) ||
+          (input.installation && current.deviceId !== input.installation.deviceId))) retire();
+      if (input.online || !input.installation || !input.computerId) {
+        if (restoreTarget && !restored) withdraw();
+        restoreTarget = undefined;
+      } else if ((!bound && !restored) || (restored && !applied)) {
+        const target = JSON.stringify([input.accountId, input.installation.deviceId, input.computerId, input.installation.release]);
+        if (restoreTarget !== target) {
+          if (restoreTarget) withdraw();
+          provisioning?.cancel();
+          bound = selection = pair = undefined;
+          restoreTarget = target;
+          return restore(input, target).catch(() => {});
+        }
+      } else if (restored) appliedLanGrant.viewing(input.conversation);
       return Promise.resolve();
     }
     const { accountId, deviceId, computerId, protocol } = input.scope;
     const key = JSON.stringify([accountId, deviceId, computerId, protocol, input.daemonRelease, input.release]);
+    if (restoreTarget && !restored) withdraw();
+    restoreTarget = undefined;
+    if (resumed) pair = undefined;
+    if (restored) {
+      const previous = restored.enrollment.pair;
+      if (previous.peer.accountId !== accountId || previous.peer.deviceId !== deviceId ||
+          previous.peer.computerId !== computerId || previous.peer.protocol !== protocol ||
+          previous.clientRelease !== input.release || previous.daemonRelease !== input.daemonRelease) retire();
+      else if (applied) { withdraw(); options.onRestored?.(); }
+    }
     const viewed = LanOffer.shape.read.safeParse({ settings: true, history: input.conversation });
     const read: LanClientSelection['read'] = viewed.success ? viewed.data : { settings: true };
     if (bound && bound.key !== key) retire();
@@ -211,7 +317,7 @@ export function pairedLanEnrollmentOwner(options: {
   }
 
   function dispose() {
-    if (bound) retire();
+    if (options.enabled && (bound || restored || restoreTarget || options.accountId)) retire();
     lifetime.abort();
   }
 

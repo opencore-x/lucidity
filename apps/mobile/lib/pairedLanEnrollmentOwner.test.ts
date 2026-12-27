@@ -5,6 +5,7 @@ import { pairedLanClientStore } from '@lucidity/shared/paired-lan-client-store';
 import type { LanChallenge, LanEnrollment, LanOffer } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanEnrollmentOwner, pairedLanInput, type PairedLanKeys } from './pairedLanEnrollmentOwner';
 import { appliedLanGrant, type LanGrant } from './pairedLanGrant';
+import { offlineLanSelection, stampLanEnrollment } from './pairedLanOfflineEnrollment';
 
 const computer = '01900000-0000-7000-8000-000000000001';
 const ready = {
@@ -80,20 +81,56 @@ function setup(enabled = true) {
         expiresAt: challenge!.issuedAt + 300_000, read: challenge!.offer.read } } satisfies LanEnrollment);
   };
   let loaded = 0;
-  const owner = pairedLanEnrollmentOwner({
-    enabled, apiUrl: 'https://api.lucidity.build', fetch: fetcher as typeof fetch, now: () => time,
+  const boot = { boot: 'first-boot', elapsed: 10_000 };
+  const makeOwner = (offline = false) => pairedLanEnrollmentOwner({
+    enabled, accountId: offline ? ready.scope.accountId : undefined,
+    apiUrl: 'https://api.lucidity.build', fetch: fetcher as typeof fetch, now: () => time,
     keys: () => { loaded++; return native; },
     provision: input => {
       loaded++;
-      return pairedLanClientEnrollment({ ...input, protectedClient: pairedLanClientStore({
+      const store = pairedLanClientStore({
         current: input.current, native: input.native, now: input.now,
-        storage: { read: async () => saved, write: async value => { saved = value; } },
-      }) });
+        storage: {
+          read: async () => {
+            if (!saved || !offline) return saved;
+            const { mobileClock: _clock, ...record } = JSON.parse(saved);
+            return JSON.stringify(record);
+          },
+          write: async value => { saved = value; },
+        },
+      });
+      let renewal = false;
+      const enrollment = pairedLanClientEnrollment({ ...input, protectedClient: {
+        ...store, load: revision => renewal ? Promise.resolve(undefined) : store.load(revision),
+      } });
+      return {
+        ...enrollment,
+        ...(offline ? {
+          async renew() {
+            renewal = true;
+            try { await enrollment.refresh(); } finally { renewal = false; }
+          },
+          restore: async () => offlineLanSelection(saved, () => boot, () => time),
+          retireStored: async (_account: string, handle?: string) => {
+            const active = handle ?? (saved && JSON.parse(saved).active?.handle);
+            if (active) await store.withdraw('retired', active);
+          },
+        } : {}),
+      };
     },
     identity: async () => { loaded++; return { credential: 'token', installationProof: 'b'.repeat(64) }; },
   });
+  const owner = makeOwner();
   return {
     owner, calls, held, reads,
+    reopen() {
+      const record = JSON.parse(saved!);
+      saved = JSON.stringify({ ...record, mobileClock: stampLanEnrollment(record.active.enrollment.lease.id, boot, time) });
+      applied = undefined;
+      revision = 0;
+      appliedLanGrant.withdraw();
+      return makeOwner(true);
+    },
     get applied() { return applied; },
     onWithdraw: (listen: () => void) => { withdrawing = listen; },
     get loaded() { return loaded; },
@@ -103,6 +140,80 @@ function setup(enabled = true) {
     refuse: () => { refused = true; },
   };
 }
+
+const offline = { state: 'waiting' as const, accountId: ready.scope.accountId, computerId: computer,
+  installation: { deviceId: ready.scope.deviceId, release: ready.release } };
+
+test('reopens offline under the saved lease, then checks the pairing and revocation online', async () => {
+  const lan = setup();
+  await lan.owner.update(ready);
+  const expiry = appliedLanGrant.get()!.expiresAt;
+  const reopened = lan.reopen();
+  lan.calls.length = 0;
+  await reopened.update(offline);
+  assert.equal(lan.applied, 'key-1');
+  assert.equal(appliedLanGrant.get()?.expiresAt, expiry);
+  assert.deepEqual(lan.calls, []);
+  lan.refuse();
+  await reopened.update(ready);
+  assert.equal(lan.applied, undefined);
+  assert.deepEqual(lan.calls, ['POST /self']);
+  assert.equal(appliedLanGrant.get(), undefined);
+  assert.equal(JSON.parse(lan.saved!).active, undefined);
+});
+
+test('checks the control plane before renewing even without Mac relay presence', async () => {
+  const lan = setup();
+  await lan.owner.update(ready);
+  const expiry = appliedLanGrant.get()!.expiresAt;
+  const reopened = lan.reopen();
+  await reopened.update(offline);
+  lan.advance(1000);
+  lan.calls.length = 0;
+  await reopened.update({ ...offline, online: true });
+  assert.deepEqual(lan.calls.slice(0, 3), ['POST /self', 'GET /client', 'POST /']);
+  assert.equal(lan.applied, 'key-2');
+  assert.ok(appliedLanGrant.get()!.expiresAt > expiry);
+});
+
+for (const changed of ['account', 'computer', 'device'] as const) {
+  test(`an offline relaunch with a different ${changed} removes the old credential`, async () => {
+    const lan = setup();
+    await lan.owner.update(ready);
+    const reopened = lan.reopen();
+    await reopened.update({ ...offline,
+      ...(changed === 'account' ? { accountId: 'other' } : changed === 'computer' ? { computerId: 'other' }
+        : { installation: { ...offline.installation, deviceId: 'other' } }) });
+    assert.equal(lan.applied, undefined);
+    assert.equal(lan.held.size, 0);
+    assert.equal(JSON.parse(lan.saved!).active, undefined);
+  });
+}
+
+test('a Mac refusal deletes the restored credential', async () => {
+  const lan = setup();
+  await lan.owner.update(ready);
+  const reopened = lan.reopen();
+  await reopened.update(offline);
+  appliedLanGrant.get()?.refused?.();
+  assert.equal(lan.applied, undefined);
+  // Retirement is serialized by the protected store.
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(JSON.parse(lan.saved!).active, undefined);
+});
+
+test('sign-out during a cold restore clears the saved credential before it can be used', async () => {
+  const lan = setup();
+  await lan.owner.update(ready);
+  const reopened = lan.reopen();
+  const restoring = reopened.update(offline);
+  reopened.dispose();
+  await restoring;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(lan.applied, undefined);
+  assert.equal(appliedLanGrant.get(), undefined);
+  assert.equal(JSON.parse(lan.saved!).active, undefined);
+});
 
 test('does nothing at all while switched off', async () => {
   const lan = setup(false);

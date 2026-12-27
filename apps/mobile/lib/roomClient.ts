@@ -14,6 +14,7 @@ import {
   CodeReadRoutes,
   type CodeReadRequest,
   type CodeReadResult,
+  type CodeReadScope,
   type CodeConnectionInput,
   interactiveRoomRequest,
   passiveRoomRequest,
@@ -691,9 +692,32 @@ export class LucidRoomClient {
     };
   }
   private readonly lanReads?: MobileLanReads;
+  private restoredLanScope?: CodeReadScope;
+
+  restorePairedLanReads(scope?: CodeReadScope): boolean {
+    const pairing = this.opts.pairedLan;
+    if (!this.lanReads || !pairing || this.closedByUser) return false;
+    if (!scope) {
+      if (!this.restoredLanScope) return false;
+      this.restoredLanScope = undefined;
+      this.lanReads.bind();
+      return true;
+    }
+    const current = this.computerPresence?.computer?.id;
+    if (this.refused || this.yielded || scope.accountId !== pairing.accountId || scope.deviceId !== pairing.deviceId ||
+        this.computerPresence?.computer === null || (current && current !== scope.computerId) ||
+        (this.status === 'open' && this.daemonConnected)) return false;
+    this.restoredLanScope = scope;
+    this.lanReads.bind(scope);
+    return true;
+  }
 
   /** The relay cannot serve this computer now, but a paired LAN binding still can. */
   readsOnLanOnly() {
+    if (this.restoredLanScope) {
+      const grant = this.opts.pairedLan?.owner.granted();
+      if (!grant || grant.current?.() === false || grant.expiresAt <= Date.now()) return false;
+    }
     return !!this.lanReads?.bound && !(this.status === 'open' && this.daemonConnected && !this.isSocketLikelyDead());
   }
 
@@ -1921,9 +1945,12 @@ export class LucidRoomClient {
         const protocol = parsed.data.runtime?.protocol;
         const pairing = this.opts.pairedLan;
         if (this.lanReads && pairing) {
-          if (computerId && protocol)
+          if (computerId && protocol) {
+            this.restoredLanScope = undefined;
             this.lanReads.bind({ accountId: pairing.accountId, deviceId: pairing.deviceId, computerId, protocol });
-          else this.lanReads.retain(computerId);
+          } else if (parsed.data.computer !== undefined || !this.restoredLanScope) {
+            this.lanReads.retain(computerId);
+          }
         } else this.codeReadRoutes.observePair(computerId, protocol);
         if (computerId && this.lastComputerId && this.lastComputerId !== computerId) {
           this.computerEpoch++;

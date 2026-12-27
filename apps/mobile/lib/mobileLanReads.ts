@@ -39,7 +39,7 @@ const LOOKUP_RETRY_MS = 30_000;
 
 /** `outside` has a usable lease that does not cover the read. `none` has no usable lease. */
 function lanCoverage(request: CodeReadRequest, scope: CodeReadScope, grant?: LanGrant) {
-  if (!grant || grant.expiresAt <= Date.now() || !samePairedLanScope(grant.scope, scope)) return 'none';
+  if (!grant || !samePairedLanScope(grant.scope, scope) || grant.current?.() === false || grant.expiresAt <= Date.now()) return 'none';
   if (request.kind === 'getConfig') return grant.read.settings ? 'covered' : 'outside';
   if (request.kind !== 'workspaces') return 'covered';
   const { command } = request;
@@ -154,12 +154,23 @@ export class MobileLanReads {
 
   /** Remember a lookup that found nothing, so it does not delay every read the relay can serve. */
   private watched(transport: MobileLanTransport, lifetime: AbortSignal): MobileLanTransport {
+    const grant = this.owner.granted();
+    const check = () => {
+      if (grant?.current?.() === false) throw new PairedLanReadError('denied');
+    };
     const note = (found: boolean) => {
       if (!lifetime.aborted) this.lookupFailedAt = found ? undefined : Date.now();
     };
     return {
-      post: transport.post,
+      async post(...args) {
+        check();
+        const result = await transport.post(...args);
+        check();
+        if (!lifetime.aborted && !args[3].aborted && (result.status === 401 || result.status === 403)) grant?.refused?.();
+        return result;
+      },
       async resolveLocal(hostname, signal) {
+        check();
         try {
           const addresses = await transport.resolveLocal(hostname, signal);
           note(addresses.length > 0);

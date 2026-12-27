@@ -7,6 +7,8 @@ export type LanGrant = {
   scope: CodeReadScope;
   read: LanEnrollment['lease']['read'];
   expiresAt: number;
+  current?(): boolean;
+  refused?(): void;
 };
 
 /** A read waits this long for a renewal in progress before keeping the answer it has. */
