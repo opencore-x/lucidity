@@ -183,7 +183,9 @@ final class PairedLanHTTPS {
           self.finish(.failure(.permissionDenied))
           return
         }
-        self.finish(.failure(Self.classify(error, afterTCP: phase.connected)))
+        let failure = Self.classify(error, afterTCP: phase.connected)
+        // The handshake stopped on this device's side, so the peer has refused nothing.
+        self.finish(.failure(failure == .denied && self.clientProvided && !self.keySigns ? .unreachable : failure))
       case .cancelled: self.finish(.failure(.failed))
       default: break
       }
@@ -200,6 +202,13 @@ final class PairedLanHTTPS {
   func cancel() { finish(.failure(.failed)) }
 
   private var authorized: Bool { completion != nil && credential.valid && current() }
+
+  /// A locked device still holds the enrolled key but will not sign with it.
+  private var keySigns: Bool {
+    var key: SecKey?
+    guard SecIdentityCopyPrivateKey(credential.identity, &key) == errSecSuccess, let key else { return false }
+    return SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, Data([0]) as CFData, nil) != nil
+  }
 
   private func verify(_ trust: SecTrust) -> Bool {
     guard SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,

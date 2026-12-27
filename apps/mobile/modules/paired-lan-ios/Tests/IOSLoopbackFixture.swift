@@ -106,7 +106,14 @@ struct IOSLoopbackFixture {
           let item = (imported as? [[String: Any]])?.first,
           let value = item[kSecImportItemIdentity as String],
           CFGetTypeID(value as CFTypeRef) == SecIdentityGetTypeID() else { throw PairedLanFailure.failed }
-    let identity = value as! SecIdentity
+    var identity = value as! SecIdentity
+    // Stands in for a locked screen: the enrolled identity is held, and its key cannot sign.
+    if args[5].hasPrefix("locked") {
+      let leaf = try certificate("client")
+      guard let key = SecCertificateCopyKey(leaf), let unsigning = SecIdentityCreate(nil, leaf, key)
+      else { throw PairedLanFailure.failed }
+      identity = unsigning
+    }
     let peer = try certificate(args[4])
     let root = try certificate("ca")
     let enrolled = enrolled(identity: identity, leaf: try certificate("client"), peer: peer, root: root) {
