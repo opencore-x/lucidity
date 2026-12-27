@@ -3,7 +3,7 @@ import { X509Certificate } from 'node:crypto';
 import {
   LanEndpoint, LanEnrollment, LanRequest, LanPeer, LanPair as LanPairSchema, PAIRED_LAN_CONTROL_REQUEST_BYTES,
   PAIRED_LAN_CLOCK_SKEW_MS, PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
-  sameLanRead, type LanPair,
+  pairedLanLeaseLive, sameLanRead, type LanPair,
 } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
 import { startPairedLanReads, type VerifiedPairedLanGrant } from '../pairedLanReadLifecycle.js';
@@ -83,6 +83,8 @@ export function pairedLanEnrollment(options: Options) {
   const now = options.now ?? Date.now;
   let running: Promise<void> | undefined;
   const current = () => options.enabled && !options.signal.aborted ? options.current() : undefined;
+  // Starts the monotonic countdown of saved leases now rather than at their first connection.
+  for (const { enrollment } of options.store.records()) pairedLanLeaseLive(enrollment.lease, now());
 
   function grant(fingerprint256: string): VerifiedPairedLanGrant | undefined {
     const runtime = current();
@@ -93,7 +95,7 @@ export function pairedLanEnrollment(options: Options) {
     if (!matches(runtime, pair) || server !== runtime.serverCertificate || endpoint.hostname !== runtime.endpoint.hostname || endpoint.port !== runtime.endpoint.port ||
         endpoint.serviceName !== runtime.endpoint.serviceName ||
         lease.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS || lease.expiresAt - lease.issuedAt > PAIRED_LAN_LEASE_MS ||
-        lease.expiresAt <= now() ||
+        !pairedLanLeaseLive(lease, now()) ||
         // A policy deadline counted from now must not refuse a lease because the clock stepped back a little.
         !((options.authorize(pair, lease.read) ?? 0) + PAIRED_LAN_CLOCK_SKEW_MS >= lease.expiresAt)) return;
     return { fingerprint256: entry.fingerprint256, daemonRelease: pair.daemonRelease,
@@ -187,7 +189,8 @@ export function pairedLanEnrollment(options: Options) {
       const certs = await options.issue(request, runtime.endpoint.hostname, signal);
       if (!certs || !valid() || certs.server !== runtime.serverCertificate || certs.validFrom > now()) return;
       const expiresAt = Math.min(issuedAt + PAIRED_LAN_LEASE_MS, allowedUntil, certs.validTo);
-      const live = () => valid() && expiresAt > now() && (options.authorize(pair, read) ?? 0) >= expiresAt;
+      const live = () => valid() && pairedLanLeaseLive({ id, issuedAt, expiresAt }, now()) &&
+        (options.authorize(pair, read) ?? 0) >= expiresAt;
       const enrollment = LanEnrollment.parse({ pair, endpoint: runtime.endpoint,
         anchor: certs.anchor, client: certs.client, server: certs.server,
         lease: { id, issuedAt, expiresAt, read } });

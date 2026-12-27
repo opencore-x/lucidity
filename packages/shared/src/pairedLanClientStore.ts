@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  grantsLanRead, LanEnrollment, LanOffer, PAIRED_LAN_CLOCK_SKEW_MS, PAIRED_LAN_LEASE_MS, sameLanRead,
+  grantsLanRead, LanEnrollment, LanOffer, PAIRED_LAN_CLOCK_SKEW_MS, PAIRED_LAN_LEASE_MS, pairedLanLeaseLive, sameLanRead,
   type LanPair,
 } from './pairedLanEnrollment.js';
 import { samePairedLanScope } from './pairedLanReads.js';
@@ -57,8 +57,8 @@ export function pairedLanClientStore(options: {
     return current?.revision === revision && current.generation === pair.generation &&
       current.daemonRelease === pair.daemonRelease && current.release === pair.clientRelease &&
       samePairedLanScope(current.scope, pair.peer) && sameLanRead(current.read, asked) && grantsLanRead(asked, lease.read) &&
-      lease.issuedAt <= now() + PAIRED_LAN_CLOCK_SKEW_MS && lease.expiresAt > now() &&
-      lease.expiresAt - lease.issuedAt <= PAIRED_LAN_LEASE_MS;
+      lease.issuedAt <= now() + PAIRED_LAN_CLOCK_SKEW_MS && lease.expiresAt - lease.issuedAt <= PAIRED_LAN_LEASE_MS &&
+      pairedLanLeaseLive(lease, now());
   };
   return {
     prepare: revision => serialize(async () => {
