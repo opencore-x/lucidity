@@ -317,12 +317,12 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let ensureCapability: WorkbenchConnection['ensureCapability'];
   const clients: RoomClient[] = [], workbenches: RemoteWorkbench[] = [];
   function desktop(account = 'owner', readLocal?: WorkbenchConnection['readLocal'], visible = () => true, store?: DeliveryStore,
-    trace?: ReturnType<typeof createCodeTurnTrace>, verifiedCodeWrites?: WorkbenchConnection['verifiedCodeWrites']) {
+    trace?: ReturnType<typeof createCodeTurnTrace>, verifiedCodeWrites?: WorkbenchConnection['verifiedCodeWrites'], askAgainMs?: number) {
     const events: HostEvent[] = [];
     let workReady = true;
     const client = new RoomClient({ url: `ws://127.0.0.1:${port}`, deviceId: uuidv7(), socket: (url) => new WebSocket(url), requestId: uuidv7, retryMs: 5 });
     const connection = { client, readLocal, verifiedCodeWrites, get ensureCapability() { return ensureCapability; }, get view() { return { auth: 'signed-in' as const, workReady, account: { id: account, name: 'Fixture', email: 'fixture@example.com' }, connected: client.connected, presence: client.presence }; }, subscribe: client.subscribe.bind(client) };
-    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30, trace });
+    const workbench = new RemoteWorkbench(connection, (event) => events.push(event), visible, { store, retryMs: 30, askAgainMs, trace });
     clients.push(client); workbenches.push(workbench); client.start();
     return { client, workbench, events, connection: connection as WorkbenchConnection, setAccount(value: string) { account = value; workbench.reconcile(); }, setWorkReady(value: boolean) { workReady = value; workbench.reconcile(); }, current: () => workbench.snapshot.workspaces[0]! };
   }
@@ -4967,5 +4967,27 @@ test('a lost receipt lookup after a drop is asked again', async () => {
     f.daemonOnline();
     await until(() => sent().length === 2, 400);
     assert.ok(performance.now() - recovered < 3000);
+  } finally { await f.close(); }
+});
+
+test('a computer that keeps refusing account reads is asked less and less often', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  try {
+    const d = f.desktop('owner', undefined, undefined, undefined, undefined, undefined, 20);
+    await until(() => !!d.current()?.messages.length);
+    f.automaticControl(); await until(() => !!d.current().canSend);
+    let single = 0;
+    const small = () => (f.requests.filter(request => request.kind === 'provider-accounts').at(-1)!.command as { workspaces?: unknown[] }).workspaces?.length === 1;
+    f.onAccountRoutes((_finish, fail) => { if (small()) single++; fail(); });
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Waiting on a refusal' });
+    f.daemonOnline();
+    await until(() => single >= 2);
+    await new Promise(resolve => setTimeout(resolve, 600));
+    // At a fixed 20 ms this would be about 30 reads.
+    assert.ok(single <= 8, `asked ${single} times`);
+    assert.equal(f.requests.filter(request => request.kind === 'code').length, 0);
+    f.onAccountRoutes(finish => finish());
+    await until(() => f.requests.some(request => request.kind === 'code'), 600);
   } finally { await f.close(); }
 });

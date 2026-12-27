@@ -111,6 +111,7 @@ export class RemoteWorkbench {
   /** The read of conversations someone is waiting on, ahead of the full one. */
   private urgentRead?: AbortController;
   private urgentTimer?: ReturnType<typeof setTimeout>;
+  private urgentFailures = 0;
   /** Messages waiting on this device's own checks, so they can go as soon as those pass. */
   private held = new Set<string>();
   private controlled = false;
@@ -1524,6 +1525,7 @@ export class RemoteWorkbench {
       .then(complete => {
         if (this.urgentRead !== controller) return;
         this.urgentRead = undefined;
+        this.urgentFailures = 0;
         if (complete) {
           this.routeAbort?.abort();
           this.routeRead = undefined;
@@ -1534,7 +1536,8 @@ export class RemoteWorkbench {
       }, () => {
         if (this.urgentRead !== controller) return;
         this.urgentRead = undefined;
-        this.urgentTimer = setTimeout(() => { this.urgentTimer = undefined; this.checkWaiting(); }, this.askAgainMs);
+        this.urgentTimer = setTimeout(() => { this.urgentTimer = undefined; this.checkWaiting(); },
+          Math.min(30_000, this.askAgainMs * 2 ** Math.min(this.urgentFailures++, 5)));
         this.urgentTimer.unref?.();
       });
   }
@@ -1544,6 +1547,7 @@ export class RemoteWorkbench {
     this.urgentRead = undefined;
     clearTimeout(this.urgentTimer);
     this.urgentTimer = undefined;
+    this.urgentFailures = 0;
   }
   invalidateModelCatalogs(): void { this.modelCatalogs.clear(); this.usageRevision++; void this.refreshAccounts(); this.publish(); }
   async refresh(): Promise<void> {
