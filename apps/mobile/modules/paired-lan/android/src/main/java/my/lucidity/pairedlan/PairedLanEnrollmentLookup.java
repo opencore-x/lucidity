@@ -12,7 +12,7 @@ import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.net.ssl.X509KeyManager;
 
-final class PairedLanEnrollmentLookup {
+public final class PairedLanEnrollmentLookup {
   interface Store {
     KeyStore.PrivateKeyEntry identity(String alias) throws Exception;
   }
@@ -26,7 +26,7 @@ final class PairedLanEnrollmentLookup {
     }
   }
 
-  static final class Scope {
+  public static final class Scope {
     final String accountId, deviceId, computerId;
     final int protocol;
 

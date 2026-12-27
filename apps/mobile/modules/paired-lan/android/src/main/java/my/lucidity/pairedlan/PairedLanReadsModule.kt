@@ -21,9 +21,12 @@ import org.json.JSONObject
 
 private const val SERVICE_TYPE = "_lucidity-reads._tcp"
 private const val DENIED = "LAN_DENIED"
+private const val PERMISSION_DENIED = "LAN_PERMISSION_DENIED"
 private const val FAILED = "LAN_FAILED"
 private const val UNREACHABLE = "LAN_UNREACHABLE"
 private const val MIN_LAN_SDK = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+// NsdManager.FAILURE_PERMISSION_DENIED, added after the app's Android 36 compile SDK.
+private const val NSD_PERMISSION_DENIED = 7
 
 class PairedLanReadsModule : Module() {
   private val handler = Handler(Looper.getMainLooper())
@@ -59,6 +62,10 @@ class PairedLanReadsModule : Module() {
     OnActivityEntersForeground { handler.post { foreground = true; invalidateSelection() } }
     AsyncFunction("select") { account: String, device: String, computer: String, protocol: Int, promise: Promise ->
       handler.post {
+        if (!destroyed && foreground && stopNetworkObservation != null && !networkApproved()) {
+          promise.reject(PERMISSION_DENIED, PERMISSION_DENIED, null)
+          return@post
+        }
         val selected = if (!destroyed && foreground && stopNetworkObservation != null && networkApproved())
           enrollment.selection(PairedLanEnrollmentLookup.Scope(account, device, computer, protocol))
         else null
@@ -263,9 +270,11 @@ class PairedLanReadsModule : Module() {
     val nsd = context.getSystemService(NsdManager::class.java) ?: return finish(job, error = DENIED)
     var watching = false
     var browsing = false
+    fun discoveryFailure(code: Int) = finish(job, error =
+      if (code == NSD_PERMISSION_DENIED || !networkApproved()) PERMISSION_DENIED else FAILED)
     val info = object : NsdManager.ServiceInfoCallback {
       override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) =
-        finish(job, error = FAILED)
+        discoveryFailure(errorCode)
       override fun onServiceInfoCallbackUnregistered() = Unit
       override fun onServiceLost() = Unit
       override fun onServiceUpdated(service: NsdServiceInfo) {
@@ -283,7 +292,7 @@ class PairedLanReadsModule : Module() {
       }
     }
     val discovery = object : NsdManager.DiscoveryListener {
-      override fun onStartDiscoveryFailed(type: String, code: Int) = finish(job, error = FAILED)
+      override fun onStartDiscoveryFailed(type: String, code: Int) = discoveryFailure(code)
       override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
       override fun onDiscoveryStarted(type: String) = Unit
       override fun onDiscoveryStopped(type: String) = Unit
@@ -294,6 +303,8 @@ class PairedLanReadsModule : Module() {
         try {
           nsd.registerServiceInfoCallback(service, context.mainExecutor, info)
           watching = true
+        } catch (_: SecurityException) {
+          finish(job, error = PERMISSION_DENIED)
         } catch (_: RuntimeException) {
           finish(job, error = FAILED)
         }
@@ -309,8 +320,10 @@ class PairedLanReadsModule : Module() {
     try {
       nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, null as Network?, context.mainExecutor, discovery)
       browsing = true
+    } catch (_: SecurityException) {
+      finish(job, error = PERMISSION_DENIED)
     } catch (_: RuntimeException) {
-      finish(job, error = DENIED)
+      finish(job, error = FAILED)
     }
   }
 

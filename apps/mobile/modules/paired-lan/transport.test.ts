@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CodeReadRoutes } from '@lucidity/shared';
 import { MobileLanReads } from '../../lib/mobileLanReads';
+import type { PairedLanKeys } from '../../lib/pairedLanEnrollmentOwner';
 import { appliedLanGrant } from '../../lib/pairedLanGrant';
 import { probeMobileLanReadRoute } from '../../lib/pairedLanReadRoute';
-import { bindPairedLanNative, eligiblePairedLanOwner, type PairedLanNative, type PairedLanSelectionNative } from './transport';
+import { bindPairedLanNative, eligiblePairedLanKeys, eligiblePairedLanOwner, type PairedLanNative, type PairedLanSelectionNative } from './transport';
 
 const endpoint = { hostname: 'fixture.local', port: 3771, address: '192.168.1.2' };
 const handle = 'fixture-handle';
@@ -20,16 +21,38 @@ test('the rollout gate and unsupported Android SDKs keep the existing relay path
   assert.equal(eligiblePairedLanOwner(true, 'web', 0, loadNative), undefined);
 });
 
-test('eligible Android and iOS observe once, and a native permission denial leaves the read to an open relay', async () => {
+test('Android enrollment needs API 34 and a complete native bridge, with both platforms behind the flag', () => {
+  const native: PairedLanKeys = {
+    async prepareIdentity() { return { handle, publicKey: 'fixture' }; },
+    async signIdentity() { return 'fixture'; },
+    async installIdentity() { return true; },
+    async matchesIdentity() { return true; },
+    async discardIdentity() {},
+    async applyEnrollment() { return true; },
+    withdrawEnrollment() { return true; },
+  };
+  const unexpected = () => assert.fail('ineligible build loaded native keys');
+  assert.equal(eligiblePairedLanKeys(false, 'ios', '17.0', unexpected), undefined);
+  assert.equal(eligiblePairedLanKeys(false, 'android', 34, unexpected), undefined);
+  assert.equal(eligiblePairedLanKeys(true, 'android', 33, unexpected), undefined);
+  assert.equal(eligiblePairedLanKeys(true, 'android', 34, () => ({ ...native, signIdentity: undefined } as unknown as PairedLanKeys)), undefined);
+  assert.equal(eligiblePairedLanKeys(true, 'android', 34, () => native), native);
+  assert.equal(eligiblePairedLanKeys(true, 'ios', '17.0', () => native), native);
+});
+
+test('eligible phones observe once and an explicit Android permission refusal ends the read', async () => {
   const scope = { accountId: 'fixture-account', deviceId: 'fixture-device', computerId: 'fixture-host', protocol: 1 };
   for (const [platform, version] of [['android', 34], ['android', 37], ['ios', '17.0']] as const) {
+    const permissionDenied = platform === 'android' && version === 37;
     let loads = 0, observations = 0, selections = 0, removals = 0;
     const native: PairedLanSelectionNative = {
       addListener() { observations++; return { remove() { removals++; } }; },
       async select(...args) {
         assert.deepEqual(args, [scope.accountId, scope.deviceId, scope.computerId, scope.protocol]);
         selections++;
-        throw Object.assign(new Error('Local network permission was denied'), { code: 'LAN_DENIED' });
+        throw Object.assign(new Error('Native selection refused'), {
+          code: permissionDenied ? 'LAN_PERMISSION_DENIED' : 'LAN_DENIED',
+        });
       },
       async resolve() { return assert.fail('permission denial started discovery'); },
       async post() { return assert.fail('permission denial dialed LAN'); },
@@ -39,6 +62,7 @@ test('eligible Android and iOS observe once, and a native permission denial leav
     assert.ok(owner);
     assert.equal(loads, 1);
     assert.equal(observations, 0);
+    if (permissionDenied) owner.replacement = async () => assert.fail('permission denial waited for lease renewal');
     const reads = new MobileLanReads(new CodeReadRoutes(), owner);
     // A lease the phone holds, so the refusal comes from the native module.
     appliedLanGrant.set({ id: 'fixture-lease', scope, read: { settings: true }, expiresAt: Date.now() + 60_000 });
@@ -49,8 +73,9 @@ test('eligible Android and iOS observe once, and a native permission denial leav
       const refused = await reads.read(request, { pair: () => undefined, read: async () => assert.fail('the relay is closed') });
       assert.equal(refused.state, 'denied');
       let relays = 0;
-      await reads.read(request, { pair: () => scope, read: async () => { relays++; return { state: 'unavailable' }; } });
-      assert.equal(relays, 1);
+      const result = await reads.read(request, { pair: () => scope, read: async () => { relays++; return { state: 'unavailable' }; } });
+      assert.equal(result.state, permissionDenied ? 'denied' : 'unavailable');
+      assert.equal(relays, permissionDenied ? 0 : 1);
       assert.equal(selections, 2);
     } finally {
       reads.close();
@@ -92,7 +117,7 @@ test('the native error code must explicitly identify a pre-connect failure for f
   };
   const transport = bindPairedLanNative(native, handle)!;
   for (const [fromNative, expected] of [
-    ['LAN_UNREACHABLE', 'unreachable'], ['LAN_DENIED', 'denied'], ['ETIMEDOUT', 'failed'],
+    ['LAN_UNREACHABLE', 'unreachable'], ['LAN_DENIED', 'denied'], ['LAN_PERMISSION_DENIED', 'denied'], ['ETIMEDOUT', 'failed'],
   ]) {
     code = fromNative!;
     await assert.rejects(transport.post(handle, endpoint, body, new AbortController().signal, 200), { code: expected });
