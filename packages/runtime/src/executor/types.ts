@@ -151,11 +151,6 @@ export interface ExecutorResult {
   costUsd?: number;
 }
 
-export interface SteeringOptions {
-  /** Wait for provider acknowledgement when delivery changes turn permissions. */
-  requireProviderAck?: boolean;
-}
-
 export type SteeringState = 'starting' | 'active' | 'stopped' | 'not_running' | 'unknown';
 
 /** Shared model-engine boundary for local subscription adapters and other hosts. */
@@ -170,7 +165,7 @@ export interface AgentExecutor {
   readonly recoveryCapability?: 'native-turn' | 'completion-receipt';
   inspect?(ref: ProviderRunRef, options?: ExecutionGuards & { cwd?: string; timeoutMs?: number }): Promise<ProviderInspection>;
   /** Resolves once input is accepted by the provider transport. */
-  steer?(requestId: string, text: string, images?: ExecutorImage[], options?: SteeringOptions): Promise<void>;
+  steer?(requestId: string, text: string, images?: ExecutorImage[]): Promise<void>;
   /** Local lifecycle snapshot for diagnostics; never probes the provider. */
   steeringState?(requestId: string): SteeringState;
   /** Interrupt a turn owned by this adapter, including conductor workers. */

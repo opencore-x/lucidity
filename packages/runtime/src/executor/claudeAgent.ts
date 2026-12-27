@@ -42,12 +42,11 @@ export function claudeErrorKind(error: SDKAssistantMessageError | undefined, tex
   }
 }
 import { AsyncQueue } from './asyncQueue.js';
-import { LiveTurns, SteeringDeliveryUnknown, TurnNotRunningError } from './liveTurns.js';
+import { LiveTurns, TurnNotRunningError } from './liveTurns.js';
 import { inheritsCodingIntegrations } from './integrations.js';
 import type {
   AgentExecutor,
   ExecutorRunInput,
-  SteeringOptions,
   ExecutorStreamEvent,
   ExecutorResult,
   ExecutorModel,
@@ -266,8 +265,8 @@ export class ClaudeAgentExecutor implements AgentExecutor {
   }
 
   steeringState(requestId: string) { return this.turns.state(requestId); }
-  steer(requestId: string, text: string, images?: ExecutorRunInput['images'], options?: SteeringOptions) {
-    return this.turns.steer(requestId, text, images, options);
+  steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
+    return this.turns.steer(requestId, text, images);
   }
   async interrupt(requestId: string) {
     return this.turns.interrupt(requestId);
@@ -473,7 +472,6 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     let ended = false;
     let ready = false;
     const pending = new Set<string>();
-    const confirmations = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
     // Sub-agents and background commands outlive the loop that started them. The turn stays
     // open while any are live, and `carried` holds what Claude said before they reported back.
     let background = 0;
@@ -515,7 +513,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
     // connection failure leaves nothing done, so the whole message can run again.
     let started = false;
     let unreachable = false;
-    const owner = this.turns.open(input, async (text, images, options) => {
+    const owner = this.turns.open(input, async (text, images) => {
       if (command)
         throw new Error(
           'Wait for the command to finish before sending a message.',
@@ -528,22 +526,6 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       setWaiting(false);
       pending.add(update.uuid!);
       session!.send(update);
-      if (!options?.requireProviderAck) return;
-      // The SDK echoes the priority input with its original UUID. Enqueueing it
-      // locally is enough for ordinary steering, but not for a permission change.
-      const confirmation = new Promise<void>((resolve, reject) => {
-        confirmations.set(update.uuid!, { resolve, reject });
-      });
-      const uncertain = () => confirmations.get(update.uuid!)?.reject(new SteeringDeliveryUnknown());
-      const timer = setTimeout(uncertain, 60_000);
-      timer.unref();
-      owner.controller.signal.addEventListener('abort', uncertain, { once: true });
-      try { await confirmation; }
-      finally {
-        clearTimeout(timer);
-        owner.controller.signal.removeEventListener('abort', uncertain);
-        confirmations.delete(update.uuid!);
-      }
     }, { waitForReady: !command });
     const toolNames = new Map<string, string>();
     let initial = message(input);
@@ -671,7 +653,6 @@ export class ClaudeAgentExecutor implements AgentExecutor {
         if (event.type === 'conversation_reset') cleared = true;
         if (event.type === 'user' && event.uuid) {
           pending.delete(event.uuid);
-          confirmations.get(event.uuid)?.resolve();
           acknowledged ||= event.uuid === initial.uuid;
         }
         if (event.type === 'assistant' && event.error) assistantError = event.error;
@@ -808,7 +789,6 @@ export class ClaudeAgentExecutor implements AgentExecutor {
       throw error;
     } finally {
       ended = true;
-      for (const confirmation of confirmations.values()) confirmation.reject(new SteeringDeliveryUnknown());
       setWaiting(false);
       clearTimeout(grace);
       try {

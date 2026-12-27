@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { AgentExecutor, AgentProvider, ExecutorRunInput, SteeringOptions, ProviderRunRef } from '@lucidity/runtime';
+import type { AgentExecutor, AgentProvider, ExecutorRunInput, ProviderRunRef } from '@lucidity/runtime';
 import { HealthAwareExecutor } from '@lucidity/runtime';
 import { ProviderAccountStore, AccountPolicyError } from './store.js';
 import type { ModelCatalog } from '../models/modelCatalog.js';
@@ -148,10 +148,10 @@ export class AccountExecutor implements AgentExecutor {
   }
   private running(id: string) { return [...this.entries.values()].find(entry => ['active', 'starting'].includes(entry.steeringState(id))); }
   steeringState(id: string) { return this.running(id)?.steeringState(id) ?? 'not_running' as const; }
-  steer(id: string, text: string, images?: ExecutorRunInput['images'], options?: SteeringOptions) {
+  steer(id: string, text: string, images?: ExecutorRunInput['images']) {
     const entry = this.running(id);
     if (!entry) return Promise.reject(new Error('This turn is no longer running.'));
-    return entry.steer(id, text, images, options);
+    return entry.steer(id, text, images);
   }
   async interrupt(id: string) { return await this.running(id)?.interrupt(id) ?? false; }
   async dispose() { this.unsubscribe(); await Promise.all([...this.entries.values()].map(entry => entry.dispose())); }
