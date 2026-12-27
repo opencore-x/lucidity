@@ -74,8 +74,8 @@ final class PairedLanEnrollmentLookup {
 
   private final Store store;
   private final LongSupplier now;
-  // The module orders policy updates on its handler. The TLS worker can read this
-  // reference to check that the same selection is still authorized.
+  // Enrollment applies on a worker and JS withdraws synchronously. The TLS worker
+  // reads the published selection to check that it is still authorized.
   private volatile Selection selected;
   private long revision = -1;
 
@@ -86,7 +86,7 @@ final class PairedLanEnrollmentLookup {
     this.now = now;
   }
 
-  boolean replace(long revision, Scope active, boolean approved, Enrollment record) {
+  synchronized boolean replace(long revision, Scope active, boolean approved, Enrollment record) {
     if (revision <= this.revision) return false;
     this.revision = revision;
     selected = approved && record != null && record.scope != null && record.scope.matches(active)
@@ -94,9 +94,19 @@ final class PairedLanEnrollmentLookup {
     return true;
   }
 
-  Selection selection(String handle, String hostname) {
+  synchronized boolean retire(String handle) {
     Selection current = selected;
-    if (current == null || !isCurrent(current)) return null;
+    if (current == null || !current.record.handle.equals(handle)) return false;
+    selected = null;
+    return true;
+  }
+
+  Selection selection(String handle, String hostname) {
+    return selection(selected, handle, hostname);
+  }
+
+  private Selection selection(Selection current, String handle, String hostname) {
+    if (!isCurrent(current)) return null;
     Enrollment record = current.record;
     return handle.matches("[A-Za-z0-9_-]{1,128}") && PairedLanHttps.validHost(hostname)
         && handle.equals(record.handle) && hostname.equals(record.hostname) && record.port > 0 && record.port <= 65535
@@ -107,21 +117,25 @@ final class PairedLanEnrollmentLookup {
   Selection selection(Scope scope) {
     Selection current = selected;
     if (current == null || !current.record.scope.matches(scope)) return null;
-    return selection(current.record.handle, current.record.hostname);
+    return selection(current, current.record.handle, current.record.hostname);
   }
 
   Selection selectionForEndpoint(String hostname) {
     Selection current = selected;
-    return current == null ? null : selection(current.record.handle, hostname);
+    return current == null ? null : selection(current, current.record.handle, hostname);
   }
 
   boolean isCurrent(Selection selection) {
     if (selection == null || selected != selection) return false;
     Enrollment record = selection.record;
     long instant = now.getAsLong();
-    return instant < record.expiresAt && record.clientCertificate != null
-      && instant >= record.clientCertificate.getNotBefore().getTime()
-      && instant < record.clientCertificate.getNotAfter().getTime();
+    return instant < record.expiresAt && validAt(record.clientCertificate, instant)
+      && validAt(record.root, instant) && validAt(record.peer, instant);
+  }
+
+  private static boolean validAt(X509Certificate certificate, long instant) {
+    return certificate != null && instant >= certificate.getNotBefore().getTime()
+      && instant < certificate.getNotAfter().getTime();
   }
 
   X509KeyManager load(Selection selection) {

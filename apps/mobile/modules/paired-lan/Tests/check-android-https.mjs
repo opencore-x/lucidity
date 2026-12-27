@@ -19,6 +19,8 @@ try {
     '[ca]\nbasicConstraints=critical,CA:true\nkeyUsage=critical,keyCertSign,cRLSign\n');
   run('openssl', ['req', '-x509', '-sha256', '-days', '1', ...key, '-subj', '/CN=Fixture CA', '-config', 'ca.cnf',
     '-keyout', 'ca.key', '-out', 'ca.pem']);
+  run('openssl', ['req', '-x509', '-sha256', '-days', '1', ...key, '-subj', '/CN=Other CA', '-config', 'ca.cnf',
+    '-keyout', 'other-ca.key', '-out', 'other-ca.pem']);
   for (const [name, usage] of [
     ['host', 'serverAuth'], ['rotated', 'serverAuth'], ['phone', 'clientAuth'], ['other-phone', 'clientAuth'],
   ]) {
@@ -32,8 +34,10 @@ try {
     }
   }
   run(java('javac'), ['-d', directory, resolve('AndroidHttpsFixture.java'),
+    resolve('../android/src/main/java/my/lucidity/pairedlan/PairedLanEnrollmentChecks.java'),
     resolve('../android/src/main/java/my/lucidity/pairedlan/PairedLanEnrollmentLookup.java'),
     resolve('../android/src/main/java/my/lucidity/pairedlan/PairedLanHttps.java')]);
+  run(java('java'), ['-cp', directory, 'my.lucidity.pairedlan.AndroidHttpsFixture', directory]);
   const read = name => readFileSync(join(directory, name));
   const options = name => ({ key: read(name + '.key'), cert: read(name + '.pem'), ca: read('ca.pem'), minVersion: 'TLSv1.3' });
   let reads = 0;
@@ -91,7 +95,7 @@ try {
   server = undefined;
   rmSync(join(directory, 'withdrawn'));
   assert.equal(await probe('rotated'), 'LAN_UNREACHABLE');
-  console.log('Android HTTPS source fixture passed: certificate validity during lookup and reply, mutual TLS, zero HTTP on missing or wrong client identity, rotation, revocation, framing and TCP refusal.');
+  console.log('Android JVM fixtures passed: enrollment validation and withdrawal, mutual TLS, certificate expiry, rotation, framing and TCP refusal.');
 } finally {
   server?.closeAllConnections();
   server?.close();

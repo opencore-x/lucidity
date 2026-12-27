@@ -61,6 +61,15 @@ final class PairedLanHttps {
 
   static boolean validHost(String name) { return HOST.matcher(name).matches(); }
 
+  static boolean servesHostname(X509Certificate leaf, String hostname) throws CertificateException {
+    Collection<List<?>> names = leaf.getSubjectAlternativeNames();
+    if (names != null) for (List<?> name : names) {
+      if (name.size() == 2 && Integer.valueOf(2).equals(name.get(0)) &&
+          name.get(1) instanceof String && hostname.equalsIgnoreCase((String) name.get(1))) return true;
+    }
+    return false;
+  }
+
   static InetAddress localAddress(String text) {
     String[] parts = text.split("\\.", -1);
     if (parts.length != 4) return null;
@@ -144,12 +153,7 @@ final class PairedLanHttps {
       @Override public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
         verifier.checkServerTrusted(chain, authType);
         if (chain.length == 0 || !MessageDigest.isEqual(chain[0].getEncoded(), expected)) throw new CertificateException("Wrong peer.");
-        Collection<List<?>> names = chain[0].getSubjectAlternativeNames();
-        if (names != null) for (List<?> name : names) {
-          if (name.size() == 2 && Integer.valueOf(2).equals(name.get(0)) &&
-              name.get(1) instanceof String && host.equalsIgnoreCase((String) name.get(1))) return;
-        }
-        throw new CertificateException("Wrong paired hostname.");
+        if (!servesHostname(chain[0], host)) throw new CertificateException("Wrong paired hostname.");
       }
     };
   }

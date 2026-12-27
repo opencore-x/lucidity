@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyFactory;
 import java.security.KeyStore;
+import java.security.GeneralSecurityException;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
@@ -98,8 +99,63 @@ public class AndroidHttpsFixture {
     }
   }
 
+  @FunctionalInterface private interface Check { void run() throws Exception; }
+
+  private static void denied(String description, Check check) throws Exception {
+    try {
+      check.run();
+      throw new AssertionError(description + " was accepted");
+    } catch (GeneralSecurityException expected) {}
+  }
+
+  private static void enrollmentChecks(Path fixture) throws Exception {
+    var scope = new PairedLanEnrollmentLookup.Scope("account", "device", "computer", 1);
+    var wrongAccount = new PairedLanEnrollmentLookup.Scope("other", "device", "computer", 1);
+    var wrongComputer = new PairedLanEnrollmentLookup.Scope("account", "device", "other", 1);
+    var phone = load(fixture.resolve("phone.pem"));
+    byte[] client = phone.getEncoded(), key = phone.getPublicKey().getEncoded();
+    byte[] server = load(fixture.resolve("host.pem")).getEncoded();
+    byte[] anchor = load(fixture.resolve("ca.pem")).getEncoded();
+    byte[] otherAnchor = load(fixture.resolve("other-ca.pem")).getEncoded();
+    byte[] otherKey = load(fixture.resolve("other-phone.pem")).getPublicKey().getEncoded();
+    long now = System.currentTimeMillis();
+    var record = enrollment(scope, scope, "fixture", now - 1, now + 60_000, now, client, anchor, server, key);
+    var lookup = new PairedLanEnrollmentLookup(alias -> null, () -> now);
+    check(lookup.replace(1, scope, true, record), "valid enrollment refused");
+    var first = lookup.selection(scope);
+    check(first != null, "valid enrollment was not selectable");
+    check(!lookup.retire("other"), "discarding a different key withdrew the active record");
+    check(lookup.retire("handle") && !lookup.isCurrent(first), "discarding the active key left a read authorized");
+    check(lookup.replace(3, null, false, null) && !lookup.replace(2, scope, true, record),
+        "an older apply revived a withdrawn enrollment");
+    denied("wrong account", () -> enrollment(scope, wrongAccount, "fixture", now, now + 1, now, client, anchor, server, key));
+    denied("wrong computer", () -> enrollment(scope, wrongComputer, "fixture", now, now + 1, now, client, anchor, server, key));
+    denied("wrong held key", () -> enrollment(scope, scope, "fixture", now, now + 1, now, client, anchor, server, otherKey));
+    denied("wrong issuer", () -> enrollment(scope, scope, "fixture", now, now + 1, now, client, otherAnchor, server, key));
+    denied("wrong server key usage", () -> enrollment(scope, scope, "fixture", now, now + 1, now, client, anchor, client, key));
+    denied("wrong client key usage", () -> enrollment(scope, scope, "fixture", now, now + 1, now, server, anchor, server,
+        load(fixture.resolve("host.pem")).getPublicKey().getEncoded()));
+    denied("wrong hostname", () -> enrollment(scope, scope, "other", now, now + 1, now, client, anchor, server, key));
+    denied("expired lease", () -> enrollment(scope, scope, "fixture", now - 1, now, now, client, anchor, server, key));
+    denied("future lease", () -> enrollment(scope, scope, "fixture", now + 1, now + 2, now, client, anchor, server, key));
+    denied("long lease", () -> enrollment(scope, scope, "fixture", now, now + 300_001, now, client, anchor, server, key));
+    long expired = phone.getNotAfter().getTime() + 1;
+    denied("expired certificates", () -> enrollment(scope, scope, "fixture", expired, expired + 1, expired, client, anchor, server, key));
+  }
+
+  private static PairedLanEnrollmentLookup.Enrollment enrollment(
+      PairedLanEnrollmentLookup.Scope scope, PairedLanEnrollmentLookup.Scope peer, String service,
+      long issued, long expires, long now, byte[] client, byte[] anchor, byte[] server, byte[] key) throws Exception {
+    return PairedLanEnrollmentChecks.check("handle", "keystore-alias", scope, peer, service + ".local", service,
+        1234, issued, expires, now, client, anchor, server, key);
+  }
+
   public static void main(String[] args) throws Exception {
     Path fixture = Path.of(args[0]);
+    if (args.length == 1) {
+      enrollmentChecks(fixture);
+      return;
+    }
     X509Certificate root = load(fixture.resolve("ca.pem"));
     X509Certificate peer = load(fixture.resolve(args[1] + ".pem"));
     String clientName = args[4];
