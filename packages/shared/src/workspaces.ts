@@ -106,6 +106,8 @@ export const WorkerWorkspaceSchema = z.object({
   state: z.enum(['creating', 'ready', 'setup_failed', 'archived']),
   branch: z.string().optional(), baseRef: z.string().optional(), baseSha: z.string().optional(),
   resume: z.string().optional(), error: z.string().optional(),
+  /** The computer verified that this worktree has no saved conversation or provider session. */
+  historyEmpty: z.literal(true).optional(),
   /** The setup command's progress on a ready worktree. A failure's output is in `error`. */
   setup: z.enum(['running', 'failed']).optional(),
   /** First of the ten ports reserved for this worktree's servers. */

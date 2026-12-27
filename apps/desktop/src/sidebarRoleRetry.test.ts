@@ -10,12 +10,14 @@ const now = new Date().toISOString();
 
 /** A computer that keeps daemon-like roles. `lose` drops a reply; `hold` keeps one waiting. */
 function computer() {
-  const workers: { workerId: string; repoId: string; title: string; state: 'ready' }[] = [];
+  const workers: { workerId: string; repoId: string; title: string; state: 'ready'; historyEmpty?: true; setup?: 'running' | 'failed'; error?: string }[] = [];
   const roles = new Map<string, { mode: string; parentWorkerId?: string }>([[repoId, { mode: 'orchestrator' }]]);
   const commands: WorkspaceCommand[] = [];
   const lost: WorkspaceCommand[] = [];
   let mainRevision = '0';
   let next: 'answer' | 'lose' | 'hold' = 'answer';
+  let historyEmpty: true | undefined;
+  let setup: 'running' | 'failed' | undefined;
   let held: { timeout: () => void; command: WorkspaceCommand } | undefined;
   const add = (workerId: string, role: { mode: string; parentWorkerId?: string }) => {
     if (!workers.some(worker => worker.workerId === workerId)) workers.push({ workerId, repoId, title: `Worktree ${workers.length + 1}`, state: 'ready' });
@@ -26,6 +28,10 @@ function computer() {
     const saved = roles.get(`${repoId}:${command.workerId}`);
     if (saved && JSON.stringify(saved) !== JSON.stringify(role)) throw new Error('This worktree already has a different role.');
     add(command.workerId!, role);
+    const row = workers.find(worker => worker.workerId === command.workerId)!;
+    row.historyEmpty = historyEmpty;
+    row.setup = setup;
+    if (setup === 'failed') row.error = 'Fixture setup failed';
   };
   const list = () => ({ workers: workers.map(worker => ({ ...worker, brief: '', workspaceId: worker.workerId,
     conversationId: JSON.stringify(['code', repoId, worker.workerId]), branch: 'b', createdAt: now, updatedAt: now })),
@@ -54,9 +60,11 @@ function computer() {
     }
     return { kind: 'workspaces', snapshot: list() };
   } };
-  const connection = { view, client: client as never, subscribe: () => () => {} } satisfies WorkbenchConnection;
+  const connection: WorkbenchConnection = { view, client: client as never, subscribe: () => () => {} };
   return { connection, workers, commands, lost, add, land, view,
     set next(mode: typeof next) { next = mode; }, get held() { return held; },
+    set historyEmpty(value: true | undefined) { historyEmpty = value; },
+    set setup(value: typeof setup) { setup = value; },
     set mainRevision(revision: string) { mainRevision = revision; } };
 }
 
@@ -78,6 +86,46 @@ async function setup() {
   const sent = () => c.commands.filter(command => command.action === 'create-role');
   return { c, a, b, workbench, row, createRole, sent };
 }
+
+test('a new empty worktree opens with its composer available while history is pending or fails', async () => {
+  const { c, workbench, createRole, sent, row } = await setup();
+  let failHistory: (reason?: unknown) => void = () => {};
+  try {
+    c.historyEmpty = true;
+    const client = c.connection.client!;
+    const request = client.request.bind(client);
+    client.request = async (input, signal) => {
+      if (input.kind === 'workspaces' && input.command.action === 'history' &&
+          input.command.workerId && input.command.workerId === sent().at(-1)?.workerId)
+        return new Promise((_, reject) => { failHistory = reject; });
+      return request(input, signal);
+    };
+
+    await createRole(undefined, 'orchestrator');
+    const id = sent().at(-1)!.workerId!;
+    assert.equal(workbench.snapshot.activeId, row(id)?.id);
+    assert.equal(row(id)?.historyLoading, false);
+    assert.equal(row(id)?.canSend, true);
+    failHistory(new Error('Fixture history unavailable'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(row(id)?.canSend, true);
+
+    c.setup = 'running';
+    await createRole(undefined, 'orchestrator');
+    const preparing = row(sent().at(-1)!.workerId!);
+    assert.equal(workbench.snapshot.activeId, preparing?.id);
+    assert.equal(preparing?.historyLoading, false);
+    assert.equal(preparing?.preparing, true);
+    assert.equal(preparing?.canSend, false);
+    failHistory(new Error('Fixture history unavailable'));
+
+    c.setup = 'failed';
+    await createRole(undefined, 'orchestrator');
+    const failed = row(sent().at(-1)!.workerId!);
+    assert.equal(failed?.preparationError, 'Fixture setup failed');
+    assert.equal(failed?.canSend, false);
+  } finally { failHistory(new Error('Fixture ended')); workbench.close(); }
+});
 
 test('an uncertain sidebar creation keeps its ID per parent until it is confirmed', async () => {
   const { c, a, b, createRole, sent, workbench } = await setup();
