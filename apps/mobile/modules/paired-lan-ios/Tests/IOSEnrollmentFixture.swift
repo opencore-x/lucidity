@@ -49,7 +49,8 @@ struct IOSEnrollmentFixture {
     precondition(!accepted(json(hostname: "different.local")), "server name")
     precondition(!accepted(json(account: "other")), "scope")
     precondition(!accepted(json(expires: time)), "expired lease")
-    precondition(!accepted(json(issued: time + 1000)), "lease from the future")
+    precondition(accepted(json(issued: time + 5000)), "a phone clock slightly behind")
+    precondition(!accepted(json(issued: time + 61_000)), "lease from the future")
     precondition(!accepted(json(issued: time - 200_000, expires: time + 100_001)), "lease over five minutes")
     precondition(!accepted("{}"))
 

@@ -1,6 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
 import type { TLSSocket } from 'node:tls';
+import { PAIRED_LAN_CLOCK_SKEW_MS } from '@lucidity/shared/paired-lan-enrollment';
 import {
   PAIRED_LAN_READ_PATH, PAIRED_LAN_REPLY_BYTES, PAIRED_LAN_REQUEST_BYTES, PairedLanBindingSchema,
   PairedLanBoundReadSchema, PairedLanProbeSchema, samePairedLanScope,
@@ -88,7 +89,7 @@ export function createPairedLanReadServer({ cert, key, clientCa, reads, session,
 function readBinding(session: OfflineReadSession | undefined, now: number) {
   if (!session?.compatible) return;
   const { peer, lease } = session;
-  if (!samePairedLanScope(peer, lease) || !Number.isFinite(lease.issuedAt) || lease.issuedAt > now ||
+  if (!samePairedLanScope(peer, lease) || !Number.isFinite(lease.issuedAt) || lease.issuedAt > now + PAIRED_LAN_CLOCK_SKEW_MS ||
       lease.expiresAt <= now || lease.expiresAt - lease.issuedAt > OFFLINE_READ_LEASE_MS) return;
   const result = PairedLanBindingSchema.safeParse({
     scope: { accountId: peer.accountId, deviceId: peer.deviceId, computerId: peer.computerId, protocol: peer.protocol },

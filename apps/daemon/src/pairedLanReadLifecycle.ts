@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import type { Duplex } from 'node:stream';
+import { PAIRED_LAN_CLOCK_SKEW_MS } from '@lucidity/shared/paired-lan-enrollment';
 import { isPairedLanAddress, samePairedLanScope } from '@lucidity/shared/paired-lan-reads';
 import { createPairedLanReadServer } from './pairedLanReadServer.js';
 import { ScopedComputerReads, type OfflineReadLease, type OfflineReadPeer } from './scopedReads.js';
@@ -50,7 +51,7 @@ export async function startPairedLanReads(options: {
     if (live && sameRuntime(initial, live)) return live;
     invalidated = true;
   };
-  const reads = new ScopedComputerReads({ ...options.sources, authority: current, now });
+  const reads = new ScopedComputerReads({ ...options.sources, authority: current, now, clockSkewMs: PAIRED_LAN_CLOCK_SKEW_MS });
   const server = createPairedLanReadServer({
     ...identity, reads, now, requireBinding: true,
     session(fingerprint256) {

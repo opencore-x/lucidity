@@ -1,7 +1,7 @@
 import { samePairedLanScope } from './pairedLanReads.js';
 import {
-  LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
-  grantsLanRead, lanProofMessage, sameLanPair, sameLanRead,
+  LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_CLOCK_SKEW_MS,
+  PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS, grantsLanRead, lanProofMessage, sameLanPair, sameLanRead,
 } from './pairedLanEnrollment.js';
 import { pairedLanControlClient, type LanControlIdentity } from './pairedLanControlClient.js';
 
@@ -87,7 +87,7 @@ export function pairedLanClientEnrollment(options: {
     const parsed = LanEnrollment.safeParse(saved.enrollment);
     if (!parsed.success || !selected(selection, parsed.data.pair)) return;
     const { lease } = parsed.data;
-    if (!grantsLanRead(selection.read, lease.read) || lease.issuedAt > now() || lease.expiresAt <= now() ||
+    if (!grantsLanRead(selection.read, lease.read) || lease.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS || lease.expiresAt <= now() ||
         lease.expiresAt - lease.issuedAt > PAIRED_LAN_LEASE_MS) return;
     return { handle: saved.handle, enrollment: parsed.data };
   }
@@ -134,7 +134,7 @@ export function pairedLanClientEnrollment(options: {
         const challenge = LanChallenge.parse(await response.json());
         if (!valid() || !selected(selection, challenge.pair) || challenge.offer.computerId !== offer.computerId ||
             challenge.offer.release !== offer.release || !sameLanRead(challenge.offer.read, offer.read) ||
-            challenge.offer.publicKey !== key.publicKey || challenge.issuedAt > now() ||
+            challenge.offer.publicKey !== key.publicKey || challenge.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS ||
             challenge.deadline <= now() || challenge.deadline - challenge.issuedAt !== PAIRED_LAN_ENROLLMENT_WINDOW_MS) return;
         const proof = LanProof.parse({ signature: await store.sign(revision, key.handle, lanProofMessage(challenge)) });
         if (!valid()) return;

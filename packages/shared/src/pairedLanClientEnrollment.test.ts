@@ -126,3 +126,50 @@ for (const [name, denial, permanent, replacePair] of [
     assert.equal(identities.has('fresh-key'), recovered);
   });
 }
+
+/** The control plane stamps the challenge, and this device's clock is `behindMs` behind it. */
+async function enrollWithClockBehind(behindMs: number) {
+  const now = Date.now();
+  const scope = { accountId: 'account', deviceId: 'client', computerId: 'host', protocol: 1 };
+  const pair = { peer: scope, deviceRecord: randomUUID(), generation: 'a'.repeat(64), clientRelease: 'client-1', daemonRelease: 'host-1' };
+  const read = { settings: true } as const;
+  const selection: LanClientSelection = { revision: 'first', scope, generation: pair.generation, release: pair.clientRelease,
+    daemonRelease: pair.daemonRelease, read, identity: { credential: 'synthetic', installationProof: 'b'.repeat(64) } };
+  let saved: string | null = null;
+  let challenge: LanChallenge;
+  const client = pairedLanClientEnrollment({
+    enabled: true, apiUrl: 'https://api.lucidity.build', now: () => now,
+    signal: new AbortController().signal, current: () => selection,
+    protectedClient: pairedLanClientStore({
+      current: () => selection, now: () => now,
+      storage: { read: async () => saved, write: async value => { saved = value; } },
+      native: {
+        prepare: async () => ({ handle: 'key', publicKey: 'dGVzdA==' }),
+        sign: async () => 'c2ln',
+        discard: async () => {},
+        installIdentity: async () => true,
+        matchesIdentity: async () => true,
+      },
+    }),
+    fetch: async (url, request) => {
+      const path = new URL(String(url)).pathname.replace('/api/paired-lan-enrollment', '');
+      if (path === '') {
+        const issuedAt = now + behindMs;
+        challenge = { id: randomUUID(), pair, issuedAt, deadline: issuedAt + PAIRED_LAN_ENROLLMENT_WINDOW_MS,
+          offer: LanOffer.parse(JSON.parse(String(request?.body))) };
+        return Response.json(challenge, { status: 201 });
+      }
+      if (path.endsWith('/proof')) return new Response(null, { status: 204 });
+      return Response.json({ pair, endpoint: { hostname: 'fixture.local', port: 8000 }, client: 'Y2VydA==',
+        server: 'Y2VydA==', anchor: 'Y2VydA==',
+        lease: { id: challenge.id, issuedAt: challenge.issuedAt, expiresAt: challenge.issuedAt + 120_000, read } });
+    },
+  });
+  await client.refresh();
+  return client.active();
+}
+
+test('enrolls when this device clock is slightly behind, and not beyond the tolerance', async () => {
+  assert.ok(await enrollWithClockBehind(5_000));
+  assert.equal(await enrollWithClockBehind(10 * 60_000), undefined);
+});
