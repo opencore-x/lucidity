@@ -35,7 +35,7 @@ export function ChatActivity({ tools, hasText, paused = false, compacting = fals
   const retryLabel = retrying ? providerRetryText(retrying, providerRetrySecondsLeft(retrying, attemptShownAt, Date.now())) : undefined;
   const label = paused ? 'Needs you' : compacting ? 'Compacting context…' : retryLabel ?? waitingOnJob ?? (!hasText ? `${word}…` : tools.length ? toolLineLabel(tools, true) : '');
   return <div ref={root} className="chat-activity" role="status" aria-label={paused ? 'Needs you' : compacting ? 'Compacting context' : retryLabel ?? waitingOnJob ?? 'Lucid is working'}>
-    <ThinkingOrb state={jobWait ? 'working' : orbStateForTurn(tools, hasText)} paused={paused || !!jobWait} />
+    <ThinkingOrb state={jobWait ? 'searching' : orbStateForTurn(tools, hasText)} paused={paused || !!jobWait} />
     <span className={hasText && tools.length && !waitingOnJob ? 'tool-label' : undefined} aria-hidden="true">{label}</span>
     {!jobWait && seconds !== undefined && <span className="activity-elapsed" aria-hidden="true">{formatElapsed(seconds)}</span>}
   </div>;

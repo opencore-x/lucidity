@@ -877,7 +877,7 @@ const LucidBubble = React.memo(function LucidBubble({
     : <WorkingGlyph />;
   const liveStatus = jobWait ? (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
-      <WorkingGlyph paused />
+      <WorkingGlyph state="searching" paused />
       <UIText modifiers={[foregroundStyle(MUTED), font({ size: hasBody ? 13 : 15 })]}>{jobWait}</UIText>
     </HStack>
   ) : !hasBody ? (
