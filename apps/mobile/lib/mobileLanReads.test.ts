@@ -22,8 +22,8 @@ const lease = (expiresAt = Date.now() + 60_000) =>
 
 function fixture() {
   const state = {
-    handle: 'identity-one', address: '192.168.4.2', unavailable: false, denied: false,
-    selects: 0, held: undefined as ReturnType<typeof gate> | undefined, expiresAt: Date.now() + 60_000,
+    handle: 'identity-one', address: '192.168.4.2', unavailable: false, denied: false, discoveryFailed: false,
+    selects: 0, lookups: 0, held: undefined as ReturnType<typeof gate> | undefined, expiresAt: Date.now() + 60_000,
   };
   const entered = gate();
   const posts: string[] = [];
@@ -42,6 +42,8 @@ function fixture() {
     },
     async resolve(_id, handle) {
       assert.equal(handle, state.handle);
+      state.lookups++;
+      if (state.discoveryFailed) throw { code: 'LAN_FAILED' };
       return state.unavailable ? [] : [state.address];
     },
     async post(_id, handle, _host, _port, address, body) {
@@ -101,6 +103,29 @@ test('on-demand mobile history discovers address changes and falls back only for
   assert.equal((await f.reads.read(history, f.relay)).state, 'ready');
   assert.equal(f.relays(), 3);
   assert.equal(f.posts.length, posts);
+});
+
+test('an Apple discovery failure leaves the read to the bound relay until the network changes', async t => {
+  const f = fixture();
+  t.after(() => f.reads.close());
+  // Apple DNS-SD uses this error when the system refuses local-network discovery.
+  f.state.discoveryFailed = true;
+  assert.deepEqual(await f.reads.read(history, f.relay), { state: 'ready', value: reply });
+  assert.deepEqual(await f.reads.read(history, f.relay), { state: 'ready', value: reply });
+  assert.equal(f.state.lookups, 1);
+  assert.equal(f.relays(), 2);
+  assert.deepEqual(f.posts, []);
+
+  const wrongRelay = { ...f.relay, pair: () => ({ ...scope, computerId: 'another-computer' }) };
+  assert.equal((await f.reads.read(history, wrongRelay)).state, 'denied');
+  assert.equal(f.relays(), 2);
+
+  f.state.discoveryFailed = false;
+  f.state.handle = 'identity-restored';
+  f.changed();
+  assert.deepEqual(await f.reads.read(history, f.relay), { state: 'ready', value: reply });
+  assert.deepEqual(f.posts, [f.state.address, f.state.address]);
+  assert.equal(f.relays(), 2);
 });
 
 for (const change of ['withdraw', 'network', 'background', 're-pair', 'account', 'cancel'] as const) {

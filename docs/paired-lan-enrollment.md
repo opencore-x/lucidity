@@ -38,7 +38,7 @@ Client work is built against this. The daemon publishes one DNS-SD service on th
 
 The enrolled `endpoint` carries the same three values: `serviceName` is the instance name, `hostname` is the SRV target and `port` is the SRV port. The name is random and says nothing about the account, the computer or a repository. It is kept across restarts and changes when the Mac is paired again or the identity is replaced, and the port changes with it, so a client takes all three from its current enrollment.
 
-Android already browses this type and requires an exact instance name and port (`PairedLanReadsModule.kt`). iOS resolves only the A record of `hostname` over multicast (`PairedLanDiscovery.swift`) and never browses the type, so it needs `NSLocalNetworkUsageDescription` when it is switched on. A Mac client can use `lookupPairedLanHost`. TLS verifies `hostname` against the pinned server leaf; discovery only supplies candidate addresses.
+Android browses this type and requires an exact instance name and port (`PairedLanReadsModule.kt`). iOS resolves only the A record of `hostname` over multicast (`PairedLanDiscovery.swift`) and never browses the type, so it needs `NSLocalNetworkUsageDescription` when it is switched on. A Mac client can use `lookupPairedLanHost`. TLS verifies `hostname` against the pinned server leaf; discovery only supplies candidate addresses.
 
 ## Client integration
 
@@ -76,9 +76,19 @@ Keeping a key across restarts, which a longer offline lease might ask for, would
 
 Build the helper with `node scripts/build-paired-lan-helper.mjs` from `apps/desktop`. `scripts/offline-desktop/pairedLanHelper.test.ts` runs it against the real issuer and listener on loopback. It is not packaged into the app yet.
 
+### Android
+
+Android uses the same phone enrollment owner and read routes. The bridge generates and signs with the P-256 key in Android Keystore. It validates both certificate paths against the supplied anchor, matches the client leaf to the held key and the server leaf to the enrolled hostname, and checks the selected scope and lease before installing, matching or applying an enrollment. Withdrawal takes effect synchronously. Discarding a selected key retires the selection before deleting the key. API 34 is the minimum for this discovery path. Older Android versions use the existing relay path.
+
+Discovery matches the enrolled service name and port, then uses the discovered network's socket factory. Network changes and leaving the foreground invalidate outstanding native selections. An unavailable discovery or pre-connect failure can use the relay for the same computer and protocol. Android reports an explicit local-network permission refusal as terminal, just like a TLS authentication failure or a host's 401 or 403. On API 37 and later the bridge requires an existing local-network grant. A build that enables Android LAN on those versions also needs a permission flow that can obtain that grant. [Android local network permission](https://developer.android.com/privacy-and-security/local-network-permission)
+
+### Before enabling phone reads in a build
+
+Keep `installedLanReadsEnabled` off until the control-plane endpoint and managed Mac listener can be tested together with approved devices and compatible client and host releases. Verify Secure Enclave and Android Keystore custody on real hardware, enrollment and withdrawal through the hosted pairing flow, and discovery on a regular and an isolated Wi-Fi network. Exercise a Mac address change, Wi-Fi to mobile data and back, background and foreground transitions, a declined Local Network prompt on iPhone and iPad, a wrong computer, revocation, lease expiry during a read, and sign-out or account change. Confirm the relay stays responsive when discovery fails and stale replies never reach the newly selected conversation. The JVM, Apple loopback and mobile route fixtures use synthetic identities. Physical network transitions and device permission prompts need the hardware checks above.
+
 ### Still to do
 
-The Android bridge needs the same operations over `PairedLanAndroidIdentity`. Desktop has its key owner but nothing enrolls or reads with it yet, and `startDesktopPairedLanReads` still takes a JS key. Windows has no key owner. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
+Windows has no key owner. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
 
 No write lease is issued by this control plane. A write requires a separate verified authority bound to the current controller generation through `CodeWriteAuthority`. Without that authority the daemon denies the write.
 
