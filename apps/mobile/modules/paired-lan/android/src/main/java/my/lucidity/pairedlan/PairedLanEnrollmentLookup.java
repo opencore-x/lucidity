@@ -8,6 +8,8 @@ import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.net.Socket;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 import javax.net.ssl.X509KeyManager;
@@ -69,28 +71,35 @@ public final class PairedLanEnrollmentLookup {
 
   static final class Selection {
     final Enrollment record;
-    private Selection(Enrollment record) { this.record = record; }
+    private final long deadline;
+    private Selection(Enrollment record, long deadline) { this.record = record; this.deadline = deadline; }
   }
 
   private final Store store;
   private final LongSupplier now;
+  private final LongSupplier elapsed;
+  // What remains of a lease at its first selection, so setting the date back does not extend it.
+  private final Map<String, Long> deadlines = new HashMap<>();
   // Enrollment applies on a worker and JS withdraws synchronously. The TLS worker
   // reads the published selection to check that it is still authorized.
   private volatile Selection selected;
   private long revision = -1;
 
-  PairedLanEnrollmentLookup() { this(new AndroidKeyStore(), System::currentTimeMillis); }
+  /** {@code elapsed} counts milliseconds since boot, including sleep. */
+  PairedLanEnrollmentLookup(LongSupplier elapsed) { this(new AndroidKeyStore(), System::currentTimeMillis, elapsed); }
 
-  PairedLanEnrollmentLookup(Store store, LongSupplier now) {
+  PairedLanEnrollmentLookup(Store store, LongSupplier now, LongSupplier elapsed) {
     this.store = store;
     this.now = now;
+    this.elapsed = elapsed;
   }
 
   synchronized boolean replace(long revision, Scope active, boolean approved, Enrollment record) {
     if (revision <= this.revision) return false;
     this.revision = revision;
     selected = approved && record != null && record.scope != null && record.scope.matches(active)
-      ? new Selection(record) : null;
+      ? new Selection(record, deadlines.computeIfAbsent(record.handle + ":" + record.expiresAt,
+          lease -> elapsed.getAsLong() + record.expiresAt - now.getAsLong())) : null;
     return true;
   }
 
@@ -129,7 +138,8 @@ public final class PairedLanEnrollmentLookup {
     if (selection == null || selected != selection) return false;
     Enrollment record = selection.record;
     long instant = now.getAsLong();
-    return instant < record.expiresAt && validAt(record.clientCertificate, instant)
+    return instant < record.expiresAt && elapsed.getAsLong() < selection.deadline
+      && validAt(record.clientCertificate, instant)
       && validAt(record.root, instant) && validAt(record.peer, instant);
   }
 

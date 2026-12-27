@@ -35,7 +35,7 @@ class PairedLanReadsModule : Module() {
   private val handler = Handler(Looper.getMainLooper())
   private val worker = Executors.newFixedThreadPool(2)
   private val identityWorker = Executors.newSingleThreadExecutor()
-  private val enrollment = PairedLanEnrollmentLookup()
+  private val enrollment = PairedLanEnrollmentLookup(java.util.function.LongSupplier { SystemClock.elapsedRealtime() })
   private val enroller = PairedLanAndroidEnrollment(enrollment)
   private val jobs = mutableMapOf<String, Job>()
   private val candidates = mutableMapOf<String, Discovery>()
