@@ -107,6 +107,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     async execute(request) {
       starts.push(request.id);
       requests.set(request.id, request as Record<string, unknown>);
+      if (hooks.execute) return hooks.execute(request.id);
       logs.append(request.id, { type: 'done', requestId: request.id, text: 'Fixture reply', sessionId: 'fixture-session' });
     },
   });
@@ -138,7 +139,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
       uploads: async request => hooks.uploads?.(request.id) });
   /** Test hook around the gate's send and receipt, to lose replies or move the relay mid-request. */
   const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T>; silent?: boolean;
-    uploads?: (id: string) => Awaited<ReturnType<CodeUploads>> } = {};
+    uploads?: (id: string) => Awaited<ReturnType<CodeUploads>>; execute?: (id: string) => Promise<void> } = {};
   door.attach({
     get fence() { return controller.gate.fence; },
     holder: () => controller.holder(),
@@ -152,8 +153,12 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   const signal = new AbortController();
   const errors: unknown[] = [];
   const releases: (() => unknown)[] = [];
+  /** Times the agent read a turn for Desktop over the same-Mac socket. */
+  let outputReads = 0;
+  const turnLogs = { runtime: logs.runtime,
+    read: (id: string, after?: number) => { outputReads++; return logs.read(id, after); } } as TurnLogStore;
   const startHost = async (next = installed) => {
-    const started = await startDaemonHostWrites({ enabled: true, root, installed: next, door,
+    const started = await startDaemonHostWrites({ enabled: true, root, installed: next, door, turnLogs,
       signal: signal.signal, fetch: controlFetch, now, pollMs: 20, onError: error => errors.push(error) });
     assert.ok(started);
     releases.push(allowLocalSocket(started.socketPath));
@@ -330,6 +335,12 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   return {
     root, workers, workbench, writes, client, logs, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
     door, queue, published, now, requests,
+    outputReads: () => outputReads,
+    /** One saved frame, also put on the relay when the computer is connected to it. */
+    emit: (id: string, event: Record<string, unknown>) => {
+      const frame = logs.append(id, { requestId: id, ...event });
+      if (daemonOnline) toDesktop(frame as Frame);
+    },
     rowFor, enrol, daemonUp, daemonDown, desktopUp, desktopDown, installed, repoId, registration,
     get host() { return host; },
     /** The computer's socket reopens but has not registered, so the relay has yet to name anyone. */

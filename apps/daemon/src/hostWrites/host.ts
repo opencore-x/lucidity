@@ -1,8 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
-  DIRECT_SEND_LIMIT, HOST_WRITE_CONTROL_PATH, HostWriteEvidenceSchema, HostWriteSendSchema, HostWriteWorktreeSchema,
-  type HostWriteEvidence,
+  DIRECT_SEND_LIMIT, HOST_WRITE_CONTROL_PATH, HostWriteEvidenceSchema, HostWriteOutputSchema, HostWriteSendSchema,
+  HostWriteWorktreeSchema, type HostWriteEvidence, type HostWriteOutput,
 } from '@lucidity/shared';
 import { COMPUTER_INSTALLATION_PROOF_FILE } from '@lucidity/shared/device-proof-file';
 import { privateDirectory } from '../hostReads/grants.js';
@@ -11,11 +11,30 @@ import { installationMatches } from '../hostReads/lifecycle.js';
 import { hostReadLocalBinding, RelayHostReadEnrollment, type HostReadInstallation } from '../hostReads/relayEnrollment.js';
 import { OfflineReadDenied } from '../scopedReads.js';
 import type { DirectGrant, DirectWriteDoor } from '../room/directWriteDoor.js';
+import type { TurnLogStore } from '../turnLog.js';
 import { HostWriteGrants, type HostWriteGrant } from './grants.js';
 
 const defaultPollMs = 15_000;
 // The body is a JSON string inside JSON, so leave room for its escaping.
 const sendLimit = DIRECT_SEND_LIMIT + 1024 * 1024;
+/** Roughly how much output one reply carries. A larger single frame still goes alone. */
+const outputBytes = 512 * 1024;
+
+/** Saved frames of turns that belong to this worktree. Any other ID is left out. */
+function output(turnLogs: TurnLogStore, { repoId, workerId, turns }: HostWriteOutput) {
+  const frames: unknown[] = [];
+  let bytes = 0;
+  for (const { id, after } of turns) {
+    const command = turnLogs.runtime.command(id);
+    if (command?.kind !== 'code' || command.repoId !== repoId || command.workerId !== workerId) continue;
+    for (const frame of turnLogs.read(id, after).frames) {
+      bytes += Buffer.byteLength(JSON.stringify(frame));
+      if (frames.length && bytes > outputBytes) return { frames };
+      frames.push(frame);
+    }
+  }
+  return { frames };
+}
 
 const direct = (grant: HostWriteGrant): DirectGrant => ({ accountId: grant.accountId, computerId: grant.computerId,
   deviceId: grant.controllerDeviceId, protocol: grant.protocol, version: grant.version,
@@ -29,6 +48,7 @@ export async function startDaemonHostWrites(options: {
   root: string;
   installed?: HostReadInstallation;
   door: DirectWriteDoor;
+  turnLogs: TurnLogStore;
   signal: AbortSignal;
   fetch?: typeof fetch;
   now?: () => number;
@@ -66,7 +86,7 @@ export async function startDaemonHostWrites(options: {
       reply(res, 204);
       return;
     }
-    if (req.url !== '/verify' && req.url !== '/send' && req.url !== '/receipt') throw new OfflineReadDenied();
+    if (!['/verify', '/send', '/receipt', '/output'].includes(req.url ?? '')) throw new OfflineReadDenied();
     const body = await requestBody(req, sendLimit);
     if (!grants.find(token)) throw new OfflineReadDenied();
     const grant = () => {
@@ -82,6 +102,15 @@ export async function startDaemonHostWrites(options: {
       if (access === 'unknown') reply(res, 503);
       else reply(res, 200, { peer: { accountId: current!.accountId, computerId: current!.computerId,
         deviceId: current!.deviceId, protocol: current!.protocol }, expiresAt: current!.expiresAt });
+      return;
+    }
+    if (req.url === '/output') {
+      const wanted = HostWriteOutputSchema.safeParse(body);
+      if (!wanted.success) throw new OfflineReadDenied();
+      const access = door.access(grant(), { repoId: wanted.data.repoId, workerId: wanted.data.workerId });
+      if (access === 'refused') throw new OfflineReadDenied();
+      if (access === 'unknown') reply(res, 503);
+      else reply(res, 200, output(options.turnLogs, wanted.data));
       return;
     }
     const message = HostWriteSendSchema.safeParse(body);

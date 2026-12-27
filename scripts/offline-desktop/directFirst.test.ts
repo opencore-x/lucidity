@@ -172,3 +172,33 @@ test('with the relay down, a tagged reply reaches this Mac with its tag', macOnl
   assert.deepEqual(f.requests.get(f.starts[0]!)!.replyTo, tag);
   assert.deepEqual(f.relayed, []);
 });
+
+for (const drop of ['before the send', 'in the middle of the reply'] as const)
+test(`a relay that drops ${drop} leaves the reply streaming from this Mac, and nothing is read when idle`, macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  f.hooks.execute = async id => {
+    f.emit(id, { type: 'delta', text: 'Streaming ' });
+    await finished;
+    f.emit(id, { type: 'delta', text: 'from this Mac' });
+    f.emit(id, { type: 'done', text: 'Streaming from this Mac', sessionId: 'fixture-session' });
+  };
+  const workerId = f.workers[0]!;
+  const shown = (text: string) => f.rowFor(workerId).messages.some(message => message.text.includes(text));
+  if (drop === 'before the send') await f.relayDown();
+  await f.send(workerId, 'Keep going');
+  await until(() => shown('Streaming'), 'the first words', 15_000);
+  if (drop !== 'before the send') await f.relayDown();
+  assert.equal(shown('from this Mac'), false);
+  finish();
+  await until(() => shown('Streaming from this Mac'), 'the whole reply', 15_000);
+  assert.deepEqual(f.relayed, []);
+  assert.equal(f.starts.length, 1);
+  await pause(300);
+  const reads = f.outputReads();
+  assert.ok(reads > 0);
+  await pause(2500);
+  assert.equal(f.outputReads(), reads, 'a finished turn is not followed');
+  assert.deepEqual(f.errors, []);
+});

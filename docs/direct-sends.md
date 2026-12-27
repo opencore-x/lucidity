@@ -20,6 +20,10 @@ The door takes a queued message for a worktree with its images, files, reply tag
 
 With `LUCIDITY_DESKTOP_HOST_WRITES=1`, a queued text message for a worktree goes to the agent on this Mac first, relay up or down. The relay takes it instead when this Desktop does not hold control (its send is what takes control back), when no grant covers the worktree, or when the agent does not answer. With the relay up the attempt gets 200 ms to find the agent and 1 s to be answered, and anything that may have left is checked by receipt over the relay before it is sent again. Only a `denied` reply is a refusal: the message stays saved with Retry, and is not moved to the relay by itself. A 403 means the grant ended before anything was judged.
 
+## Live output
+
+While the relay is down, Desktop reads the output of unfinished turns from the agent with `/output` on the same socket: up to 16 turns of one granted worktree, each from the last frame Desktop has. It only reads frames the agent saved, so it runs nothing and can be repeated. It asks every 200 ms while frames arrive, slowing to 2 s when the turn is quiet and 5 s when the agent does not answer, and schedules nothing when no turn is unfinished. A turn started elsewhere (another agent, an automation) shows up when the conversation's history is read, and queue changes arrive as frames of the turns Desktop follows.
+
 ## Adding a transport
 
 The transport authenticates its caller and holds the grant. Add its switch to the `directWrites` condition in `apps/daemon/src/index.ts` and pass `directWrites` to whatever serves it.
