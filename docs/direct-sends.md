@@ -16,6 +16,10 @@ If only that device's relay link drops while the computer stays connected, the r
 
 The door currently takes queued text for a worktree. Main, images and files are refused.
 
+## What Desktop does
+
+With `LUCIDITY_DESKTOP_HOST_WRITES=1`, a queued text message for a worktree goes to the agent on this Mac first, relay up or down. The relay takes it instead when this Desktop does not hold control (its send is what takes control back), when no grant covers the worktree, or when the agent does not answer. With the relay up the attempt gets 200 ms to find the agent and 1 s to be answered, and anything that may have left is checked by receipt over the relay before it is sent again. Only a `denied` reply is a refusal: the message stays saved with Retry, and is not moved to the relay by itself. A 403 means the grant ended before anything was judged.
+
 ## Adding a transport
 
 The transport authenticates its caller and holds the grant. Add its switch to the `directWrites` condition in `apps/daemon/src/index.ts` and pass `directWrites` to whatever serves it.

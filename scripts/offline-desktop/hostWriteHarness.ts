@@ -133,7 +133,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   const controller = new RelayCodeController(computerId, protocol, version,
     { now, workspaces, logs, queue, admission, retainHolder: true, authority: door.authority });
   /** Test hook around the gate's send and receipt, to lose replies or move the relay mid-request. */
-  const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T> } = {};
+  const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T>; silent?: boolean } = {};
   door.attach({
     get fence() { return controller.gate.fence; },
     holder: () => controller.holder(),
@@ -209,6 +209,8 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   const desktopUp = () => { desktopOnline = true; };
 
   const receive = async (envelope: Frame) => {
+    // A link that looks connected and carries nothing.
+    if (hooks.silent) return;
     if (envelope.type === 'client_activity') {
       rooms.activity(account.id, desktopSocket, envelope.state as 'input');
       if (daemonOnline) publisher.publish(account.id);
@@ -218,6 +220,8 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     if (envelope.type === 'client_hello') return;
     const request = (envelope.type === 'client_command' ? envelope.request : envelope) as Frame;
     const reply = (body: Frame) => toDesktop({ requestId: request.id, ...body });
+    // As on the relay, an action from a device without control takes it.
+    if (envelope.type === 'client_command' && envelope.claimAttention !== false) input(desktopSocket);
     if (!daemonOnline) return;
     if (request.kind === 'repos') return reply({ kind: 'repos', repos: [{ id: repoId, branch: 'main', allowInPlace: false }] });
     if (request.kind === 'getConfig') return reply({ kind: 'config', config });
@@ -338,6 +342,8 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     },
     takeControlOnPhone: () => { joinClient(phoneSocket, phone); input(phoneSocket); },
     takeControlOnDesktop: () => input(desktopSocket),
+    /** The computer reconnected and has not yet heard who holds control. */
+    forgetHolder: () => controller.connected(randomUUID()),
     async restartHost(next = installed) {
       await host.close();
       host = await startHost(next);

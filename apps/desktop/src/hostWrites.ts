@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
 import { request } from 'node:http';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, HOST_WRITE_CONTROL_PATH, HOST_WRITE_RENEW_MS,
@@ -18,7 +19,6 @@ const offerLimit = 3;
 const scopeSchema = z.object({ peer: z.strictObject({ accountId: z.string(), computerId: z.string(), deviceId: z.string(),
   protocol: z.number().int().positive() }), expiresAt: z.number() });
 
-const refused = { state: 'denied', reason: 'Your computer did not accept this message directly. It is saved here.' } as const;
 const unreadable = { state: 'review', reason: 'Your computer could not safely confirm this saved message. Review the conversation.' } as const;
 const unconfirmed = { state: 'unavailable' } as const;
 
@@ -28,13 +28,25 @@ export type HostWriteRoute = {
   receipt(input: FrozenCodeSend): Promise<CodeSendReply>;
 };
 
+/** How long one direct attempt may take to find the agent, and then to be answered. */
+export type HostWriteLimits = { open: number; answer: number };
+const patient: HostWriteLimits = { open: 3000, answer: 3000 };
+
 type Offer = { token: string; at: number; worktrees: HostWriteWorktree[] };
 type Pair = { computer: string; pairedAt?: string; protocol?: number; version?: string };
 
-function post(socketPath: string, token: string, path: string, body?: unknown): Promise<{ status: number; body?: unknown } | undefined> {
+const within = <T>(task: Promise<T>, signal: AbortSignal) => new Promise<T | undefined>(resolve => {
+  const stop = () => resolve(undefined);
+  if (signal.aborted) return stop();
+  signal.addEventListener('abort', stop, { once: true });
+  void task.then(resolve, stop).finally(() => signal.removeEventListener('abort', stop));
+});
+
+function post(socketPath: string, token: string, path: string, body?: unknown,
+  signal = AbortSignal.timeout(patient.answer)): Promise<{ status: number; body?: unknown } | undefined> {
   return new Promise(resolve => {
     const json = body === undefined ? '' : JSON.stringify(body);
-    const req = request({ socketPath, path, method: 'POST', agent: false, signal: AbortSignal.timeout(3000),
+    const req = request({ socketPath, path, method: 'POST', agent: false, signal,
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(json) },
     }, res => {
       const chunks: Buffer[] = [];
@@ -72,6 +84,8 @@ export class DesktopHostWrites {
   private lifecycle = new AbortController();
   private timer?: ReturnType<typeof setInterval>;
   private closed = false;
+  private found?: { path: string; dev: number; ino: number };
+  private looking?: Promise<string | undefined>;
   private readonly now: () => number;
 
   constructor(private readonly options: {
@@ -204,6 +218,24 @@ export class DesktopHostWrites {
     }
   }
 
+  /** Discovery checks permissions by running `ls`, so its answer is kept while the same socket stays private. */
+  private async socketPath() {
+    const { found } = this;
+    if (found) {
+      const info = await lstat(found.path).catch(() => undefined);
+      if (info?.isSocket() && info.dev === found.dev && info.ino === found.ino && info.uid === process.getuid?.() &&
+          !(info.mode & 0o022)) return found.path;
+      this.found = undefined;
+    }
+    return this.looking ??= (async () => {
+      const path = await discoverHostReadSocket(this.options.directory);
+      if (!path) return;
+      const { dev, ino } = await lstat(path);
+      this.found = { path, dev, ino };
+      return path;
+    })().catch(() => undefined).finally(() => { this.looking = undefined; });
+  }
+
   private live(target: HostWriteWorktree) {
     return this.offers.filter(offer => offer.at + SAME_HOST_OFFLINE_WRITE_MS > this.now() &&
       offer.worktrees.some(item => item.repoId === target.repoId && item.workerId === target.workerId));
@@ -213,17 +245,20 @@ export class DesktopHostWrites {
   covers(target: HostWriteWorktree) { return this.live(target).length > 0; }
 
   /** A route the daemon on this Mac confirms right now, or none. None is not a refusal. */
-  async route(target: HostWriteWorktree): Promise<HostWriteRoute | undefined> {
+  async route(target: HostWriteWorktree, limits = patient): Promise<HostWriteRoute | undefined> {
     this.observe();
     const lifecycle = this.lifecycle.signal;
     const offers = this.live(target);
     if (!offers.length) return;
-    const socket = await discoverHostReadSocket(this.options.directory).catch(() => undefined);
+    const deadline = AbortSignal.timeout(limits.open);
+    const socket = await within(this.socketPath(), deadline);
     if (!socket) return;
     for (const { token } of offers) {
-      const verified = await post(socket, token, '/verify', target);
+      const verified = await post(socket, token, '/verify', target, deadline);
       if (lifecycle.aborted) return;
-      if (verified?.status === 503) return;
+      // Nothing answered in time. The agent may have restarted, so look for its socket again.
+      if (!verified) this.found = undefined;
+      if (!verified || verified.status === 503) return;
       const granted = verified?.status === 200 ? scopeSchema.safeParse(verified.body) : undefined;
       if (!granted?.success) continue;
       const { peer } = granted.data;
@@ -232,8 +267,10 @@ export class DesktopHostWrites {
       const exchange = async (path: '/send' | '/receipt', input: FrozenCodeSend): Promise<CodeSendReply> => {
         if (lifecycle.aborted) return unconfirmed;
         const { id, repoId, workerId, revision, body, digest } = input;
-        const reply = await post(socket, token, path, { id, repoId, workerId, revision, body, digest });
-        if (reply?.status === 403) return refused;
+        const reply = await post(socket, token, path, { id, repoId, workerId, revision, body, digest },
+          AbortSignal.timeout(limits.answer));
+        if (!reply) this.found = undefined;
+        // A 403 means this grant ended before anything was judged. A judged refusal is a `denied` reply.
         if (reply?.status !== 200) return unconfirmed;
         const parsed = HostWriteReplySchema.safeParse(reply.body);
         return parsed.success ? parsed.data : unreadable;
