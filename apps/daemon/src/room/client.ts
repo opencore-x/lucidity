@@ -333,12 +333,6 @@ async function resolveSteering(req: Extract<HarnessRequest, { kind: 'steer' }>, 
   return { images: [...(req.images ?? []), ...uploaded], prompt: context ? `${req.prompt}\n\n${context}` : req.prompt, attachments, ids, bound, uploadedImageIds: imageIds };
 }
 
-/**
- * Route one raw wire message to the harness and emit the reply. Pure of any
- * socket/reconnect concern so it is unit-testable with a fake harness + a
- * capturing `send`. Unparseable input is dropped (no id to correlate a reply);
- * a mid-run failure becomes a correlated `error` stream event.
- */
 /** Runs a control request that did not come through the relay, and returns what would have answered it. */
 export async function answerControl(request: HarnessRequest,
   dispatch: (raw: string, send: DispatchDeps['send']) => Promise<void>, pass: DispatchDeps['send']) {
@@ -352,6 +346,12 @@ export async function answerControl(request: HarnessRequest,
   return answer;
 }
 
+/**
+ * Route one raw wire message to the harness and emit the reply. Pure of any
+ * socket/reconnect concern so it is unit-testable with a fake harness + a
+ * capturing `send`. Unparseable input is dropped (no id to correlate a reply);
+ * a mid-run failure becomes a correlated `error` stream event.
+ */
 export async function dispatchRequest(
   raw: string,
   deps: DispatchDeps,
