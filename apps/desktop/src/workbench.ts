@@ -41,11 +41,11 @@ const codeDigest = (body: string) => createHash('sha256').update(body).digest('h
 const LEGACY_ACCOUNT_DELIVERY_ERROR = 'Check the required Codex account before sending. Your message is saved here.';
 /** How long a repeatable read may stay silent before it is asked again. */
 const ASK_AGAIN_MS = 1500;
-/** With the relay up, a direct attempt that is this slow is left to it. */
 /** How often output is read from this Mac while the relay is down. */
 const FOLLOW = { fast: 200, quiet: 2000, unreachable: 5000 };
 /** A control action may wait on the provider, so it gets longer to answer than a send. */
 const ACT_DIRECT = { open: 200, answer: 5000 };
+/** With the relay up, a direct attempt that is this slow is left to it. */
 const QUICK_DIRECT = { open: 200, answer: 1000 };
 const DIRECT_REFUSAL = 'Your computer did not accept this message, so it was not sent. It is saved here. Retry to send it.';
 
@@ -424,7 +424,6 @@ export class RemoteWorkbench {
     if (this.identity !== JSON.stringify([account.id, presence.computer.id])) return;
     return { accountId: account.id, computerId: presence.computer.id, connection: this.attachmentReconnect };
   }
-  /** Auth publishes separately from room presence, including successful sign-out. */
   /** Turns sent straight to this Mac whose output may still be to come. */
   private directTurns = new Map<string, Conversation>();
   private followTimer?: ReturnType<typeof setTimeout>;
@@ -480,6 +479,7 @@ export class RemoteWorkbench {
     }
     this.followDelay = received ? FOLLOW.fast : Math.min(this.followDelay * 2, reached ? FOLLOW.quiet : FOLLOW.unreachable);
   }
+  /** Auth publishes separately from room presence, including successful sign-out. */
   reconcile(): void {
     const view = this.connection.view;
     const identity = view.auth === 'signed-in' && !view.signInRequired && view.account && view.presence?.computer
