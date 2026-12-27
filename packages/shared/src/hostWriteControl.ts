@@ -9,6 +9,8 @@ export const HOST_WRITE_CONTROL_PATH = '/api/host-write-control';
 export const SAME_HOST_OFFLINE_WRITE_MS = 15 * 60_000;
 export const HOST_WRITE_RENEW_MS = 5 * 60_000;
 export const HOST_WRITE_WORKTREES = 64;
+/** The largest message, attachments included, taken over the same-Mac socket. A larger one uses the relay. */
+export const DIRECT_SEND_LIMIT = 48 * 1024 * 1024;
 
 export const HostWriteWorktreeSchema = z.strictObject({ repoId: z.string().min(1).max(300), workerId: z.uuidv7() });
 export type HostWriteWorktree = z.infer<typeof HostWriteWorktreeSchema>;
@@ -32,7 +34,7 @@ const identity = z.string().min(1).max(300);
 /** A frozen queued message, as sent over the same-Mac socket. */
 export const HostWriteSendSchema = z.strictObject({
   id: z.uuidv7(), repoId: identity, workerId: z.uuidv7(), revision: identity,
-  body: z.string().min(1).max(65_536), digest: z.string().regex(/^[a-f0-9]{64}$/),
+  body: z.string().min(1).max(DIRECT_SEND_LIMIT), digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
 
 export const HostWriteReplySchema = z.discriminatedUnion('state', [

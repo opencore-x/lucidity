@@ -145,3 +145,30 @@ test('a flapping relay neither loses nor repeats messages, and idle costs nothin
   await pause(500);
   assert.equal(lookups, idle, 'nothing waiting means no local lookups');
 });
+
+const image = { name: 'fixture.png', mediaType: 'image/png', dataBase64: 'A'.repeat(400_000) };
+const file = { name: 'fixture.txt', mediaType: 'text/plain', dataBase64: 'AA==' };
+const tag = { version: 1, conversationId: 'fixture-conversation', messageId: 'fixture-message', kind: 'reply',
+  revision: 'a'.repeat(64) };
+
+for (const relay of ['up', 'down'] as const) {
+  test(`with the relay ${relay}, images and files go straight to this Mac with the message`, macOnly, async t => {
+    const f = await hostWriteFixture(t);
+    if (relay === 'down') await f.relayDown();
+    await f.workbench.call('send', { workspaceId: f.rowFor(f.workers[0]!).id, text: 'Look', images: [image], files: [file] });
+    await delivered(f);
+    const run = f.requests.get(f.starts[0]!)!;
+    assert.deepEqual(run.images, [image]);
+    assert.deepEqual(run.files, [file]);
+    assert.deepEqual(f.relayed, []);
+  });
+}
+
+test('with the relay down, a tagged reply reaches this Mac with its tag', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  await f.relayDown();
+  await f.workbench.call('send', { workspaceId: f.rowFor(f.workers[0]!).id, text: 'About that', replyTo: tag });
+  await delivered(f);
+  assert.deepEqual(f.requests.get(f.starts[0]!)!.replyTo, tag);
+  assert.deepEqual(f.relayed, []);
+});

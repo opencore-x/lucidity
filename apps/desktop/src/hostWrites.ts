@@ -46,8 +46,11 @@ function post(socketPath: string, token: string, path: string, body?: unknown,
   signal = AbortSignal.timeout(patient.answer)): Promise<{ status: number; body?: unknown } | undefined> {
   return new Promise(resolve => {
     const json = body === undefined ? '' : JSON.stringify(body);
+    // Closing after the reply is left to this side. A server that closes first can fail a large
+    // request with EPIPE before its reply is read.
     const req = request({ socketPath, path, method: 'POST', agent: false, signal,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(json) },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(json),
+        connection: 'keep-alive' },
     }, res => {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -58,6 +61,7 @@ function post(socketPath: string, token: string, path: string, body?: unknown,
         else chunks.push(chunk);
       });
       res.on('end', () => {
+        req.destroy();
         try {
           const text = Buffer.concat(chunks).toString('utf8');
           resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) as unknown : undefined });
@@ -268,7 +272,8 @@ export class DesktopHostWrites {
         if (lifecycle.aborted) return unconfirmed;
         const { id, repoId, workerId, revision, body, digest } = input;
         const reply = await post(socket, token, path, { id, repoId, workerId, revision, body, digest },
-          AbortSignal.timeout(limits.answer));
+          // Attachments need time to cross the socket and be read.
+          AbortSignal.timeout(limits.answer + Math.ceil(body.length / 20_000)));
         if (!reply) this.found = undefined;
         // A 403 means this grant ended before anything was judged. A judged refusal is a `denied` reply.
         if (reply?.status !== 200) return unconfirmed;

@@ -138,3 +138,21 @@ test('another transport goes through the same door with its own grant', macOnly,
   await f.lanes.drain();
   assert.equal(f.starts.length, 2);
 });
+
+test('uploads a direct message names are bound to it, and released when it is not saved', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  const grant = lanGrant(f);
+  const upload = '01900000-0000-7000-b000-000000000001';
+  const withUpload = (count: number) => freezeCodeSend(scopeOf(grant), {
+    ...JSON.parse(message(scopeOf(grant), f, count).body), uploadedFiles: [upload] }, hash);
+  const send = (frozen: ReturnType<typeof withUpload>) => f.door.send('lan', () => grant, frozen);
+  assert.equal((await send(withUpload(1))).state, 'unavailable', 'an upload this Mac cannot read is left to the relay');
+  let released = 0;
+  const files = [{ fileId: upload, name: 'a.pdf', mediaType: 'application/pdf' as const, size: 1, md5: '0'.repeat(32) }];
+  f.hooks.uploads = () => ({ files, attachments: [], release: async () => { released++; } });
+  assert.equal((await send(withUpload(2))).state, 'receipt');
+  assert.equal(released, 0);
+  f.hooks.uploads = () => { f.takeControlOnPhone(); return { files, attachments: [], release: async () => { released++; } }; };
+  assert.equal((await send(withUpload(3))).state, 'denied');
+  assert.equal(released, 1);
+});

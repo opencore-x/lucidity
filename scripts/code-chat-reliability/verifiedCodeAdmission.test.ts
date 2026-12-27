@@ -414,12 +414,7 @@ test('stale competitors, wrong sessions and unscoped operations cannot reach the
   for (const input of [
     f.request(worker!, bob, { expectedConversationRevision: 'old' }),
     f.request(worker!, bob, { imageOnly: true }),
-    f.request(worker!, bob, { images: [{ mediaType: 'image/png', dataBase64: 'AA==' }] }),
-    f.request(worker!, bob, { files: [{ name: 'fixture.txt', mediaType: 'text/plain', dataBase64: 'AA==' }] }),
     f.request(worker!, bob, { videos: [fixtureId()] }),
-    f.request(worker!, bob, { uploadedImages: [fixtureId()] }),
-    f.request(worker!, bob, { uploadedFiles: [fixtureId()] }),
-    f.request(worker!, bob, { provider: 'codex' }),
     f.request(worker!, bob, { resume: 'fixture-session' }),
     f.request(worker!, { ...bob, accountId: 'wrong' }),
     f.request(worker!, { ...bob, computerId: 'wrong' }),

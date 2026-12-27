@@ -14,7 +14,7 @@ If only that device's relay link drops while the computer stays connected, the r
 
 `send` and `receipt` return `receipt`, `denied` (final), `review` (show it to the person) or `unavailable`. After `unavailable` or a lost reply, ask for the receipt before sending again, on either route. The request ID makes a message that arrives twice run once.
 
-The door currently takes queued text for a worktree. Main, images and files are refused.
+The door takes a queued message for a worktree with its images, files, reply tag, Fast mode and provider choice, up to 48 MiB. Uploads the message names are read and bound to it before it is saved, and released if it is not. Main and video are refused and stay on the relay, as do changes to a conversation's model and effort settings.
 
 ## What Desktop does
 

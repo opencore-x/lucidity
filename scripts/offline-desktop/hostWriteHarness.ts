@@ -13,6 +13,7 @@ import { startDaemonHostWrites } from '../../apps/daemon/src/hostWrites/host.js'
 import { LaneQueue } from '../../apps/daemon/src/queue.js';
 import { createDirectWriteDoor } from '../../apps/daemon/src/room/directWriteDoor.js';
 import { RelayCodeController } from '../../apps/daemon/src/room/relayCodeController.js';
+import type { CodeUploads } from '../../apps/daemon/src/room/verifiedCodeAdmission.js';
 import { DurableTurnQueue } from '../../apps/daemon/src/room/turnQueue.js';
 import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
 import { WorkAdmission } from '../../apps/daemon/src/updates/admission.js';
@@ -86,6 +87,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   admission.resume();
   /** Every entry to the fake provider, and every durable admission. */
   const starts: string[] = [];
+  const requests = new Map<string, Record<string, unknown>>();
   const rooms = new RoomRegistry();
   const publisher = new RelayCodeControllerPublisher(rooms, () => true, now);
   let daemonOnline = false, desktopOnline = true;
@@ -104,6 +106,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     },
     async execute(request) {
       starts.push(request.id);
+      requests.set(request.id, request as Record<string, unknown>);
       logs.append(request.id, { type: 'done', requestId: request.id, text: 'Fixture reply', sessionId: 'fixture-session' });
     },
   });
@@ -131,9 +134,11 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
 
   const door = createDirectWriteDoor({ accepting: () => admission.accepting, now });
   const controller = new RelayCodeController(computerId, protocol, version,
-    { now, workspaces, logs, queue, admission, retainHolder: true, authority: door.authority });
+    { now, workspaces, logs, queue, admission, retainHolder: true, authority: door.authority,
+      uploads: async request => hooks.uploads?.(request.id) });
   /** Test hook around the gate's send and receipt, to lose replies or move the relay mid-request. */
-  const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T>; silent?: boolean } = {};
+  const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T>; silent?: boolean;
+    uploads?: (id: string) => Awaited<ReturnType<CodeUploads>> } = {};
   door.attach({
     get fence() { return controller.gate.fence; },
     holder: () => controller.holder(),
@@ -162,7 +167,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   let desktopSocket: PeerSocket = peer(toDesktop), daemonSocket: PeerSocket | undefined;
   const presence = () => ({ type: 'presence', readOnly: false, daemonConnected: daemonOnline,
     computer: { id: computerId, name: 'Fixture Mac', pairedAt, lastSeenAt: pairedAt },
-    runtime: { protocol, appVersion: version, managedUpdates: 1, features: ['code', 'durable-delivery'],
+    runtime: { protocol, appVersion: version, managedUpdates: 1, features: ['code', 'durable-delivery', 'image-uploads', 'file-attachments', 'message-replies'],
       permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' },
       providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } } },
     ...rooms.controlPresence(account.id, desktopSocket) });
@@ -324,7 +329,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   const rowFor = (workerId: string) => rows().find(row => row.workerId === workerId)!;
   return {
     root, workers, workbench, writes, client, logs, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
-    door, queue, published, now,
+    door, queue, published, now, requests,
     rowFor, enrol, daemonUp, daemonDown, desktopUp, desktopDown, installed, repoId, registration,
     get host() { return host; },
     /** The computer's socket reopens but has not registered, so the relay has yet to name anyone. */
