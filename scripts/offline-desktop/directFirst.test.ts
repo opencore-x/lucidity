@@ -253,3 +253,49 @@ test('an action on a turn outside the granted worktree does nothing', macOnly, a
   assert.ok(typeof answer === 'object');
   assert.equal(answer.accepted, false);
 });
+
+test('a Desktop restart while the agent is answering runs the message once', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  // The agent accepts it, and Desktop is gone before the answer arrives.
+  f.hooks.send = run => { f.hooks.send = undefined; return run().then(async reply => { await held; return reply; }) as ReturnType<typeof run>; };
+  // With the relay down nothing else can tell Desktop it arrived.
+  await f.relayDown();
+  await f.send(f.workers[0]!);
+  await until(() => f.starts.length === 1, 'the agent to take it');
+  assert.equal((await f.saved()).length, 1);
+  f.restartDesktop();
+  release();
+  await f.relayUp();
+  await until(() => f.acceptedAt.size === 1, 'the restarted Desktop to confirm it', 15_000);
+  await f.lanes.drain();
+  await pause(200);
+  assert.equal(f.starts.length, 1);
+  assert.equal(f.accepted(f.starts[0]!), 1);
+  assert.deepEqual(await f.saved(), []);
+});
+
+test('another account on this Desktop sends nothing of the first, and the first gets it back', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  const target = { repoId: f.repoId, workerId: f.workers[0]! };
+  await f.relayDown();
+  // The message never reaches the agent, so it stays saved.
+  let attempts = 0;
+  f.hooks.send = async () => { attempts++; throw new Error('lost'); };
+  await f.send(f.workers[0]!);
+  await until(() => attempts > 0, 'a direct attempt');
+  assert.ok(await f.writes.route(target), 'the first account has a direct route');
+  await f.switchAccount(true);
+  await pause(100);
+  const tried = attempts;
+  assert.equal(await f.writes.route(target), undefined);
+  await pause(300);
+  assert.equal(attempts, tried, 'nothing more was tried');
+  assert.equal(f.starts.length, 0);
+  assert.equal((await f.saved()).length, 1, 'it stays with the account that wrote it');
+  f.hooks.send = undefined;
+  await f.switchAccount(false);
+  await f.relayUp();
+  await delivered(f);
+});
