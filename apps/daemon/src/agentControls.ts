@@ -1,6 +1,6 @@
 import { uuidv7 } from 'uuidv7';
 import { createHash } from 'node:crypto';
-import { CodexRpcError, TurnNotRunningError, type AgentExecutor, type ExecutorApproval, type ExecutorImage, type SteeringState } from '@lucidity/runtime';
+import { CodexRpcError, TurnNotRunningError, type AgentExecutor, type ExecutorApproval, type ExecutorImage, type SteeringState, type SteeringOptions } from '@lucidity/runtime';
 
 /** Desktop queues a new turn only on this definitive non-delivery receipt. */
 export const STEER_UNAVAILABLE = 'This turn cannot accept a correction now. Queue a new message instead.';
@@ -34,7 +34,7 @@ export class AgentControls {
   >();
   constructor(private readonly providers: AgentExecutor[], private readonly onSteer?: (event: SteeringEvent) => void) {}
 
-  async steer(requestId: string, prompt: string, images?: ExecutorImage[], controlId?: string): Promise<void> {
+  async steer(requestId: string, prompt: string, images?: ExecutorImage[], controlId?: string, options?: SteeringOptions): Promise<void> {
     // The two providers own disjoint request maps. A missing request is rejected;
     // it is never converted into a fresh task.
     const outcomes = await Promise.allSettled(
@@ -54,7 +54,8 @@ export class AgentControls {
         };
         try {
           if (!p.steer) throw new TurnNotRunningError();
-          await p.steer(requestId, prompt, images);
+          if (options) await p.steer(requestId, prompt, images, options);
+          else await p.steer(requestId, prompt, images);
           report({ outcome: 'accepted' });
         } catch (error) {
           // Never emit prompts, image data, raw error messages or provider payloads.

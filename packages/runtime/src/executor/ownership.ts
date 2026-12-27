@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { ExecutionGuards, AgentExecutor, ExecutorRunInput, ProviderRunRef, ProviderInspection } from './types.js';
+import type { ExecutionGuards, AgentExecutor, ExecutorRunInput, SteeringOptions, ProviderRunRef, ProviderInspection } from './types.js';
 import { abortError } from './liveTurns.js';
 
 /** Shared across providers and callers, including scheduled and local chat work. */
@@ -84,7 +84,7 @@ export class OwnedExecutor implements AgentExecutor {
   usage(options?: import('./usage.js').UsageOptions) { return this.executor.usage?.(options) ?? Promise.reject(new Error('Usage is unavailable.')); }
   commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) { return this.executor.commands?.(input) ?? Promise.resolve([]); }
   steeringState(id: string) { return this.executor.steeringState?.(id) ?? 'unknown'; }
-  steer(id: string, text: string, images?: ExecutorRunInput['images']) { return this.executor.steer?.(id, text, images) ?? Promise.reject(new Error('Steering is unavailable.')); }
+  steer(id: string, text: string, images?: ExecutorRunInput['images'], options?: SteeringOptions) { return this.executor.steer?.(id, text, images, options) ?? Promise.reject(new Error('Steering is unavailable.')); }
   interrupt(id: string) { return this.executor.interrupt?.(id) ?? Promise.resolve(false); }
   async dispose() { await this.executor.dispose?.(); }
 }
