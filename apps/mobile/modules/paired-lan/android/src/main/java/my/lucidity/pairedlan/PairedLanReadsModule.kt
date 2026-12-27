@@ -28,10 +28,12 @@ private const val MIN_LAN_SDK = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 class PairedLanReadsModule : Module() {
   private val handler = Handler(Looper.getMainLooper())
   private val worker = Executors.newFixedThreadPool(2)
+  private val identityWorker = Executors.newSingleThreadExecutor()
   private val enrollment = PairedLanEnrollmentLookup()
+  private val enroller = PairedLanAndroidEnrollment(enrollment)
   private val jobs = mutableMapOf<String, Job>()
   private val candidates = mutableMapOf<String, Discovery>()
-  private var destroyed = false
+  @Volatile private var destroyed = false
   private var foreground = true
   @Volatile private var token = UUID.randomUUID().toString()
   private var stopNetworkObservation: (() -> Unit)? = null
@@ -85,21 +87,87 @@ class PairedLanReadsModule : Module() {
     AsyncFunction("cancel") { id: String ->
       handler.post { jobs[id]?.let { finish(it, error = FAILED) } }
     }
+    AsyncFunction("prepareIdentity") { promise: Promise ->
+      identityAction(promise) { enroller.prepare() }
+    }
+    AsyncFunction("signIdentity") { handle: String, message: String, promise: Promise ->
+      identityAction(promise) { enroller.sign(handle, message) }
+    }
+    AsyncFunction("installIdentity") { handle: String, json: String, account: String, device: String,
+      computer: String, protocol: Int, promise: Promise ->
+      identityAction(promise) {
+        enroller.install(handle, json, PairedLanEnrollmentLookup.Scope(account, device, computer, protocol))
+      }
+    }
+    AsyncFunction("matchesIdentity") { handle: String, json: String, account: String, device: String,
+      computer: String, protocol: Int, promise: Promise ->
+      identityAction(promise) {
+        enroller.matches(handle, json, PairedLanEnrollmentLookup.Scope(account, device, computer, protocol))
+      }
+    }
+    AsyncFunction("discardIdentity") { handle: String, promise: Promise ->
+      identityAction(promise) {
+        enroller.discard(handle, ::enrollmentChanged)
+        null
+      }
+    }
+    AsyncFunction("applyEnrollment") { revision: Double, handle: String, json: String, account: String,
+      device: String, computer: String, protocol: Int, promise: Promise ->
+      identityAction(promise) {
+        val sequence = enrollmentRevision(revision)
+        val applied = sequence != null && enroller.apply(sequence, handle, json,
+          PairedLanEnrollmentLookup.Scope(account, device, computer, protocol))
+        if (applied) enrollmentChanged()
+        applied
+      }
+    }
+    Function("withdrawEnrollment") { revision: Double ->
+      val sequence = enrollmentRevision(revision)
+      val withdrawn = sequence != null && enroller.withdraw(sequence)
+      if (withdrawn) enrollmentChanged()
+      withdrawn
+    }
     OnDestroy {
       handler.post {
         destroyed = true
+        enroller.withdraw(Long.MAX_VALUE)
         stopObservingNetwork()
         worker.shutdownNow()
+        identityWorker.shutdown()
       }
     }
   }
 
-  // The trusted pairing owner supplies the record and permission decision in native code.
-  internal fun updateEnrollment(revision: Long, active: PairedLanEnrollmentLookup.Scope?,
-    localNetworkApproved: Boolean, record: PairedLanEnrollmentLookup.Enrollment?) {
-    handler.post {
-      if (destroyed || !enrollment.replace(revision, active, localNetworkApproved, record)) return@post
-      invalidateSelection()
+  private fun enrollmentRevision(value: Double): Long? =
+    value.toLong().takeIf { value in 0.0..9007199254740991.0 && it.toDouble() == value }
+
+  private fun enrollmentChanged() {
+    handler.post { invalidateSelection() }
+  }
+
+  private fun identityAction(promise: Promise, action: () -> Any?) {
+    if (Build.VERSION.SDK_INT < MIN_LAN_SDK || destroyed) {
+      promise.reject(DENIED, DENIED, null)
+      return
+    }
+    try {
+      identityWorker.execute {
+        if (destroyed) {
+          promise.reject(DENIED, DENIED, null)
+        } else {
+          try {
+            val result = action()
+            handler.post {
+              if (destroyed) promise.reject(DENIED, DENIED, null)
+              else promise.resolve(result)
+            }
+          } catch (_: Exception) {
+            promise.reject(FAILED, FAILED, null)
+          }
+        }
+      }
+    } catch (_: java.util.concurrent.RejectedExecutionException) {
+      promise.reject(DENIED, DENIED, null)
     }
   }
 

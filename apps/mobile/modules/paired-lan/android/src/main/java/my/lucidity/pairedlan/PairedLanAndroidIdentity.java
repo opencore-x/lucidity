@@ -2,13 +2,10 @@ package my.lucidity.pairedlan;
 
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
-import java.io.ByteArrayInputStream;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.Signature;
 import java.security.cert.Certificate;
-import java.security.cert.CertificateFactory;
-import java.security.cert.X509Certificate;
 import java.security.spec.ECGenParameterSpec;
 import java.util.Arrays;
 import java.util.UUID;
@@ -43,30 +40,30 @@ final class PairedLanAndroidIdentity {
     return signer.sign();
   }
 
-  /** The native owner has verified the active pairing and lease before installation. */
-  String install(String handle, byte[] client, byte[] anchor) throws Exception {
+  byte[] publicKey(String handle) throws Exception {
+    return entry(store(), alias(handle)).getCertificate().getPublicKey().getEncoded();
+  }
+
+  /** Only called with a native-validated enrollment. */
+  boolean install(PairedLanEnrollmentLookup.Enrollment enrollment) throws Exception {
     KeyStore store = store();
-    String alias = alias(handle);
-    KeyStore.PrivateKeyEntry current = entry(store, alias);
-    X509Certificate leaf = certificate(client);
-    X509Certificate ca = certificate(anchor);
-    leaf.checkValidity();
-    ca.checkValidity();
-    boolean[] usage = leaf.getKeyUsage();
-    var purposes = leaf.getExtendedKeyUsage();
-    if (ca.getBasicConstraints() < 0 || leaf.getBasicConstraints() >= 0 ||
-        !leaf.getIssuerX500Principal().equals(ca.getSubjectX500Principal()) ||
-        usage == null || usage.length == 0 || !usage[0] ||
-        purposes == null || !purposes.contains("1.3.6.1.5.5.7.3.2") ||
-        !Arrays.equals(leaf.getPublicKey().getEncoded(), current.getCertificate().getPublicKey().getEncoded())) {
-      throw new IllegalArgumentException("Invalid LAN client certificate.");
-    }
-    leaf.verify(ca.getPublicKey());
-    store.setKeyEntry(alias, current.getPrivateKey(), null, new Certificate[] { leaf, ca });
-    if (!Arrays.equals(store.getCertificate(alias).getEncoded(), leaf.getEncoded())) {
-      throw new IllegalStateException("LAN client certificate installation failed.");
-    }
-    return alias;
+    KeyStore.PrivateKeyEntry current = entry(store, enrollment.alias);
+    var leaf = enrollment.clientCertificate;
+    if (!Arrays.equals(leaf.getPublicKey().getEncoded(), current.getCertificate().getPublicKey().getEncoded()))
+      return false;
+    store.setKeyEntry(enrollment.alias, current.getPrivateKey(), null, new Certificate[] { leaf, enrollment.root });
+    return matches(store, enrollment);
+  }
+
+  boolean matches(PairedLanEnrollmentLookup.Enrollment enrollment) throws Exception {
+    return matches(store(), enrollment);
+  }
+
+  private static boolean matches(KeyStore store, PairedLanEnrollmentLookup.Enrollment enrollment) throws Exception {
+    Certificate[] chain = entry(store, enrollment.alias).getCertificateChain();
+    return chain.length == 2 &&
+      Arrays.equals(chain[0].getEncoded(), enrollment.clientCertificate.getEncoded()) &&
+      Arrays.equals(chain[1].getEncoded(), enrollment.root.getEncoded());
   }
 
   void discard(String handle) throws Exception { store().deleteEntry(alias(handle)); }
@@ -77,7 +74,7 @@ final class PairedLanAndroidIdentity {
     return (KeyStore.PrivateKeyEntry) entry;
   }
 
-  private static String alias(String handle) {
+  static String alias(String handle) {
     if (!UUID.fromString(handle).toString().equals(handle)) throw new IllegalArgumentException("Invalid LAN key handle.");
     return "lucidity.paired-lan." + handle;
   }
@@ -88,8 +85,4 @@ final class PairedLanAndroidIdentity {
     return store;
   }
 
-  private static X509Certificate certificate(byte[] value) throws Exception {
-    if (value.length < 1 || value.length > 6144) throw new IllegalArgumentException("Invalid LAN certificate.");
-    return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(value));
-  }
 }
