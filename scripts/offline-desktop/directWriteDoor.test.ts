@@ -92,6 +92,21 @@ test('when the relay names nobody, a direct send is left unjudged', macOnly, asy
   assert.deepEqual(f.starts, []);
 });
 
+test('a reopened relay link decides nothing until it says who holds control', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  const grant = lanGrant(f);
+  f.daemonDown();
+  assert.equal(f.door.access(grant, target(f)), 'allowed');
+  // The relay can already forward another device's message here, before it says that device took over.
+  f.daemonOpened();
+  assert.equal(f.door.access(grant, target(f)), 'unknown');
+  assert.equal((await f.door.send('lan', () => grant, message(scopeOf(grant), f))).state, 'unavailable');
+  assert.deepEqual(f.starts, []);
+  // The link dropping again before it registers changes nothing about who was named last.
+  f.daemonLost();
+  assert.equal(f.door.access(grant, target(f)), 'allowed');
+});
+
 test('another transport goes through the same door with its own grant', macOnly, async t => {
   const f = await hostWriteFixture(t);
   const grant = lanGrant(f), frozen = message(scopeOf(grant), f);

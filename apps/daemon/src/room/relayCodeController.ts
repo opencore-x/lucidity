@@ -38,6 +38,8 @@ export class RelayCodeController {
    * relay naming someone else, or nobody, does. Without retention, control ends with the lease. */
   holder(): CodeHolder | undefined {
     if (this.reachable) {
+      // Until registration the relay can already forward a new holder's message without naming it.
+      if (!this.nonce) return;
       const controller = this.current();
       if (controller && this.accountId)
         return { accountId: this.accountId, deviceId: controller.deviceId, generation: controller.generation };
