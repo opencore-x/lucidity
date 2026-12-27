@@ -8,7 +8,9 @@ type Child = ChildProcessByStdio<Writable, Readable, null>;
 type Waiter = { resolve(value: unknown): void; reject(error: unknown): void };
 type Scope = LanEnrollment['pair']['peer'];
 
-const codes: Record<string, PairedLanReadError['code']> = { LAN_DENIED: 'denied', LAN_UNREACHABLE: 'unreachable' };
+const codes: Record<string, PairedLanReadError['code']> =
+  // A refused Local Network permission leaves the read to the relay, as on the phone.
+  { LAN_DENIED: 'denied', LAN_PERMISSION_DENIED: 'unreachable', LAN_UNREACHABLE: 'unreachable' };
 
 /** Desktop's side of the Secure Enclave helper. Private keys never cross this pipe,
  * and they are gone when the helper exits. */
