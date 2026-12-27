@@ -121,3 +121,17 @@ A paired Wi-Fi lease lasts 24 hours, for reading and for sending. That is the ch
 - Clocks. A lease stamped ahead of a device's own clock needs a small tolerance, and a clock set backwards must not stretch a lease while the process lives.
 
 The risk, plainly: a device that was removed, lost or stolen can stay connected for up to 24 hours while the Mac is offline. In that time, on the same network as the Mac, it can read the leased conversation and Settings, and it can also send to the listed Workers if it held control. The Mac learns of a removal at its next status check once it is online. Using it takes an unlocked device with the app signed in.
+
+## A lease for every conversation (not built)
+
+Without the relay, Wi-Fi opens only the conversation a device last enrolled for, because a lease names one and a new lease needs the control plane. To let a long outage still reach the other chats, the lease would say `conversations: true` in place of one repository and revision, which is what the same-Mac read grant says today. The device would list the computer's conversations over Wi-Fi and open any of them, and the agent would check at each read that the conversation is current, not archived or removed, and that Main is still allowed. `ScopedComputerReads` already does this for the same Mac. Wi-Fi would need the field in the offer and lease, a version gate so an older agent is never sent it, the conversation source on the listener, and the client side.
+
+It changes what a lost device is worth. The case that matters is a device that was stolen and then removed, still unlocked with the app signed in, on the same network as a Mac that cannot reach the server. The Mac cannot hear of the removal, so this lasts until the lease ends, up to 24 hours. Today that device reads Settings and one conversation. With the wider lease it reads the latest 10 turns, plus any imported older messages, of Main (where in-place work is allowed) and every Worktree in every configured repository, with repository names and Worktree titles. Turns include prompts, replies and tool calls with their output, so file contents, command output and any secret that was printed. It would also read conversations started after the theft and turns added during the day. It could not page further back, open archived conversations or download attachment files. Sending would not change, since that has its own list of Workers.
+
+A Mac that is online still drops a removed device at its next status check, within 15 seconds or so. The wider lease is no help to anyone who is not already enrolled and on the local network.
+
+The same-Mac grant is not a good argument for it on its own. Whoever holds that Mac already holds the files, while a second device holds nothing until the agent hands it over.
+
+A middle option is a list fixed at enrollment, such as the conversations opened on that device recently. It bounds what a stolen device gets, but the chat someone needs during an outage may be one they never opened there, or one started after the outage began.
+
+My recommendation is the whole-computer lease for reads, behind its own switch on the computer and off by default, with sends left on their explicit list. Reaching the other chats is the point of having a Wi-Fi route during an outage, and the added risk needs a theft, a removal and an unreachable Mac together. If the tool output is too much to hand a second device, the fixed list is the one to take instead.
