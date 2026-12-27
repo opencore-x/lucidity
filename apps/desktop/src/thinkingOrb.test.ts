@@ -3,10 +3,46 @@ import assert from 'node:assert/strict';
 import * as React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { ThinkingOrb } from '../renderer/ThinkingOrb';
+import { ChatActivity } from '../renderer/ChatActivity';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.requestAnimationFrame ??= () => 0;
 globalThis.cancelAnimationFrame ??= () => {};
+
+test('background wait uses a neutral still orb and the daemon label until live work resumes', async t => {
+  const base = { tools: [{ name: 'Bash', afterChars: 0 }], hasText: true, startedAt: Date.now() - 4000 };
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(React.createElement(ChatActivity, base)); });
+  t.after(() => act(async () => view.unmount()));
+
+  const update = (props: Partial<React.ComponentProps<typeof ChatActivity>>) =>
+    act(async () => view.update(React.createElement(ChatActivity, { ...base, ...props })));
+  const orb = () => view.root.find(node => typeof node.type === 'function' && node.type.name === 'ThinkingOrb').props;
+  const label = () => view.root.findByProps({ role: 'status' }).props['aria-label'];
+  const elapsed = () => view.root.findAllByProps({ className: 'activity-elapsed' }).length;
+  const waitingOnJob = 'The upload is still running.';
+  const otherWait = 'New messages run after it.';
+  for (const text of [waitingOnJob, otherWait]) {
+    await update({ waitingOnJob: text });
+    assert.deepEqual(orb(), { state: 'working', paused: true });
+    assert.equal(label(), text);
+    assert.equal(elapsed(), 0);
+  }
+
+  await update({ waitingOnJob, paused: true });
+  assert.equal(label(), 'Needs you');
+  await update({ waitingOnJob, compacting: true });
+  assert.equal(label(), 'Compacting context');
+  assert.equal(orb().paused, false);
+  await update({ waitingOnJob, retrying: { attempt: 1, maxRetries: 3, retryInMs: 5000, kind: 'connection', provider: 'claude' } });
+  assert.match(label(), /retry/i);
+  assert.equal(orb().paused, false);
+
+  await update({});
+  assert.deepEqual(orb(), { state: 'solving', paused: false });
+  assert.equal(label(), 'Lucid is working');
+  assert.equal(elapsed(), 1);
+});
 
 async function setup(t: TestContext, reduced = false) {
   let clock = 0, sequence = 0, commits = 0, drawings = 0;
