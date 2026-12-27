@@ -88,7 +88,7 @@ Each enrollment gets a P-256 key generated in the Secure Enclave and held only i
 
 Keeping a key across restarts would need a different design: a permanent Secure Enclave key needs a keychain access group entitlement with an embedded Developer ID provisioning profile.
 
-Build the helper with `node scripts/build-paired-lan-helper.mjs` from `apps/desktop`. `scripts/offline-desktop/pairedLanHelper.test.ts` runs it against the real issuer and listener on loopback. It is not packaged into the app yet.
+Build the helper with `node scripts/build-paired-lan-helper.mjs` from `apps/desktop`. `scripts/offline-desktop/pairedLanHelper.test.ts` runs it against the real issuer and listener on loopback. Both Mac packagers build it for the target architecture into `Contents/Resources`.
 
 ### Android
 
@@ -102,7 +102,7 @@ Keep `installedLanReadsEnabled` off until the control-plane endpoint and managed
 
 ### Still to do
 
-Windows has no key owner. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
+Desktop enrolls and reads behind a switch ([paired-lan-desktop.md](paired-lan-desktop.md)), and none of that has run between two computers. Windows has no key owner. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
 
 No write lease is issued by this control plane. A write requires a separate verified authority bound to the current controller generation through `CodeWriteAuthority`. Without that authority the daemon denies the write.
 

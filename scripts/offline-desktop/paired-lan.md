@@ -1,6 +1,6 @@
 # Paired Desktop LAN reads
 
-LUCI-642. The daemon listener and Desktop route are opt-in composition points. The daemon starts the listener only with `LUCIDITY_DAEMON_PAIRED_LAN=1` (see `docs/paired-lan-enrollment.md`). Desktop does not call its route yet.
+LUCI-642. The daemon listener and Desktop route are opt-in composition points. The daemon starts the listener only with `LUCIDITY_DAEMON_PAIRED_LAN=1` (see `docs/paired-lan-enrollment.md`). Desktop reads through `apps/desktop/src/pairedLanDesktop.ts` instead of this route, behind its own switch (see `docs/paired-lan-desktop.md`).
 
 ## Compose the daemon
 
