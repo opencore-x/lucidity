@@ -14,7 +14,9 @@ import java.util.Date;
 
 /** Check the direct certificate paths issued by the paired host before installing or selecting them. */
 final class PairedLanEnrollmentChecks {
-  private static final long MAX_ENROLLMENT_LEASE_MS = 300_000;
+  // Kept equal to PAIRED_LAN_LEASE_MS and PAIRED_LAN_CLOCK_SKEW_MS in @lucidity/shared.
+  private static final long MAX_ENROLLMENT_LEASE_MS = 86_400_000;
+  private static final long CLOCK_SKEW_MS = 60_000;
   private static final String SERVER_AUTH = "1.3.6.1.5.5.7.3.1";
   private static final String CLIENT_AUTH = "1.3.6.1.5.5.7.3.2";
 
@@ -23,7 +25,7 @@ final class PairedLanEnrollmentChecks {
       String hostname, String serviceName, int port, long issuedAt, long expiresAt, long now,
       byte[] client, byte[] anchor, byte[] server, byte[] heldPublicKey) throws GeneralSecurityException {
     if (!scope.matches(peer) || !PairedLanHttps.validHost(hostname) || !hostname.equals(serviceName + ".local") ||
-        port < 1 || port > 65535 || issuedAt <= 0 || issuedAt > now || expiresAt <= now ||
+        port < 1 || port > 65535 || issuedAt <= 0 || issuedAt > now + CLOCK_SKEW_MS || expiresAt <= now || expiresAt <= issuedAt ||
         expiresAt - issuedAt > MAX_ENROLLMENT_LEASE_MS) throw invalid();
     X509Certificate clientLeaf = certificate(client), root = certificate(anchor), serverLeaf = certificate(server);
     if (!MessageDigest.isEqual(heldPublicKey, clientLeaf.getPublicKey().getEncoded()) ||

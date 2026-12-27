@@ -24,7 +24,7 @@ It starts listening once the relay reports this build ready and the control plan
 
 ## How long a lease lasts
 
-A lease lasts 24 hours, so direct reads carry on through a day without the server. `PAIRED_LAN_LEASE_MS` in `@lucidity/shared` is the one length for the control plane, the host issuer and policy, the listener and the client store. The Apple module keeps an equal constant of its own. The client certificate is issued for one hour longer, so TLS does not end a session first.
+A lease lasts 24 hours, so direct reads carry on through a day without the server. `PAIRED_LAN_LEASE_MS` in `@lucidity/shared` is the one length for the control plane, the host issuer and policy, the listener and the client store. The Apple and Android modules keep equal constants of their own. The client certificate is issued for one hour longer, so TLS does not end a session first.
 
 A client replaces a lease that is more than an hour old whenever the server answers, so an outage starts with at least 23 hours left while the app has been running. The Mac still checks every live grant for revocation every 15 seconds while it is online.
 

@@ -36,11 +36,12 @@ public class AndroidHttpsFixture {
         "keystore-alias", leaf, root, peer, now[0] + 1000);
     KeyStore.PrivateKeyEntry[] stored = { entry };
     int[] lookups = { 0 };
+    long[] elapsed = {0};
     var lookup = new PairedLanEnrollmentLookup(alias -> {
       check(alias.equals("keystore-alias"), "JS handle selected a keystore alias");
       lookups[0]++;
       return stored[0];
-    }, () -> expirySignaled.getAsBoolean() ? leaf.getNotAfter().getTime() + 1000 : now[0]);
+    }, () -> expirySignaled.getAsBoolean() ? leaf.getNotAfter().getTime() + 1000 : now[0], () -> elapsed[0]);
     check(lookup.selection("handle", "fixture.local") == null && lookups[0] == 0, "default gate opened");
     lookup.replace(1, scope, false, record);
     check(lookup.selection("handle", "fixture.local") == null, "missing permission accepted");
@@ -91,6 +92,18 @@ public class AndroidHttpsFixture {
     now[0] = notAfter + 1000;
     check(lookup.selection("handle", "fixture.local") == null && !lookup.isCurrent(pending) && lookup.load(pending) == null,
         "certificate expiry left a pending operation authorized");
+    now[0] = notBefore + 7_200_000;
+    var dated = new PairedLanEnrollmentLookup.Enrollment("handle", scope, "fixture.local", "fixture", 1234,
+        "keystore-alias", leaf, root, peer, now[0] + 60_000);
+    lookup.replace(9, scope, true, dated);
+    var held = lookup.selection("handle", "fixture.local");
+    check(held != null, "live enrollment was not selectable");
+    now[0] -= 3_600_000;
+    elapsed[0] += 60_000;
+    check(!lookup.isCurrent(held), "setting the clock back extended a lease");
+    lookup.replace(10, scope, true, dated);
+    check(lookup.selection("handle", "fixture.local") == null, "applying again extended a lease");
+    lookup.replace(11, scope, true, longer);
     now[0] = System.currentTimeMillis();
     var live = lookup.selection("handle", "fixture.local");
     return new FixtureEnrollment(lookup.load(live), () -> lookup.isCurrent(live));
@@ -123,7 +136,7 @@ public class AndroidHttpsFixture {
     byte[] otherKey = load(fixture.resolve("other-phone.pem")).getPublicKey().getEncoded();
     long now = System.currentTimeMillis();
     var record = enrollment(scope, scope, "fixture", now - 1, now + 60_000, now, client, anchor, server, key);
-    var lookup = new PairedLanEnrollmentLookup(alias -> null, () -> now);
+    var lookup = new PairedLanEnrollmentLookup(alias -> null, () -> now, () -> 0L);
     check(lookup.replace(1, scope, true, record), "valid enrollment refused");
     var first = lookup.selection(scope);
     check(first != null, "valid enrollment was not selectable");
@@ -140,8 +153,11 @@ public class AndroidHttpsFixture {
         load(fixture.resolve("host.pem")).getPublicKey().getEncoded()));
     denied("wrong hostname", () -> enrollment(scope, scope, "other", now, now + 1, now, client, anchor, server, key));
     denied("expired lease", () -> enrollment(scope, scope, "fixture", now - 1, now, now, client, anchor, server, key));
-    denied("future lease", () -> enrollment(scope, scope, "fixture", now + 1, now + 2, now, client, anchor, server, key));
-    denied("long lease", () -> enrollment(scope, scope, "fixture", now, now + 300_001, now, client, anchor, server, key));
+    // The control plane stamps the lease, so a phone a little behind sees one issued in its future.
+    enrollment(scope, scope, "fixture", now + 60_000, now + 120_000, now, client, anchor, server, key);
+    denied("future lease", () -> enrollment(scope, scope, "fixture", now + 60_001, now + 120_000, now, client, anchor, server, key));
+    enrollment(scope, scope, "fixture", now, now + 86_400_000, now, client, anchor, server, key);
+    denied("long lease", () -> enrollment(scope, scope, "fixture", now, now + 86_400_001, now, client, anchor, server, key));
     long expired = phone.getNotAfter().getTime() + 1;
     denied("expired certificates", () -> enrollment(scope, scope, "fixture", expired, expired + 1, expired, client, anchor, server, key));
   }
