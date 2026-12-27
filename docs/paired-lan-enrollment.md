@@ -95,3 +95,15 @@ No write lease is issued by this control plane. A write requires a separate veri
 ## Fixture
 
 The enrollment fixture uses the HTTP router, daemon issuer, private lease journal, and the opt-in listener on loopback. It uses synthetic client keys with the protected client state machine and Desktop read route. It covers invalid proof, fresh issuance, wrong server pin, mismatched lease, read scope, cancellation, a policy change during a held read, offline reads, expiry, certificate rotation, runtime replacement, restart, persisted revocation and a stale callback during pairing replacement. The API database suite exercises the mounted registration, pairing and compatibility path with disposable Postgres.
+
+## Longer offline leases
+
+Not changed, and still five minutes. To last longer offline, all of these would have to move together.
+
+- The length is set three times: `PAIRED_LAN_LEASE_MS` (control plane, host issuer and permission policy, client store and enrollment), `OFFLINE_READ_LEASE_MS` (listener and the host's lease restore) and a constant in `PairedLanAppleEnrollment.swift`.
+- The client certificate lives 24 hours. A lease past that needs a longer certificate, and an expired one ends the TLS session whatever the lease says. The server leaf lives 397 days and is replaced 30 days early, which also bounds it.
+- Revocation is only learned online. Neither side can check it during an outage, so the lease length is the revocation delay.
+- Restarts. The client does not restore an enrollment offline, because selection needs the pairing from the control plane first, and Desktop's key does not outlive its process. A long lease that survives a relaunch needs both the pairing cached and a persistent key.
+- Clocks. Both sides reject a lease whose `issuedAt` is ahead of their own clock, so a device running behind the control plane by more than the request's travel time cannot enroll. A longer lease also lets a clock set backwards stretch it, so it would want a monotonic deadline beside the wall clock while the process lives.
+
+The risk with a lost or stolen device: it keeps reading the leased conversation and Settings, on the same network as the Mac, for up to the lease length after it was removed, if the Mac is offline or has not polled. The Mac learns of a removal at its next status check when online. The thief needs the device unlocked and the app signed in. With write leases the same window would also allow sending to the listed Workers, so writes should keep a short lease even if reads get a longer one.
