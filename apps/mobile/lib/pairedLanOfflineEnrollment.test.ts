@@ -48,3 +48,12 @@ test('observing the wall deadline retires the record even if the clock is later 
   assert.equal(selection?.current(), false);
   assert.deepEqual(retired, [['a', 'key']]);
 });
+
+test('restores a lease installed while this phone was a little behind the server', () => {
+  const late = { ...active, enrollment: { ...active.enrollment, lease: { ...lease, issuedAt: 100_000, expiresAt: 200_000 } } };
+  const restore = (installedAt: number) => offlineLanSelection(JSON.stringify({ version: 1, active: late, revoked: [],
+    mobileClock: stampLanEnrollment(leaseId, { boot: 'boot1', elapsed: 500 }, installedAt) }),
+  () => ({ boot: 'boot1', elapsed: 800 }), () => installedAt + 300);
+  assert.equal(restore(40_000)?.handle, 'key');
+  assert.equal(restore(39_999), undefined);
+});

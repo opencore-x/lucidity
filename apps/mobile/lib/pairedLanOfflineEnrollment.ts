@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LanEnrollment, LanOffer, PAIRED_LAN_LEASE_MS } from '@lucidity/shared/paired-lan-enrollment';
+import { LanEnrollment, LanOffer, PAIRED_LAN_CLOCK_SKEW_MS, PAIRED_LAN_LEASE_MS } from '@lucidity/shared/paired-lan-enrollment';
 
 const clock = z.object({ boot: z.string().min(1).max(64), elapsed: z.number().nonnegative().finite() });
 const stamp = clock.extend({ wall: z.number().int().positive(), leaseId: z.uuid() });
@@ -38,7 +38,7 @@ export function offlineLanSelection(value: string | null, clock: () => LanLeaseC
   const checkpoint = stored.mobileClock;
   const { pair, lease } = saved.enrollment;
   if (checkpoint.leaseId !== lease.id || stored.revoked.includes(pair.generation + ':' + pair.deviceRecord) ||
-      checkpoint.wall < lease.issuedAt || checkpoint.wall >= lease.expiresAt ||
+      checkpoint.wall < lease.issuedAt - PAIRED_LAN_CLOCK_SKEW_MS || checkpoint.wall >= lease.expiresAt ||
       lease.expiresAt - lease.issuedAt > PAIRED_LAN_LEASE_MS) return;
   let expired = false;
   const current = () => {
