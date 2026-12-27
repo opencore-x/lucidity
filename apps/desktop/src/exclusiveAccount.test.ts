@@ -249,3 +249,51 @@ test('unsupported or inconsistent batches cannot unlock a protected conversation
   await routes.refresh([main], async () => ({ ...view(exclusive), exclusiveSupported: undefined }), 'reset');
   assert.equal(routes.get(main)?.state, 'unavailable');
 });
+
+test('an early read unlocks only its conversations, from this connection and the current rules', async () => {
+  const routes = new AccountRoutes();
+  const ordinary = { ...worker, state: 'ordinary' } as const;
+  await routes.refresh([main, worker], async () => view(exclusive, ordinary), 'reset');
+  routes.disconnect();
+  let finish!: () => void;
+  const full = routes.refresh([main, worker], () => new Promise(resolve => { finish = () => resolve(view(exclusive, ordinary)); }), 'reconnect');
+  assert.equal(routes.get(worker)?.state, 'checking');
+  await routes.check([worker], async command => {
+    assert.deepEqual(command, { action: 'list', workspaces: [{ repoId: 'repo', workerId: 'worker' }] });
+    return view(ordinary);
+  });
+  assert.equal(routes.get(worker), undefined);
+  assert.equal(routes.awaits(worker), false);
+  assert.equal(routes.get(main)?.state, 'checking');
+  assert.equal(routes.get({ ...worker, session: 'another' })?.state, 'checking');
+  finish(); await full;
+  assert.equal(routes.get(main)?.state, 'ready');
+
+  // A reply asked for before a drop says nothing about the new connection.
+  routes.disconnect();
+  void routes.refresh([main, worker], () => new Promise<View>(() => {}), 'reconnect');
+  const answer: { give?: () => void } = {};
+  const stale = routes.check([worker], () => new Promise(resolve => { answer.give = () => resolve(view(ordinary)); }));
+  routes.disconnect();
+  answer.give!();
+  assert.equal(await stale, false);
+  assert.equal(routes.get(worker)?.state, 'checking');
+});
+
+test('a changed rule drops early answers, and no locks at all settles every conversation', async () => {
+  const routes = new AccountRoutes();
+  const ordinary = { ...worker, state: 'ordinary' } as const;
+  await routes.refresh([main, worker], async () => view(exclusive, ordinary), 'reset');
+  routes.disconnect();
+  void routes.refresh([main, worker], () => new Promise<View>(() => {}), 'reconnect');
+  await routes.check([worker], async () => view(ordinary));
+  await routes.check([main], async () => ({ ...view(exclusive), revision: 2 }));
+  assert.equal(routes.get(main)?.state, 'ready');
+  assert.equal(routes.get(worker)?.state, 'checking');
+  assert.equal(routes.canSaveOrdinary(worker), false);
+  await assert.rejects(routes.check([worker], async () => view(ordinary)), /changed/);
+  await assert.rejects(routes.check([worker], async () => ({ ...view(ordinary), revision: 2, exclusiveSupported: undefined })), /Unsupported/);
+  assert.equal(await routes.check([worker], async () => ({ ...view(), revision: 3, routing: { ...view().routing, rules: [] } })), true);
+  assert.equal(routes.get(worker), undefined);
+  assert.equal(routes.get(main), undefined);
+});
