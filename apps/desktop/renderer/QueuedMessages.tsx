@@ -48,6 +48,8 @@ function QueueAttachments({ prompt }: { prompt: QueuedPrompt }) {
   })}</span>;
 }
 
+const AGENT_REPLY_FIRST = "Handling another agent's reply first. Your message runs after it.";
+
 export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onAction, editBlocked, batchMode, onBatchMode, onQueuePaused, onReorder }: {
   workspace: Workspace;
   workspaces?: Workspace[];
@@ -88,7 +90,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   const linkedReply = workspace.queueSteeringBlocked === 'linked-reply';
   const steerHint = !workspace.writable ? 'Wait for this workspace to reconnect before sending.'
     : workspace.queueBlocked || workspace.reviewRequestId ? 'Send a new message to continue after the interruption.'
-    : linkedReply ? 'Steering is unavailable during the linked reply. Messages stay queued.'
+    : linkedReply ? AGENT_REPLY_FIRST
     : !workspace.canSteerQueued ? 'Steering needs a running turn and support from your paired computer.'
     : workspace.queueManuallyPaused ? 'Send this message to the current turn. The queue stays paused.'
     : `Send to current turn · ${steerShortcut} in the composer`;
@@ -142,7 +144,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
       </div>
     </div>
     <span className="sr-only" role="status">{reorder.announcement}</span>
-    {expanded && linkedReply && <p className="queue-steering-notice" role="status">Steering is unavailable during the linked reply. Messages stay queued.</p>}
+    {expanded && linkedReply && <p className="queue-steering-notice" role="status">{AGENT_REPLY_FIRST}</p>}
     <div className="queue-messages" ref={reorder.list} data-moving={reorder.source !== undefined || undefined} id={queueContentId} hidden={!expanded}>
     {queue.map((prompt, index) => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={(prompt.pending && !prompt.delivery?.retryable && !prompt.delivery?.removable) || pending?.id === prompt.id}
       data-dragging={reorder.source === index || undefined} data-drop={reorder.indicator(index)}

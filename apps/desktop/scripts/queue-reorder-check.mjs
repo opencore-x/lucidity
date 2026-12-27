@@ -190,7 +190,7 @@ try {
     await until(() => evaluate('rows().length === 1 && rows()[0].querySelector(".queue-grip").disabled'));
     await evaluate('renderQueue([1], false, false); void 0');
     await evaluate('renderQueue([1,2], false, true); queueActions.length = 0; void 0');
-    await until(() => evaluate('document.querySelector(".queue-steering-notice")?.textContent.includes("linked reply")'));
+    await until(() => evaluate('document.querySelector(".queue-steering-notice")?.textContent.includes("runs after it")'));
     assert.ok(await evaluate(`rows().every(row => row.querySelector('[aria-label="Send to current turn"]').disabled &&
       !row.querySelector('[aria-label="Remove queued message"]').disabled)`));
     await shot(width + '-linked-reply');
