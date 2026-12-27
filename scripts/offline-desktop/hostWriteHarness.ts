@@ -11,6 +11,7 @@ import { RoomRegistry, type PeerSocket } from '../../apps/api/src/room/registry.
 import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
 import { startDaemonHostWrites } from '../../apps/daemon/src/hostWrites/host.js';
 import { LaneQueue } from '../../apps/daemon/src/queue.js';
+import { createDirectWriteDoor } from '../../apps/daemon/src/room/directWriteDoor.js';
 import { RelayCodeController } from '../../apps/daemon/src/room/relayCodeController.js';
 import { DurableTurnQueue } from '../../apps/daemon/src/room/turnQueue.js';
 import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
@@ -90,11 +91,17 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   let daemonOnline = false, desktopOnline = true;
   /** Code requests that reached the computer through the relay. */
   const relayed: string[] = [];
+  /** Requests whose frames the computer put on the relay, where every other client reads them. */
+  const published = new Set<string>();
   let socket: (ClientSocket & { deliver(frame: Frame): void }) | undefined;
   const toDesktop = (frame: Frame) => socket?.deliver(frame);
   const queue = new DurableTurnQueue({
     dir: logs.queueDirectory(), logs, admission, lanes,
-    sendRaw: frame => { if (daemonOnline) toDesktop(frame as Frame); },
+    sendRaw: frame => {
+      if (!daemonOnline) return;
+      published.add((frame as Frame).requestId as string);
+      toDesktop(frame as Frame);
+    },
     async execute(request) {
       starts.push(request.id);
       logs.append(request.id, { type: 'done', requestId: request.id, text: 'Fixture reply', sessionId: 'fixture-session' });
@@ -122,32 +129,28 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     return response;
   }) as typeof fetch;
 
+  const door = createDirectWriteDoor({ accepting: () => admission.accepting, now });
   const controller = new RelayCodeController(computerId, protocol, version,
-    { now, workspaces, logs, queue, admission, retainHolder: true, authority: {
-      pairedChannel: (route, id) => host.authority.pairedChannel(route, id),
-      writeGrant: (route, id) => host.authority.writeGrant(route, id),
-    } });
+    { now, workspaces, logs, queue, admission, retainHolder: true, authority: door.authority });
   /** Test hook around the gate's send and receipt, to lose replies or move the relay mid-request. */
   const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T> } = {};
-  const attached = {
+  door.attach({
     get fence() { return controller.gate.fence; },
-    get relayReachable() { return controller.relayReachable; },
     holder: () => controller.holder(),
     route: (kind: 'same-host' | 'lan' | 'relay', sessionId: string) => {
       const route = controller.gate.route(kind, sessionId);
       return { ...route, send: (input: Parameters<typeof route.send>[0]) =>
         hooks.send ? hooks.send(() => route.send(input)) : route.send(input) };
     },
-  };
+  });
   const calls: string[] = [];
   const signal = new AbortController();
   const errors: unknown[] = [];
   const releases: (() => unknown)[] = [];
   const startHost = async (next = installed) => {
-    const started = await startDaemonHostWrites({ enabled: true, root, installed: next, accepting: () => admission.accepting,
+    const started = await startDaemonHostWrites({ enabled: true, root, installed: next, door,
       signal: signal.signal, fetch: controlFetch, now, pollMs: 20, onError: error => errors.push(error) });
     assert.ok(started);
-    started.attach(attached);
     releases.push(allowLocalSocket(started.socketPath));
     return started;
   };
@@ -317,6 +320,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   const rowFor = (workerId: string) => rows().find(row => row.workerId === workerId)!;
   return {
     root, workers, workbench, writes, client, logs, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
+    door, queue, published, now,
     rowFor, enrol, daemonUp, daemonDown, desktopUp, desktopDown, installed, repoId, registration,
     get host() { return host; },
     /** The whole relay goes: both sockets close. */

@@ -65,6 +65,7 @@ import { DevelopmentAdmission, developmentStartupNonce } from './updates/develop
 import { ManagedDaemonLifecycle, watchManagedPairing } from './updates/managedLifecycle.js';
 import { startDaemonHostReads } from './hostReads/lifecycle.js';
 import { startDaemonHostWrites } from './hostWrites/host.js';
+import { createDirectWriteDoor } from './room/directWriteDoor.js';
 import { OfflineReadDenied } from './scopedReads.js';
 import { readFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -752,13 +753,17 @@ async function main(): Promise<void> {
   }).catch(() => { hostReadError(); return undefined; });
   const hostWriteError = () => console.warn('[host-writes] The private write endpoint or enrollment could not be maintained.');
   const codeController = process.env.LUCIDITY_RELAY_CODE_CONTROLLER === '1';
-  // Same-Mac writes follow the relay's controller, so they need its observation switched on too.
-  const hostWrites = await startDaemonHostWrites({
-    enabled: codeController && process.env.LUCIDITY_DAEMON_HOST_WRITES === '1',
+  const sameMacWrites = process.env.LUCIDITY_DAEMON_HOST_WRITES === '1';
+  // Sends that skip the relay all pass one door, which follows the relay's controller and so needs
+  // its observation switched on too. Every transport that writes adds its switch to this condition.
+  const directWrites = codeController && sameMacWrites
+    ? createDirectWriteDoor({ accepting: () => admission.accepting }) : undefined;
+  const hostWrites = directWrites && await startDaemonHostWrites({
+    enabled: sameMacWrites,
+    door: directWrites,
     root: CONFIG_DIR,
     installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
       version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
-    accepting: () => admission.accepting,
     signal: managed?.shutdownSignal ?? roomController.signal,
     onError: hostWriteError,
   }).catch(() => { hostWriteError(); return undefined; });
@@ -777,8 +782,8 @@ async function main(): Promise<void> {
   })).catch(() => { pairedLanError(); return undefined; });
   const attachmentCleanup = startAttachmentCleanup({ attachments, videos });
   const roomClient = startRoomClient({
-    ...(codeController ? { verifiedCodeController: hostWrites
-      ? { authority: hostWrites.authority, retainHolder: true } : {} } : {}),
+    ...(codeController ? { verifiedCodeController: directWrites
+      ? { authority: directWrites.authority, retainHolder: true } : {} } : {}),
     computerId: pairedComputerId,
     installationProof,
     modelLoadouts: true,
@@ -1009,7 +1014,7 @@ async function main(): Promise<void> {
       }, RESTART_ACK_FLUSH_MS);
     },
   });
-  hostWrites?.attach(roomClient.verifiedCodeAdmission);
+  directWrites?.attach(roomClient.verifiedCodeAdmission);
 
   // Now that the socket exists, the publisher wired into the jobs above can actually reach the
   // phone. A board composed before this point is logged and dropped rather than queued (#320).

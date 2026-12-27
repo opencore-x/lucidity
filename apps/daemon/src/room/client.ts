@@ -1288,7 +1288,7 @@ export interface RoomClientOptions {
 }
 
 export interface RoomClientHandle {
-  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'> & Pick<RelayCodeController, 'relayReachable' | 'holder'>;
+  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'> & Pick<RelayCodeController, 'holder'>;
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
@@ -1953,7 +1953,6 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const gate = relayCodeController?.gate;
   const verifiedCodeAdmission = gate && {
     get fence() { return gate.fence; },
-    get relayReachable() { return relayCodeController!.relayReachable; },
     holder: () => relayCodeController!.holder(),
     route: gate.route.bind(gate),
   };
