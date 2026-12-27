@@ -51,7 +51,8 @@ struct IOSEnrollmentFixture {
     precondition(!accepted(json(expires: time)), "expired lease")
     precondition(accepted(json(issued: time + 5000)), "a phone clock slightly behind")
     precondition(!accepted(json(issued: time + 61_000)), "lease from the future")
-    precondition(!accepted(json(issued: time - 200_000, expires: time + 100_001)), "lease over five minutes")
+    precondition(accepted(json(issued: time - 1000, expires: time - 1000 + 86_400_000)), "a day")
+    precondition(!accepted(json(issued: time - 1000, expires: time - 1000 + 86_400_001)), "lease over a day")
     precondition(!accepted("{}"))
 
     let keys = FixtureKeys()

@@ -7,7 +7,6 @@ import {
 } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
 import { startPairedLanReads, type VerifiedPairedLanGrant } from '../pairedLanReadLifecycle.js';
-import { OFFLINE_READ_LEASE_MS } from '../scopedReads.js';
 import { lanClientKey, pairedLanIssuer } from './certificates.js';
 import { PairedLanLeaseStore } from './leaseStore.js';
 
@@ -93,7 +92,7 @@ export function pairedLanEnrollment(options: Options) {
     const { pair, lease, endpoint, server } = entry.enrollment;
     if (!matches(runtime, pair) || server !== runtime.serverCertificate || endpoint.hostname !== runtime.endpoint.hostname || endpoint.port !== runtime.endpoint.port ||
         endpoint.serviceName !== runtime.endpoint.serviceName ||
-        lease.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS || lease.expiresAt - lease.issuedAt > OFFLINE_READ_LEASE_MS ||
+        lease.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS || lease.expiresAt - lease.issuedAt > PAIRED_LAN_LEASE_MS ||
         lease.expiresAt <= now() ||
         // A policy deadline counted from now must not refuse a lease because the clock stepped back a little.
         !((options.authorize(pair, lease.read) ?? 0) + PAIRED_LAN_CLOCK_SKEW_MS >= lease.expiresAt)) return;

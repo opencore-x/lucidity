@@ -16,8 +16,8 @@ extension PairedLanAppleIdentity: PairedLanAppleKeys {}
 
 /// An enrollment the native side has checked itself. Nothing JS says about the certificates is trusted.
 struct PairedLanAppleEnrollment {
-  private static let lease = 300_000.0
-  // Kept equal to PAIRED_LAN_CLOCK_SKEW_MS in @lucidity/shared.
+  // Kept equal to PAIRED_LAN_LEASE_MS and PAIRED_LAN_CLOCK_SKEW_MS in @lucidity/shared.
+  private static let lease = 86_400_000.0
   private static let skew = 60_000.0
 
   let hostname: String

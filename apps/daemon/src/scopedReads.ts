@@ -2,10 +2,8 @@ import {
   ConfigResponseSchema, WorkspaceDiscoveryPageSchema, WorkspaceDiscoveryReplySchema, WorkspaceSnapshotSchema, pageDiscovery,
   type DaemonConfigView, type DiscoveredWorkspace, type WorkspaceSnapshot,
 } from '@lucidity/shared';
+import { PAIRED_LAN_LEASE_MS } from '@lucidity/shared/paired-lan-enrollment';
 import { z } from 'zod';
-
-/** The paired LAN limit, and the default for any reader that does not name its own. */
-export const OFFLINE_READ_LEASE_MS = 5 * 60_000;
 
 const repoId = z.string().min(1).max(300);
 const revision = z.string().min(1).max(256);
@@ -60,7 +58,7 @@ export class ScopedComputerReads {
     config(): DaemonConfigView | Promise<DaemonConfigView>;
     history(scope: OfflineHistoryScope): WorkspaceSnapshot | Promise<WorkspaceSnapshot>;
     now?: () => number;
-    /** Only the same-Mac reader raises this. */
+    /** The paired LAN limit unless the same-Mac reader names its own. */
     maxLeaseMs?: number;
     /** Set where another machine's clock stamps the lease. */
     clockSkewMs?: number;
@@ -82,7 +80,7 @@ export class ScopedComputerReads {
           peer.computerId !== lease.computerId || peer.protocol !== lease.protocol || !lease.id ||
           !Number.isFinite(lease.issuedAt) || !Number.isFinite(lease.expiresAt) ||
           lease.issuedAt > now + (this.reads.clockSkewMs ?? 0) || lease.expiresAt <= now ||
-          lease.expiresAt - lease.issuedAt > (this.reads.maxLeaseMs ?? OFFLINE_READ_LEASE_MS))
+          lease.expiresAt - lease.issuedAt > (this.reads.maxLeaseMs ?? PAIRED_LAN_LEASE_MS))
         throw new OfflineReadDenied();
       if (request.kind === 'getConfig') {
         if (lease.settings !== true) throw new OfflineReadDenied();

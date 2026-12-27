@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { OFFLINE_READ_LEASE_MS, OfflineReadDenied, OfflineReadMoved, ScopedComputerReads, type OfflineReadSession } from './scopedReads.js';
+import { OfflineReadDenied, OfflineReadMoved, ScopedComputerReads, type OfflineReadSession } from './scopedReads.js';
+import { PAIRED_LAN_LEASE_MS } from '@lucidity/shared/paired-lan-enrollment';
 
 const id = '01900000-0000-7000-8000-000000000099';
 const scope = { repoId: 'fixture/checkout', revision: 'revision-1' };
@@ -12,7 +13,7 @@ function fixture() {
   let calls = 0;
   const peer = { accountId: 'account', deviceId: 'device', computerId: 'computer', protocol: 1 };
   const session: OfflineReadSession = { peer, compatible: true, lease: { ...peer, id: 'grant',
-    issuedAt: now, expiresAt: now + OFFLINE_READ_LEASE_MS, history: { ...scope } } };
+    issuedAt: now, expiresAt: now + PAIRED_LAN_LEASE_MS, history: { ...scope } } };
   const snapshot = { workers: [], checkout: { ...scope, conversationId: 'checkout' }, openedCheckouts: ['other'] };
   const reads = new ScopedComputerReads({ authority, now: () => now,
     config: () => assert.fail('Unexpected Settings read'), history: target => {
@@ -269,7 +270,7 @@ test('a reader without the same-Mac source or limit, as paired LAN is, honours n
   f.session.lease.conversations = true;
   await assert.rejects(f.reads.read(request, () => f.session), OfflineReadDenied);
   assert.deepEqual((await f.reads.read(discover(), () => f.session) as { workspaces: unknown[] }).workspaces, []);
-  f.session.lease.expiresAt = 1000 + OFFLINE_READ_LEASE_MS + 1;
+  f.session.lease.expiresAt = 1000 + PAIRED_LAN_LEASE_MS + 1;
   await assert.rejects(f.reads.read(discover(), () => f.session), OfflineReadDenied);
   assert.equal(f.calls(), 0);
 });

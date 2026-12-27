@@ -4,7 +4,10 @@ import { PairedLanBindingSchema, pairedLanTarget } from './pairedLanReads.js';
 export const PAIRED_LAN_ENROLLMENT_PATH = '/api/paired-lan-enrollment';
 export const PAIRED_LAN_CONTROL_REQUEST_BYTES = 28 * 1024;
 export const PAIRED_LAN_ENROLLMENT_WINDOW_MS = 90_000;
-export const PAIRED_LAN_LEASE_MS = 300_000;
+/** How long a paired device may keep reading without reaching the server. Swift carries its own copy. */
+export const PAIRED_LAN_LEASE_MS = 24 * 60 * 60_000;
+/** A reachable server replaces a lease this old, so an outage starts with most of a day left. */
+export const PAIRED_LAN_RENEW_AFTER_MS = 60 * 60_000;
 /** How far ahead of the reader's clock a challenge or lease may be stamped. */
 export const PAIRED_LAN_CLOCK_SKEW_MS = 60_000;
 
