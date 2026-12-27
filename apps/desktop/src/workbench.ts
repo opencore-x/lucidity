@@ -31,6 +31,7 @@ import type { AgentModelOption, AiUsage } from '@lucidity/shared';
 import { automationJobRows } from './automations.js';
 import type { ConnectionView, HostEvent, Snapshot, Workspace, Provider, Requests, SubscriptionUsage } from './protocol.js';
 import type { SupervisedHostReads } from './supervisedHostReads.js';
+import type { DesktopPairedLan } from './pairedLanDesktop.js';
 import type { DesktopHostWrites } from './hostWrites.js';
 import { discoverOfflineWorkspaces } from './offlineDiscovery.js';
 
@@ -57,6 +58,7 @@ export interface WorkbenchConnection {
   readonly view: ConnectionView;
   readonly client?: RoomClient;
   readonly hostReads?: Pick<SupervisedHostReads, 'read'>;
+  readonly pairedLan?: Pick<DesktopPairedLan, 'history'>;
   readonly hostWrites?: Pick<DesktopHostWrites, 'bind' | 'route' | 'covers'>;
   readonly verifiedCodeWrites?: VerifiedCodeWriteProvider;
   ensureCapability?(request: DoctorRequest): void;
@@ -1928,7 +1930,9 @@ export class RemoteWorkbench {
     const preferencesRevision = entry.preferencesRevision;
     const command = { action: 'history' as const, ...this.scope(entry), ...(open ? { open: true } : {}) };
     const requestedRevision = entry.revision;
-    const saved = await this.command(command, signal);
+    const relay = () => this.command(command, signal);
+    const saved = await (this.connection.pairedLan?.history(command, requestedRevision, this.activeId === entry.workspace.id,
+      relay, signal) ?? relay());
     if (!current() || (entry.revision !== requestedRevision && saved.checkout?.revision !== entry.revision)) return;
     if (saved.checkout && entry.revision !== undefined && saved.checkout.revision !== entry.revision)
       this.resetHistory(entry, saved.checkout.revision);
