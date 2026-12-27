@@ -1353,7 +1353,7 @@ for (const provider of ['claude', 'codex'] as const) {
       const fake = steeringProvider(provider);
       const controls = new AgentControls([fake.executor]);
       const steerLinkedReply = f.setLinkedProvider((id, text, images, controlId) =>
-        controls.steer(id, text, images, controlId, { requireProviderAck: true }));
+        controls.steer(id, text, images, controlId));
       const ready = deferred<{ id: string; signal?: AbortSignal; approval: () => void }>();
       f.setExecute(async request => {
         if (!request.agentContinuationOf) {
@@ -1411,9 +1411,14 @@ for (const provider of ['claude', 'codex'] as const) {
         clock = 600;
         const human = send('human');
         const providerText = await fake.received;
-        await assert.rejects(followUp(f.ids[2]), /only be followed up/, 'delivery without acknowledgement carries no permission');
-        fake.acknowledge();
+        // Codex answers the steer itself. Claude repeats the message only once it is free, which can be
+        // minutes into a long command, so handing it to the running turn has to be enough.
+        if (provider === 'codex') {
+          await assert.rejects(followUp(f.ids[2]), /only be followed up/, 'delivery without acknowledgement carries no permission');
+          fake.acknowledge();
+        }
         assert.equal((await human).accepted, true);
+        fake.acknowledge();
         assert.match(providerText, /request from the person.*automatic exchange limits no longer apply/);
         assert.ok(providerText.endsWith(queued.prompt));
         if (kind === 'queued') assert.equal(runtime.terminal(queued.id)?.queueAction, 'steer');

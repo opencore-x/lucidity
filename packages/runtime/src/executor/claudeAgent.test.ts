@@ -16,7 +16,6 @@ import {
   claudeErrorKind,
   requireClaudeSubscription,
 } from './claudeAgent.js';
-import { SteeringDeliveryUnknown } from './liveTurns.js';
 import { ProviderError } from './providerError.js';
 import { decodeSession, ProviderRouter } from './providerRouter.js';
 
@@ -251,45 +250,6 @@ test('Claude live input stays open and a late correction is drained before compl
     ['corrected'],
   );
   await assert.rejects(executor.steer('turn', 'too late'), /no longer running/);
-  }
-});
-
-test('a confirmed Claude steer stays pending until its matching echo, or fails as uncertain', async () => {
-  for (const echo of [true, false]) {
-    let onReceived!: () => void, allowEcho!: () => void;
-    const received = new Promise<void>(resolve => { onReceived = resolve; });
-    const gate = new Promise<void>(resolve => { allowEcho = resolve; });
-    const fake = ((args: Parameters<typeof query>[0]) => Object.assign((async function* () {
-      const input = (args.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
-      await input.next();
-      yield { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Working' } } } as SDKMessage;
-      const correction = (await input.next()).value!;
-      onReceived();
-      await gate;
-      if (echo) {
-        yield correction;
-        yield { type: 'result', subtype: 'success', result: 'Done', session_id: 's', total_cost_usd: 0 } as SDKMessage;
-      }
-    })(), { close: allowEcho, accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) })) as typeof query;
-    const executor = new ClaudeAgentExecutor({ query: fake });
-    const stream = executor.runStream({ userPrompt: 'Start', requestId: 'turn' })[Symbol.asyncIterator]();
-    assert.equal((await stream.next()).value?.type, 'delta');
-    let settled = false;
-    const steer = executor.steer('turn', 'Please continue', undefined, { requireProviderAck: true }).finally(() => { settled = true; });
-    const receipt = echo ? steer : assert.rejects(steer, SteeringDeliveryUnknown);
-    const result = stream.next();
-    const outcome = echo ? result : assert.rejects(result, /disconnected before completing/);
-    try {
-      await received;
-      assert.equal(settled, false);
-      allowEcho();
-      await receipt;
-      await outcome;
-    } finally {
-      allowEcho();
-      await stream.return?.();
-      await executor.dispose();
-    }
   }
 });
 

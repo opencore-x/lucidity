@@ -3,7 +3,6 @@ import {
   type AgentExecutor,
   type AgentProvider,
   type ExecutorRunInput,
-  type SteeringOptions,
   type ExecutorResult,
   type ExecutorStreamEvent,
   type ProviderRunRef,
@@ -37,7 +36,7 @@ export class RecoveryExecutor implements AgentExecutor {
   usage(options?: import('@lucidity/runtime').UsageOptions) { return this.executor.usage?.(options) ?? Promise.reject(new Error('Usage is unavailable.')); }
   commands(input?: Pick<ExecutorRunInput, 'cwd' | 'permissionMode' | 'mcp'>) { return this.executor.commands?.(input) ?? Promise.resolve([]); }
   steeringState(id: string) { return this.executor.steeringState?.(id) ?? 'unknown'; }
-  steer(id: string, text: string, images?: ExecutorRunInput['images'], options?: SteeringOptions) { return this.executor.steer?.(id, text, images, options) ?? Promise.reject(new Error('Steering is unavailable.')); }
+  steer(id: string, text: string, images?: ExecutorRunInput['images']) { return this.executor.steer?.(id, text, images) ?? Promise.reject(new Error('Steering is unavailable.')); }
   interrupt(id: string) { return this.executor.interrupt?.(id) ?? Promise.resolve(false); }
   async dispose() { await this.executor.dispose?.(); }
   async run(input: ExecutorRunInput): Promise<ExecutorResult> {

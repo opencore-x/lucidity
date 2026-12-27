@@ -27,7 +27,6 @@ import type {
   AgentExecutor,
   ExecutionGuards,
   ExecutorRunInput,
-  SteeringOptions,
   ExecutorStreamEvent,
   ExecutorModel,
   ExecutorResult,
@@ -270,8 +269,8 @@ export class CodexExecutor implements AgentExecutor {
     }
   }
   steeringState(requestId: string) { return this.turns.state(requestId); }
-  steer(requestId: string, text: string, images?: ExecutorRunInput['images'], options?: SteeringOptions) {
-    return this.turns.steer(requestId, text, images, options);
+  steer(requestId: string, text: string, images?: ExecutorRunInput['images']) {
+    return this.turns.steer(requestId, text, images);
   }
   async interrupt(requestId: string) {
     return this.turns.interrupt(requestId);

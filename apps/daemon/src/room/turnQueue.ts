@@ -1,4 +1,4 @@
-import { CodexRpcError, SteeringDeliveryUnknown, type BackgroundRelease } from '@lucidity/runtime';
+import { CodexRpcError, type BackgroundRelease } from '@lucidity/runtime';
 import { STEER_UNAVAILABLE, type AgentControls } from '../agentControls.js';
 import { isOrdinaryCodeTraceRequest, separateTurnBlocksDraft, separateTurnMessage, type SeparateTurnReason } from '@lucidity/shared';
 import { daemonCodeTrace } from '../codeTurnTrace.js';
@@ -988,8 +988,7 @@ export class DurableTurnQueue {
       try {
         await steer(activeId, entry.request.prompt, this.deps.logs.runtime.images(entry.request));
       } catch (error) {
-        if (linked && (error instanceof SteeringDeliveryUnknown ||
-            (error instanceof CodexRpcError && error.method === 'turn/steer' && error.failure !== 'rejected'))) {
+        if (linked && error instanceof CodexRpcError && error.method === 'turn/steer' && error.failure !== 'rejected') {
           // A timeout or disconnect can follow delivery. Keep the row for
           // review instead of replaying the input as an independent turn.
           this.save({ ...entry, state: 'held', blockedBy: activeId });
