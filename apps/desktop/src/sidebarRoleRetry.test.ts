@@ -60,8 +60,13 @@ function computer() {
     }
     return { kind: 'workspaces', snapshot: list() };
   } };
-  const connection: WorkbenchConnection = { view, client: client as never, subscribe: () => () => {} };
+  let listener: Parameters<WorkbenchConnection['subscribe']>[0] | undefined;
+  const connection: WorkbenchConnection = { view, client: client as never, subscribe: next => {
+    listener = next;
+    return () => { listener = undefined; };
+  } };
   return { connection, workers, commands, lost, add, land, view,
+    push: () => listener?.({ type: 'frame', frame: { kind: 'workspace-update', computerId: view.presence!.computer!.id, snapshot: list() } }),
     set next(mode: typeof next) { next = mode; }, get held() { return held; },
     set historyEmpty(value: true | undefined) { historyEmpty = value; },
     set setup(value: typeof setup) { setup = value; },
@@ -126,6 +131,34 @@ test('a new empty worktree opens with its composer available while history is pe
     assert.equal(failed?.canSend, false);
   } finally { failHistory(new Error('Fixture ended')); workbench.close(); }
 });
+
+for (const confirmation of ['push', 'scoped read'] as const) {
+  test(`a ${confirmation} confirms the new role while its create reply is still pending`, { timeout: 10_000 }, async () => {
+    const { c, createRole, sent, row, workbench } = await setup();
+    try {
+      c.next = 'hold';
+      c.historyEmpty = true;
+      const pending = createRole(undefined, 'orchestrator');
+      await until(() => !!c.held, 'held creation');
+      const before = c.commands.length;
+      c.land(c.held!.command);
+      if (confirmation === 'push') c.push();
+
+      await pending;
+      const created = row(c.held!.command.workerId);
+      assert.ok(created);
+      assert.equal(workbench.snapshot.activeId, created.id);
+      assert.equal(created.orchestrationMode, 'orchestrator');
+      assert.equal(created.canSend, true);
+      assert.equal(sent().length, 1);
+      assert.equal(c.commands.slice(before).some(command => command.action === 'list' && command.repoId === repoId),
+        confirmation === 'scoped read');
+    } finally {
+      c.held?.timeout();
+      workbench.close();
+    }
+  });
+}
 
 test('an uncertain sidebar creation keeps its ID per parent until it is confirmed', async () => {
   const { c, a, b, createRole, sent, workbench } = await setup();
