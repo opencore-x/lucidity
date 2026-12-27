@@ -1004,8 +1004,9 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     state: z.enum(['queued', 'running']),
     steeringBlocked: z.literal('linked-reply').optional(),
-    /** A restriction on this waiting message, independent of the running turn. */
-    separateTurn: SeparateTurnReasonSchema.optional(),
+    /** A restriction on this waiting message, independent of the running turn. A reason from a newer
+     * daemon is dropped, so it cannot cost an older app the rest of the queue state. */
+    separateTurn: SeparateTurnReasonSchema.optional().catch(undefined),
     /** Zero-based place among waiting Code messages. Older daemons omit it. */
     queuePosition: z.number().int().nonnegative().optional(),
     paused: z.boolean().optional(),
