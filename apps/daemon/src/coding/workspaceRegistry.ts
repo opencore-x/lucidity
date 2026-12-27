@@ -960,10 +960,10 @@ export class WorkspaceRegistry {
     return { ...result, changed: true, titleVersion: workerTitleVersion(saved) };
   }
 
-  private save(worker: SavedWorker): SavedWorker {
+  private save(worker: SavedWorker, publish = true): SavedWorker {
     const saved = { ...worker, updatedAt: new Date().toISOString() };
     this.store.set('workers', saved.workerId, saved);
-    this.changed();
+    if (publish) this.changed();
     return saved;
   }
 
@@ -1105,6 +1105,7 @@ export class WorkspaceRegistry {
   private setUp(repoRoot: string, worker: SavedWorker, signal?: AbortSignal): boolean {
     const settings = this.settings(worker.repoId);
     if (!settings.copy.length && !settings.setup) return false;
+    this.save({ ...worker, setup: undefined, error: undefined }, false);
     const run = Promise.resolve().then(async () => {
       signal?.throwIfAborted();
       copyIncludedFiles(repoRoot, worker.path!, settings.copy);
@@ -1116,7 +1117,7 @@ export class WorkspaceRegistry {
       if (current?.state === 'ready') this.save({ ...current, setup: 'failed', error: detail });
     }).finally(() => { this.setups.delete(worker.workerId); this.changed(); });
     this.setups.set(worker.workerId, run);
-    this.save({ ...worker, setup: undefined, error: undefined });
+    this.changed();
     return true;
   }
 
