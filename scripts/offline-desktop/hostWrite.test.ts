@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
+import { SAME_HOST_OFFLINE_WRITE_MS } from '../../packages/shared/src/index.js';
 import { hostWriteFixture, pause, until } from './hostWriteHarness.js';
 import { attempted } from './no-network.mjs';
 
@@ -132,7 +133,7 @@ for (const [name, revoke] of [
   ['a daemon restart', (f: Fixture) => f.restartHost()],
   ['a daemon update', (f: Fixture) => f.restartHost({ ...f.installed, version: '0.19.0' })],
   ['a daemon draining for an update', async (f: Fixture) => { void f.admission.pause(); }],
-  ['an expired grant', async (f: Fixture) => { f.advance(15 * 60_000); }],
+  ['an expired grant', async (f: Fixture) => { f.advance(SAME_HOST_OFFLINE_WRITE_MS); }],
   ['a relay that refuses the computer', async (f: Fixture) => { f.host.relayDenied(); }],
 ] as const) {
   test(`${name} stops same-Mac sends at once and keeps the message`, macOnly, async t => {
@@ -163,7 +164,7 @@ test('a refusal is final and never moves to the relay', macOnly, async t => {
   const f = await hostWriteFixture(t);
   await f.relayDown();
   // Authority ends after Desktop chose the route and before the gate judges the message.
-  f.hooks.send = async run => { f.advance(15 * 60_000); return run(); };
+  f.hooks.send = async run => { f.advance(SAME_HOST_OFFLINE_WRITE_MS); return run(); };
   await f.send(f.workers[0]!);
   await until(() => {
     const row = f.rowFor(f.workers[0]!);

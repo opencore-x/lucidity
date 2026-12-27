@@ -4,9 +4,9 @@ import { HostReadEvidenceSchema, HostReadOfferSchema } from './hostReadControl.j
 export const HOST_WRITE_CONTROL_PATH = '/api/host-write-control';
 /** How long a same-Mac write grant lasts, counted from the offer the computer accepted. A removal
  * made on another device cannot reach a Mac that is offline, so this is the longest such a removal
- * can go unnoticed. Desktop renews every five minutes while online, which leaves at least ten
- * minutes of offline sending when the relay drops. */
-export const SAME_HOST_OFFLINE_WRITE_MS = 15 * 60_000;
+ * can go unnoticed. Desktop renews every five minutes while online, and an online Mac drops a
+ * removed device straight away. */
+export const SAME_HOST_OFFLINE_WRITE_MS = 24 * 60 * 60_000;
 export const HOST_WRITE_RENEW_MS = 5 * 60_000;
 export const HOST_WRITE_WORKTREES = 64;
 
