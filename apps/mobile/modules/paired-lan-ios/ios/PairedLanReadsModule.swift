@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ExpoModulesCore
 import Network
@@ -33,6 +34,14 @@ public final class PairedLanReadsModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PairedLanReads")
     Events("onSelectionChanged")
+    Function("leaseClock") { () -> [String: Any]? in
+      var length = 37
+      var bytes = [CChar](repeating: 0, count: length)
+      guard sysctlbyname("kern.bootsessionuuid", &bytes, &length, nil, 0) == 0,
+            length > 0, length <= bytes.count, bytes[length - 1] == 0,
+            let boot = UUID(uuidString: String(cString: bytes)) else { return nil }
+      return ["boot": boot.uuidString, "elapsed": Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000]
+    }
     OnStartObserving { self.queue.async { self.observeNetwork() } }
     OnStopObserving { self.queue.async { self.stopObservingNetwork() } }
     OnAppEntersBackground { self.queue.async { self.foreground = false; self.invalidateSelection() } }

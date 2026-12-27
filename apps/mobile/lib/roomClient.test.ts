@@ -56,7 +56,7 @@ test('Code indicators need current presence after each reconnect and hide eviden
   assert.equal(connection()[3]?.value, 'Access needs verification');
 });
 
-async function connectLanFixture(t: TestContext, granted?: () => LanGrant | undefined) {
+async function connectLanFixture(t: TestContext, granted?: () => LanGrant | undefined, cold = false) {
   const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
   const trace: string[] = [];
   const config = {
@@ -121,7 +121,7 @@ async function connectLanFixture(t: TestContext, granted?: () => LanGrant | unde
   }, granted ?? (() => lan.grant));
   const { client, socket } = await makeClient({ indicatorScope: scope, pairedLan: { accountId: scope.accountId, deviceId: scope.deviceId, owner } });
   t.after(() => client.close());
-  socket().open();
+  if (!cold) socket().open();
   const history = { action: 'history', repoId: 'repo', checkout: true, revision: '4' } as const;
   return { client, socket: socket(), scope, config, snapshot, history, trace, lan };
 }
@@ -545,6 +545,25 @@ test('a computer off the relay keeps its LAN binding for history and Settings re
       assert.equal(client.readsOnLanOnly(), true);
     });
   }
+});
+
+test('restored scope can read before relay presence and rejects an unpairing or expired clock', async t => {
+  const f = await connectLanFixture(t, undefined, true);
+  let valid = true;
+  f.lan.grant!.current = () => valid;
+  assert.equal(f.client.readsOnLanOnly(), false);
+  assert.equal(f.client.restorePairedLanReads({ ...f.scope, accountId: 'other' }), false);
+  assert.equal(f.client.restorePairedLanReads(f.scope), true);
+  assert.equal(f.client.readsOnLanOnly(), true);
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+  assert.deepEqual(await new Promise((resolve, reject) => f.client.getConfig(resolve, reject)), f.config);
+  const reads = f.trace.length;
+  valid = false;
+  assert.equal(f.client.readsOnLanOnly(), false);
+  await assert.rejects(f.client.workspaces(f.history));
+  assert.equal(f.trace.length, reads);
+  f.socket.message({ type: 'presence', daemonConnected: false, runtime: null, computer: null });
+  assert.equal(f.client.restorePairedLanReads(f.scope), false);
 });
 
 test('a computer off the relay is unbound at once by any change of target', async t => {

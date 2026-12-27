@@ -59,6 +59,13 @@ class PairedLanReadsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PairedLanReads")
     Events("onSelectionChanged")
+    Function("leaseClock") {
+      val resolver = appContext.reactContext?.contentResolver ?: return@Function null
+      val boot = runCatching {
+        android.provider.Settings.Global.getInt(resolver, android.provider.Settings.Global.BOOT_COUNT, -1)
+      }.getOrDefault(-1)
+      if (boot < 0) null else mapOf("boot" to boot.toString(), "elapsed" to SystemClock.elapsedRealtime().toDouble())
+    }
     OnStartObserving { handler.post { observeNetwork() } }
     OnStopObserving { handler.post { stopObservingNetwork() } }
     OnActivityEntersBackground { handler.post { foreground = false; invalidateSelection() } }
