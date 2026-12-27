@@ -6,7 +6,7 @@ export type SeparateTurnReason = z.infer<typeof SeparateTurnReasonSchema>;
 const labels: Record<SeparateTurnReason, string> = {
   'scheduled-task': 'Scheduled task',
   'team-request': 'Approved request',
-  'linked-continuation': 'Agent continuation',
+  'linked-continuation': 'Reply from another agent',
   reply: 'Reply to an earlier message',
   files: 'Message with files',
   video: 'Message with video',
