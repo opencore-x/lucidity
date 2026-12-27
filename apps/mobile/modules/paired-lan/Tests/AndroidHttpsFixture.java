@@ -75,8 +75,11 @@ public class AndroidHttpsFixture {
     now[0] += 1000;
     check(!lookup.isCurrent(second) && lookup.load(second) == null, "expired enrollment accepted");
 
-    long notBefore = leaf.getNotBefore().getTime();
-    long notAfter = leaf.getNotAfter().getTime();
+    // The three certificates are generated in turn and can start a second apart.
+    long notBefore = Math.max(leaf.getNotBefore().getTime(),
+        Math.max(root.getNotBefore().getTime(), peer.getNotBefore().getTime()));
+    long notAfter = Math.min(leaf.getNotAfter().getTime(),
+        Math.min(root.getNotAfter().getTime(), peer.getNotAfter().getTime()));
     var longer = new PairedLanEnrollmentLookup.Enrollment("handle", scope, "fixture.local", "fixture", 1234,
         "keystore-alias", leaf, root, peer, notAfter + 120000);
     lookup.replace(8, scope, true, longer);
