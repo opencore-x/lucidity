@@ -3,7 +3,8 @@ import {
   PairedLanReadError, throwIfLanReadAborted,
 } from '@lucidity/shared/paired-lan-reads';
 import type { CodeReadScope } from '@lucidity/shared';
-import type { MobileLanOwner } from '../../lib/mobileLanReads';
+import type { PairedLanKeys } from '../../lib/pairedLanEnrollmentOwner';
+import { MobileLanPermissionDenied, type MobileLanOwner } from '../../lib/mobileLanReads';
 import { appliedLanGrant } from '../../lib/pairedLanGrant';
 import type { MobileLanEnrollment, MobileLanTransport } from '../../lib/pairedLanReadRoute';
 
@@ -25,12 +26,28 @@ export function eligiblePairedLanOwner(
   version: number | string,
   loadNative: () => PairedLanSelectionNative | null,
 ): MobileLanOwner | undefined {
-  if (!enabled) return;
-  // Android discovery uses the API 34 NSD service-info callbacks.
-  if (platform !== 'ios' && !(platform === 'android' && typeof version === 'number' &&
-    Number.isInteger(version) && version >= 34)) return;
+  if (!supportsPairedLan(enabled, platform, version)) return;
   const native = loadNative();
   if (typeof native?.select === 'function') return pairedLanOwner(native);
+}
+
+export function eligiblePairedLanKeys(
+  enabled: boolean,
+  platform: string,
+  version: number | string,
+  loadNative: () => PairedLanKeys | null,
+): PairedLanKeys | undefined {
+  if (!supportsPairedLan(enabled, platform, version)) return;
+  const native = loadNative();
+  const operations = ['prepareIdentity', 'signIdentity', 'installIdentity', 'matchesIdentity',
+    'discardIdentity', 'applyEnrollment', 'withdrawEnrollment'] as const;
+  if (native && operations.every(operation => typeof native[operation] === 'function')) return native;
+}
+
+function supportsPairedLan(enabled: boolean, platform: string, version: number | string) {
+  // Android discovery uses the API 34 NSD service-info callbacks.
+  return enabled && (platform === 'ios' || (platform === 'android' && typeof version === 'number' &&
+    Number.isInteger(version) && version >= 34));
 }
 
 export function pairedLanOwner(native: PairedLanSelectionNative,
@@ -75,6 +92,7 @@ async function runNative<T>(native: PairedLanNative, signal: AbortSignal, start:
   } catch (error) {
     throwIfLanReadAborted(signal);
     const code = (error as { code?: string } | null)?.code;
+    if (code === 'LAN_PERMISSION_DENIED') throw new MobileLanPermissionDenied();
     if (code === 'LAN_UNREACHABLE') throw new PairedLanReadError('unreachable');
     if (code === 'LAN_DENIED') throw new PairedLanReadError('denied');
     throw new PairedLanReadError('failed');

@@ -8,6 +8,10 @@ import { probeMobileLanReadRoute, retireMobileLanReadRoute, type MobileLanEnroll
 
 export type MobileLanSelection = { enrollment: MobileLanEnrollment; transport: MobileLanTransport };
 
+export class MobileLanPermissionDenied extends PairedLanReadError {
+  constructor() { super('denied'); }
+}
+
 export type MobileLanOwner = {
   /** What the applied lease covers. Nothing else is asked of the computer. */
   granted(): LanGrant | undefined;
@@ -27,6 +31,7 @@ type Attempt = { result: CodeReadResult; asked?: true };
 
 const retired = { state: 'denied', reason: 'The paired LAN selection changed.' } as const;
 const denied = { state: 'denied', reason: 'The paired LAN selection could not be verified.' } as const;
+const localNetworkDenied = { state: 'denied', reason: 'Local network permission was denied.' } as const;
 const historyScope = WorkspaceSnapshotSchema.pick({ checkout: true, workers: true });
 const historyMismatch = { state: 'denied', reason: 'The history response did not match the requested workspace and revision.' } as const;
 const uncovered = { state: 'denied', reason: 'Could not verify the paired LAN read.' } as const;
@@ -174,11 +179,11 @@ export class MobileLanReads {
     let selection: MobileLanSelection;
     try {
       selection = await this.owner.select(scope, signal);
-    } catch {
+    } catch (error) {
       if (signal.aborted) return retired;
       // Ask again on the next read. The native module may only be starting up.
       this.selection = undefined;
-      return unselected;
+      return error instanceof MobileLanPermissionDenied ? localNetworkDenied : unselected;
     }
     try {
       if (signal.aborted) return retired;
@@ -271,6 +276,7 @@ export class MobileLanReads {
         if (lanCoverage(request, scope, this.owner.granted()) !== 'covered') return { result: retired, asked: true };
         return { result: relayServes(relay, scope) ? await this.readOverRelay(request, scope, relay, signal) : denied };
       }
+      if (selected === localNetworkDenied) return { result: selected };
       if (selected.state !== 'ready') return { result: selected, asked: true };
       const currentSelection = async () => {
         if (reading.signal.aborted || (selected.value.leaseExpiresAt ?? Infinity) <= Date.now()) return false;
