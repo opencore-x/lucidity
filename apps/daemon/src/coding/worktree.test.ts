@@ -495,6 +495,29 @@ test('an archived worktree in a repository with no remote is measured against it
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
 
+test('archive snapshots files that a clean status can hide', async () => {
+  const repo = initRepo();
+  const baseDir = tmpBase();
+  try {
+    const ws = await ensureWorkspace(repo, 'osm', { baseDir, workerId: 'hidden-edits' });
+    writeFileSync(join(ws.path, 'flagged'), 'committed');
+    writeFileSync(join(ws.path, 'ignored'), 'committed');
+    git(ws.path, ['add', 'flagged', 'ignored']);
+    git(ws.path, ['commit', '-qm', 'track both files']);
+    git(ws.path, ['update-index', '--assume-unchanged', 'flagged']);
+    writeFileSync(join(ws.path, 'flagged'), 'changed on disk');
+    assert.equal(git(ws.path, ['status', '--porcelain']), '');
+    await archiveWorktree(repo, ws, 'hidden-edits');
+    assert.equal(git(repo, ['show', 'refs/lucid/archived/hidden-edits:flagged']), 'changed on disk');
+
+    const ignored = await ensureWorkspace(repo, 'osm', { baseDir, workerId: 'hidden-edits' });
+    writeFileSync(join(repo, '.git', 'info', 'exclude'), '/ignored\n');
+    assert.equal(git(ignored.path, ['status', '--porcelain']), '');
+    await archiveWorktree(repo, ignored, 'hidden-edits');
+    assert.equal(git(repo, ['ls-tree', '--name-only', 'refs/lucid/archived/hidden-edits', 'ignored']), '');
+  } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
+});
+
 test('a turn\'s change counts leave out what was already uncommitted when it started', () => {
   const before = new Map<string, [number, number]>([['dirty.ts', [3, 1]], ['same.ts', [2, 2]]]);
   const after = new Map<string, [number, number]>([['dirty.ts', [5, 1]], ['same.ts', [2, 2]], ['new.ts', [10, 0]]]);
