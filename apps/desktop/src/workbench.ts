@@ -5,6 +5,7 @@ import { isVerifiedWorktreeText, restoreFrozenCodeSend, verifiedCodeRoutes, type
 import { computerIssue } from './workbenchNotices.js';
 import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOrder.js';
 import { settleLostReply } from './lostReply.js';
+import { askAgain } from './askAgain.js';
 import { CONTROL_UNAVAILABLE_MESSAGE } from './errorText.js';
 import { uuidv7 } from 'uuidv7';
 import { CONVERSATION_OCCURRENCE_SEARCH, ConversationSearchRequestSchema, ConversationSearchResultSchema, AccountUsageQuerySchema, AccountUsageResultSchema, DesktopNavigationSchema, parseAgentCommand, AutomationPlanInputSchema } from '@lucidity/shared';
@@ -38,6 +39,8 @@ const MAX_DELIVERY_CHECKS = 5;
 const codeDigest = (body: string) => createHash('sha256').update(body).digest('hex');
 const LEGACY_ACCOUNT_DELIVERY_ERROR = 'Check the required Codex account before sending. Your message is saved here.';
 const ROUTE_WAITING = 'Checking repository permissions…';
+/** How long a repeatable read may stay silent before it is asked again. */
+const ASK_AGAIN_MS = 1500;
 
 function accountDeliveryError(account: ExclusiveAccount): string {
   const detail = account.state === 'conflict' ? 'This conversation cannot use the required account.'
@@ -105,6 +108,12 @@ export class RemoteWorkbench {
   private routeRetryTimer?: ReturnType<typeof setTimeout>;
   private routeRetryDue = false;
   private routeRead?: Promise<void>;
+  private routeAbort?: AbortController;
+  /** The read of conversations someone is waiting on, ahead of the full one. */
+  private urgentRead?: AbortController;
+  private urgentTimer?: ReturnType<typeof setTimeout>;
+  /** Messages waiting on the account check, so they can go as soon as those pass. */
+  private held = new Set<string>();
   /** What the computer last said it supports, for messages saved while it is away. */
   private knownFeatures?: string[];
   private documentUploads = new DocumentUploads(() => this.attachmentIdentity,
@@ -204,7 +213,7 @@ export class RemoteWorkbench {
   private pushedAt = -Infinity;
   constructor(private readonly connection: WorkbenchConnection, private readonly emit: (event: HostEvent) => void,
     visible: () => boolean = () => true,
-    private readonly deliveryOptions: { store?: DeliveryStore; retryMs?: number; trace?: typeof desktopCodeTrace } = {}) {
+    private readonly deliveryOptions: { store?: DeliveryStore; retryMs?: number; askAgainMs?: number; trace?: typeof desktopCodeTrace } = {}) {
     this.codeTrace = deliveryOptions.trace ?? desktopCodeTrace;
     this.deliveryStore = deliveryOptions.store ?? new MemoryDeliveryStore();
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
@@ -241,6 +250,7 @@ export class RemoteWorkbench {
     this.olderHistory.clear();
     clearTimeout(this.routeTimer);
     this.clearRouteRetry();
+    this.stopRouteReads();
     this.accountRoutes.disconnect();
     this.clearRecovery();
     this.historyPreloadQueue = [];
@@ -415,6 +425,7 @@ export class RemoteWorkbench {
       for (const timer of this.deliveryTimers.values()) clearTimeout(timer);
       this.deliveryTimers.clear(); this.deliveryChecks.clear(); this.firstSends.clear(); this.deliveries.clear(); this.deliveriesLoaded = undefined;
       for (const stop of this.stops.values()) stop.finish(new Error('The signed-in account or paired computer changed.'));
+      this.stopRouteReads(); this.held.clear();
       this.accountRoutes.disconnect();
       this.accountRoutes = new AccountRoutes();
       this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.olderHistory.clear(); this.entries.clear(); this.runOwners.clear();
@@ -445,7 +456,9 @@ export class RemoteWorkbench {
     if (!ready || view.presence?.readOnly !== false) {
       for (const stop of this.stops.values()) stop.finish(new Error('Stop could not be confirmed. Reconnect and take control before trying again.'));
     }
+    if (cameOnline) this.routeFailures = 0;
     if (!ready) {
+      this.stopRouteReads();
       // A disconnect expires freshness, not the transcript already on screen.
       this.historyGeneration++;
       this.historyPreloadQueue = [];
@@ -916,7 +929,7 @@ export class RemoteWorkbench {
     if (!this.ready) return this.deliverSameMac(item, entry);
     const account = this.exclusive(entry);
     // Do not upload or spend delivery retries while waiting for a fresh route.
-    if (checkingAccountRoute(account)) return;
+    if (checkingAccountRoute(account)) return this.awaitRoute(id);
     if (item.unsent && account && (account.state !== 'ready' || item.request.provider !== 'codex')) {
       this.failDelivery(item, accountDeliveryError(account));
       return;
@@ -994,7 +1007,7 @@ export class RemoteWorkbench {
       }
       if (checkingAccountRoute(this.exclusive(entry))) {
         this.deliveryChecks.set(id, checks - 1);
-        return;
+        return this.awaitRoute(id);
       }
       // A message that never left gets its upload attempt, so a failure shows its own reason.
       if (lastCheck && !item.unsent) { this.failDelivery(item, unconfirmed); return; }
@@ -1020,7 +1033,7 @@ export class RemoteWorkbench {
       }
       const lock = this.exclusive(entry);
       if (lock && (lock.state !== 'ready' || latest.request.provider !== 'codex')) {
-        if (checkingAccountRoute(lock)) this.deliveryChecks.set(id, checks - 1);
+        if (checkingAccountRoute(lock)) { this.deliveryChecks.set(id, checks - 1); this.awaitRoute(id); }
         else this.failDelivery(latest, accountDeliveryError(lock));
         return;
       }
@@ -1031,6 +1044,7 @@ export class RemoteWorkbench {
       if (!current() || !this.ready || connection !== this.attachmentReconnect || this.connection.view.presence?.readOnly !== false) return;
       if (checkingAccountRoute(this.exclusive(entry))) {
         this.deliveryChecks.set(id, checks - 1);
+        this.awaitRoute(id);
       } else if (uploading && error instanceof AttachmentConnectionError) {
         // No code was dispatched. Retry the saved bytes without spending the receipt retry budget.
         const base = this.deliveryOptions.retryMs ?? 5000;
@@ -1445,12 +1459,13 @@ export class RemoteWorkbench {
     if (mode !== 'changed') this.clearRouteRetry();
     const routes = this.accountRoutes;
     const targets = [...this.entries.values()].map(entry => this.routeTarget(entry));
-    const reading = routes.refresh(targets, async command => {
-      const result = await this.request({ id: uuidv7(), kind: 'provider-accounts', command });
-      if (result.kind !== 'provider-accounts') throw Error('Could not read account routes.');
-      return result.accounts;
-    }, mode);
+    // A superseded read must not keep asking.
+    this.routeAbort?.abort();
+    const { signal } = this.routeAbort = new AbortController();
+    const reading = routes.refresh(targets, async command =>
+      this.accountRoutesReply(await this.request({ id: uuidv7(), kind: 'provider-accounts', command }, signal)), mode);
     this.routeRead = reading;
+    if (mode === 'reconnect') this.checkWaiting();
     if (mode === 'reset') this.publish();
     await reading;
     if (this.routeRead !== reading) return;
@@ -1464,11 +1479,63 @@ export class RemoteWorkbench {
       this.routeFailures = 0;
     }
     if (routes.locked && [...this.entries.values()].some(entry => this.exclusive(entry)?.state === 'checking')) this.scheduleRoutes();
+    this.sendChecked();
+  }
+  private accountRoutesReply(response: HarnessResponse) {
+    if (response.kind !== 'provider-accounts') throw Error('Could not read account routes.');
+    return response.accounts;
+  }
+  private get askAgainMs() { return this.deliveryOptions.askAgainMs ?? ASK_AGAIN_MS; }
+  private awaitRoute(id: string) {
+    this.held.add(id);
+    this.checkWaiting();
+  }
+  private sendChecked() {
     for (const item of this.deliveries.values()) {
-      if (!isShellDelivery(item) && !this.deliveryTimers.has(item.request.id) &&
-          !this.deliveryBusy.has(item.request.id)) this.scheduleDelivery(item, 0);
+      const id = item.request.id;
+      if (isShellDelivery(item) || this.deliveryBusy.has(id)) continue;
+      if (this.held.delete(id) || !this.deliveryTimers.has(id)) this.scheduleDelivery(item, 0);
     }
     this.publish();
+  }
+  /** Conversations with a message waiting, and the one on screen, are read ahead of the rest.
+   * The read is small and repeated while silent, so a lost reply costs seconds. */
+  private checkWaiting() {
+    if (this.urgentRead || this.urgentTimer || this.closed || !this.ready || !this.knownFeatures?.includes('provider-accounts')) return;
+    const routes = this.accountRoutes;
+    const ids = new Set([...this.deliveries.values()].filter(item => !item.error && !isShellDelivery(item)).map(item => item.workspaceId));
+    if (this.activeId) ids.add(this.activeId);
+    const targets = [...ids].flatMap(id => {
+      const entry = this.entries.get(id), target = entry?.workspace.repoId ? this.routeTarget(entry) : undefined;
+      return target && routes.awaits(target) ? [target] : [];
+    });
+    if (!targets.length) return;
+    const controller = this.urgentRead = new AbortController();
+    void routes.check(targets, async command => this.accountRoutesReply(await askAgain(
+      signal => this.request({ id: uuidv7(), kind: 'provider-accounts', command }, signal), this.askAgainMs, controller.signal)))
+      .then(complete => {
+        if (this.urgentRead !== controller) return;
+        this.urgentRead = undefined;
+        if (complete) {
+          this.routeAbort?.abort();
+          this.routeRead = undefined;
+          this.routeFailures = 0;
+          this.clearRouteRetry();
+        }
+        this.sendChecked();
+      }, () => {
+        if (this.urgentRead !== controller) return;
+        this.urgentRead = undefined;
+        this.urgentTimer = setTimeout(() => { this.urgentTimer = undefined; this.checkWaiting(); }, this.askAgainMs);
+        this.urgentTimer.unref?.();
+      });
+  }
+  private stopRouteReads() {
+    this.routeAbort?.abort();
+    this.urgentRead?.abort();
+    this.urgentRead = undefined;
+    clearTimeout(this.urgentTimer);
+    this.urgentTimer = undefined;
   }
   invalidateModelCatalogs(): void { this.modelCatalogs.clear(); this.usageRevision++; void this.refreshAccounts(); this.publish(); }
   async refresh(): Promise<void> {
@@ -1658,7 +1725,7 @@ export class RemoteWorkbench {
         this.background(this.refreshHistory(fallback), fallback);
       }
     }
-    if (this.activeId && previous?.id !== this.activeId) this.accountRoutes.invalidate(this.activeId);
+    if (this.activeId && previous?.id !== this.activeId) { this.accountRoutes.invalidate(this.activeId); this.checkWaiting(); }
     this.scheduleRoutes();
     if (generation !== undefined) this.navigationGeneration = generation;
     this.publish();

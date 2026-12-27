@@ -60,7 +60,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
-  let accountRoutes: ((finish: (conflict?: boolean | 'unknown') => void, fail: () => void) => void) | undefined;
+  let accountRoutes: ((finish: (conflict?: boolean | 'unknown' | 'unlocked') => void, fail: () => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -134,7 +134,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
           revision: 1, exclusiveSupported: true, logins: [],
           accounts: [{ id: 'current', provider: 'codex', label: 'Work', source: 'current', status: 'signed-in' }],
           routing: { defaults: { codex: 'current', claude: 'current' },
-            rules: [{ scope: 'organization', target: 'github.com/example', provider: 'codex', accountId: 'current', exclusive: true }] },
+            rules: conflict === 'unlocked' ? [] : [{ scope: 'organization', target: 'github.com/example', provider: 'codex', accountId: 'current', exclusive: true }] },
           workspaceRoutes: request.command.workspaces?.map((scope: { repoId: string }) => ({
             ...scope, revision: '0', ...(scope.repoId === 'unused' ? { state: 'exclusive', accountId: 'current' }
               : { state: conflict === 'unknown' ? 'unknown' : conflict ? 'conflict' : 'ordinary' }),
@@ -899,7 +899,7 @@ test('a failed route read keeps ordinary drafts local until automatic recovery',
     await d.workbench.call('activate', { workspaceId: original });
     await until(() => !!d.current().canSend);
     let failures = 0;
-    f.onAccountRoutes((finish, fail) => failures++ ? finish() : fail());
+    f.onAccountRoutes((finish, fail) => failures++ < 2 ? fail() : finish());
     f.daemonOffline();
     await until(() => !d.workbench.snapshot.workReady);
     f.daemonOnline();
@@ -914,7 +914,8 @@ test('a failed route read keeps ordinary drafts local until automatic recovery',
     const sent = () => f.requests.filter(request => request.kind === 'code');
     assert.equal(sent().length, 0);
     await until(() => sent().length === 1, 600);
-    assert.equal(restricted().exclusiveAccount?.state, 'ready');
+    // The waiting message goes first; the other conversations recover with the full read.
+    await until(() => restricted().exclusiveAccount?.state === 'ready', 600);
     assert.equal(restricted().exclusiveAccountDisplay, undefined);
   } finally { await f.close(); }
 });
@@ -933,12 +934,13 @@ test('ordinary drafts survive repeated reconnect checks and only dispatch after 
       const reconnect = async () => {
         f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
         assert.equal(d.current().canQueue, true);
-        f.daemonOnline(); await until(() => held.length === 1);
+        f.daemonOnline(); await until(() => held.length === 2);
         assert.equal(d.current().exclusiveAccount, undefined);
         assert.equal(d.current().canQueue, true);
         assert.equal(d.current().canSend, false);
         assert.equal(d.current().composerNotice, undefined);
-        return held.shift()!;
+        const replies = held.splice(0);
+        return (conflicting?: boolean) => replies.forEach(reply => reply(conflicting));
       };
       const stale = await reconnect();
       const text = 'Check both screenshots';
@@ -1023,13 +1025,16 @@ test('an unknown ordinary route keeps saved messages and linked continuations qu
     f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
     await d.workbench.call('send', { workspaceId, text: 'Saved while offline' });
     const first = d.current().queue.find(prompt => prompt.text === 'Saved while offline')!.id;
-    let reads = 0, complete!: () => void;
+    let reads = 0;
+    const waiting: (() => void)[] = [];
     f.onAccountRoutes(finish => {
       if (++reads === 1) finish('unknown');
-      else complete = finish;
+      else waiting.push(() => finish());
     });
+    const complete = () => waiting.splice(0).forEach(reply => reply());
+    const unidentified = 'Checking repository permissions…';
     f.daemonOnline();
-    await until(() => d.current().queue.some(prompt => prompt.id === first && prompt.delivery?.label === 'Checking repository permissions…'));
+    await until(() => d.current().queue.some(prompt => prompt.id === first && prompt.delivery?.label === unidentified));
     assert.equal(d.current().exclusiveAccount, undefined);
     assert.equal(d.current().canQueue, true);
     assert.equal(d.current().canSend, false);
@@ -1041,10 +1046,11 @@ test('an unknown ordinary route keeps saved messages and linked continuations qu
     const sent = () => f.requests.filter(request => request.kind === 'code');
     assert.equal(sent().length, 0);
 
-    await until(() => !!complete, 600);
     f.yieldControl(); await until(() => !!d.client.presence?.readOnly);
-    complete();
-    await until(() => !d.current().queue.some(prompt => prompt.delivery?.label === 'Checking repository permissions…'));
+    // The background retry asks again after its backoff; answer it when it does.
+    const answering = setInterval(complete, 20);
+    try { await until(() => !d.current().queue.some(prompt => prompt.delivery?.label === unidentified), 600); }
+    finally { clearInterval(answering); }
     assert.equal(sent().length, 0);
     f.automaticControl();
     await until(() => sent().length === 2 && d.current().queue.every(prompt => !prompt.delivery));
@@ -4868,5 +4874,77 @@ test('the open chat reads its history again when an automation posts a result', 
     post(runId);
     await new Promise(resolve => setTimeout(resolve, 200));
     assert.equal(historyCount(), after, 'the same post is not read twice');
+  } finally { await f.close(); }
+});
+
+/** A hundred and more conversations, one of them on screen, and control of the computer. */
+async function busySidebar(locked: boolean) {
+  const f = await fixture(true, false, undefined, false, true);
+  const now = new Date().toISOString();
+  for (let i = 0; i < 120; i++) f.workers.push({ repoId: 'repo', workerId: uuidv7(), workspaceId: uuidv7(), conversationId: uuidv7(),
+    title: `Worker ${i}`, state: 'ready', brief: '', createdAt: now, updatedAt: now });
+  f.onAccountRoutes(finish => finish(locked ? false : 'unlocked'));
+  const d = f.desktop();
+  await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount, 1000);
+  f.automaticControl(); await until(() => !!d.current().canSend, 1000);
+  const reads = () => f.requests.filter(request => request.kind === 'provider-accounts')
+    .map(request => (request.command as { workspaces?: unknown[] }).workspaces ?? []);
+  const sent = () => f.requests.filter(request => request.kind === 'code');
+  return { f, d, reads, sent };
+}
+
+for (const locked of [true, false]) test(`a waiting message goes out soon after repeated drops lose account reads, locked=${locked}`, async () => {
+  const { f, d, reads, sent } = await busySidebar(locked);
+  try {
+    let answering = false;
+    f.onAccountRoutes(finish => { if (answering) finish(locked ? false : 'unlocked'); });
+    for (let drop = 0; drop < 3; drop++) {
+      f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+      const before = reads().length;
+      f.daemonOnline(); await until(() => reads().length >= before + 2);
+    }
+    const before = reads().length;
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'This is a test message.' });
+    await until(() => d.current().queue.concat().some(prompt => prompt.delivery?.label === 'Checking repository permissions…') ||
+      d.current().messages.some(message => message.delivery?.label === 'Checking repository permissions…'));
+    assert.equal(sent().length, 0, 'nothing leaves before this connection has answered');
+    // The connection starts working again without the computer saying anything new.
+    answering = true;
+    const recovered = performance.now();
+    await until(() => sent().length === 1, 250);
+    assert.ok(performance.now() - recovered < 2000);
+    // Only the conversation with the message was asked about, not the other 120.
+    for (const scopes of reads().slice(before)) if (scopes.length !== 32) assert.equal(scopes.length, 1);
+  } finally { await f.close(); }
+});
+
+test('a waiting conversation is sent without the rest of a locked sidebar', async () => {
+  const { f, d, reads, sent } = await busySidebar(true);
+  try {
+    // Every batch of the full read is lost. Only the single conversation gets an answer.
+    let asked = 0;
+    f.onAccountRoutes(finish => {
+      asked = (reads().at(-1) as unknown[]).length;
+      if (asked === 1) finish(false);
+    });
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Waiting while away' });
+    f.daemonOnline();
+    await until(() => sent().length === 1);
+    assert.ok(d.workbench.snapshot.workspaces.some(row => row.exclusiveAccount?.state === 'checking'));
+  } finally { await f.close(); }
+});
+
+test('a rule added while away keeps a waiting message off the wrong account', async () => {
+  const { f, d, sent } = await busySidebar(false);
+  try {
+    f.daemonOffline(); await until(() => !d.workbench.snapshot.workReady);
+    await d.workbench.call('send', { workspaceId: d.current().id, text: 'Written before the rule' });
+    f.onAccountRoutes(finish => finish(true));
+    f.daemonOnline();
+    await until(() => d.current().queue.some(prompt => !!prompt.delivery?.retryable) ||
+      d.current().messages.some(message => !!message.delivery?.retryable));
+    assert.equal(d.current().exclusiveAccount?.state, 'conflict');
+    assert.equal(sent().length, 0);
   } finally { await f.close(); }
 });
