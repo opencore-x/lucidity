@@ -373,7 +373,7 @@ export class RemoteWorkbench {
           view.activeId && !view.queueSteeringBlocked && !view.queueBlocked && !view.reviewRequestId),
         queueSteeringBlocked: view.queueSteeringBlocked,
         composerNotice: entry.local && !this.ready
-          ? 'Offline. Reading from this Mac, read-only.'
+          ? 'Offline. Reading from this Mac. A draft waits here until you reconnect.'
           : canQueue && !this.ready
           ? entry.workspace.repoId && entry.workspace.workerId && this.takesSameMac(entry) &&
             this.connection.hostWrites?.covers({ repoId: entry.workspace.repoId, workerId: entry.workspace.workerId })
