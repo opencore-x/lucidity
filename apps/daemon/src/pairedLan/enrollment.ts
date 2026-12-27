@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { X509Certificate } from 'node:crypto';
 import {
   LanEndpoint, LanEnrollment, LanRequest, LanPeer, LanPair as LanPairSchema, PAIRED_LAN_CONTROL_REQUEST_BYTES,
-  PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
+  PAIRED_LAN_CLOCK_SKEW_MS, PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
   sameLanRead, type LanPair,
 } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
@@ -93,8 +93,10 @@ export function pairedLanEnrollment(options: Options) {
     const { pair, lease, endpoint, server } = entry.enrollment;
     if (!matches(runtime, pair) || server !== runtime.serverCertificate || endpoint.hostname !== runtime.endpoint.hostname || endpoint.port !== runtime.endpoint.port ||
         endpoint.serviceName !== runtime.endpoint.serviceName ||
-        lease.issuedAt > now() || lease.expiresAt <= now() || lease.expiresAt - lease.issuedAt > OFFLINE_READ_LEASE_MS ||
-        !((options.authorize(pair, lease.read) ?? 0) >= lease.expiresAt)) return;
+        lease.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS || lease.expiresAt - lease.issuedAt > OFFLINE_READ_LEASE_MS ||
+        lease.expiresAt <= now() ||
+        // A policy deadline counted from now must not refuse a lease because the clock stepped back a little.
+        !((options.authorize(pair, lease.read) ?? 0) + PAIRED_LAN_CLOCK_SKEW_MS >= lease.expiresAt)) return;
     return { fingerprint256: entry.fingerprint256, daemonRelease: pair.daemonRelease,
       peer: { ...pair.peer }, lease: { ...pair.peer, settings: lease.read.settings,
       history: lease.read.history && { ...lease.read.history }, id: lease.id, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt } };
@@ -162,7 +164,7 @@ export function pairedLanEnrollment(options: Options) {
       const request = LanRequest.parse(await pending.json());
       const { pair, offer, issuedAt, deadline, id } = request;
       const valid = () => latest() && matches(runtime, pair) && options.store.allowed(pair) &&
-        offer.computerId === pair.peer.computerId && offer.release === pair.clientRelease && issuedAt <= now() &&
+        offer.computerId === pair.peer.computerId && offer.release === pair.clientRelease && issuedAt <= now() + PAIRED_LAN_CLOCK_SKEW_MS &&
         deadline > now() && deadline - issuedAt === PAIRED_LAN_ENROLLMENT_WINDOW_MS;
       const resultPath = '/requests/' + id;
       if (!valid()) return;

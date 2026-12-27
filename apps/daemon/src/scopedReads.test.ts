@@ -273,3 +273,13 @@ test('a reader without the same-Mac source or limit, as paired LAN is, honours n
   await assert.rejects(f.reads.read(discover(), () => f.session), OfflineReadDenied);
   assert.equal(f.calls(), 0);
 });
+
+test('a lease stamped slightly ahead is accepted only by a reader that allows for another clock', async () => {
+  const f = fixture();
+  f.session.lease.issuedAt += 5000;
+  f.session.lease.expiresAt += 5000;
+  await assert.rejects(f.reads.read(request, () => f.session), OfflineReadDenied);
+  const tolerant = new ScopedComputerReads({ authority, now: () => 1000, clockSkewMs: 60_000,
+    config: () => assert.fail('Unexpected Settings read'), history: () => f.snapshot });
+  assert.equal((await tolerant.read(request, () => f.session)).kind, 'workspaces');
+});

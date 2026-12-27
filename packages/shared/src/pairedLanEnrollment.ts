@@ -5,6 +5,8 @@ export const PAIRED_LAN_ENROLLMENT_PATH = '/api/paired-lan-enrollment';
 export const PAIRED_LAN_CONTROL_REQUEST_BYTES = 28 * 1024;
 export const PAIRED_LAN_ENROLLMENT_WINDOW_MS = 90_000;
 export const PAIRED_LAN_LEASE_MS = 300_000;
+/** How far ahead of the reader's clock a challenge or lease may be stamped. */
+export const PAIRED_LAN_CLOCK_SKEW_MS = 60_000;
 
 const instant = z.int().positive();
 const release = z.string().min(1).max(120);

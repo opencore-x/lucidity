@@ -17,6 +17,8 @@ extension PairedLanAppleIdentity: PairedLanAppleKeys {}
 /// An enrollment the native side has checked itself. Nothing JS says about the certificates is trusted.
 struct PairedLanAppleEnrollment {
   private static let lease = 300_000.0
+  // Kept equal to PAIRED_LAN_CLOCK_SKEW_MS in @lucidity/shared.
+  private static let skew = 60_000.0
 
   let hostname: String
   let port: UInt16
@@ -36,7 +38,7 @@ struct PairedLanAppleEnrollment {
           let lease = root["lease"] as? [String: Any], let issued = lease["issuedAt"] as? Double,
           let expires = lease["expiresAt"] as? Double else { return nil }
     let time = now.timeIntervalSince1970 * 1000
-    guard issued <= time, expires > time, expires > issued, expires - issued <= Self.lease else { return nil }
+    guard issued <= time + Self.skew, expires > time, expires > issued, expires - issued <= Self.lease else { return nil }
     func certificate(_ key: String) -> (Data, SecCertificate)? {
       guard let encoded = root[key] as? String, let data = Data(base64Encoded: encoded), (1...6144).contains(data.count),
             let value = SecCertificateCreateWithData(nil, data as CFData),

@@ -62,6 +62,8 @@ export class ScopedComputerReads {
     now?: () => number;
     /** Only the same-Mac reader raises this. */
     maxLeaseMs?: number;
+    /** Set where another machine's clock stamps the lease. */
+    clockSkewMs?: number;
     conversations?: OfflineConversationSource;
   }) {}
 
@@ -79,7 +81,8 @@ export class ScopedComputerReads {
           peer.accountId !== lease.accountId || peer.deviceId !== lease.deviceId ||
           peer.computerId !== lease.computerId || peer.protocol !== lease.protocol || !lease.id ||
           !Number.isFinite(lease.issuedAt) || !Number.isFinite(lease.expiresAt) ||
-          lease.issuedAt > now || lease.expiresAt <= now || lease.expiresAt - lease.issuedAt > (this.reads.maxLeaseMs ?? OFFLINE_READ_LEASE_MS))
+          lease.issuedAt > now + (this.reads.clockSkewMs ?? 0) || lease.expiresAt <= now ||
+          lease.expiresAt - lease.issuedAt > (this.reads.maxLeaseMs ?? OFFLINE_READ_LEASE_MS))
         throw new OfflineReadDenied();
       if (request.kind === 'getConfig') {
         if (lease.settings !== true) throw new OfflineReadDenied();
