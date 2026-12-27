@@ -327,6 +327,8 @@ function testBackgroundWait(platform: 'iPhone' | 'Android') {
     const shows = (text: string) => f.view.root.findAll(node => isHost('Text')(node) && node.props.children === text).length > 0;
     assert.deepEqual(orbs(), [['working', true]]);
     assert.ok(shows(label));
+    if (android) assert.equal(f.view.root.findAll(isHost('Text'))
+      .find(node => node.props.children === label)?.props.accessibilityLiveRegion, 'polite');
     assert.equal(shows('5s'), false);
     assert.equal(shows('Bash…'), false);
 
@@ -386,6 +388,7 @@ function testBackgroundWait(platform: 'iPhone' | 'Android') {
 }
 
 testBackgroundWait('iPhone');
+testBackgroundWait('Android');
 
 test('iPhone Code hides the generated prompt and shows the worker report and linked turn', async t => {
   const handoffId = '01900000-0000-7000-8000-000000000001';

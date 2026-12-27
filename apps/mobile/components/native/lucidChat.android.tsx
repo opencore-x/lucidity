@@ -591,8 +591,9 @@ function TurnStatus({
  *  React Native, so it mounts directly. `size` is the orb's tuned 20pt inline preset. Shared by the
  *  pre-first-token "Thinking…" line and the in-flight tool line so the motion never drops out
  *  mid-turn (#313). */
-function WorkingGlyph({ size = 20, state = 'working' }: { size?: 64 | 20; state?: OrbState }) {
-  return <ThinkingOrb state={state} size={size} theme="auto" />;
+function WorkingGlyph({ size = 20, state = 'working', paused = false }: { size?: 64 | 20; state?: OrbState; paused?: boolean }) {
+  const reduceMotion = useReducedMotion();
+  return <ThinkingOrb state={state} size={size} theme="auto" paused={paused || reduceMotion} />;
 }
 
 /**
@@ -790,9 +791,10 @@ const LucidBubble = React.memo(function LucidBubble({
   const copyText = msg.text;
   // The provider retrying a failed request; the elapsed counter below re-renders this each second.
   const retrying = working ? retryLine(msg) : undefined;
-  const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting && !retrying);
+  const jobWait = working && !msg.approvals?.length && !msg.compacting && !retrying ? msg.jobWait : undefined;
+  const thinkingWord = useThinkingWord(working && !hasBody && !msg.compacting && !retrying && !jobWait);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(!missingCodeReply && isActiveTurn(msg), msg);
+  const elapsed = useElapsedSeconds(!missingCodeReply && !jobWait && isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(msg.text, working);
   const workingLog = workingLogText(msg.log, msg.text);
@@ -802,6 +804,12 @@ const LucidBubble = React.memo(function LucidBubble({
     : showConnectionNotice
       ? <TurnStatus state={msg.state} note={msg.note} hasBody={hasBody} elapsed={elapsed} failure={msg.failure} scheme={scheme} />
       : <WorkingGlyph />;
+  const jobStatus = jobWait ? (
+    <View style={styles.inlineRow}>
+      <WorkingGlyph paused />
+      <Text accessibilityLiveRegion="polite" style={[styles.thinking, styles.shrink]}>{jobWait}</Text>
+    </View>
+  ) : null;
 
   if (isQueuedTurn(msg)) return null;
   if (isPendingTurn(msg)) {
@@ -821,10 +829,10 @@ const LucidBubble = React.memo(function LucidBubble({
     );
   }
   if (working && !hasBody) {
-    return (
+    return jobStatus ?? (
       <View style={styles.inlineRow}>
         <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
-        <Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait ?? `${thinkingWord}…`}</Text>
+        <Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</Text>
         <View style={styles.grow} />
         <ElapsedLabel secs={elapsed} />
       </View>
@@ -870,12 +878,18 @@ const LucidBubble = React.memo(function LucidBubble({
         {/* Keep live activity after all output, including expanded progress and diffs. */}
         {/* A plain reply (no tools) still streaming reads as `shaping` — a small orb so a talking
             turn keeps a heartbeat while the prose fills in, gone the instant it settles. */}
-        {working && !hasTools ? (
+        {working && !jobStatus && !hasTools ? (
           <View style={styles.inlineRow}>
             <WorkingGlyph size={20} state="shaping" />
           </View>
         ) : null}
-        {working ? msg.compacting || retrying || msg.jobWait ? <View style={styles.inlineRow}><Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait}</Text><View style={styles.grow} /><ElapsedLabel secs={elapsed} /></View> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} /> : null}
+        {working && (jobStatus ?? (msg.compacting || retrying ? (
+          <View style={styles.inlineRow}>
+            <Text style={styles.thinking}>{msg.compacting ? 'Compacting context…' : retrying}</Text>
+            <View style={styles.grow} />
+            <ElapsedLabel secs={elapsed} />
+          </View>
+        ) : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} />))}
         {abnormal ? connectionStatus : null}
         {resendButton}
         {msg.state === 'cancelled' ? <Text style={styles.footnote}>Stopped</Text> : null}
