@@ -4,7 +4,7 @@ A message that reaches the computer without going through the relay is admitted 
 
 ## Who may write
 
-Only the device holding Code control. The relay decides who that is and tells the computer, and it sends a change of holder before it forwards anything from the new one, so the old device loses both routes together. While the computer's relay socket is down or silent, the device named last keeps control.
+Only the device holding Code control. The relay decides who that is and tells the computer, and it sends a change of holder before it forwards anything from the new one, so the old device loses both routes together. While the computer's relay socket is down or silent, the device named last keeps control. Once the socket reopens, nobody holds control until the computer has registered and the relay has named someone, because the relay can already forward another device's message in that gap.
 
 If only that device's relay link drops while the computer stays connected, the relay names nobody and direct sends wait until it names someone again.
 

@@ -323,6 +323,9 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     door, queue, published, now,
     rowFor, enrol, daemonUp, daemonDown, desktopUp, desktopDown, installed, repoId, registration,
     get host() { return host; },
+    /** The computer's socket reopens but has not registered, so the relay has yet to name anyone. */
+    daemonOpened: () => controller.opened(),
+    daemonLost: () => controller.disconnect(),
     /** The whole relay goes: both sockets close. */
     relayDown: async () => {
       daemonDown(); desktopDown();
