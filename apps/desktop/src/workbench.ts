@@ -1,6 +1,6 @@
 import { AccountRoutes, checkingAccountRoute, type AccountRouteReadMode, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
-import { separateTurnBlocksDraft, separateTurnMessage, codeReceiptDecision, deliverFrozenCode, freezeCodeSend, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE, DIRECT_SEND_LIMIT } from '@lucidity/shared';
+import { HOST_WRITE_OUTPUT_TURNS, separateTurnBlocksDraft, separateTurnMessage, codeReceiptDecision, deliverFrozenCode, freezeCodeSend, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE, DIRECT_SEND_LIMIT } from '@lucidity/shared';
 import { isDirectWorktreeSend, isVerifiedWorktreeText, restoreFrozenCodeSend, verifiedCodeRoutes, type VerifiedCodeWriteProvider } from '@lucidity/shared/client-code-writes';
 import { computerIssue } from './workbenchNotices.js';
 import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOrder.js';
@@ -42,6 +42,8 @@ const LEGACY_ACCOUNT_DELIVERY_ERROR = 'Check the required Codex account before s
 /** How long a repeatable read may stay silent before it is asked again. */
 const ASK_AGAIN_MS = 1500;
 /** With the relay up, a direct attempt that is this slow is left to it. */
+/** How often output is read from this Mac while the relay is down. */
+const FOLLOW = { fast: 200, quiet: 2000, unreachable: 5000 };
 const QUICK_DIRECT = { open: 200, answer: 1000 };
 const DIRECT_REFUSAL = 'Your computer did not accept this message, so it was not sent. It is saved here. Retry to send it.';
 
@@ -253,6 +255,7 @@ export class RemoteWorkbench {
     this.documentUploads.clear();
     this.closed = true;
     clearTimeout(this.listRetry);
+    clearTimeout(this.followTimer);
     this.latestHistoryReads.abort();
     this.searchRead?.controller.abort();
     this.olderHistory.clear();
@@ -419,6 +422,61 @@ export class RemoteWorkbench {
     return { accountId: account.id, computerId: presence.computer.id, connection: this.attachmentReconnect };
   }
   /** Auth publishes separately from room presence, including successful sign-out. */
+  /** Turns sent straight to this Mac whose output may still be to come. */
+  private directTurns = new Map<string, Conversation>();
+  private followTimer?: ReturnType<typeof setTimeout>;
+  private followingNow = false;
+  private followDelay = FOLLOW.fast;
+  /** Unfinished turns whose output only the agent on this Mac can give right now. */
+  private unfinishedHere(): Map<Conversation, string[]> {
+    const found = new Map<Conversation, Set<string>>();
+    const add = (entry: Conversation, id: string) => {
+      const { repoId, workerId, mode } = entry.workspace;
+      const pending = this.deliveries.get(id);
+      if (!repoId || !workerId || mode === 'in-place' || (pending && !isShellDelivery(pending) && pending.frozen)) return;
+      found.set(entry, (found.get(entry) ?? new Set()).add(id));
+    };
+    for (const [id, entry] of this.directTurns) {
+      if (this.entries.get(entry.workspace.id) !== entry || entry.runs.get(id)?.terminated) this.directTurns.delete(id);
+      else add(entry, id);
+    }
+    const active = this.activeId ? this.entries.get(this.activeId) : undefined;
+    if (active) for (const run of active.runs.values()) if (!run.terminated) add(active, run.requestId);
+    return new Map([...found].map(([entry, ids]) => [entry, [...ids].slice(0, HOST_WRITE_OUTPUT_TURNS)]));
+  }
+  /** Reads output from the agent on this Mac while the relay cannot deliver it. Nothing is
+   * scheduled unless a turn is unfinished, so an idle window costs nothing. */
+  private followHere(): void {
+    if (this.followTimer || this.followingNow || this.closed || this.ready || !this.connection.hostWrites ||
+        !this.unfinishedHere().size) return;
+    this.followTimer = setTimeout(() => {
+      this.followTimer = undefined;
+      this.followingNow = true;
+      void this.followOnce().finally(() => { this.followingNow = false; this.followHere(); });
+    }, this.followDelay);
+  }
+  private async followOnce(): Promise<void> {
+    let received = false, reached = true;
+    for (const [entry, ids] of this.unfinishedHere()) {
+      const current = () => !this.closed && !this.ready && this.entries.get(entry.workspace.id) === entry;
+      const target = { repoId: entry.workspace.repoId!, workerId: entry.workspace.workerId! };
+      const route = await this.connection.hostWrites?.route(target, QUICK_DIRECT).catch(() => undefined);
+      if (!current()) continue;
+      const frames = await route?.output(ids.map(id => {
+        const run = entry.runs.get(id);
+        return { id, after: run ? this.contiguousSeq(run) : 0 };
+      })).catch(() => undefined);
+      if (!current()) continue;
+      if (!frames) { reached = false; continue; }
+      for (const frame of frames) {
+        if (!ids.includes(frame.requestId)) continue;
+        this.runOwners.set(frame.requestId, entry);
+        this.frame(frame as RoomFrame);
+        received = true;
+      }
+    }
+    this.followDelay = received ? FOLLOW.fast : Math.min(this.followDelay * 2, reached ? FOLLOW.quiet : FOLLOW.unreachable);
+  }
   reconcile(): void {
     const view = this.connection.view;
     const identity = view.auth === 'signed-in' && !view.signInRequired && view.account && view.presence?.computer
@@ -436,7 +494,7 @@ export class RemoteWorkbench {
       this.stopRouteReads(); this.held.clear();
       this.accountRoutes.disconnect();
       this.accountRoutes = new AccountRoutes();
-      this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.olderHistory.clear(); this.entries.clear(); this.runOwners.clear();
+      this.epoch++; this.identity = identity; this.knownFeatures = undefined; this.documentUploads.clear(); this.olderHistory.clear(); this.entries.clear(); this.runOwners.clear(); this.directTurns.clear();
       this.navigationGeneration = -1;
       this.historyPreloadQueue = [];
       this.mcp.clear();
@@ -491,6 +549,7 @@ export class RemoteWorkbench {
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery,
       !isShellDelivery(delivery) && (cameOnline || (regained && this.held.delete(delivery.request.id))) ? 0 : undefined);
     this.publish();
+    this.followHere();
     if (cameOnline) {
       for (const read of this.historyRecovery.values()) read.resume();
       for (const check of this.queueRecovery.values()) check.read.resume();
@@ -1173,10 +1232,13 @@ export class RemoteWorkbench {
   }
   private acceptedOnThisMac(id: string, entry: Conversation) {
     this.confirmDelivery(id, true);
-    // Output still arrives by the relay. Watching now picks it up when the connection returns.
+    // The relay delivers output when it is up. Until then it is read from this Mac.
     if (!entry.runs.get(id)?.terminated) {
       this.connection.client?.watchTurn(id, 0, false);
       this.watches.add(id);
+      this.directTurns.set(id, entry);
+      this.followDelay = FOLLOW.fast;
+      this.followHere();
     }
   }
   private verifiedWriteScope(provider: VerifiedCodeWriteProvider) {
@@ -2085,6 +2147,7 @@ export class RemoteWorkbench {
       }
     }
     for (const id of this.watches) if (!wanted.has(id)) { this.connection.client?.unwatchTurn(id); this.watches.delete(id); }
+    this.followHere();
   }
   private contiguousSeq(run: WorkspaceRun): number {
     let cursor = 0;

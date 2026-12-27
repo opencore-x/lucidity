@@ -45,3 +45,14 @@ export const HostWriteReplySchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('unavailable') }),
   z.strictObject({ state: z.enum(['denied', 'review']), reason: z.string().min(1).max(500) }),
 ]);
+
+/** Turns one `/output` request can follow. */
+export const HOST_WRITE_OUTPUT_TURNS = 16;
+/** Asks for what a worktree's turns have produced since a cursor. It runs nothing. */
+export const HostWriteOutputSchema = HostWriteWorktreeSchema.extend({
+  turns: z.array(z.strictObject({ id: z.uuidv7(), after: z.number().int().min(0) })).min(1).max(HOST_WRITE_OUTPUT_TURNS),
+});
+export type HostWriteOutput = z.infer<typeof HostWriteOutputSchema>;
+export const HostWriteOutputReplySchema = z.strictObject({
+  frames: z.array(z.looseObject({ requestId: z.uuidv7(), seq: z.number().int().positive() })),
+});

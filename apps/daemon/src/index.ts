@@ -763,6 +763,7 @@ async function main(): Promise<void> {
   const hostWrites = directWrites && await startDaemonHostWrites({
     enabled: sameMacWrites,
     door: directWrites,
+    turnLogs: turnLogs!,
     root: CONFIG_DIR,
     installed: managedVersion ? { apiKey: config.apiKey, apiUrl: config.apiUrl, computerId: pairedComputerId,
       version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,

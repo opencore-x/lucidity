@@ -3,8 +3,8 @@ import { lstat } from 'node:fs/promises';
 import { request } from 'node:http';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, HOST_WRITE_CONTROL_PATH, HOST_WRITE_RENEW_MS,
-  HOST_WRITE_WORKTREES, HostWriteOfferSchema, HostWriteReplySchema, isHostedApiUrl, SAME_HOST_OFFLINE_WRITE_MS,
-  type CodeReadScope, type CodeSendReply, type FrozenCodeSend, type HostWriteWorktree,
+  HOST_WRITE_WORKTREES, HostWriteOfferSchema, HostWriteOutputReplySchema, HostWriteReplySchema, isHostedApiUrl, SAME_HOST_OFFLINE_WRITE_MS,
+  type CodeReadScope, type CodeSendReply, type FrozenCodeSend, type HostWriteWorktree, type HostWriteOutput,
 } from '@lucidity/shared';
 import { discoverHostReadSocket } from '@lucidity/shared/host-read-discovery';
 import { z } from 'zod';
@@ -26,11 +26,16 @@ export type HostWriteRoute = {
   scope: CodeReadScope;
   send(input: FrozenCodeSend): Promise<CodeSendReply>;
   receipt(input: FrozenCodeSend): Promise<CodeSendReply>;
+  /** What the named turns of this worktree have saved since each cursor, or nothing when unreachable. */
+  output(turns: HostWriteOutput['turns']): Promise<HostWriteFrame[] | undefined>;
 };
+export type HostWriteFrame = Record<string, unknown> & { requestId: string; seq: number };
 
 /** How long one direct attempt may take to find the agent, and then to be answered. */
 export type HostWriteLimits = { open: number; answer: number };
 const patient: HostWriteLimits = { open: 3000, answer: 3000 };
+/** Room for one oversized frame, which the agent sends alone. */
+const outputLimit = 32 * 1024 * 1024;
 
 type Offer = { token: string; at: number; worktrees: HostWriteWorktree[] };
 type Pair = { computer: string; pairedAt?: string; protocol?: number; version?: string };
@@ -43,7 +48,7 @@ const within = <T>(task: Promise<T>, signal: AbortSignal) => new Promise<T | und
 });
 
 function post(socketPath: string, token: string, path: string, body?: unknown,
-  signal = AbortSignal.timeout(patient.answer)): Promise<{ status: number; body?: unknown } | undefined> {
+  signal = AbortSignal.timeout(patient.answer), maxBytes = 16_384): Promise<{ status: number; body?: unknown } | undefined> {
   return new Promise(resolve => {
     const json = body === undefined ? '' : JSON.stringify(body);
     // Closing after the reply is left to this side. A server that closes first can fail a large
@@ -57,7 +62,7 @@ function post(socketPath: string, token: string, path: string, body?: unknown,
       res.on('error', () => resolve(undefined));
       res.on('data', (chunk: Buffer) => {
         size += chunk.length;
-        if (size > 16_384) { resolve(undefined); res.destroy(); }
+        if (size > maxBytes) { resolve(undefined); res.destroy(); }
         else chunks.push(chunk);
       });
       res.on('end', () => {
@@ -280,7 +285,15 @@ export class DesktopHostWrites {
         const parsed = HostWriteReplySchema.safeParse(reply.body);
         return parsed.success ? parsed.data : unreadable;
       };
-      return { scope: peer, send: input => exchange('/send', input), receipt: input => exchange('/receipt', input) };
+      const output: HostWriteRoute['output'] = async turns => {
+        if (lifecycle.aborted) return;
+        const reply = await post(socket, token, '/output', { repoId: target.repoId, workerId: target.workerId, turns },
+          AbortSignal.timeout(limits.answer), outputLimit);
+        if (lifecycle.aborted || reply?.status !== 200) return;
+        const parsed = HostWriteOutputReplySchema.safeParse(reply.body);
+        return parsed.success ? parsed.data.frames : undefined;
+      };
+      return { scope: peer, send: input => exchange('/send', input), receipt: input => exchange('/receipt', input), output };
     }
   }
 }
