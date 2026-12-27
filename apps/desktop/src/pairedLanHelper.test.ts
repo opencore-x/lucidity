@@ -36,6 +36,7 @@ test('replies reach their own request and helper codes keep their meaning', asyn
   const signal = new AbortController().signal;
   await assert.rejects(resolveLocal('LAN_DENIED', signal), failed('denied'));
   await assert.rejects(resolveLocal('LAN_UNREACHABLE', signal), failed('unreachable'));
+  await assert.rejects(resolveLocal('LAN_PERMISSION_DENIED', signal), failed('unreachable'));
   await assert.rejects(resolveLocal('LAN_FAILED', signal), failed('failed'));
 });
 
