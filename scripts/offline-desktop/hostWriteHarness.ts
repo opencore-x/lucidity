@@ -26,6 +26,9 @@ import {
 } from '../../packages/shared/src/index.js';
 import { RoomClient, type ClientSocket } from '../../packages/shared/src/roomClient.js';
 import { allowLocalSocket } from './no-network.mjs';
+import { AgentControls } from '../../apps/daemon/src/agentControls.js';
+import { answerControl, dispatchRequest, type DispatchDeps } from '../../apps/daemon/src/room/client.js';
+import type { AgentExecutor } from '../../packages/runtime/src/index.js';
 
 export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 export const until = async (check: () => boolean, label: string, ms = 4000) => {
@@ -140,7 +143,16 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   /** Test hook around the gate's send and receipt, to lose replies or move the relay mid-request. */
   const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T>; silent?: boolean;
     uploads?: (id: string) => Awaited<ReturnType<CodeUploads>>; execute?: (id: string) => Promise<void> } = {};
+  /** Turns a fixture left running, which Stop can abort. */
+  const inFlight = new Map<string, AbortController>();
+  const steered: string[] = [];
+  const controls = new AgentControls([{ name: 'claude',
+    steer: async (_id: string, prompt: string) => { steered.push(prompt); } } as unknown as AgentExecutor]);
+  const handle = (raw: string, send: (frame: unknown) => void) => dispatchRequest(raw, { send, admission, turnLogs: logs,
+    turnQueue: queue, controls, workspaces, inFlight, recordAcceptance: true,
+    sendRaw: frame => { if (daemonOnline) toDesktop(frame as Frame); return daemonOnline; } } as unknown as DispatchDeps);
   door.attach({
+    act: request => answerControl(request, handle, () => {}),
     get fence() { return controller.gate.fence; },
     holder: () => controller.holder(),
     route: (kind: 'same-host' | 'lan' | 'relay', sessionId: string) => {
@@ -172,7 +184,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   let desktopSocket: PeerSocket = peer(toDesktop), daemonSocket: PeerSocket | undefined;
   const presence = () => ({ type: 'presence', readOnly: false, daemonConnected: daemonOnline,
     computer: { id: computerId, name: 'Fixture Mac', pairedAt, lastSeenAt: pairedAt },
-    runtime: { protocol, appVersion: version, managedUpdates: 1, features: ['code', 'durable-delivery', 'image-uploads', 'file-attachments', 'message-replies'],
+    runtime: { protocol, appVersion: version, managedUpdates: 1, features: ['code', 'durable-delivery', 'image-uploads', 'file-attachments', 'message-replies', 'steer', 'queue-control', 'queue-status', 'queue-pause', 'queue-batch'],
       permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' },
       providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } } },
     ...rooms.controlPresence(account.id, desktopSocket) });
@@ -334,7 +346,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   const rowFor = (workerId: string) => rows().find(row => row.workerId === workerId)!;
   return {
     root, workers, workbench, writes, client, logs, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
-    door, queue, published, now, requests,
+    door, queue, published, now, requests, controls, inFlight, steered,
     outputReads: () => outputReads,
     /** One saved frame, also put on the relay when the computer is connected to it. */
     emit: (id: string, event: Record<string, unknown>) => {

@@ -202,3 +202,54 @@ test(`a relay that drops ${drop} leaves the reply streaming from this Mac, and n
   assert.equal(f.outputReads(), reads, 'a finished turn is not followed');
   assert.deepEqual(f.errors, []);
 });
+
+test('with the relay down, approvals, steering, queue actions and Stop reach this Mac', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  const workerId = f.workers[0]!;
+  const decisions: boolean[] = [];
+  f.hooks.execute = async id => {
+    const stop = new AbortController();
+    f.inFlight.set(id, stop);
+    decisions.push(await f.controls.request(id, { toolName: 'Bash', toolInput: { command: 'ls' }, cwd: '.' },
+      stop.signal, frame => f.emit(id, frame as Record<string, unknown>), null));
+    await new Promise<void>(resolve => stop.signal.aborted ? resolve() : stop.signal.addEventListener('abort', () => resolve()));
+    f.emit(id, { type: 'cancelled' });
+  };
+  const row = () => f.rowFor(workerId);
+  const call = (method: string, args: Record<string, unknown> = {}) =>
+    f.workbench.call(method as never, { workspaceId: row().id, ...args });
+
+  await f.relayDown();
+  await f.send(workerId, 'Run it');
+  await until(() => f.workbench.snapshot.approvals.length === 1, 'the approval', 15_000);
+  assert.equal(row().canStopHere, true);
+  await call('approve', { approvalId: f.workbench.snapshot.approvals[0]!.id, allow: true });
+  await until(() => !f.workbench.snapshot.approvals.length, 'the answered approval to leave', 15_000);
+  assert.deepEqual(decisions, [true]);
+
+  await call('steer', { text: 'Also check the tests' });
+  assert.deepEqual(f.steered, ['Also check the tests']);
+
+  await f.send(workerId, 'A follow-up');
+  await until(() => row().queue.some(item => item.text === 'A follow-up' && !item.pending), 'the queued follow-up', 15_000);
+  await call('setQueuePaused', { paused: true });
+  await until(() => row().queue.some(item => item.text === 'A follow-up') && row().queuePaused, 'the paused queue', 15_000);
+  await call('dropQueued', { promptId: row().queue.find(item => item.text === 'A follow-up')!.id });
+  await until(() => !row().queue.some(item => item.text === 'A follow-up'), 'the follow-up to be removed', 15_000);
+
+  await call('stop');
+  await until(() => !row().hasActiveTurn, 'the stopped turn', 15_000);
+  assert.equal(f.starts.length, 1);
+  assert.deepEqual(f.relayed, []);
+  assert.deepEqual(f.errors, []);
+});
+
+test('an action on a turn outside the granted worktree does nothing', macOnly, async t => {
+  const f = await hostWriteFixture(t, 2);
+  await f.send(f.workers[0]!);
+  await delivered(f);
+  const writes = await f.writes.route({ repoId: f.repoId, workerId: f.workers[1]! });
+  const answer = await writes!.act({ id: '01900000-0000-7000-8000-000000000009', kind: 'cancel', targetId: f.starts[0]! } as never);
+  assert.ok(typeof answer === 'object');
+  assert.equal(answer.accepted, false);
+});

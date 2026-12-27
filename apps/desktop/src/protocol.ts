@@ -147,6 +147,8 @@ export interface Workspace {
   routeWait?: 'connection' | 'repository';
   canReorderQueue?: boolean;
   canPauseQueue?: boolean;
+  /** The relay is down and the agent on this Mac can still stop this worktree's turn. */
+  canStopHere?: boolean;
   status: TurnStatus;
   completedTurnId?: string;
   providerTurnFailed?: boolean;

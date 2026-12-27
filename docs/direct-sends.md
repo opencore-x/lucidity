@@ -24,6 +24,10 @@ With `LUCIDITY_DESKTOP_HOST_WRITES=1`, a queued text message for a worktree goes
 
 While the relay is down, Desktop reads the output of unfinished turns from the agent with `/output` on the same socket: up to 16 turns of one granted worktree, each from the last frame Desktop has. It only reads frames the agent saved, so it runs nothing and can be repeated. It asks every 200 ms while frames arrive, slowing to 2 s when the turn is quiet and 5 s when the agent does not answer, and schedules nothing when no turn is unfinished. A turn started elsewhere (another agent, an automation) shows up when the conversation's history is read, and queue changes arrive as frames of the turns Desktop follows.
 
+## Stop, steer, queue actions and approvals
+
+`/action` carries `cancel`, `steer`, `permission` and `queue-control` requests to the agent's own handlers, so both routes behave the same. The door checks control as for a send, and every turn named must belong to the granted worktree. A 403 or 503 means nothing happened and the relay takes it. An attempt that may have arrived is never sent again: it is checked through history the way a lost relay reply is (Stop alone repeats, since stopping twice is harmless). Terminal input, stopping a run command, editing or reordering queued messages and model settings stay on the relay. Terminal input has no request ID the agent can deduplicate, so repeating it would type twice.
+
 ## Adding a transport
 
 The transport authenticates its caller and holds the grant. Add its switch to the `directWrites` condition in `apps/daemon/src/index.ts` and pass `directWrites` to whatever serves it.

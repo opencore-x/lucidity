@@ -1890,7 +1890,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           {ws.hasActiveTurn && (
                             <IconButton
                               label={ws.stopping ? 'Stopping…' : 'Stop agent'}
-                              disabled={!ws.writable || ws.stopping}
+                              disabled={!(ws.writable || ws.canStopHere) || ws.stopping}
                               onClick={() =>
                                 void act(async () =>
                                   setSnapshot(

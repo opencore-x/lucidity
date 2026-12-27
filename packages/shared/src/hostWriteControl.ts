@@ -56,3 +56,8 @@ export type HostWriteOutput = z.infer<typeof HostWriteOutputSchema>;
 export const HostWriteOutputReplySchema = z.strictObject({
   frames: z.array(z.looseObject({ requestId: z.uuidv7(), seq: z.number().int().positive() })),
 });
+
+/** Stop, steer, a queue action or an approval answer for a turn of one worktree. */
+export const HostWriteActionSchema = HostWriteWorktreeSchema.extend({ request: z.record(z.string(), z.unknown()) });
+/** The computer's own answer, the same one the relay carries. */
+export const HostWriteActionReplySchema = z.looseObject({ kind: z.literal('control'), requestId: z.uuidv7(), accepted: z.boolean() });

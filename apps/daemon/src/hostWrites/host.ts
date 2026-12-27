@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
-  DIRECT_SEND_LIMIT, HOST_WRITE_CONTROL_PATH, HostWriteEvidenceSchema, HostWriteOutputSchema, HostWriteSendSchema,
+  DIRECT_SEND_LIMIT, HOST_WRITE_CONTROL_PATH, HarnessRequestSchema, HostWriteActionSchema, HostWriteEvidenceSchema, HostWriteOutputSchema, HostWriteSendSchema,
   HostWriteWorktreeSchema, type HostWriteEvidence, type HostWriteOutput,
 } from '@lucidity/shared';
 import { COMPUTER_INSTALLATION_PROOF_FILE } from '@lucidity/shared/device-proof-file';
@@ -34,6 +34,22 @@ function output(turnLogs: TurnLogStore, { repoId, workerId, turns }: HostWriteOu
     }
   }
   return { frames };
+}
+
+/** A control request, which can't start a turn, and whether it only names turns of this worktree. */
+function action(turnLogs: TurnLogStore, raw: unknown, { repoId, workerId }: { repoId: string; workerId: string }) {
+  const parsed = HarnessRequestSchema.safeParse(raw);
+  if (!parsed.success) return;
+  const request = parsed.data;
+  if (request.kind !== 'cancel' && request.kind !== 'steer' && request.kind !== 'permission' && request.kind !== 'queue-control') return;
+  // Reading a queued draft stays on the relay with the rest of editing.
+  if (request.kind === 'queue-control' && request.action === 'draft') return;
+  const owned = (id: string) => {
+    const command = turnLogs.runtime.command(id);
+    return command?.kind === 'code' && command.repoId === repoId && command.workerId === workerId;
+  };
+  const running = request.kind === 'queue-control' ? request.activeId : undefined;
+  return { request, owned: owned(request.targetId) && (!running || owned(running)) };
 }
 
 const direct = (grant: HostWriteGrant): DirectGrant => ({ accountId: grant.accountId, computerId: grant.computerId,
@@ -86,7 +102,7 @@ export async function startDaemonHostWrites(options: {
       reply(res, 204);
       return;
     }
-    if (!['/verify', '/send', '/receipt', '/output'].includes(req.url ?? '')) throw new OfflineReadDenied();
+    if (!['/verify', '/send', '/receipt', '/output', '/action'].includes(req.url ?? '')) throw new OfflineReadDenied();
     const body = await requestBody(req, sendLimit);
     if (!grants.find(token)) throw new OfflineReadDenied();
     const grant = () => {
@@ -111,6 +127,18 @@ export async function startDaemonHostWrites(options: {
       if (access === 'refused') throw new OfflineReadDenied();
       if (access === 'unknown') reply(res, 503);
       else reply(res, 200, output(options.turnLogs, wanted.data));
+      return;
+    }
+    if (req.url === '/action') {
+      const wanted = HostWriteActionSchema.safeParse(body);
+      if (!wanted.success) throw new OfflineReadDenied();
+      const worktree = { repoId: wanted.data.repoId, workerId: wanted.data.workerId };
+      const asked = action(options.turnLogs, wanted.data.request, worktree);
+      if (!asked) throw new OfflineReadDenied();
+      const answer = await door.act(grant, worktree, asked.request, asked.owned);
+      if (answer === 'refused') throw new OfflineReadDenied();
+      if (answer === 'unknown') reply(res, 503);
+      else reply(res, 200, answer);
       return;
     }
     const message = HostWriteSendSchema.safeParse(body);
