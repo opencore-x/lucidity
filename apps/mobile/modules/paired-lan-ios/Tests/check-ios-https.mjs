@@ -90,6 +90,9 @@ try {
   assert.equal(await probe(port, 'normal', 'host', 'different.local'), 'LAN_DENIED');
   assert.equal(reads, 0);
   assert.equal(await probe(port), '200 {}');
+  assert.equal(await probe(port, 'locked'), 'LAN_UNREACHABLE', 'a key that cannot sign is not a refusal');
+  assert.equal(await probe(port, 'locked', 'rotated'), 'LAN_DENIED', 'a wrong server stays refused while locked');
+  assert.equal(reads, 1);
   listener.setSecureContext(settings('rotated'));
   assert.equal(await probe(port), 'LAN_DENIED');
   assert.equal(await probe(port, 'normal', 'rotated'), '200 {}');
