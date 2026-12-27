@@ -55,6 +55,12 @@ test('Mac distribution includes the updater ZIP and requires notarization; platf
   assert.equal(config.productName, 'Lucidity');
   assert.equal(config.appId, 'com.opencore.lucidity.code');
   assert.equal(config.mac.signIgnore, undefined, 'packed resources need no signing exclusion');
+  for (const target of ['arm64', 'x64']) {
+    const [helper] = installerConfig({ ...base, platform: 'darwin', arch: target }).mac.extraResources;
+    assert.equal(helper.to, 'lucidity-lan-helper');
+    assert.match(helper.from.replaceAll('\\', '/'), new RegExp(`dist-native/${target}/lucidity-lan-helper$`));
+  }
+  assert.equal(config.win.extraResources, undefined);
   const names = ['darwin', 'win32'].flatMap(platform => ['arm64', 'x64'].map(arch => updateMetadataName(platform, arch)));
   assert.equal(new Set(names).size, 4);
 });

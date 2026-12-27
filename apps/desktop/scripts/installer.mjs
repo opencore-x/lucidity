@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { build, Platform, Arch } from 'electron-builder';
 import { installerConfig, updateMetadataName, requireNotarizationCredentials } from './installer-config.mjs';
 import { verifyInstallerContents } from './installer-archive.mjs';
+import { buildPairedLanHelper } from './build-paired-lan-helper.mjs';
 
 const require = createRequire(import.meta.url);
 // Read using the same pinned ASAR implementation that writes the installer.
@@ -62,6 +63,7 @@ try {
   }
   execFileSync(process.execPath, [pnpm, 'build'], { cwd: desktop, stdio: 'inherit',
     env: { ...process.env, LUCIDITY_CODE_RELEASE_ID: releaseId, LUCIDITY_DAEMON_SETUP_SEAL: setupSeal ?? '' } });
+  if (target === 'darwin') buildPairedLanHelper(path.join(desktop, 'dist-native', arch, 'lucidity-lan-helper'), arch);
   for (const folder of ['dist', 'dist-main', 'assets'])
     await fs.cp(path.join(desktop, folder), path.join(staging, folder), { recursive: true });
   await fs.copyFile(path.join(desktop, 'LICENSE'), path.join(staging, 'LICENSE'));
