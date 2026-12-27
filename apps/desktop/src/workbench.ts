@@ -40,6 +40,9 @@ const codeDigest = (body: string) => createHash('sha256').update(body).digest('h
 const LEGACY_ACCOUNT_DELIVERY_ERROR = 'Check the required Codex account before sending. Your message is saved here.';
 /** How long a repeatable read may stay silent before it is asked again. */
 const ASK_AGAIN_MS = 1500;
+/** With the relay up, a direct attempt that is this slow is left to it. */
+const QUICK_DIRECT = { open: 200, answer: 1000 };
+const DIRECT_REFUSAL = 'Your computer did not accept this message, so it was not sent. It is saved here. Retry to send it.';
 
 function accountDeliveryError(account: ExclusiveAccount): string {
   const detail = account.state === 'conflict' ? 'This conversation cannot use the required account.'
@@ -182,6 +185,8 @@ export class RemoteWorkbench {
   private deliveryChecks = new Map<string, number>();
   /** Messages written on this device that have not been dispatched yet. */
   private firstSends = new Set<string>();
+  /** Messages a direct attempt could not settle while the relay was up. */
+  private relayOnly = new Set<string>();
   private deliveriesLoaded?: string;
   private readonly deliveryStore: DeliveryStore;
   private readonly codeTrace: typeof desktopCodeTrace;
@@ -903,7 +908,7 @@ export class RemoteWorkbench {
     if (this.codeTrace.enabled && !isShellDelivery(item) && isOrdinaryCodeTraceRequest(item.request))
       this.codeTrace.first(id, 'acceptance_observed');
     this.deliveries.delete(id); clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
-    this.deliveryChecks.delete(id); this.firstSends.delete(id);
+    this.deliveryChecks.delete(id); this.firstSends.delete(id); this.relayOnly.delete(id);
     const entry = this.entries.get(item.workspaceId);
     if (entry) entry.providerChoice = undefined;
     // A stale disk receipt can only cause another lookup, never a new message ID.
@@ -927,13 +932,18 @@ export class RemoteWorkbench {
       return 'Review this saved message before trying again.';
     return item.error;
   }
+  /** The relay says this Desktop holds Code control. */
+  private get holdsControl(): boolean {
+    const presence = this.connection.view.presence;
+    return presence?.readOnly === false && !!presence.controllerId && presence.controllerId === presence.deviceId;
+  }
   private async deliver(item: StoredDelivery): Promise<void> {
     if (isShellDelivery(item)) return this.deliverShell(item);
     const id = item.request.id, entry = this.entries.get(item.workspaceId), epoch = this.epoch;
     if (item.error || !entry || this.closed || this.savingDeliveries.has(id) || this.deliveries.get(id) !== item || item.identity !== this.identity) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     if (this.earlierDelivery(item)) { this.scheduleDelivery(item); return; }
-    if (!this.ready) return this.deliverSameMac(item, entry);
+    if (!this.ready) return this.deliverDirect(item, entry);
     const account = this.exclusive(entry);
     // Do not upload or spend delivery retries while waiting for a fresh route.
     if (checkingAccountRoute(account)) return this.awaitRoute(id);
@@ -960,6 +970,10 @@ export class RemoteWorkbench {
     };
     if (!supported(item)) return;
     if (item.frozen) return this.deliverVerifiedCode(item, entry);
+    // A message that never left goes straight to the agent on this Mac. Sending from a device without
+    // control stays on the relay, because that send is what takes control back.
+    if ((item.unsent || this.firstSends.has(id)) && !this.relayOnly.has(id) && this.holdsControl &&
+        this.directTarget(item, entry)) return this.deliverDirect(item, entry);
     this.deliveryBusy.add(id);
     let latest = item;
     let uploading = false, retryDelay: number | undefined;
@@ -1075,38 +1089,51 @@ export class RemoteWorkbench {
     return !entry.local && !!entry.workspace.workerId && entry.workspace.mode !== 'in-place' && !!entry.workspace.writable &&
       !this.archiving.has(entry) && !this.exclusive(entry);
   }
-  /** The relay cannot take this message, so offer it to the daemon on this Mac. No route leaves it waiting.
-   * A refusal is final. Anything that may have left is checked by receipt before either route sends it again. */
-  private async deliverSameMac(item: Delivery, entry: Conversation) {
-    const id = item.request.id, epoch = this.epoch, writes = this.connection.hostWrites;
+  /** The worktree this message could be offered to on this Mac, when a grant covers it. */
+  private directTarget(item: Delivery, entry: Conversation) {
+    const writes = this.connection.hostWrites;
     const { repoId, workerId } = entry.workspace;
-    if (!writes || item.frozen || !repoId || !workerId || item.needsImageUpload || !this.takesSameMac(entry) ||
-        item.request.repoId !== repoId || item.request.workerId !== workerId || !isVerifiedWorktreeText(item.request)) {
-      this.scheduleDelivery(item); return;
-    }
+    if (writes && !item.frozen && repoId && workerId && !item.needsImageUpload && this.takesSameMac(entry) &&
+        item.request.repoId === repoId && item.request.workerId === workerId && isVerifiedWorktreeText(item.request) &&
+        writes.covers({ repoId, workerId })) return { repoId, workerId };
+  }
+  /** Offer the message to the agent on this Mac, whether or not the relay is up. A refusal is final.
+   * Anything that may have left is checked by receipt before either route sends it again. */
+  private async deliverDirect(item: Delivery, entry: Conversation) {
+    const id = item.request.id, epoch = this.epoch, writes = this.connection.hostWrites;
+    const target = this.directTarget(item, entry);
+    if (!writes || !target) { this.scheduleDelivery(item); return; }
     let latest = item;
     const kept = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === latest &&
       this.entries.get(item.workspaceId) === entry;
-    // The relay coming back hands the message back to it.
-    const current = () => kept() && !this.ready && !this.savingDeliveries.has(id) && this.connection.view.auth === 'signed-in';
+    const current = () => kept() && !this.savingDeliveries.has(id) && this.connection.view.auth === 'signed-in' &&
+      (!this.ready || this.holdsControl);
     const unsure = 'Your computer could not safely confirm this saved message. Review the conversation before retrying.';
     this.deliveryBusy.add(id);
     try {
-      const route = await writes.route({ repoId, workerId });
+      // With the relay up there is somewhere else to go, so a slow agent gets little time.
+      const route = await writes.route(target, this.ready ? QUICK_DIRECT : undefined);
       if (!route || !current()) return;
       const frozen = freezeCodeSend(route.scope, item.request, codeDigest);
-      if (item.unsent) {
-        // Persist before dispatch. A crash after this is checked, never replayed blindly.
-        const sent = { ...item, unsent: undefined };
-        this.savingDeliveries.add(id);
-        try { await this.deliveryStore.put(sent); }
-        finally { this.savingDeliveries.delete(id); }
-        if (!current()) return;
-        latest = sent; this.deliveries.set(id, sent); this.firstSends.delete(id);
+      if (item.unsent || this.firstSends.has(id)) {
+        if (item.unsent) {
+          // Persist before dispatch. A crash after this is checked, never replayed blindly.
+          const sent = { ...item, unsent: undefined };
+          this.savingDeliveries.add(id);
+          try { await this.deliveryStore.put(sent); }
+          finally { this.savingDeliveries.delete(id); }
+          if (!current()) return;
+          latest = sent; this.deliveries.set(id, sent);
+        }
+        this.firstSends.delete(id);
+        // The computer also puts this turn's output on the relay.
+        if (this.ready) { this.connection.client?.watchTurn(id, 0, false); this.watches.add(id); }
       } else {
+        // The relay's receipt check handles every outcome, so it takes over once it is back.
+        if (this.ready) return;
         const known = await route.receipt(frozen);
         if (!kept() || known.state === 'unavailable') return;
-        if (known.state !== 'receipt') return this.failDelivery(latest, known.reason);
+        if (known.state !== 'receipt') return this.failDelivery(latest, unsure);
         const decision = codeReceiptDecision(known.value, id, item.revision, frozen.digest);
         if (decision === 'accepted') return this.acceptedOnThisMac(id, entry);
         if (decision !== 'resend') return this.failDelivery(latest, unsure);
@@ -1115,14 +1142,20 @@ export class RemoteWorkbench {
       }
       const reply = await route.send(frozen);
       if (!kept() || reply.state === 'unavailable') return;
-      if (reply.state !== 'receipt') return this.failDelivery(latest, reply.reason);
-      if (codeReceiptDecision(reply.value, id, item.revision, frozen.digest) !== 'accepted') return this.failDelivery(latest, unsure);
-      this.acceptedOnThisMac(id, entry);
+      if (reply.state === 'denied') return this.failDelivery(latest, DIRECT_REFUSAL);
+      if (reply.state === 'receipt' && codeReceiptDecision(reply.value, id, item.revision, frozen.digest) === 'accepted')
+        return this.acceptedOnThisMac(id, entry);
+      if (this.ready) return;
+      this.failDelivery(latest, reply.state === 'review' ? reply.reason : unsure);
     } catch {
       // Unconfirmed. The next attempt asks for the receipt first.
     } finally {
       this.deliveryBusy.delete(id);
-      if (this.deliveries.get(id) === latest) this.scheduleDelivery(latest);
+      if (this.deliveries.get(id) === latest) {
+        // With the relay up it takes over now. Without it, try again later.
+        if (this.ready) this.relayOnly.add(id);
+        this.scheduleDelivery(latest, this.ready ? 0 : undefined);
+      }
       this.publish();
     }
   }
@@ -2519,8 +2552,10 @@ export class RemoteWorkbench {
         this.savingDeliveries.has(id) || (!unsent && this.deliveryBusy.has(id)))
         throw new Error('This saved message is no longer waiting for attention.');
       const retry = method === 'retryDelivery' ? { ...delivery, error: undefined } : undefined;
-      if (retry) this.requireControl(entry);
-      if (retry && !isShellDelivery(delivery)) this.requireAccount(entry);
+      // A retry needs the relay, unless the agent on this Mac can take it now.
+      const direct = !!retry && !isShellDelivery(retry) && !this.ready && !!this.directTarget(retry, entry);
+      if (retry && !direct) this.requireControl(entry);
+      if (retry && !direct && !isShellDelivery(delivery)) this.requireAccount(entry);
       // Invalidate an in-flight upload before waiting on disk. It cannot dispatch a removed message.
       this.savingDeliveries.add(id);
       try {
@@ -2536,7 +2571,7 @@ export class RemoteWorkbench {
           this.deliveries.set(id, retry);
         } else {
           this.deliveries.delete(id); this.firstSends.delete(id);
-          this.deliveryChecks.delete(id);
+          this.deliveryChecks.delete(id); this.relayOnly.delete(id);
           clearTimeout(this.deliveryTimers.get(id)); this.deliveryTimers.delete(id);
           if (!entry.runs.get(id)?.frames.length) {
             entry.runs.delete(id); this.runOwners.delete(id);

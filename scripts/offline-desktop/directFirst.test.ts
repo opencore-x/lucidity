@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
+import test from 'node:test';
+import { SAME_HOST_OFFLINE_WRITE_MS } from '../../packages/shared/src/index.js';
+import { hostWriteFixture, pause, until } from './hostWriteHarness.js';
+
+const macOnly = { skip: process.platform !== 'darwin' };
+type Fixture = Awaited<ReturnType<typeof hostWriteFixture>>;
+
+const failed = (f: Fixture, workerId = f.workers[0]!) => {
+  const row = f.rowFor(workerId);
+  return [...row.messages, ...row.queue].some(message => message.delivery?.retryable);
+};
+/** Accepted, gone from Desktop's saved messages, and run once. */
+const delivered = async (f: Fixture, count = 1) => {
+  await until(() => f.acceptedAt.size === count, 'acceptance', 15_000);
+  await f.lanes.drain();
+  await pause(100);
+  assert.equal(f.starts.length, count);
+  assert.equal(new Set(f.starts).size, count);
+  for (const id of f.starts) assert.equal(f.accepted(id), 1);
+  assert.deepEqual(await f.saved(), []);
+};
+
+test('with the relay up, eight worktrees are sent straight to this Mac', macOnly, async t => {
+  const f = await hostWriteFixture(t, 8);
+  const submit = async (workerId: string, text: string) => {
+    const started = performance.now();
+    await f.send(workerId, text);
+    const accepted = () => f.acceptedAt.get(f.ids.get(text) ?? '');
+    await until(() => accepted() !== undefined, `acceptance of ${text}`, 15_000);
+    return accepted()! - started;
+  };
+  const single: number[] = [], burst: number[] = [];
+  for (let round = 0; round < 3; round++)
+    for (const workerId of f.workers) single.push(await submit(workerId, `One ${round} ${workerId}`));
+  for (let round = 0; round < 3; round++)
+    burst.push(...await Promise.all(f.workers.map(workerId => submit(workerId, `All ${round} ${workerId}`))));
+  await delivered(f, 48);
+  assert.deepEqual(f.relayed, []);
+  const at = (values: number[], part: number) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * part) - 1]!;
+  for (const [label, values] of [['one at a time', single], ['eight at once', burst]] as const)
+    t.diagnostic(`relay up, submit to accept, ${label}, ${values.length} sends: p50 ${at(values, 0.5).toFixed(1)} ms, p95 ${at(values, 0.95).toFixed(1)} ms`);
+  assert.deepEqual(f.errors, []);
+});
+
+test('a relay link that carries nothing does not hold up a send', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  f.hooks.silent = true;
+  await f.send(f.workers[0]!);
+  await delivered(f);
+  assert.deepEqual(f.relayed, []);
+});
+
+test('after a phone takes control, a Desktop send goes over the relay once and takes control back', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  f.takeControlOnPhone();
+  await until(() => f.client.presence?.controllerId !== f.client.presence?.deviceId, 'the phone to hold control');
+  let attempts = 0;
+  f.hooks.send = run => { attempts++; return run(); };
+  await f.send(f.workers[0]!);
+  await delivered(f);
+  assert.equal(attempts, 0, 'nothing was tried directly');
+  assert.deepEqual(f.relayed, f.starts);
+  assert.equal(f.client.presence?.controllerId, f.client.presence?.deviceId);
+  assert.equal(failed(f), false);
+});
+
+test('control moving before the agent judges keeps the message and Retry sends it once', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  f.hooks.send = run => { f.hooks.send = undefined; f.takeControlOnPhone(); return run(); };
+  await f.send(f.workers[0]!);
+  await until(() => failed(f), 'the refusal');
+  await pause(200);
+  assert.equal(f.starts.length, 0);
+  assert.deepEqual(f.relayed, []);
+  const [kept] = await f.saved();
+  assert.match(kept!.error!, /was not sent\. It is saved here\. Retry/);
+  await f.workbench.call('retryDelivery', { workspaceId: f.rowFor(f.workers[0]!).id, id: kept!.request.id });
+  await delivered(f);
+  assert.deepEqual(f.relayed, f.starts);
+});
+
+for (const [name, lose] of [
+  ['the agent has no socket', async (f: Fixture) => { await f.host.close(); }],
+  ['the grant has lapsed', async (f: Fixture) => { f.advance(SAME_HOST_OFFLINE_WRITE_MS); }],
+  // What a released agent answers while it has a relay socket, and a draining one too.
+  ['the agent will not judge', async (f: Fixture) => { f.forgetHolder(); }],
+] as const) {
+  test(`when ${name}, the relay takes the message without a wait`, macOnly, async t => {
+    const f = await hostWriteFixture(t);
+    await lose(f);
+    const started = performance.now();
+    await f.send(f.workers[0]!);
+    await delivered(f);
+    assert.ok(f.acceptedAt.get(f.starts[0]!)! - started < 1000, 'far inside the 5 second retry interval');
+    assert.deepEqual(f.relayed, f.starts);
+  });
+}
+
+test('a lost direct reply is settled by the relay receipt, not a second send', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  f.hooks.send = async run => { await run(); throw new Error('lost'); };
+  await f.send(f.workers[0]!);
+  await delivered(f);
+  assert.deepEqual(f.relayed, []);
+});
+
+test('a direct attempt that hangs moves to the relay, and its late arrival runs nothing twice', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let late: Promise<unknown> | undefined;
+  f.hooks.send = run => (late = held.then(run)) as ReturnType<typeof run>;
+  const started = performance.now();
+  await f.send(f.workers[0]!);
+  await delivered(f);
+  assert.ok(performance.now() - started < 3000);
+  assert.deepEqual(f.relayed, f.starts);
+  release();
+  await late;
+  await f.lanes.drain();
+  assert.equal(f.starts.length, 1);
+  assert.equal(f.accepted(f.starts[0]!), 1);
+});
+
+test('a flapping relay neither loses nor repeats messages, and idle costs nothing extra', macOnly, async t => {
+  const f = await hostWriteFixture(t, 4);
+  let lookups = 0;
+  const route = f.writes.route.bind(f.writes);
+  f.writes.route = (...args) => { lookups++; return route(...args); };
+  let count = 0;
+  for (let round = 0; round < 6; round++) {
+    const sends = Promise.all(f.workers.map(workerId => f.send(workerId, `Flap ${round} ${workerId}`)));
+    // Drop or restore the relay at a different point in each round's sends.
+    await pause(round * 7 % 20);
+    if (round % 2) await f.relayUp(); else await f.relayDown();
+    await sends;
+    count += f.workers.length;
+    await until(() => f.acceptedAt.size === count, `round ${round}`, 20_000);
+  }
+  await delivered(f, count);
+  assert.equal(f.workers.some(workerId => failed(f, workerId)), false);
+  const idle = lookups;
+  await pause(500);
+  assert.equal(lookups, idle, 'nothing waiting means no local lookups');
+});
