@@ -1,0 +1,37 @@
+# Direct sends
+
+A message that reaches the computer without going through the relay is admitted in one place, `apps/daemon/src/room/directWriteDoor.ts`. The same-Mac socket (`apps/daemon/src/hostWrites`) uses it today and a Wi-Fi transport is meant to use it too. It works whether or not the relay is up. It only exists with `LUCIDITY_RELAY_CODE_CONTROLLER=1` and a transport switch (`LUCIDITY_DAEMON_HOST_WRITES=1` for the same Mac), all off by default.
+
+## Who may write
+
+Only the device holding Code control. The relay decides who that is and tells the computer, and it sends a change of holder before it forwards anything from the new one, so the old device loses both routes together. While the computer's relay socket is down or silent, the device named last keeps control.
+
+If only that device's relay link drops while the computer stays connected, the relay names nobody and direct sends wait until it names someone again.
+
+## Answers
+
+`access` returns `allowed`, `refused` or `unknown`. `refused` is final and the message must not be tried on another route: no grant, an expired grant, another device or account holding control, or a worktree the grant does not cover. `unknown` means nothing was judged, so the caller keeps the message and may use the relay: the relay has named nobody, control left and came back since the grant was issued (get a new grant), the computer is draining for an update, or the room client has not started.
+
+`send` and `receipt` return `receipt`, `denied` (final), `review` (show it to the person) or `unavailable`. After `unavailable` or a lost reply, ask for the receipt before sending again, on either route. The request ID makes a message that arrives twice run once.
+
+The door currently takes queued text for a worktree. Main, images and files are refused.
+
+## Adding a transport
+
+The transport authenticates its caller and holds the grant. Add its switch to the `directWrites` condition in `apps/daemon/src/index.ts` and pass `directWrites` to whatever serves it.
+
+```ts
+// When issuing a grant, only for the device that holds control now.
+const holder = door.holder();
+if (holder?.accountId !== accountId || holder.deviceId !== deviceId) return;
+const grant: DirectGrant = { accountId, computerId, deviceId, protocol, version,
+  pairingGeneration, controllerGeneration: holder.generation, expiresAt, worktrees };
+
+// For each authenticated request. Read the grant live so that revoking it takes effect mid-send.
+const live = () => stillPaired() ? grants.get(token) : undefined;
+door.access(live(), { repoId, workerId });
+await door.send('lan', live, { id, repoId, workerId, revision, body, digest });
+await door.receipt('lan', live, { id, repoId, workerId, revision, body, digest });
+```
+
+`deviceId` is the ID the relay uses for the device when it holds control (the installation group). `pairingGeneration` is any string that changes when the pairing does. `body` is the exact JSON of the queued request and `digest` its SHA-256, as `freezeCodeSend` makes them.
