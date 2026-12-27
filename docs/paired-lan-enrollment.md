@@ -104,7 +104,7 @@ Keep `installedLanReadsEnabled` off until the control-plane endpoint and managed
 
 Desktop enrolls and reads behind a switch ([paired-lan-desktop.md](paired-lan-desktop.md)), and none of that has run between two computers. Windows has no key owner. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
 
-No write lease is issued by this control plane. A write requires a separate verified authority bound to the current controller generation through `CodeWriteAuthority`. Without that authority the daemon denies the write.
+A read lease never permits a write. Sending is a separate grant with its own switches, bound to the current controller generation, described in [paired-lan-writes.md](paired-lan-writes.md). No client asks for it yet.
 
 ## Fixture
 

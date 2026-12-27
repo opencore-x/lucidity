@@ -7,6 +7,7 @@ import {
 } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
 import { startPairedLanReads, type VerifiedPairedLanGrant } from '../pairedLanReadLifecycle.js';
+import type { DirectGrant, DirectWriteDoor } from '../room/directWriteDoor.js';
 import { lanClientKey, pairedLanIssuer } from './certificates.js';
 import { PairedLanLeaseStore } from './leaseStore.js';
 
@@ -30,6 +31,8 @@ type Options = {
   current(): HostRuntime | undefined;
   /** Host policy must explicitly approve the requested read scope and give its absolute deadline. */
   authorize(pair: LanPair, read: LanEnrollment['lease']['read']): number | undefined;
+  /** Present only while Wi-Fi sending is switched on. */
+  writes?: Pick<DirectWriteDoor, 'holder' | 'send' | 'receipt'>;
   issue: ReturnType<typeof pairedLanIssuer>;
   fetch?: typeof fetch;
   now?: () => number;
@@ -85,6 +88,14 @@ export function pairedLanEnrollment(options: Options) {
   const current = () => options.enabled && !options.signal.aborted ? options.current() : undefined;
   // Starts the monotonic countdown of saved leases now rather than at their first connection.
   for (const { enrollment } of options.store.records()) pairedLanLeaseLive(enrollment.lease, now());
+  /** By lease. Held only in memory, so a restart or a new listener ends sending, and the saved journal
+   * stays readable by an agent without Wi-Fi writes. */
+  const sends = new Map<string, Pick<DirectGrant, 'deviceId' | 'pairingGeneration' | 'controllerGeneration' | 'worktrees'>>();
+  /** The enrollment as the client gets it, naming what it may send to. */
+  const issued = (enrollment: LanEnrollment) => {
+    const found = sends.get(enrollment.lease.id);
+    return found ? { ...enrollment, lease: { ...enrollment.lease, write: { worktrees: [...found.worktrees] } } } : enrollment;
+  };
 
   function grant(fingerprint256: string): VerifiedPairedLanGrant | undefined {
     const runtime = current();
@@ -103,7 +114,15 @@ export function pairedLanEnrollment(options: Options) {
       history: lease.read.history && { ...lease.read.history }, id: lease.id, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt } };
   }
 
-  async function startReads(reads: Omit<Parameters<typeof startPairedLanReads>[0], 'authority' | 'signal' | 'now'>) {
+  function writeGrant(fingerprint256: string): DirectGrant | undefined {
+    const read = grant(fingerprint256);
+    const found = read && sends.get(read.lease.id);
+    if (!found) return;
+    const { accountId, computerId, protocol } = read.peer;
+    return { ...found, accountId, computerId, protocol, version: read.daemonRelease, expiresAt: read.lease.expiresAt };
+  }
+
+  async function startReads(reads: Omit<Parameters<typeof startPairedLanReads>[0], 'authority' | 'signal' | 'now' | 'writes'>) {
     const live = current();
     if (!reads.enabled || !reads.identity || !live) return;
     if (new X509Certificate(reads.identity.cert).raw.toString('base64') !== live.serverCertificate ||
@@ -117,8 +136,9 @@ export function pairedLanEnrollment(options: Options) {
         return { accountId, computerId, protocol, release };
       }
     };
-    const listener = await startPairedLanReads({ ...reads, signal: options.signal, now,
-      authority: { runtime, grant: fingerprint => bound ? grant(fingerprint) : undefined } });
+    const listener = await startPairedLanReads({ ...reads, signal: options.signal, now, writes: options.writes,
+      authority: { runtime, grant: fingerprint => bound ? grant(fingerprint) : undefined,
+        write: fingerprint => bound ? writeGrant(fingerprint) : undefined } });
     if (listener) {
       expected.endpoint.port = listener.port;
       bound = true;
@@ -160,7 +180,8 @@ export function pairedLanEnrollment(options: Options) {
           entry.deviceRecord === pair.deviceRecord && entry.generation === pair.generation)));
       }
       if (incomplete || !latest()) return;
-      const pending = await call(identity, '/pending', 'GET', signal);
+      // Only an agent that says it can read a write offer is sent one.
+      const pending = await call(identity, options.writes ? '/pending?write=1' : '/pending', 'GET', signal);
       if (!latest() || pending.status !== 200) return;
       const request = LanRequest.parse(await pending.json());
       const { pair, offer, issuedAt, deadline, id } = request;
@@ -183,7 +204,7 @@ export function pairedLanEnrollment(options: Options) {
       const saved = options.store.records().find(entry => entry.enrollment.lease.id === id);
       if (saved) {
         if (grant(saved.fingerprint256) && sameLanRead(saved.enrollment.lease.read, read))
-          await call(identity, resultPath + '/result', 'PUT', signal, saved.enrollment);
+          await call(identity, resultPath + '/result', 'PUT', signal, issued(saved.enrollment));
         return;
       }
       const certs = await options.issue(request, runtime.endpoint.hostname, signal);
@@ -195,7 +216,16 @@ export function pairedLanEnrollment(options: Options) {
         anchor: certs.anchor, client: certs.client, server: certs.server,
         lease: { id, issuedAt, expiresAt, read } });
       if (!live() || !await options.store.install({ enrollment, fingerprint256: certs.fingerprint256 }, now(), live) || !live()) return;
-      await call(identity, resultPath + '/result', 'PUT', signal, enrollment);
+      const kept = new Set(options.store.records().map(entry => entry.enrollment.lease.id));
+      for (const lease of sends.keys()) if (!kept.has(lease)) sends.delete(lease);
+      const holder = options.writes?.holder();
+      // Sending is granted only to the device that holds Code control now.
+      if (offer.write && request.controllerDeviceId && holder?.accountId === pair.peer.accountId &&
+          holder.deviceId === request.controllerDeviceId) {
+        sends.set(id, { deviceId: holder.deviceId, pairingGeneration: pair.generation,
+          controllerGeneration: holder.generation, worktrees: offer.write.worktrees });
+      }
+      await call(identity, resultPath + '/result', 'PUT', signal, issued(enrollment));
     })().finally(() => { if (running === task) running = undefined; });
     running = task;
     return running;

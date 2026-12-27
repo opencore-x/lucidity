@@ -1,6 +1,6 @@
 # Sending over paired Wi-Fi
 
-LUCI-642. A contract for Desktop, iPhone and Android. Nothing here is built, no write lease is issued today, and the switches stay off.
+LUCI-642. A contract for Desktop, iPhone and Android. The control plane and agent sides are built, no client asks to send yet, and every switch is off.
 
 It adds a transport, not a second set of write rules. The agent admits every message that skips the relay in one door, `createDirectWriteDoor`, described in `docs/direct-sends.md` (LUCI-643). Clients already freeze a message and reconcile it with `freezeCodeSend`, `deliverFrozenCode` and `codeReceiptDecision`, where `lan` is a route kind between `same-host` and `relay`. Sending over Wi-Fi means a transport that authenticates the client, holds its grant and calls the door, and a `lan` `VerifiedCodeWriteProvider` on the client. Where this page and the door disagree, the door wins.
 
@@ -19,7 +19,9 @@ A write permission is part of the enrollment lease, so one client certificate na
 - an explicit list of up to 64 `{ repoId, workerId }`
 - an expiry no later than the lease's, so 24 hours at most
 
-The client asks for it in the enrollment offer (`write: { worktrees }`). The control plane names `deviceId` itself. The agent makes the grant only while `door.holder()` names that account and device. A request never supplies any of these. The transport reads the grant live on every check, so withdrawing it takes effect before a message is saved.
+The client asks for it in the enrollment offer (`write: { worktrees }`, beside a read it also asks for). The control plane names `deviceId` itself, as `controllerDeviceId` on the challenge, and the client signs the challenge with it and the list. The agent makes the grant only while `door.holder()` names that account and device, and then the lease it issues carries `write`. A lease without `write` cannot send, so a client that takes control later enrolls again. A request never supplies any of these. The transport reads the grant live on every check, so withdrawing it takes effect before a message is saved.
+
+The agent keeps write grants in memory only. After a restart the saved lease still reads, a send answers `unavailable`, and the client gets sending back by enrolling again.
 
 ## Who holds control
 
@@ -37,14 +39,25 @@ The client withdraws on sign-out, account or computer change, or a refusal.
 
 ## Wire
 
-The same listener, pinned server and client certificate as reads, TLS 1.3, `POST /v1/paired-reads` or a sibling `/v1/paired-writes`. The body is one of
+The same listener, pinned server and client certificate as reads, TLS 1.3, `POST /v1/paired-writes`. The body is one of
 
 ```json
 { "kind": "paired-lan-send", "binding": { "scope": {}, "leaseId": "", "expiresAt": 0 }, "message": {} }
 { "kind": "paired-lan-receipt", "binding": {}, "message": {} }
 ```
 
-`message` is the door's `DirectMessage` (`id`, `repoId`, `workerId`, `revision`, `body`, `digest`, as in `HostWriteSendSchema`) and the reply is `HostWriteReplySchema`. The binding only narrows the verified session and carries no authority. The request limit for these kinds is 256 KiB, not the 16 KiB used for reads. Each request is its own channel, with an ID the agent makes.
+`message` is the door's `DirectMessage` (`id`, `repoId`, `workerId`, `revision`, `body`, `digest`, as in `HostWriteSendSchema`) and the reply is `HostWriteReplySchema`. The binding only narrows the verified session and carries no authority. The request limit for this path is 256 KiB, not the 16 KiB used for reads. Each request is its own channel, with an ID the agent makes.
+
+A 200 carries the reply, including `unavailable` when this lease has no grant here. A 401 or 403 is final. A 404 means the agent does not take writes (an older one, or the switch is off), and the client treats it as `unavailable`. A client that replaces its lease can get a 403 for a send still on the old one, which it treats as `unavailable` too and settles by receipt.
+
+## Switches and mixed versions
+
+The API needs `LUCIDITY_PAIRED_LAN_WRITES=1` on top of enrollment. The agent needs `LUCIDITY_DAEMON_PAIRED_LAN_WRITES=1` on top of `LUCIDITY_DAEMON_PAIRED_LAN=1` and `LUCIDITY_RELAY_CODE_CONTROLLER=1`. Reading works without either.
+
+- An agent that takes writes polls `/pending?write=1`. The API puts `write` in a challenge only when the computer has asked that way in the last minute, so an older agent is never sent a field it cannot parse. Otherwise the client gets a read lease.
+- An API that predates writes answers a write offer with 400. The client asks again without `write`.
+- An older client never asks, and its offers, signatures and leases are unchanged.
+- The agent's saved journal is unchanged, so rolling it back keeps paired reads.
 
 ## Receipts and double sends
 
@@ -64,10 +77,8 @@ After any outcome it cannot be sure of (timeout, dropped connection, app relaunc
 
 Wi-Fi first while a grant is ready, the relay when nothing could have been sent: discovery or connection failed, or the Mac answered `unavailable`. A TLS failure, a 401 or 403 and a `denied` are final. A lookup must fail within 1.5 seconds and a connection within 800 ms so the chat never waits on Wi-Fi. Show a message as sent only on an `accepted` receipt.
 
-## What each side needs
+## What the clients still need
 
-- Agent: a Wi-Fi transport that holds grants and calls `door.access`, `door.send('lan', ...)` and `door.receipt('lan', ...)`, and its switch in the `directWrites` condition.
-- Control plane: `write` in the offer and lease, and the device's control identity.
 - iPhone and Mac: `PairedLanHTTPS` refuses anything but reads today, so it needs the two new kinds and the larger limit. Desktop's helper is compiled from the same file.
 - Android: the same in its native transport.
 - Desktop, iPhone and Android: a `lan` `VerifiedCodeWriteProvider` whose grant is ready only while the applied lease lists that Worker.

@@ -754,9 +754,11 @@ async function main(): Promise<void> {
   const hostWriteError = () => console.warn('[host-writes] The private write endpoint or enrollment could not be maintained.');
   const codeController = process.env.LUCIDITY_RELAY_CODE_CONTROLLER === '1';
   const sameMacWrites = process.env.LUCIDITY_DAEMON_HOST_WRITES === '1';
+  const wifiWrites = process.env.LUCIDITY_DAEMON_PAIRED_LAN === '1' &&
+    process.env.LUCIDITY_DAEMON_PAIRED_LAN_WRITES === '1';
   // Sends that skip the relay all pass one door, which follows the relay's controller and so needs
   // its observation switched on too. Every transport that writes adds its switch to this condition.
-  const directWrites = codeController && sameMacWrites
+  const directWrites = codeController && (sameMacWrites || wifiWrites)
     ? createDirectWriteDoor({ accepting: () => admission.accepting }) : undefined;
   const hostWrites = directWrites && await startDaemonHostWrites({
     enabled: sameMacWrites,
@@ -777,6 +779,7 @@ async function main(): Promise<void> {
       version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
     sources: { config: speechConfigView, history: scope => workspaces.readScopedHistory(scope) },
     allowInPlace: () => config.allowInPlace,
+    writes: wifiWrites ? directWrites : undefined,
     signal: managed?.shutdownSignal ?? roomController.signal,
     onError: pairedLanError,
   })).catch(() => { pairedLanError(); return undefined; });
