@@ -103,7 +103,8 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
   if (!queue.length && !viewed) return null;
   const failedDelivery = queue.some(prompt => prompt.delivery?.retryable);
   const sending = queue.find(prompt => prompt.delivery?.transient)?.delivery;
-  const idle = workspace.queueChecking ? 'Updating queue…' : workspace.checkingRepositoryPermissions ? 'Checking repository permissions…'
+  const idle = workspace.queueChecking ? 'Updating queue…'
+    : workspace.routeWait === 'repository' ? 'Waiting to identify this repository' : workspace.routeWait ? 'Reconnecting…'
     : workspace.queuePaused ? 'Paused queue' : queue.some(prompt => prompt.waitingForInternet) ? 'Waiting for internet' : 'Up next';
 
   const heading = (label: string) => `${label} · ${queue.length}`;

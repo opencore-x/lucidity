@@ -1032,7 +1032,7 @@ test('an unknown ordinary route keeps saved messages and linked continuations qu
       else waiting.push(() => finish());
     });
     const complete = () => waiting.splice(0).forEach(reply => reply());
-    const unidentified = 'Checking repository permissions…';
+    const unidentified = 'Waiting for Fixture host to identify this repository';
     f.daemonOnline();
     await until(() => d.current().queue.some(prompt => prompt.id === first && prompt.delivery?.label === unidentified));
     assert.equal(d.current().exclusiveAccount, undefined);
@@ -4905,8 +4905,8 @@ for (const locked of [true, false]) test(`a waiting message goes out soon after 
     }
     const before = reads().length;
     await d.workbench.call('send', { workspaceId: d.current().id, text: 'This is a test message.' });
-    await until(() => d.current().queue.concat().some(prompt => prompt.delivery?.label === 'Checking repository permissions…') ||
-      d.current().messages.some(message => message.delivery?.label === 'Checking repository permissions…'));
+    await until(() => d.current().queue.concat().some(prompt => prompt.delivery?.label === 'Sending to Fixture host…') ||
+      d.current().messages.some(message => message.delivery?.label === 'Sending to Fixture host…'));
     assert.equal(sent().length, 0, 'nothing leaves before this connection has answered');
     // The connection starts working again without the computer saying anything new.
     answering = true;

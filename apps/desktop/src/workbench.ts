@@ -38,7 +38,6 @@ const desktopCodeTrace = createCodeTurnTrace('desktop', process.env.LUCIDITY_COD
 const MAX_DELIVERY_CHECKS = 5;
 const codeDigest = (body: string) => createHash('sha256').update(body).digest('hex');
 const LEGACY_ACCOUNT_DELIVERY_ERROR = 'Check the required Codex account before sending. Your message is saved here.';
-const ROUTE_WAITING = 'Checking repository permissions…';
 /** How long a repeatable read may stay silent before it is asked again. */
 const ASK_AGAIN_MS = 1500;
 
@@ -346,7 +345,8 @@ export class RemoteWorkbench {
         ...this.olderHistory.state(entry.workspace.id, entry.historyOrder ?? [], messages),
         queue: view.queue.map(prompt => ({ ...prompt, pending: this.receipts.has(prompt.id) || this.deliveries.has(prompt.id) })),
         queueChecking: this.queueRecovery.has(entry),
-        checkingRepositoryPermissions: this.ready && checkingAccountRoute(account),
+        routeWait: !this.ready || !checkingAccountRoute(account) ? undefined
+          : account?.state === 'repository-unknown' ? 'repository' as const : 'connection' as const,
         canReorderQueue: allowed && this.canReorderQueue(entry, view),
         toolsAvailable: !entry.workspace.preparing && !this.archiving.has(entry) && (this.connection.view.presence?.runtime?.features.includes('workspace-io') ?? false),
         messageReplyAvailability: this.messageReplyAvailability,
@@ -705,9 +705,11 @@ export class RemoteWorkbench {
       const error = this.savedDeliveryError(entry, item);
       const removable = !!item.unsent && !this.savingDeliveries.has(request.id);
       const delivery = { id: request.id, retryable: !!error, removable,
-        ...(connected && !error && !waitingForRoute ? { transient: true } : {}),
+        ...(connected && !error && (!waitingForRoute || account?.state === 'checking') ? { transient: true } : {}),
         label: error || (!this.online ? `Waiting for ${computer} to reconnect` : !this.ready ? 'Waiting for your computer to be ready'
-          : waitingForRoute ? ROUTE_WAITING : !connected ? 'Waiting for the computer connection…' : `Sending to ${computer}…`) };
+          : account?.state === 'repository-unknown' ? `Waiting for ${computer} to identify this repository`
+          : account?.state === 'unavailable' ? `Waiting for ${computer} to respond`
+          : !connected ? 'Waiting for the computer connection…' : `Sending to ${computer}…`) };
       // Request UUIDs are generated on this device. Pending prompts follow the
       // retained transcript until a daemon event gives them a comparable time.
       pendingPrompts.push(...projected.messages.map(message => ({ ...message, delivery })));

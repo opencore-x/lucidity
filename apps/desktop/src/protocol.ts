@@ -142,7 +142,8 @@ export interface Workspace {
   queueManuallyPaused?: boolean;
   queueBlocked?: boolean;
   queueChecking?: boolean;
-  checkingRepositoryPermissions?: boolean;
+  /** Why queued messages are held while the computer's account rules are checked. */
+  routeWait?: 'connection' | 'repository';
   canReorderQueue?: boolean;
   canPauseQueue?: boolean;
   status: TurnStatus;
