@@ -228,6 +228,17 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     if (daemonOnline) publisher.publish(account.id);
     closing?.onclose?.({ code: 1006 });
   };
+  /** Only Desktop's link is lost, without a goodbye, and the relay sees it go. */
+  const desktopLost = () => {
+    const lost = desktopSocket;
+    desktopOnline = false;
+    const closing = socket;
+    socket = undefined;
+    rooms.leave(account.id, 'phone', lost);
+    publisher.dropped(account.id, lost, 1006);
+    if (daemonOnline) publisher.publish(account.id);
+    closing?.onclose?.({ code: 1006 });
+  };
   const desktopUp = () => { desktopOnline = true; };
 
   const receive = async (envelope: Frame) => {
@@ -395,6 +406,7 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
       await host.close();
       host = await startHost(next);
     },
+    desktopLost,
     signOut: async () => { signedIn = false; await writes.invalidate(); },
     advance: (ms: number) => { offset += ms; },
     send: (workerId: string, text = 'Fixture message') => workbench.call('send', { workspaceId: rowFor(workerId).id, text }),
