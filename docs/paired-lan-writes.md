@@ -25,7 +25,7 @@ The client asks for it in the enrollment offer (`write: { worktrees }`). The con
 
 The same single controller as the relay, checked by the same generation rule, whether the relay is up or down. Direct comes first and the relay is the backup, so a Wi-Fi send is admitted while the agent has a relay socket too. The relay sends the agent a change of holder before it forwards anything from the new device, so the old one loses both routes together.
 
-While the agent's relay socket is down or silent, the device named last keeps control. Control cannot be taken over Wi-Fi. A tenure that left and came back needs a new grant, so a client enrolls again when it takes control. An agent restart during an outage ends Wi-Fi sends until the relay names a holder again, though reads continue.
+While the agent's relay socket is down or silent, the device named last keeps control. When the socket reopens nobody holds control until the relay has named someone again, and if only the client's relay link drops while the agent stays connected the relay names nobody, so Wi-Fi sends wait in both cases. That second one means a client that alone has lost the internet cannot send over Wi-Fi. Control cannot be taken over Wi-Fi. A tenure that left and came back needs a new grant, so a client enrolls again when it takes control. An agent restart during an outage ends Wi-Fi sends until the relay names a holder again, though reads continue.
 
 The limit that comes with this: if the Mac is offline and another device takes control through the relay, or this device is removed from the account, the Mac does not hear of it. The old device can keep sending to the listed Workers over Wi-Fi until the lease expires, up to 24 hours.
 
