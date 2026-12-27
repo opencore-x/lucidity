@@ -357,6 +357,19 @@ export function archivedWorktreeRef(workerId: string): string {
   return `refs/lucid/archived/${slug(workerId)}`;
 }
 
+async function cleanArchiveTree(path: string, head: string): Promise<string | undefined> {
+  const status = await git(path, ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
+    'status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none', '--no-renames']);
+  if (status) return;
+  // Status can hide edits behind index flags. The empty-index snapshot also omits
+  // tracked paths that match ignore rules, so those need the full snapshot too.
+  const [entries, ignored] = await Promise.all([
+    git(path, ['ls-files', '-v', '-z']),
+    git(path, ['ls-files', '--cached', '--ignored', '--exclude-standard', '-z']),
+  ]);
+  if (!ignored && !entries.split('\0').some(entry => entry && !entry.startsWith('H '))) return `${head}^{tree}`;
+}
+
 /**
  * Free an archived worker's folder. Its full working state (tracked, staged and untracked,
  * gitignored files excluded) is parked first as a commit on top of the worktree's HEAD, so
@@ -368,8 +381,9 @@ export async function archiveWorktree(repoRoot: string, ws: Workspace, workerId:
     throw new Error(`refusing to remove the repo checkout itself: ${ws.path}`);
   }
   if (!existsSync(ws.path)) return;
-  const tree = await snapshotTree(ws);
   const head = await checkoutHead(ws.path);
+  const clean = head ? await cleanArchiveTree(ws.path, head).catch(() => undefined) : undefined;
+  const tree = clean ?? await snapshotTree(ws);
   const sha = (await git(ws.path, ['commit-tree', tree, ...(head ? ['-p', head] : []), '-m', 'Archived worktree'])).trim();
   await git(repoRoot, ['update-ref', archivedWorktreeRef(workerId), sha]);
   await git(repoRoot, ['worktree', 'remove', '--force', ws.path]);
