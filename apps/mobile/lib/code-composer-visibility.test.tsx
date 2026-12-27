@@ -23,6 +23,8 @@ import * as turnRecovery from './turnRecovery';
 import { HistoryPages, type WorkspaceSnapshot } from '@lucidity/shared';
 import { checkoutMessages } from './checkoutHistory';
 import { workerHistory, workerRunMessages } from './workerHistory';
+import * as retryStatus from './retryStatus';
+import { formatElapsed, orbStateForTurn, toolLineLabel } from '@lucidity/shared/chat-activity';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -65,8 +67,8 @@ new Function('exports', 'require', compile('../modules/composer-keyboard/index.t
 );
 
 async function mount(t: TestContext, { nativeSelection = true, wide = false, keyboardUp = false, isPad = false,
-  messages, android = false, paging }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean;
-    messages?: Props['messages']; android?: boolean; paging?: PagingView } = {}) {
+  messages, android = false, paging, reducedMotion = false, elapsedSeconds = 0 }: { nativeSelection?: boolean; wide?: boolean; keyboardUp?: boolean; isPad?: boolean;
+    messages?: Props['messages']; android?: boolean; paging?: PagingView; reducedMotion?: boolean; elapsedSeconds?: number } = {}) {
   const frames = new Map<number, () => void>();
   let frame = 0;
   const selectable = React.createContext<{ onReply?: (text: string) => void } | null>(null);
@@ -84,7 +86,7 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
       Easing: { inOut: noOp }, Keyboard: { isVisible: () => false, addListener: () => ({ remove: noOp }) },
       Platform: { OS: android ? 'android' : 'ios', isPad }, useWindowDimensions: () => ({ width: 390 }) },
     'expo-clipboard': { setStringAsync: noOp },
-    'react-native-reanimated': { default: { View: 'AnimatedView' }, FadeIn: { duration: noOp }, useReducedMotion: () => false },
+    'react-native-reanimated': { default: { View: 'AnimatedView', ScrollView: 'RNScrollView' }, FadeIn: { duration: noOp }, useReducedMotion: () => reducedMotion },
     'react-native-worklets': { scheduleOnUI: (callback: () => void) => callback() },
     '@expo/ui/swift-ui': new Proxy({
       ContextMenu: Object.assign(({ children }: React.PropsWithChildren) => children, { Items: 'MenuItems', Trigger: 'MenuTrigger' }),
@@ -117,14 +119,14 @@ async function mount(t: TestContext, { nativeSelection = true, wide = false, key
     '@/hooks/useRevealedText': { useRevealedText: (text: string) => text },
     '@/hooks/useTurnConnectionNotice': { useTurnConnectionNotice: (m: Props['messages'][number]) =>
       !chatTranscript.isPendingTurn(m) && m.state !== 'interrupted' },
-    '@/lib/retryStatus': { retryLine: noOp },
+    '@/lib/retryStatus': retryStatus,
     '@/lib/workingLog': { workingLogText: noOp },
     '@/lib/codeMessageReply': { codeReplyMessageId },
     '@/lib/agentMessagePresentation': { agentCardContent, visibleCodeAgentMessages },
     '@/components/code/chat-attachments': { ChatAttachments: 'ChatAttachments' },
     '@/components/code/CodeReplyReference': { SentCodeReplyReference: 'SentCodeReplyReference' },
     './lucidChatShared': { FAB_DIAMETER: 48, TRANSCRIPT_INSET: 16, useCodeColumn: () => ({ gutter: 0, content: 358 }),
-      useThinkingWord: () => 'Thinking', useElapsedSeconds: () => 0, orbStateForTurn: () => 'working',
+      useThinkingWord: () => 'Thinking', useElapsedSeconds: () => elapsedSeconds, orbStateForTurn, toolLineLabel, formatElapsed,
       turnStatusText: (_state: string, note?: string) => note },
     '@/lib/responsive': { useIsLargeScreen: () => wide },
     '@/stores/chatStopStore': { useChatStopStore: () => false },
@@ -309,6 +311,81 @@ test('linked report cards appear above the single live orb in selectable and ord
     await f.unmount();
   }
 });
+
+function testBackgroundWait(platform: 'iPhone' | 'Android') {
+  const android = platform === 'Android';
+  test(`${platform} Code draws a still orb only for the live background wait`, async t => {
+    const label = 'The upload is still running.';
+    const scheduledLabel = 'New messages run after it.';
+    const run = { requestId: 'upload', prompt: 'Upload the release', terminated: false, frames: [
+      { seq: 1, type: 'tool_call', phase: 'start', name: 'Bash' },
+      { seq: 2, type: 'queue_state', state: 'running', backgroundWait: true, message: label },
+    ] };
+    const messages = workerRunMessages(run);
+    const f = await mount(t, { android, messages, elapsedSeconds: 5 });
+    const orbs = () => f.view.root.findAll(isHost('ThinkingOrb')).map(node => [node.props.state, node.props.paused]);
+    const shows = (text: string) => f.view.root.findAll(node => isHost('Text')(node) && node.props.children === text).length > 0;
+    assert.deepEqual(orbs(), [['working', true]]);
+    assert.ok(shows(label));
+    assert.equal(shows('5s'), false);
+    assert.equal(shows('Bash…'), false);
+
+    const waiting = messages.at(-1)!;
+    await f.updateRecovery(undefined, [...messages.slice(0, -1), { ...waiting, text: '', tools: [], jobWait: scheduledLabel }]);
+    assert.deepEqual(orbs(), [['working', true]]);
+    assert.ok(shows(scheduledLabel));
+
+    await f.updateRecovery(undefined, [...messages.slice(0, -1), { ...waiting, compacting: true }]);
+    assert.ok(shows('Compacting context…'));
+    assert.equal(shows(label), false);
+
+    await f.updateRecovery(undefined, [...messages.slice(0, -1), { ...waiting, retrying: {
+      attempt: 1, maxRetries: 3, retryInMs: 5000, kind: 'connection', provider: 'claude',
+      at: Date.now(), seq: waiting.lastSeq,
+    } }]);
+    assert.equal(shows(label), false);
+    assert.ok(f.view.root.findAll(node => isHost('Text')(node) && /retry/i.test(String(node.props.children))).length);
+
+    await f.updateRecovery(undefined, [...messages.slice(0, -1), { ...waiting,
+      approvals: [{ id: 'permission', requestId: run.requestId, toolName: 'Write' }],
+    }]);
+    assert.equal(shows(label), false);
+    assert.ok(shows('Allow Write?'));
+
+    const resumed = workerRunMessages({ ...run, frames: [...run.frames, { seq: 3, type: 'queue_state', state: 'running' }] });
+    await f.updateRecovery(undefined, resumed);
+    assert.deepEqual(orbs(), [['solving', false]]);
+    assert.ok(shows('5s'));
+    assert.equal(shows(label), false);
+
+    const cached = messages.map(message => turnRecovery.restoreCachedTurn(message)!);
+    await f.updateRecovery(undefined, cached);
+    assert.equal(shows(label), false);
+    assert.ok(orbs().every(([, paused]) => !paused));
+    await f.updateRecovery(undefined, workerRunMessages(run, cached));
+    assert.deepEqual(orbs(), [['working', true]]);
+    assert.ok(shows(label));
+
+    const settled = workerRunMessages({ ...run, terminated: true, frames: [
+      ...run.frames, { seq: 3, type: 'done', text: 'The upload finished.' },
+    ] }, cached);
+    const next = { id: 'next', requestId: 'next', role: 'lucid', state: 'streaming', text: 'Here is the summary.' } as const;
+    await f.updateRecovery(undefined, [...settled, next]);
+    assert.deepEqual(orbs(), [['shaping', false]]);
+    assert.equal(shows(label), false);
+    await f.updateRecovery(undefined, settled);
+    assert.deepEqual(orbs(), []);
+
+    await f.unmount();
+    const reopened = await mount(t, { android, messages: settled });
+    assert.equal(reopened.view.root.findAll(isHost('ThinkingOrb')).length, 0);
+    await reopened.unmount();
+    const reduced = await mount(t, { android, messages: [next], reducedMotion: true });
+    assert.equal(reduced.view.root.find(isHost('ThinkingOrb')).props.paused, true);
+  });
+}
+
+testBackgroundWait('iPhone');
 
 test('iPhone Code hides the generated prompt and shows the worker report and linked turn', async t => {
   const handoffId = '01900000-0000-7000-8000-000000000001';
