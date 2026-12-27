@@ -1,3 +1,4 @@
+import { SeparateTurnReasonSchema } from '../queued-turn.js';
 import { ModelLoadoutsSchema } from '../modelLoadouts.js';
 import { ProviderAccountCommandSchema, ProviderAccountsViewSchema } from '../providerAccounts.js';
 import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema, FileUploadMetadataSchema } from '../fileUploads.js';
@@ -1003,6 +1004,8 @@ export const HarnessStreamEventSchema = z.discriminatedUnion('type', [
     requestId: z.uuidv7(),
     state: z.enum(['queued', 'running']),
     steeringBlocked: z.literal('linked-reply').optional(),
+    /** A restriction on this waiting message, independent of the running turn. */
+    separateTurn: SeparateTurnReasonSchema.optional(),
     /** Zero-based place among waiting Code messages. Older daemons omit it. */
     queuePosition: z.number().int().nonnegative().optional(),
     paused: z.boolean().optional(),

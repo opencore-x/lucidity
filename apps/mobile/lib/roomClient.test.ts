@@ -1344,6 +1344,9 @@ test('a paused queue reaches the message, and Resume reports refusal, a lost soc
     socket().message({ type: 'queue_state', requestId: queued, state: 'queued', paused: true, waiting: 'connection', message: 'Not sent.', seq: 1 });
     assert.deepEqual(held, { blockedBy: undefined, message: 'Not sent.', paused: true, waiting: true });
 
+    socket().message({ type: 'queue_state', requestId: queued, state: 'queued', separateTurn: 'scheduled-task', seq: 2 });
+    assert.equal((held as { separateTurn?: string }).separateTurn, 'scheduled-task');
+
     const accepted = client.controlQueued(queued, 'resume');
     const wire = JSON.parse(socket().sent.at(-1)!);
     assert.deepEqual([wire.kind, wire.action, wire.targetId], ['queue-control', 'resume', queued]);

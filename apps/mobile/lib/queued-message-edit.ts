@@ -1,4 +1,5 @@
 import { HarnessFileSchema } from '@lucidity/shared';
+import { queuedDraftRestricted } from './chat-transcript';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import type { ComposerImage } from './imageAttachments';
 
@@ -31,6 +32,7 @@ export async function takeQueuedDraft({
   const user = messages[at - 1];
   if (turn?.state !== 'queued' || turn.observed || user?.role !== 'user')
     throw new Error('This message is no longer queued.');
+  if (queuedDraftRestricted(messages, id)) throw new Error('You can leave this message queued or remove it.');
   if (user.replyTo) throw new Error('Keep the reference by sending this reply as queued, or cancel it and select Reply again.');
   const images = await Promise.all(
     (user.images ?? []).map(async ({ uri, video, file, upload }): Promise<ComposerImage> => {

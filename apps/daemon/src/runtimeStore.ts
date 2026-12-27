@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { dirname } from 'node:path';
-import { ChatAttachmentSchema, FileUploadMetadataSchema, HarnessImageSchema, type ChatAttachment, type FileUploadMetadata, type HarnessImage, type HarnessRequest, type RunReview } from '@lucidity/shared';
+import { ChatAttachmentSchema, FileUploadMetadataSchema, HarnessImageSchema, type ChatAttachment, type FileUploadMetadata, type HarnessImage, type HarnessRequest, type RunReview, type SeparateTurnReason } from '@lucidity/shared';
 import type { TurnFrame, TurnState } from './turnLog.js';
 import { RecallIndex } from './recall/index.js';
 
@@ -213,7 +213,7 @@ export class RuntimeStore {
   }
 
   /** The command, attachment data and first replayable receipt are one durable operation. */
-  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[], queuePosition?: number): { duplicate: boolean; frames: TurnFrame[] } {
+  accept(request: HarnessRequest, queuedEntry?: unknown, uploadedImages?: HarnessImage[], uploadedFiles?: FileUploadMetadata[], attachments?: ChatAttachment[], queuedState?: { queuePosition?: number; separateTurn?: SeparateTurnReason }): { duplicate: boolean; frames: TurnFrame[] } {
     const attempt = daemonCodeTrace.enabled && isOrdinaryCodeTraceRequest(request)
       ? daemonCodeTrace.next(request.id, 'sqlite_accept_start') : undefined;
     let publish: (() => void) | undefined;
@@ -262,7 +262,7 @@ export class RuntimeStore {
       if (queuedEntry) {
         this.set('queue', request.id, queuedEntry);
         frames.push(this.appendInside(request.id, { type: 'queue_state', requestId: request.id, state: 'queued',
-          ...(queuePosition === undefined ? {} : { queuePosition }) }));
+          ...queuedState }));
       }
       return { duplicate: false, frames };
     });

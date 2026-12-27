@@ -43,6 +43,12 @@ for (const kind of ['Main', 'worker']) {
   });
 }
 
+test('restored queue rows keep the same action restriction as live rows', () => {
+  const messages = workerRunMessages({ requestId: request(12), prompt: 'Read the report', terminated: false,
+    frames: [{ seq: 1, type: 'queue_state', state: 'queued', separateTurn: 'scheduled-task' }] });
+  assert.equal(messages.find(message => message.state === 'queued')?.separateTurn, 'scheduled-task');
+});
+
 test('reports delivered during a turn precede a promoted prompt and its answer before and after reconnect', () => {
   const followup = { requestId: request(12), prompt: 'Correction', terminated: false, frames: [
     { seq: 1, type: 'accepted', at: clock + 12 }, { seq: 2, type: 'queue_state', state: 'queued', at: clock + 12 },

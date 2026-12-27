@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, canSteerQueued, createSendingTurn, interruptTurn, isActiveTurn, isQueuedTurn, stoppableTurn, transcriptMessages } from './chat-transcript.js';
+import { anchorSteering, settleQueuedMessage, appendTurnDeltas, canResendTurn, canSteerQueued, createSendingTurn, interruptTurn, isActiveTurn, isQueuedTurn, stoppableTurn, transcriptMessages, queuedDraftRestricted, showQueuedSend } from './chat-transcript.js';
 
 test('a snapshot arriving during a delta batch does not duplicate buffered text or reopen a terminal', () => {
   const snapshot: AskMessage = { id: 'reply', role: 'lucid', text: 'one two', state: 'streaming', lastSeq: 2 };
@@ -58,6 +58,19 @@ test('queue steering still rejects pending, held, approved handoff and empty mes
     { ...reply!, blockedBy: 'interrupted-turn' },
     { ...reply!, agentHandoff: { kind: 'team-request' } as NonNullable<AskMessage['agentHandoff']> },
   ]) assert.equal(canSteerQueued([prompt!, changed], 'photo'), false);
+});
+
+test('the phone queues hide actions according to the daemon receipt', () => {
+  const [prompt, reply] = pending('next');
+  assert.equal(showQueuedSend(reply!), true);
+  assert.equal(queuedDraftRestricted([prompt!, reply!], 'next'), false);
+  for (const separateTurn of ['scheduled-task', 'team-request', 'linked-continuation', 'reply', 'files', 'video'] as const) {
+    const restricted = { ...reply!, separateTurn };
+    const messages = [prompt!, restricted];
+    assert.equal(showQueuedSend(restricted), false, separateTurn);
+    assert.equal(canSteerQueued(messages, 'next'), false, separateTurn);
+    assert.equal(queuedDraftRestricted(messages, 'next'), separateTurn !== 'files', separateTurn);
+  }
 });
 
 test('idle delivery stays in chat across reconnects, failures and completion without claiming to be active', () => {

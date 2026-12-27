@@ -206,7 +206,8 @@ test('queued work survives a daemon restart without replaying the completed pred
     q.enqueue(a);
     q.enqueue(b);
     await until(() => f.calls.length === 1);
-    await assert.rejects(q.control(b.id, 'steer', a.id), /Attachments/);
+    assert.equal(f.logs.read(b.id).frames[1]?.separateTurn, 'files');
+    await assert.rejects(q.control(b.id, 'steer', a.id), /separate turn with its attachments/);
     q.stop();
     gate.resolve();
     await until(() => f.logs.read(a.id).terminated);
@@ -605,7 +606,7 @@ test('uploaded file references survive restart and cannot be stripped by text-on
     q.enqueue(a); q.enqueue(b);
     await until(() => f.calls.length === 1);
     assert.throws(() => q.draft(b.id), /mobile/);
-    await assert.rejects(q.control(b.id, 'steer', a.id), /Attachments/);
+    await assert.rejects(q.control(b.id, 'steer', a.id), /separate turn with its attachments/);
     q.stop(); gate.resolve();
     await until(() => f.logs.read(a.id).terminated);
     f.create().wake();
@@ -635,6 +636,7 @@ test('queued replies retain their references and cannot become plain-text steeri
     b.replyTo = { version: 1, conversationId: 'saved', messageId: a.id, kind: 'prompt', revision: 'a'.repeat(64) };
     f.gates.set(a.id, gate); q.enqueue(a); q.enqueue(b);
     await until(() => f.calls.length === 1);
+    assert.equal(f.logs.read(b.id).frames[1]?.separateTurn, 'reply');
     assert.throws(() => q.draft(b.id, true), /reference/);
     await assert.rejects(q.control(b.id, 'steer', a.id), /separate turn/);
     gate.resolve(); await until(() => f.calls.length === 2);
@@ -936,6 +938,9 @@ test('a scheduled task can be cancelled while queued and keeps its saved assignm
     f.gates.set(running.id, gate);
     queue.enqueue(running);
     queue.enqueue(scheduled);
+    assert.equal(f.logs.read(scheduled.id).frames[1]?.separateTurn, 'scheduled-task');
+    queue.confirm(scheduled.id);
+    assert.equal(f.logs.read(scheduled.id).frames.at(-1)?.separateTurn, 'scheduled-task');
     await until(() => f.calls.length === 1);
     assert.throws(() => queue.draft(scheduled.id), /saved assignment/);
     await assert.rejects(queue.control(scheduled.id, 'steer', running.id), /separate turn/);
@@ -944,6 +949,18 @@ test('a scheduled task can be cancelled while queued and keeps its saved assignm
     await until(() => f.logs.read(running.id).terminated);
     assert.equal(f.calls.length, 1);
   } finally { gate.resolve(); f.close(); }
+});
+
+test('queued videos keep their turn and cannot be withdrawn as a computer draft', async () => {
+  const f = fixture(new WorkAdmission());
+  try {
+    const queue = f.create();
+    const video = { ...request(), videos: [uuidv7()] };
+    queue.enqueue(video);
+    assert.equal(f.logs.read(video.id).frames[1]?.separateTurn, 'video');
+    assert.throws(() => queue.draft(video.id, true, true), /video attachment/);
+    await assert.rejects(queue.control(video.id, 'steer'), /separate turn with its attachments/);
+  } finally { f.close(); }
 });
 
 test('restarting with a changed origin or a new lock keeps the saved prompt out of the provider', async t => {
@@ -1290,6 +1307,7 @@ test('reorder keeps teammate approvals and invalid linked senders protected', ()
     const q = f.create(), a = request(), b = request(a.id);
     q.enqueue(a);
     q.enqueue({ ...b, agentContinuationOf: uuidv7() });
+    assert.equal(f.logs.read(b.id).frames[1]?.separateTurn, 'linked-continuation');
     assert.throws(() => q.reorder(a.id, [a.id, b.id]), /cannot be reordered/);
 
     const workerId = uuidv7(), person = { id: uuidv7(), name: 'Owner', handle: null, avatarUrl: null };
@@ -1301,6 +1319,7 @@ test('reorder keeps teammate approvals and invalid linked senders protected', ()
       target: { workerId, mode: 'worktree', conversationRevision: '0', expectedBranch: 'feature' },
     } });
     q.enqueue(human);
+    assert.equal(f.logs.read(team.id).frames[1]?.separateTurn, 'team-request');
     assert.throws(() => q.reorder(human.id, [team.id, human.id], team.id), /cannot be reordered/);
   } finally { f.close(); }
 });

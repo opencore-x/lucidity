@@ -1,5 +1,6 @@
 export * from './worktreePlan.js';
 export * from './files.js';
+export * from './queued-turn.js';
 export * from './dayPlanning.js';
 export * from './workspaces.js';
 export * from './conversationSearch.js';

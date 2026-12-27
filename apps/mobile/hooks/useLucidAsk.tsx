@@ -1,4 +1,4 @@
-import { withAttachment, withDecisions, type ChatAttachment, type DecisionSet, type ProviderFailure } from '@lucidity/shared';
+import { withAttachment, withDecisions, type ChatAttachment, type DecisionSet, type ProviderFailure, type SeparateTurnReason } from '@lucidity/shared';
 import type { RetryNotice } from '@/lib/retryStatus';
 import { hasSavedReplyOutcome, hasTurnBody, needsReplyRecovery, restoreCachedTurn, settleReplyRecovery } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
@@ -144,6 +144,7 @@ export interface AskMessage {
   waiting?: boolean;
   /** The turn only waits on a background job: what that means for this reply or queued message. */
   jobWait?: string;
+  separateTurn?: SeparateTurnReason;
   /** Keep an idle submission in chat while delivery and startup are pending. */
   submittedWhileIdle?: boolean;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
@@ -703,6 +704,7 @@ function useLucidAskState() {
             paused: held?.paused,
             waiting: held?.waiting,
             jobWait: held?.jobWait,
+            separateTurn: held?.separateTurn,
             lastSeq: seq ?? m.lastSeq,
           }));
         },

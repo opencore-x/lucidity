@@ -2597,6 +2597,29 @@ test('rejected queued steering preserves order and releases the action lock for 
   } finally { await f.close(); }
 });
 
+test('the queued row restriction blocks stale send and edit while leaving removal available', async () => {
+  const f = await fixture();
+  try {
+    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    await d.workbench.call('send', { workspaceId, text: 'Current work' });
+    await d.workbench.call('send', { workspaceId, text: 'Review overnight dependency updates' });
+    await until(() => d.current().queue.length === 1);
+    const promptId = d.current().queue[0]!.id;
+    f.append(promptId, { type: 'queue_state', state: 'queued', separateTurn: 'scheduled-task' });
+    await until(() => d.current().queue[0]?.separateTurn === 'scheduled-task');
+
+    await assert.rejects(d.workbench.call('steerQueued', { workspaceId, promptId }), /stay queued/);
+    await assert.rejects(d.workbench.call('editQueued', { workspaceId, promptId }), /leave this message queued/);
+    assert.deepEqual(f.requests.filter(request => request.kind === 'queue-control'), []);
+    assert.equal(d.current().queue[0]?.id, promptId);
+
+    await d.workbench.call('dropQueued', { workspaceId, promptId });
+    assert.equal(d.current().queue.length, 0);
+  } finally { await f.close(); }
+});
+
 test('linked reply state disables queued steering and a stale click leaves the message queued once', async () => {
   const f = await fixture();
   try {

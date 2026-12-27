@@ -1,5 +1,5 @@
 import type { BackgroundRelease } from '@lucidity/runtime';
-import { isOrdinaryCodeTraceRequest } from '@lucidity/shared';
+import { isOrdinaryCodeTraceRequest, separateTurnBlocksDraft, separateTurnMessage, type SeparateTurnReason } from '@lucidity/shared';
 import { daemonCodeTrace } from '../codeTurnTrace.js';
 import {
   mkdirSync,
@@ -29,6 +29,24 @@ export class QueuedSteeringUnavailable extends Error {
 function linkedReply(request: Request | undefined) {
   return request?.kind === 'code' && !!request.agentContinuationOf;
 }
+
+function separateTurn(request: Request): SeparateTurnReason | undefined {
+  if (request.kind !== 'code') return undefined;
+  if (request.scheduledTaskId) return 'scheduled-task';
+  if (request.teamRequest) return 'team-request';
+  if (request.agentContinuationOf) return 'linked-continuation';
+  if (request.replyTo) return 'reply';
+  if (request.videos?.length) return 'video';
+  if (request.files?.length || request.uploadedFiles?.length) return 'files';
+}
+
+const draftRefusal: Record<Exclude<SeparateTurnReason, 'files'>, string> = {
+  'scheduled-task': 'Scheduled tasks use the saved assignment. Cancel the run to change it.',
+  'team-request': 'Approved teammate requests cannot be edited. Cancel it and ask for a new request.',
+  'linked-continuation': 'Linked continuations cannot be edited. Cancel it and send a new message.',
+  reply: 'This reply keeps a reference to an earlier message. Cancel it and reply again to edit it.',
+  video: 'Edit this message on mobile to keep its video attachment.',
+};
 
 // A scheduling lane can serialize more than one conversation.
 function sameConversation(a: Request, b: (CodeScope & { kind: 'code' }) | { kind: 'ask' }) {
@@ -371,6 +389,7 @@ export class DurableTurnQueue {
     this.wake();
   }
   private queueState(entry: Entry, position?: number) {
+    const restriction = waitingSlot(entry) ? separateTurn(entry.request) : undefined;
     const holder = this.holding(entry) ? entry : this.heldAhead(entry);
     const job = entry.state === 'queued' ? this.jobAhead(entry) : undefined;
     const behind = job && entry.request.kind === 'code' ? this.behindJob(job, this.waitingCode(entry.request)[0]!).reason : undefined;
@@ -379,6 +398,7 @@ export class DurableTurnQueue {
       state: entry.state === 'running' ? 'running' : 'queued',
       ...(entry.state === 'running' && linkedReply(entry.request) ? { steeringBlocked: 'linked-reply' as const } : {}),
       ...(position === undefined ? {} : { queuePosition: position }),
+      ...(restriction ? { separateTurn: restriction } : {}),
       paused: this.paused(entry.request),
       ...(entry.request.kind === 'code' ? { batch: this.batchView(turnLane(entry.request)) } : {}),
       ...(entry.state === 'running' && this.waits.has(entry.request.id)
@@ -492,7 +512,9 @@ export class DurableTurnQueue {
     const lost = request.kind === 'code' ? this.lostBefore(queued) : undefined;
     const entry = lost ? this.afterLoss(queued, lost) : queued;
     const position = request.kind === 'code' ? this.waitingCode(request).length : undefined;
-    const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments, position);
+    const accepted = this.deps.logs.runtime.accept(request, entry, uploadedImages, uploadedFiles, attachments, {
+      queuePosition: position, separateTurn: separateTurn(request),
+    });
     this.remember(entry);
     for (const frame of accepted.frames) this.deps.sendRaw(frame);
     if (lost) this.pauseForLoss(turnLane(request));
@@ -792,18 +814,14 @@ export class DurableTurnQueue {
   }
   draft(id: string, includeFiles = false, includeUploadedFiles = false) {
     const entry = this.entries.get(id);
-    if (entry?.request.kind === 'code' && entry.request.scheduledTaskId)
-      throw new Error('Scheduled tasks use the saved assignment. Cancel the run to change it.');
-    if (entry?.request.kind === 'code' && entry.request.teamRequest)
-      throw new Error('Approved teammate requests cannot be edited. Cancel it and ask for a new request.');
-    if (entry?.request.kind === 'code' && entry.request.agentContinuationOf)
-      throw new Error('Linked continuations cannot be edited. Cancel it and send a new message.');
     const rejected = entry?.state === 'failed' && entry.failure?.code === ACCOUNT_POLICY && entry.request.senderKind === 'human';
     if (!entry || (!rejected && entry.state !== 'queued' && entry.state !== 'held'))
       throw new Error('This message has already started or left the queue.');
-    if (entry.request.kind === 'code' && entry.request.replyTo)
-      throw new Error('This reply keeps a reference to an earlier message. Cancel it and reply again to edit it.');
-    if (entry.request.videos?.length || (!includeFiles && entry.request.kind === 'code' && entry.request.files?.length) || (!includeUploadedFiles && entry.request.uploadedFiles?.length))
+    const restriction = separateTurn(entry.request);
+    if (restriction && separateTurnBlocksDraft(restriction))
+      throw new Error(draftRefusal[restriction]);
+    if ((!includeFiles && entry.request.kind === 'code' && entry.request.files?.length) ||
+        (!includeUploadedFiles && entry.request.uploadedFiles?.length) || entry.request.videos?.length)
       throw new Error('Edit this message on mobile to keep its video or document attachments.');
     return { text: entry.request.kind === 'code' && entry.request.imageOnly ? '' : entry.request.prompt, images: this.deps.logs.runtime.images(entry.request),
       ...(entry.request.uploadedFiles?.length ? { uploadedFiles: entry.request.uploadedFiles } : {}),
@@ -930,17 +948,9 @@ export class DurableTurnQueue {
       throw new Error('This message has already started or left the queue.');
     }
     if (action === 'steer') {
-      if (entry.request.kind === 'code' && entry.request.scheduledTaskId)
-        throw new Error('Scheduled tasks must run as a separate turn.');
-      if (entry.request.kind === 'code' && entry.request.teamRequest)
-        throw new Error('Approved teammate requests must run as a separate turn.');
-      if (entry.request.kind === 'code' && entry.request.agentContinuationOf)
-        throw new Error('Linked continuations must run as a separate turn.');
-      if (entry.request.kind === 'code' && entry.request.replyTo)
-        throw new Error('Replies to earlier messages must run as a separate turn.');
+      const restriction = separateTurn(entry.request);
+      if (restriction) throw new Error(separateTurnMessage(restriction));
       if (entry.state === 'held') throw new Error('Review the interrupted turn before using this follow-up.');
-      if (entry.request.kind === 'code' && (entry.request.videos?.length || entry.request.files?.length || entry.request.uploadedFiles?.length))
-        throw new Error('Attachments must run as a separate turn.');
       if (!activeId || !this.deps.steer)
         throw new Error('There is no active turn to influence.');
       const active = this.entries.get(activeId);

@@ -5,10 +5,11 @@ import { MenuView, type MenuAction } from '@expo/ui/community/menu';
 import { ArrowUp, Pencil, Trash2 } from '@/components/TaskSheet/taskSheetIcons.android';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { useVisibleQueue } from '@/hooks/useVisibleQueue';
-import { queueSummary } from '@/lib/chat-transcript';
+import { queueSummary, queuedDraftRestricted, showQueuedSend } from '@/lib/chat-transcript';
 import { SfIcon } from '@/lib/icons/sfToLucide';
 import { ANDROID_ACCENT, SURFACES } from '@/lib/androidTheme';
 import { COLORS } from '@/lib/theme';
+import { separateTurnLabel } from '@lucidity/shared';
 import { streamingTurnOf, promptFor, attachmentCountFor, canSteerQueued, useQueuedActions } from './lucidChatShared';
 
 /** Pending messages only; the ongoing response stays in the transcript. */
@@ -103,7 +104,7 @@ export function QueueStrip({
             const attachmentLabel = `${attachments} ${attachments === 1 ? 'attachment' : 'attachments'}`;
             const canChange = pending === null && message.state === 'queued';
             const actions: MenuAction[] = [
-              ...(onEdit && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request'
+              ...(onEdit && !queuedDraftRestricted(messages, message.id)
                 ? [
                     {
                       id: 'edit',
@@ -116,7 +117,7 @@ export function QueueStrip({
               ...(onRetry && message.outbox?.failed
                 ? [{ id: 'retry', title: 'Try again', attributes: { disabled: pending !== null } }]
                 : []),
-              ...(onSteer && !message.outbox && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request'
+              ...(onSteer && showQueuedSend(message)
                 ? [
                     {
                       id: 'send',
@@ -163,6 +164,9 @@ export function QueueStrip({
                       style={{ fontSize: 14, color: COLORS[scheme].foreground }}>
                       {promptFor(messages, message.id)}
                     </Text>
+                    {message.separateTurn ? (
+                      <Text style={{ fontSize: 12, color: muted }}>{separateTurnLabel(message.separateTurn)}</Text>
+                    ) : null}
                     {message.blockedBy ? (
                       <Text style={{ fontSize: 12, color: muted }}>
                         Held for review of the interrupted turn
@@ -185,7 +189,7 @@ export function QueueStrip({
                       onPressAction={({ nativeEvent: { event } }) => {
                         if (event === 'send' && canSend) void run('send', message.id);
                         if (event === 'retry') void run('retry', message.id);
-                        if ((event === 'edit' || event === 'remove') && canChange)
+                        if (canChange && (event === 'remove' || (event === 'edit' && !queuedDraftRestricted(messages, message.id))))
                           void run(event, message.id);
                       }}>
                       <View
