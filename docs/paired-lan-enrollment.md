@@ -66,9 +66,19 @@ A history reply carries the newest page and the cursor for older turns, on LAN a
 
 The saved enrollment is not restored when the app is relaunched offline, because the selection needs the pairing from the control plane first.
 
+### Desktop on macOS
+
+The key owner is a small helper, `apps/desktop/native/paired-lan/main.swift`, compiled together with the iOS module's enrollment checks, selector, pinned TLS and discovery sources, so both platforms apply the same rules. `pairedLanHelper` in Desktop's main process runs it as a child and speaks JSON lines on its stdin and stdout. It offers no socket or other way in.
+
+Each enrollment gets a P-256 key generated in the Secure Enclave and held only in the helper's memory. It cannot be exported, is never written to disk or a keychain, and is gone when the helper exits. A relaunched Desktop enrolls again, which matches the phone, since a saved enrollment is not restored offline there either. Nothing here needs an entitlement, a keychain access group or a provisioning profile, so the Developer ID build can use it. A Mac without a Secure Enclave (an Intel Mac without T2) and macOS before 12.3 have no Wi-Fi route and use the relay. There is no software key fallback.
+
+Keeping a key across restarts, which a longer offline lease might ask for, would need a different design: a permanent Secure Enclave key needs a keychain access group entitlement with an embedded Developer ID provisioning profile.
+
+Build the helper with `node scripts/build-paired-lan-helper.mjs` from `apps/desktop`. `scripts/offline-desktop/pairedLanHelper.test.ts` runs it against the real issuer and listener on loopback. It is not packaged into the app yet.
+
 ### Still to do
 
-The Android bridge needs the same operations over `PairedLanAndroidIdentity`. Desktop still needs a platform TLS identity provider for the non-exportable key, since the existing Desktop Node adapter takes a JS key. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
+The Android bridge needs the same operations over `PairedLanAndroidIdentity`. Desktop has its key owner but nothing enrolls or reads with it yet, and `startDesktopPairedLanReads` still takes a JS key. Windows has no key owner. Verify native custody, endpoint discovery and physical-device cancellation before activating any route.
 
 No write lease is issued by this control plane. A write requires a separate verified authority bound to the current controller generation through `CodeWriteAuthority`. Without that authority the daemon denies the write.
 
