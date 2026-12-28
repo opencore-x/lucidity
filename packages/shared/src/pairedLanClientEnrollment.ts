@@ -1,7 +1,7 @@
 import { samePairedLanScope } from './pairedLanReads.js';
 import {
   LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_CLOCK_SKEW_MS,
-  PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS, PAIRED_LAN_RENEW_AFTER_MS, grantsLanRead, lanProofMessage, sameLanPair, sameLanRead,
+  PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS, PAIRED_LAN_RENEW_AFTER_MS, grantsLanRead, lanProofMessage, sameLanPair, sameLanRead, sameLanWrite,
 } from './pairedLanEnrollment.js';
 import { pairedLanControlClient, type LanControlIdentity } from './pairedLanControlClient.js';
 
@@ -14,11 +14,12 @@ export type LanClientSelection = Readonly<{
   daemonRelease: string;
   release: string;
   read: LanOffer['read'];
+  write?: LanOffer['write'];
   identity: LanControlIdentity;
 }>;
 
 type PreparedKey = Readonly<{ handle: string; publicKey: string }>;
-export type InstalledLanEnrollment = { handle: string; enrollment: LanEnrollment };
+export type InstalledLanEnrollment = { handle: string; enrollment: LanEnrollment; askedWrite?: LanOffer['write'] };
 
 /** The platform implementation owns non-exportable keys, cert validation and
  * an atomic revision-checked install/retire policy. Only public data leaves it. */
@@ -68,7 +69,7 @@ export function pairedLanClientEnrollment(options: {
       current.identity.installationProof === selection.identity.installationProof &&
       samePairedLanScope(current.scope, selection.scope) && current.generation === selection.generation &&
       current.release === selection.release && current.daemonRelease === selection.daemonRelease &&
-      sameLanRead(current.read, selection.read);
+      sameLanRead(current.read, selection.read) && sameLanWrite(current.write, selection.write);
   };
   const wait = options.wait ?? ((ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -89,7 +90,7 @@ export function pairedLanClientEnrollment(options: {
     const { lease } = parsed.data;
     if (!grantsLanRead(selection.read, lease.read) || lease.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS || lease.expiresAt <= now() ||
         lease.expiresAt - lease.issuedAt > PAIRED_LAN_LEASE_MS) return;
-    return { handle: saved.handle, enrollment: parsed.data };
+    return { handle: saved.handle, enrollment: parsed.data, ...(saved.askedWrite ? { askedWrite: saved.askedWrite } : {}) };
   }
 
   let running: { revision: string; controller: AbortController; task: Promise<void> } | undefined;
@@ -122,19 +123,26 @@ export function pairedLanClientEnrollment(options: {
         }
         if (!valid()) return;
         const { issuedAt, expiresAt } = saved.enrollment.lease;
-        if (status.status !== 204 || (now() < issuedAt + PAIRED_LAN_RENEW_AFTER_MS && expiresAt > now() + 60_000)) return;
+        if (status.status !== 204 || ((!selection.write || sameLanWrite(selection.write, saved.askedWrite)) &&
+            now() < issuedAt + PAIRED_LAN_RENEW_AFTER_MS && expiresAt > now() + 60_000)) return;
       }
       const key = await store.prepare(revision);
       let installed = false;
       try {
         if (!valid()) return;
-        const offer = LanOffer.parse({ computerId: selection.scope.computerId, release: selection.release,
-          read: selection.read, publicKey: key.publicKey });
-        const response = await control(identity, '', 'POST', signal, offer);
+        const readOnly = { computerId: selection.scope.computerId, release: selection.release,
+          read: selection.read, publicKey: key.publicKey };
+        let offer = LanOffer.parse({ ...readOnly, ...(selection.write ? { write: selection.write } : {}) });
+        let response = await control(identity, '', 'POST', signal, offer);
+        if (valid() && response.status === 400 && offer.write) {
+          offer = readOnly;
+          response = await control(identity, '', 'POST', signal, offer);
+        }
         if (!valid() || response.status !== 201) return;
         const challenge = LanChallenge.parse(await response.json());
         if (!valid() || !selected(selection, challenge.pair) || challenge.offer.computerId !== offer.computerId ||
             challenge.offer.release !== offer.release || !sameLanRead(challenge.offer.read, offer.read) ||
+            (challenge.offer.write && (!challenge.controllerDeviceId || !sameLanWrite(challenge.offer.write, offer.write))) ||
             challenge.offer.publicKey !== key.publicKey || challenge.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS ||
             challenge.deadline <= now() || challenge.deadline - challenge.issuedAt !== PAIRED_LAN_ENROLLMENT_WINDOW_MS) return;
         const proof = LanProof.parse({ signature: await store.sign(revision, key.handle, lanProofMessage(challenge)) });
@@ -149,7 +157,8 @@ export function pairedLanClientEnrollment(options: {
             const enrollment = LanEnrollment.parse(await result.json());
             const { lease } = enrollment;
             if (valid() && sameLanPair(enrollment.pair, challenge.pair) && lease.id === challenge.id &&
-                grantsLanRead(selection.read, lease.read) && lease.issuedAt === challenge.issuedAt &&
+                grantsLanRead(selection.read, lease.read) && (!lease.write || sameLanWrite(lease.write, challenge.offer.write)) &&
+                lease.issuedAt === challenge.issuedAt &&
                 lease.expiresAt <= challenge.issuedAt + PAIRED_LAN_LEASE_MS && lease.expiresAt > now()) {
               installed = await store.install(revision, key.handle, enrollment, signal);
             }
