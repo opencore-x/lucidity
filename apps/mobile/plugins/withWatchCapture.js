@@ -8,7 +8,7 @@ const COMPLICATION = 'LucidityWatchComplications';
 
 function configureWatchProject(
   project,
-  { platformRoot, projectRoot, bundleIdentifier, team, version, buildNumber }
+  { platformRoot, projectRoot, bundleIdentifier, team, version, buildNumber, displayName }
 ) {
   const destination = path.join(platformRoot, TARGET);
   fs.mkdirSync(destination, { recursive: true });
@@ -25,7 +25,7 @@ function configureWatchProject(
   fs.writeFileSync(
     path.join(destination, 'Info.plist'),
     plist.default.build({
-      CFBundleDisplayName: 'Lucidity',
+      CFBundleDisplayName: displayName,
       CFBundleName: '$(PRODUCT_NAME)',
       CFBundleExecutable: '$(EXECUTABLE_NAME)',
       CFBundleIdentifier: '$(PRODUCT_BUNDLE_IDENTIFIER)',
@@ -118,20 +118,20 @@ function configureWatchProject(
     });
   }
   configureComplication(project, {
-    platformRoot, projectRoot, bundleIdentifier, team, version, buildNumber, watchTargetId: targetId,
+    platformRoot, projectRoot, bundleIdentifier, team, version, buildNumber, displayName, watchTargetId: targetId,
   });
   return targetId;
 }
 
 function configureComplication(project, {
-  platformRoot, projectRoot, bundleIdentifier, team, version, buildNumber, watchTargetId,
+  platformRoot, projectRoot, bundleIdentifier, team, version, buildNumber, displayName, watchTargetId,
 }) {
   const destination = path.join(platformRoot, COMPLICATION);
   fs.mkdirSync(destination, { recursive: true });
   fs.copyFileSync(path.join(projectRoot, 'watch/Complications/CaptureComplication.swift'),
     path.join(destination, 'CaptureComplication.swift'));
   fs.writeFileSync(path.join(destination, 'Info.plist'), plist.default.build({
-    CFBundleDisplayName: 'Lucidity',
+    CFBundleDisplayName: displayName,
     CFBundleName: '$(PRODUCT_NAME)',
     CFBundleExecutable: '$(EXECUTABLE_NAME)',
     CFBundleIdentifier: '$(PRODUCT_BUNDLE_IDENTIFIER)',
@@ -186,7 +186,7 @@ function configureComplication(project, {
   }
 }
 
-const withWatchCapture = (config) => {
+const withWatchCapture = (config, { displayName }) => {
   const appExtensions = config.extra?.eas?.build?.experimental?.ios?.appExtensions ?? [];
   config.extra = {
     ...config.extra,
@@ -224,6 +224,7 @@ const withWatchCapture = (config) => {
       team: config.ios.appleTeamId,
       version: config.version,
       buildNumber: config.ios.buildNumber,
+      displayName,
     });
     return config;
   });

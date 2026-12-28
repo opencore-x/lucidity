@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Laptop, LoaderCircle, Monitor, TriangleAlert } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import type { DaemonSetupState } from '../src/daemonSetup';
+import { desktopDisplayName } from '../src/applicationIdentity';
 import { canChangePairing, computerPlatform, keepsDesktopOpen, migrateDesktopPairing, pairingKey, readPairing, readyComputer, sameComputerName, verifiedLocalComputer } from '../src/onboarding';
 import { DesktopShell } from './DesktopShell';
 import { BrandMark } from './BrandMark';
@@ -160,8 +161,8 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
   }, [waiting, expired]);
   const recheck = () => setExpired(false);
   const timeoutMessage = registering ? 'This computer connected, but its background service hasn’t finished starting.'
-    : awaitingCompatibility ? 'Lucidity couldn’t confirm compatibility. Check your connection and try again.'
-    : 'Lucidity couldn’t confirm the connection. Check your network and try again.';
+    : awaitingCompatibility ? `${desktopDisplayName} couldn’t confirm compatibility. Check your connection and try again.`
+    : `${desktopDisplayName} couldn’t confirm the connection. Check your network and try again.`;
   const failedLocal = !starting && !local?.running && (setupError || failedRestore || (!!local && (!local.available || !!local.message)));
   const setupFailure = (local?.message || (failedRestore ? info?.message : undefined))?.replace(' You can explore Lucidity and finish setup after updating the app.', '');
   const showingSetup = verified || starting || !!local || !!switched || !!info && (info.status === 'preparing' || info.status === 'checking');
@@ -169,7 +170,7 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
   const title = needsSignIn ? 'Sign in again'
     : !connection.connected ? 'This computer is offline'
     : waiting && expired ? 'Connection not confirmed'
-    : incompatible ? 'Update Lucidity to continue'
+    : incompatible ? `Update ${desktopDisplayName} to continue`
     : registering && !failedLocal ? 'Starting the background service'
     : awaitingCompatibility && !failedLocal ? (connection.compatibility === 'updating' ? 'Updating your computer' : 'Checking compatibility')
     : changing ? (preparing ? 'Preparing this computer' : confirm ? 'Checking the switch' : 'Checking your computer')
@@ -186,39 +187,39 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
   const clearChoice = () => { setConfirm(undefined); setSelected(undefined); setReviewChanged(false); setDifferentComputer(false); };
   const keepPaired = (id: string) => { onChoose(); setReviewChanged(false); setSelected(id); };
   return <main className="onboarding" aria-label="Computer setup">
-    <aside className="onboarding-story"><div className="onboarding-brand"><BrandMark size={32} /><span>Lucidity</span></div></aside>
+    <aside className="onboarding-story"><div className="onboarding-brand"><BrandMark size={32} /><span>{desktopDisplayName}</span></div></aside>
     <section className="onboarding-panel">
       <div className="onboarding-content">
         <h2 ref={heading} tabIndex={-1}>{oldConnection && !changing && !stale && <TriangleAlert aria-hidden="true" />} {title}</h2>
-        {needsSignIn ? <><p role="alert">Lucidity couldn’t verify your session. Sign in again to finish connecting this computer.</p>
+        {needsSignIn ? <><p role="alert">{desktopDisplayName} couldn’t verify your session. Sign in again to finish connecting this computer.</p>
           <div className="onboarding-actions"><PairingSignIn /></div></>
-          : !connection.connected ? <p role="status">Check your internet connection. Lucidity will reconnect automatically.</p>
+          : !connection.connected ? <p role="status">Check your internet connection. {desktopDisplayName} will reconnect automatically.</p>
           : waiting && expired ? <><p role="alert">{timeoutMessage}</p>
             <button className="primary-button" onClick={recheck}>Check again</button></>
           : incompatible ? <><p className="onboarding-lead">{connection.message || 'An update is required to connect.'}</p><SoftwareUpdateSetting /></>
           : registering && !failedLocal ? <p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" />
             Waiting for this computer to finish starting. First setup can take a few minutes.</p>
           : awaitingCompatibility && !failedLocal ? <p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" />
-            {connection.compatibility === 'updating' ? 'Lucidity will open when the update finishes.' : 'Checking that Lucidity Build can work with your paired computer.'}</p>
+            {connection.compatibility === 'updating' ? `${desktopDisplayName} will open when the update finishes.` : `Checking that ${desktopDisplayName} can work with your paired computer.`}</p>
           : changing ? <p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" />{preparing && confirm
           ? 'Checking the new connection before disconnecting your paired computer.'
           : preparing ? 'Starting the background service. First setup can take a few minutes.'
-          : 'Checking which computer is paired. Lucidity will retry this check automatically.'}</p>
+          : `Checking which computer is paired. ${desktopDisplayName} will retry this check automatically.`}</p>
           : stale || reviewChanged ? <><p className="onboarding-lead">Review the current pairing before deciding what to disconnect.</p><button className="primary-button" onClick={() => { clearChoice(); void pairing.read(); }}>Review connection</button></>
           : oldConnection ? <>
             <ComputerRow name={oldConnection.name} detail={matchingName ? 'Previous connection' : 'Paired computer'} will="disconnect" />
             <ComputerRow name={localName} detail={['This computer', os].filter(Boolean).join(' · ')} will="connect" />
-            {matchingName && <p>Lucidity couldn’t verify that the previous connection belongs to this PC.</p>}
-            <p>Lucidity will lose remote access {matchingName ? 'through that pairing' : `to ${oldConnection.name}`}. Files and repositories stay on their current computer.</p>
+            {matchingName && <p>{desktopDisplayName} couldn’t verify that the previous connection belongs to this PC.</p>}
+            <p>{desktopDisplayName} will lose remote access {matchingName ? 'through that pairing' : `to ${oldConnection.name}`}. Files and repositories stay on their current computer.</p>
             <PairingWarnings info={info?.computerId === confirm ? info : undefined} refresh={() => void pairing.read()} />
             {info?.status === 'failed' && <p role="alert">{info.message || 'Couldn’t verify the new connection. Check your internet connection and try again.'}</p>}
             <div className="onboarding-actions"><button autoFocus className="quiet-button" onClick={clearChoice}>Cancel</button>
               <button className="danger-button" disabled={needsSignIn || info?.activeWork || !canChangePairing(connection, info, oldConnection.id)}
                 onClick={() => void pairing.change('switchComputer', oldConnection.id, oldConnection.pairedAt)}>{info?.status === 'failed' ? 'Try again' : 'Disconnect and switch'}</button></div>
           </> : willWait ? <><ComputerRow name={paired!.name} detail={lastOnline} />
-            <p role="status">Lucidity will reconnect automatically when this computer is back online.</p>
+            <p role="status">{desktopDisplayName} will reconnect automatically when this computer is back online.</p>
             <button className="quiet-button" onClick={clearChoice}><ArrowLeft size={14} /> Back</button></>
-          : failedLocal ? <><p role="alert">{setupError ? 'Lucidity couldn’t confirm setup. Review the connection and try again.' : setupFailure || 'Computer setup is unavailable.'}</p>
+          : failedLocal ? <><p role="alert">{setupError ? `${desktopDisplayName} couldn’t confirm setup. Review the connection and try again.` : setupFailure || 'Computer setup is unavailable.'}</p>
             {(paired && !verified || setupError) ? <button className="primary-button" onClick={() => { setLocal(undefined); setSetupError(false); void pairing.read(); }}>Review connection</button>
               : <button className="primary-button" disabled={needsSignIn || !connection.connected || (paired !== null && !verified)} onClick={() => void start(verified ? paired?.id : undefined)}>Try again</button>}
             {local?.available === false && <SoftwareUpdateSetting />}</>
@@ -226,7 +227,7 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
             {(!(verified || restoring) || showRestore) && <p className="computer-setup-status" role="status"><LoaderCircle aria-hidden="true" />{verified || restoring ? 'Restoring your connection on this computer…' : 'First setup can take a few minutes. Code opens when the connection is ready.'}</p>}</>
           : !info || paired === undefined ? <p role="status">Checking your computer…</p>
           : paired && !matchingName ? <>
-            <p className="onboarding-lead">Choose where Lucidity will run.</p>
+            <p className="onboarding-lead">Choose where {desktopDisplayName} will run.</p>
             <div className="onboarding-options">
               <button className="option-card" disabled={!canChooseLocal} onClick={launch}>
                 <span className="option-card-icon" aria-hidden="true"><Laptop size={34} /><ArrowRight size={16} /></span>
@@ -239,9 +240,9 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
                   <small>{connection.presence?.daemonConnected ? 'Online' : 'Offline'}{!connection.presence?.daemonConnected && lastOnline ? ` · ${lastOnline}` : ''}</small></span>
               </button>
             </div>
-            <p>Lucidity reconnects automatically to the computer you keep paired. You’ll confirm before switching.</p>
+            <p>{desktopDisplayName} reconnects automatically to the computer you keep paired. You’ll confirm before switching.</p>
           </> : <>
-            {matchingName ? <p>Your account already has a computer with this name. It may be this PC.</p> : <p>Connect this computer to finish setting up Lucidity.</p>}
+            {matchingName ? <p>Your account already has a computer with this name. It may be this PC.</p> : <p>Connect this computer to finish setting up {desktopDisplayName}.</p>}
             <ComputerRow name={localName} detail={['This computer', os].filter(Boolean).join(' · ')} />
             {matchingName && <p className="onboarding-disconnect"><TriangleAlert size={15} aria-hidden="true" /> Disconnects the earlier connection{lastOnline ? ` · ${lastOnline}` : ''}</p>}
             <div className="onboarding-actions">
@@ -249,7 +250,7 @@ export function Onboarding({ connection, onChoose, onFinish }: { connection: Con
               {matchingName && <button className="quiet-button" aria-expanded={differentComputer} onClick={() => setDifferentComputer(value => !value)}>These are different computers</button>}
             </div>
             {matchingName && differentComputer && <div className="onboarding-existing-option">
-              <p>If the saved connection belongs to another computer, you can keep using it. Lucidity will reconnect when it’s available.</p>
+              <p>If the saved connection belongs to another computer, you can keep using it. {desktopDisplayName} will reconnect when it’s available.</p>
               <button className="quiet-button" onClick={() => keepPaired(paired!.id)}>Use existing connection</button>
             </div>}
           </>}
