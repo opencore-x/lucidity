@@ -416,9 +416,11 @@ class PairedLanReadsModule : Module() {
       "paired-lan-probe" -> matchesScope(envelope.getJSONObject("scope"), expected)
       "paired-lan-read" -> {
         val request = envelope.getJSONObject("request")
-        matchesScope(envelope.getJSONObject("binding").getJSONObject("scope"), expected) &&
-          (request.optString("kind") == "getConfig" ||
-            (request.optString("kind") == "workspaces" && request.optJSONObject("command")?.optString("action") == "history"))
+        matchesScope(envelope.getJSONObject("binding").getJSONObject("scope"), expected) && when (request.optString("kind")) {
+          "getConfig", "discoverWorkspaces" -> true
+          "workspaces" -> request.optJSONObject("command")?.optString("action") == "history"
+          else -> false
+        }
       }
       else -> false
     }
