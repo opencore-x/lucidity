@@ -41,15 +41,23 @@ try {
   const read = name => readFileSync(join(directory, name));
   const options = name => ({ key: read(name + '.key'), cert: read(name + '.pem'), ca: read('ca.pem'), minVersion: 'TLSv1.3' });
   let reads = 0;
+  let writes = 0;
   let withdrawOnReply = false;
   let expireCertificate = false;
   async function serve(requestCert) {
     const listener = createServer({ ...options('host'), requestCert, rejectUnauthorized: true }, async (req, res) => {
-      reads++;
       assert.equal(req.method, 'POST');
-      assert.equal(req.url, '/v1/paired-reads');
       if (requestCert) assert.equal(req.socket.authorized, true);
-      for await (const _chunk of req) { /* consume fixed-length probe */ }
+      if (req.url === '/v1/paired-writes') {
+        writes++;
+        let length = 0;
+        for await (const chunk of req) length += chunk.length;
+        assert.ok(length > 16 * 1024);
+      } else {
+        assert.equal(req.url, '/v1/paired-reads');
+        reads++;
+        for await (const _chunk of req) { /* consume fixed-length probe */ }
+      }
       if (withdrawOnReply) writeFileSync(join(directory, 'withdrawn'), '');
       if (expireCertificate) writeFileSync(join(directory, 'certificate-expired'), '');
       res.writeHead(200, { 'Content-Length': 2, Connection: 'close' });
@@ -60,9 +68,9 @@ try {
     return listener;
   }
   let port;
-  const probe = async (expected, hostname = 'fixture.local', client = 'phone') => {
+  const probe = async (expected, hostname = 'fixture.local', client = 'phone', kind = 'read') => {
     const { stdout } = await promisify(execFile)(java('java'),
-      ['-cp', directory, 'my.lucidity.pairedlan.AndroidHttpsFixture', directory, expected, hostname, String(port), client],
+      ['-cp', directory, 'my.lucidity.pairedlan.AndroidHttpsFixture', directory, expected, hostname, String(port), client, kind],
       { timeout: 10000 });
     return stdout.trim();
   };
@@ -79,6 +87,8 @@ try {
   assert.equal(await probe('host', 'fixture.local', 'other-phone'), 'LAN_DENIED');
   assert.equal(reads, 0, 'a different client leaf under the same CA must send zero HTTP requests');
   assert.equal(await probe('host'), '200 {}');
+  assert.equal(await probe('host', 'fixture.local', 'phone', 'write'), '200 {}');
+  assert.equal(writes, 1);
   assert.equal(await probe('host', 'other.local'), 'LAN_DENIED');
   server.setSecureContext(options('rotated'));
   assert.equal(await probe('host'), 'LAN_DENIED');
