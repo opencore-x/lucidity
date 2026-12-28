@@ -430,6 +430,21 @@ test('a wide lease opens Main and Worktree chats and discovers current chats wit
   assert.equal(f.socket.sent.length, sent);
 });
 
+test('a 409 from a removed Worktree leaves the wide lease and other offline chats available', async t => {
+  const f = await connectLanFixture(t);
+  const grant = f.lan.grant!;
+  grant.read = { conversations: true, settings: true };
+  goOffline(f);
+  const sent = f.socket.sent.length;
+  const missingWorker = '01900000-0000-7000-8000-000000000005';
+  await assert.rejects(f.client.workspaces({ action: 'history', repoId: 'repo', workerId: missingWorker }));
+  assert.equal(f.client.codeReadRoutes.directEvidence(f.scope)[0]?.state, 'verified');
+  assert.equal(f.lan.grant, grant);
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+  assert.deepEqual(f.trace, ['probe', 'workspaces', 'workspaces']);
+  assert.equal(f.socket.sent.length, sent);
+});
+
 /** A Main read the Mac has not answered yet, under an applied lease the test can renew. */
 async function inFlight(t: TestContext, ...answers: { status?: number; conversation?: string }[]) {
   const f = await connectLanFixture(t, appliedLanGrant.get);
