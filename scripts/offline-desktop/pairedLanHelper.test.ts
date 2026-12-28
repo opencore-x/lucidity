@@ -120,7 +120,11 @@ test('a Secure Enclave key in the Desktop helper enrolls with the agent and read
     first.transport(scope).post(endpoint, JSON.stringify(body), signal, 800);
   const probeBody = { kind: 'paired-lan-probe', scope: peer };
   assert.equal((await send(probeBody)).status, 200);
-  // The helper itself will not carry anything but a read, to anywhere but the enrolled peer.
+  // A send and a receipt go to their own path, which this listener was not given.
+  const writeBody = { kind: 'paired-lan-send', binding: { scope: peer }, message: { body: 'x'.repeat(64 * 1024) } };
+  assert.equal((await send(writeBody)).status, 404);
+  assert.equal((await send({ ...writeBody, kind: 'paired-lan-receipt' })).status, 404);
+  // The helper itself will not carry anything but these, to anywhere but the enrolled peer.
   await assert.rejects(send({ kind: 'paired-lan-read', binding: { scope: peer },
     request: { kind: 'workspaces', command: { action: 'send' } } }), refused);
   await assert.rejects(send(probeBody, { ...target, address: '8.8.8.8' }), refused);
@@ -130,6 +134,8 @@ test('a Secure Enclave key in the Desktop helper enrolls with the agent and read
 
   await first.withdraw();
   await assert.rejects(send(probeBody), refused);
+  // Withdrawal is this device's doing, so for a send it is never reported as the peer refusing.
+  await assert.rejects(send(writeBody), error => error instanceof PairedLanReadError && error.code === 'failed');
   assert.equal((await pairedLanReadClient(target, loopback).probe(peer, signal)).state, 'denied');
 
   // A restarted helper has none of the keys, so the saved record is unusable until a fresh enrollment.

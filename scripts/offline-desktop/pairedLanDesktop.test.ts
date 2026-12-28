@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { request } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createPairedLanEnrollmentControl } from '../../apps/api/src/routes/pairedLanEnrollmentControl.js';
 import { pairedLanIssuer } from '../../apps/daemon/src/pairedLan/certificates.js';
@@ -103,9 +103,10 @@ test('the helper is only configured when the Desktop switch is on, on a Mac', ()
     join('/resources', 'lucidity-lan-helper'));
 });
 
-test('Desktop enrolls with its paired Mac, reads over Wi-Fi and leaves the rest to the relay', {
-  skip: process.platform !== 'darwin' && 'the agent fixture needs macOS', timeout: 90_000,
-}, async t => {
+const macOnly = { skip: process.platform !== 'darwin' && 'the agent fixture needs macOS', timeout: 90_000 };
+
+/** The hosted control, the Mac's enrollment and listener on loopback, and this Desktop's reader. */
+async function pairedMac(t: TestContext, options: Partial<Pick<Parameters<typeof pairedLanEnrollment>[0], 'conversations'>> = {}) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'luci-lan-desktop-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const identity = await openLanIdentity(root, 'c'.repeat(64));
@@ -137,13 +138,13 @@ test('Desktop enrolls with its paired Mac, reads over Wi-Fi and leaves the rest 
   const host = pairedLanEnrollment({
     enabled: true, current: () => runtime, identity: () => hostCredential, signal: controller.signal, apiUrl, fetch: fetcher,
     store: await PairedLanLeaseStore.open(root), issue: pairedLanIssuer(identity.issuer),
-    authorize: () => Date.now() + 12 * 60_000,
+    authorize: () => Date.now() + 12 * 60_000, ...options,
   });
   const listener = await host.startReads({
     enabled: true, address: '127.0.0.1', port: 0, identity: identity.tls,
     sources: {
       config: () => config,
-      history: async () => ({ workers: [], checkout: { repoId: 'fixture', revision: '1', conversationId: 'from-mac' } }),
+      history: async ({ repoId }) => ({ workers: [], checkout: { repoId, revision: '1', conversationId: 'from-mac' } }),
     },
   });
   assert.ok(listener);
@@ -171,6 +172,15 @@ test('Desktop enrolls with its paired Mac, reads over Wi-Fi and leaves the rest 
     installationProof: () => clientCredential.installationProof,
   });
   t.after(reads.close);
+
+  return { root, fetcher, view, fake, reads, controller,
+    /** The relay and the control plane go away. The lease and the key in the helper remain. */
+    loseRelay() { controlOnline = false; current = { ...view, connected: false, presence: null }; },
+    signOut() { current = { ...view, auth: 'signed-out', account: undefined }; } };
+}
+
+test('Desktop enrolls with its paired Mac, reads over Wi-Fi and leaves the rest to the relay', macOnly, async t => {
+  const { root, fetcher, view, fake, reads, controller, loseRelay, signOut } = await pairedMac(t);
 
   // A locked Mac, or one without a Secure Enclave: no key, no error, and no retry on every read.
   const keyless = softwareHelper();
@@ -228,9 +238,7 @@ test('Desktop enrolls with its paired Mac, reads over Wi-Fi and leaves the rest 
   await reads.tick();
   assert.equal(await open(), 'from-mac');
 
-  // The relay and the control plane go away. The lease and the key in the helper remain.
-  controlOnline = false;
-  current = { ...view, connected: false, presence: null };
+  loseRelay();
   const signal = () => AbortSignal.timeout(3000);
   const history = await reads.read({ id: '01900000-0000-7000-8000-000000000001', kind: 'workspaces',
     command: { action: 'history', repoId: 'fixture', revision: '1', checkout: true } }, signal());
@@ -240,7 +248,7 @@ test('Desktop enrolls with its paired Mac, reads over Wi-Fi and leaves the rest 
   assert.equal((await reads.read({ id: '01900000-0000-7000-8000-000000000003', kind: 'discoverWorkspaces' }, signal())).status,
     'unavailable');
 
-  current = { ...view, auth: 'signed-out', account: undefined };
+  signOut();
   reads.withdraw();
   assert.equal((await reads.read({ id: '01900000-0000-7000-8000-000000000004', kind: 'getConfig' }, signal())).status,
     'unavailable');
@@ -248,4 +256,35 @@ test('Desktop enrolls with its paired Mac, reads over Wi-Fi and leaves the rest 
   assert.equal(fake.keys.size, 0);
   reads.close();
   assert.ok(fake.closed());
+});
+
+test('with a lease for every conversation Desktop opens ones it never enrolled for', macOnly, async t => {
+  const found = (repoId: string) => ({ repoId, revision: '1' });
+  const { fake, reads, controller, loseRelay } = await pairedMac(t, { conversations: {
+    list: () => ['fixture', 'another'].map(repoId => ({ ...found(repoId), label: 'Main' })),
+    find: ({ repoId }) => found(repoId),
+  } });
+  const relay = async () => ({ workers: [], checkout: { repoId: 'x', revision: '1', conversationId: 'from-relay' } }) as
+    unknown as WorkspaceSnapshot;
+  // The control plane offers this only once it has heard the Mac say it can take it.
+  await delay(300);
+  const open = async (repoId: string, revision = '1') => (await reads.history({ action: 'history', repoId, checkout: true },
+    revision, true, relay, controller.signal)).checkout?.conversationId;
+  await open('fixture');
+  await reads.tick();
+  const lease = fake.selected()!.enrollment.lease;
+  assert.deepEqual(lease.read, { settings: true, conversations: true });
+  assert.equal(await open('another'), 'from-mac');
+  await reads.tick();
+  assert.equal(fake.selected()!.enrollment.lease.id, lease.id, 'Another conversation needs no new lease');
+
+  // A conversation that moved on is not a refusal of the lease.
+  assert.equal(await open('fixture', 'older'), 'from-relay');
+  await reads.tick();
+  assert.equal(await open('fixture'), 'from-mac');
+
+  loseRelay();
+  const read = await reads.read({ id: '01900000-0000-7000-8000-000000000006', kind: 'workspaces',
+    command: { action: 'history', repoId: 'another', revision: '1', checkout: true } }, AbortSignal.timeout(3000));
+  assert.equal(read.status, 'ready');
 });

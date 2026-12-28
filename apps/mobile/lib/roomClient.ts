@@ -670,6 +670,23 @@ export class LucidRoomClient {
   codeDeliveryScope() {
     return { connection: this.supervisor.epoch, computer: this.computerEpoch, ready: this.status === 'open' && this.daemonConnected };
   }
+
+  pairedCodeWriteState(fallback?: CodeReadScope) {
+    const relayOpen = this.status === 'open' && !this.isSocketLikelyDead();
+    const fresh = this.verifiedPresenceEpoch === this.supervisor.epoch;
+    const relayReady = relayOpen && fresh && this.daemonConnected;
+    const owner = this.opts.indicatorScope;
+    const presence = this.computerPresence;
+    if (!this.foreground || this.closedByUser || this.refused || !owner || presence?.computer === null)
+      return { relayReady: false };
+    const computerId = presence?.computer?.id ?? fallback?.computerId;
+    const protocol = presence?.runtime?.protocol ?? (fallback?.computerId === computerId ? fallback?.protocol : undefined);
+    const scope = computerId && protocol ? { ...owner, computerId, protocol } : undefined;
+    // During a relay outage the Mac still checks the last tenure it was told about.
+    const tenure = (!relayOpen || fresh) && !this.yielded && presence?.readOnly === false && presence.deviceId &&
+      presence.controllerId === presence.deviceId ? presence.controlRevision : undefined;
+    return { scope, tenure, relayReady };
+  }
   readonly codeReadRoutes = new CodeReadRoutes();
   codeConnectionInput(scope: { accountId: string; deviceId: string; computerId?: string }): CodeConnectionInput {
     const owner = this.opts.indicatorScope;

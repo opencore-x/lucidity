@@ -111,6 +111,14 @@ async function connectLanFixture(t: TestContext, granted?: () => LanGrant | unde
       if (answer?.status) return { status: answer.status, body: '' };
       if (kind === 'getConfig')
         return { status: 200, body: JSON.stringify({ kind: 'config', requestId, config: { ...config, oauthToken: 'fixture-only' } }) };
+      if (lan.grant?.read.conversations) {
+        if (kind === 'discoverWorkspaces') return { status: 200, body: JSON.stringify({ kind: 'workspaceDiscovery', requestId,
+          workspaces: [{ repoId: 'repo', workerId: otherWorker, label: 'Worker', revision: '0' }] }) };
+        const current = command.workerId === otherWorker && command.repoId === 'repo' ? workerReply()
+          : command.checkout ? mainReply(command.repoId, command.repoId === 'repo' ? '4' : '5') : undefined;
+        return current ? { status: 200, body: JSON.stringify({ kind: 'workspaces', requestId, snapshot: current }) }
+          : { status: 409, body: '' };
+      }
       // The Mac refuses anything outside the lease, as the daemon does.
       if (command.repoId !== leased.repoId || command.workerId || (command.revision ?? '4') !== leased.revision)
         return { status: 403, body: '' };
@@ -401,6 +409,40 @@ test('a read of a leased conversation that moved on uses the relay, and is refus
     await assert.rejects(f.client.workspaces(command));
     assert.equal(f.socket.sent.length, sent);
   });
+});
+
+test('a wide lease opens Main and Worktree chats and discovers current chats without the relay', async t => {
+  const f = await connectLanFixture(t);
+  f.lan.grant!.read = { conversations: true, settings: true };
+  goOffline(f);
+  const sent = f.socket.sent.length;
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+  assert.deepEqual(await f.client.workspaces({ action: 'history', repoId: 'repo', workerId: otherWorker }), workerReply());
+  assert.deepEqual(await f.client.workspaces({ action: 'history', repoId: 'second', checkout: true }), mainReply('second', '5'));
+  const id = '01900000-0000-7000-8000-000000000004';
+  const discovery = { id, kind: 'discoverWorkspaces' } as const;
+  assert.deepEqual(await f.client.readCode(discovery), { state: 'ready', value: { kind: 'workspaceDiscovery', requestId: id,
+    workspaces: [{ repoId: 'repo', workerId: otherWorker, label: 'Worker', revision: '0' }] } });
+  assert.deepEqual(f.trace, ['probe', 'workspaces', 'workspaces', 'workspaces', 'discoverWorkspaces']);
+  f.lan.grant!.read = { settings: true, history: { repoId: 'repo', revision: '4' } };
+  assert.equal((await f.client.readCode(discovery)).state, 'denied');
+  assert.equal(f.trace.length, 5);
+  assert.equal(f.socket.sent.length, sent);
+});
+
+test('a 409 from a removed Worktree leaves the wide lease and other offline chats available', async t => {
+  const f = await connectLanFixture(t);
+  const grant = f.lan.grant!;
+  grant.read = { conversations: true, settings: true };
+  goOffline(f);
+  const sent = f.socket.sent.length;
+  const missingWorker = '01900000-0000-7000-8000-000000000005';
+  await assert.rejects(f.client.workspaces({ action: 'history', repoId: 'repo', workerId: missingWorker }));
+  assert.equal(f.client.codeReadRoutes.directEvidence(f.scope)[0]?.state, 'verified');
+  assert.equal(f.lan.grant, grant);
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+  assert.deepEqual(f.trace, ['probe', 'workspaces', 'workspaces']);
+  assert.equal(f.socket.sent.length, sent);
 });
 
 /** A Main read the Mac has not answered yet, under an applied lease the test can renew. */

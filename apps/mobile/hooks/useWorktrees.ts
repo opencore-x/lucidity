@@ -30,6 +30,7 @@ import { codeReplyProblem, type CodeReplyDraft } from '@/lib/codeMessageReply';
 import type { Attempt, OutboxItem } from '@/lib/outbox';
 import { useOutboxStore, isSaved } from '@/stores/outboxStore';
 import { useOutbox, uploadSaved, queuesFor, dispatchSavedCode, savedCodeScope } from '@/hooks/useOutbox';
+import { canTryCodeLan } from '@/lib/savedCodeDelivery';
 import { setupWorktree, workspaceLane } from '@/lib/worktree-setup';
 import { selectionKey, selectedWorktree } from '@/lib/worktree-selection';
 import type { ComposerImage } from '@/lib/imageAttachments';
@@ -506,7 +507,8 @@ export function useWorktrees() {
         request: makeMobileCodeRequest({
           ...context, id: saved.item.id, repoId, prompt: prompt.trim() ? prompt : 'Inspect the attachments.',
           images, workerId, reply,
-          revision: client.getComputerPresence()?.runtime?.features.includes('durable-delivery') ? revision : undefined,
+          revision: client.getComputerPresence()?.runtime?.features.includes('durable-delivery') ||
+            canTryCodeLan(client, saved.item) ? revision : undefined,
         }),
         callbacks, settle: saved.settle, discard: () => discardWorkerTurn(workerId, saved.item.id),
       });

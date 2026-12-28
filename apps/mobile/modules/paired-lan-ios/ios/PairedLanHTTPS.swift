@@ -45,6 +45,48 @@ final class PairedLanCredential {
   }
 }
 
+/// What this transport may carry, and the one path each kind is posted to.
+struct PairedLanEnvelope {
+  static let maxRead = 16 * 1024
+  static let maxWrite = 256 * 1024
+
+  /// A send or a receipt. For these `denied` always means the peer's refusal, so nothing
+  /// that only happened on this device may report it.
+  let writes: Bool
+  let scope: [String: Any]?
+  var path: String { writes ? "/v1/paired-writes" : "/v1/paired-reads" }
+
+  init?(_ data: Data) {
+    guard (1...Self.maxWrite).contains(data.count),
+          let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+    let bound = (envelope["binding"] as? [String: Any])?["scope"] as? [String: Any]
+    switch envelope["kind"] as? String {
+    case "paired-lan-probe":
+      writes = false
+      scope = envelope["scope"] as? [String: Any]
+    case "paired-lan-read":
+      guard let request = envelope["request"] as? [String: Any],
+            request["kind"] as? String == "getConfig" || request["kind"] as? String == "discoverWorkspaces" ||
+              (request["kind"] as? String == "workspaces" &&
+              (request["command"] as? [String: Any])?["action"] as? String == "history") else { return nil }
+      writes = false
+      scope = bound
+    case "paired-lan-send", "paired-lan-receipt":
+      guard envelope["message"] is [String: Any] else { return nil }
+      writes = true
+      scope = bound
+    default:
+      return nil
+    }
+    guard writes || data.count <= Self.maxRead else { return nil }
+  }
+
+  /// The code for a request this device would not make.
+  static func localFailure(_ body: String) -> PairedLanFailure {
+    PairedLanEnvelope(Data(body.utf8))?.writes == true ? .failed : .denied
+  }
+}
+
 // The framer runs directly above TCP and below TLS. Its callback can run on
 // a Network.framework queue before any connection state update is delivered.
 private final class PairedLanTCPPhase: NSObject {
@@ -97,7 +139,6 @@ private final class PairedLanTCPFramer: NWProtocolFramerImplementation {
 
 final class PairedLanHTTPS {
   typealias Reply = (status: Int, body: String)
-  private static let maxRequest = 16 * 1024
   private static let maxHeader = 8192
   private static let maxReply = 16 * 1024 * 1024
   private let queue: DispatchQueue
@@ -108,6 +149,7 @@ final class PairedLanHTTPS {
   private var peerVerified = false
   private var clientProvided = false
   private var sent = false
+  private var writes = false
   private var received = Data()
   private var header: (status: Int, length: Int)?
 
@@ -123,15 +165,16 @@ final class PairedLanHTTPS {
   func post(address: String, body: String, budget: Int) {
     guard completion != nil else { return }
     let bytes = Data(body.utf8)
+    let envelope = PairedLanEnvelope(bytes)
+    writes = envelope?.writes == true
     var leaf: SecCertificate?
-    guard authorized, PairedLanCredential.validHostname(credential.hostname),
+    guard authorized, let envelope, PairedLanCredential.validHostname(credential.hostname),
           let ip = PairedLanCredential.privateAddress(address), credential.port > 0,
-          (1...800).contains(budget), (1...Self.maxRequest).contains(bytes.count),
-          Self.readEnvelope(bytes),
+          (1...800).contains(budget),
           SecIdentityCopyCertificate(credential.identity, &leaf) == errSecSuccess,
           let leaf, SecCertificateCopyData(leaf) == SecCertificateCopyData(credential.clientCertificate),
           let identity = sec_identity_create(credential.identity) else {
-      finish(.failure(.denied))
+      finish(.failure(writes ? .failed : .denied))
       return
     }
 
@@ -176,7 +219,7 @@ final class PairedLanHTTPS {
           self.finish(.failure(.denied))
           return
         }
-        if !self.sent { self.send(bytes) }
+        if !self.sent { self.send(bytes, to: envelope.path) }
       case .waiting(let error), .failed(let error):
         if !phase.connected, let path = self.connection?.currentPath, path.status == .unsatisfied,
            path.unsatisfiedReason == .localNetworkDenied {
@@ -227,18 +270,9 @@ final class PairedLanHTTPS {
     return .failed
   }
 
-  private static func readEnvelope(_ data: Data) -> Bool {
-    guard let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
-    if envelope["kind"] as? String == "paired-lan-probe" { return true }
-    guard envelope["kind"] as? String == "paired-lan-read",
-          let request = envelope["request"] as? [String: Any] else { return false }
-    return request["kind"] as? String == "getConfig" || (request["kind"] as? String == "workspaces" &&
-      (request["command"] as? [String: Any])?["action"] as? String == "history")
-  }
-
-  private func send(_ bytes: Data) {
+  private func send(_ bytes: Data, to path: String) {
     sent = true
-    let headers = "POST /v1/paired-reads HTTP/1.1\r\nHost: \(credential.hostname):\(credential.port)\r\n" +
+    let headers = "POST \(path) HTTP/1.1\r\nHost: \(credential.hostname):\(credential.port)\r\n" +
       "Content-Type: application/json\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n"
     connection?.send(content: Data(headers.utf8) + bytes, completion: .contentProcessed { [weak self] error in
       if error != nil { self?.finish(.failure(.failed)) } else { self?.receive() }
@@ -307,7 +341,8 @@ final class PairedLanHTTPS {
 
   private func finish(_ result: Result<Reply, PairedLanFailure>) {
     guard let completion else { return }
-    let result = authorized ? result : .failure(.denied)
+    // Losing the lease or the selection is this device's doing. A request already sent may have arrived.
+    let result = authorized ? result : .failure(writes ? .failed : .denied)
     self.completion = nil
     connection?.cancel()
     connection = nil

@@ -4,6 +4,7 @@ import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.Principal;
 import java.security.PrivateKey;
+import java.security.Signature;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.net.Socket;
@@ -149,12 +150,20 @@ public final class PairedLanEnrollmentLookup {
   }
 
   X509KeyManager load(Selection selection) {
+    try { return loadForRequest(selection); }
+    catch (PairedLanHttps.Failure unavailable) { return null; }
+  }
+
+  X509KeyManager loadForRequest(Selection selection) throws PairedLanHttps.Failure {
     if (!isCurrent(selection)) return null;
     Enrollment record = selection.record;
+    KeyStore.PrivateKeyEntry entry;
+    try { entry = store.identity(record.alias); }
+    catch (Exception unavailable) { throw new PairedLanHttps.Failure("LAN_KEY_UNAVAILABLE"); }
+    if (entry == null) throw new PairedLanHttps.Failure("LAN_KEY_UNAVAILABLE");
     try {
       if (record.clientCertificate == null || record.root == null || record.peer == null) return null;
-      KeyStore.PrivateKeyEntry entry = store.identity(record.alias);
-      if (entry == null || !(entry.getCertificate() instanceof X509Certificate)) return null;
+      if (!(entry.getCertificate() instanceof X509Certificate)) return null;
       X509Certificate leaf = (X509Certificate) entry.getCertificate();
       leaf.checkValidity(new Date(now.getAsLong()));
       if (!MessageDigest.isEqual(leaf.getEncoded(), record.clientCertificate.getEncoded())) return null;
@@ -167,6 +176,17 @@ public final class PairedLanEnrollmentLookup {
       return isCurrent(selection) ? new ClientIdentity(record.alias, entry.getPrivateKey(), certificates) : null;
     } catch (Exception denied) {
       return null;
+    }
+  }
+
+  static void checkSigning(X509KeyManager client, Enrollment record) throws PairedLanHttps.Failure {
+    try {
+      Signature signature = Signature.getInstance("SHA256withECDSA");
+      signature.initSign(client.getPrivateKey(record.alias));
+      signature.update(new byte[] {0});
+      signature.sign();
+    } catch (Exception unavailable) {
+      throw new PairedLanHttps.Failure("LAN_KEY_UNAVAILABLE");
     }
   }
 

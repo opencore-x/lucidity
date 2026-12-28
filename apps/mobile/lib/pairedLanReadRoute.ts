@@ -10,12 +10,22 @@ export class MobileLanPermissionDenied extends PairedLanReadError {
   constructor() { super('denied'); }
 }
 
+export class MobileLanKeyUnavailable extends PairedLanReadError {
+  constructor() { super('denied'); }
+}
+
+export class MobileLanSelectionChanged extends PairedLanReadError {
+  constructor() { super('denied'); }
+}
+
 export const localNetworkDenied = { state: 'denied', reason: 'Local network access is off.' } as const;
+export const localKeyUnavailable = { state: 'denied', reason: 'This phone cannot use its paired Wi-Fi key.' } as const;
 
 export type MobileLanTransport = {
   resolveLocal: PairedLanReadIo['resolveLocal'];
   /** The native transport verifies both peers using the credentials for this handle. */
   post(identityHandle: string, ...args: Parameters<PairedLanReadIo['post']>): ReturnType<PairedLanReadIo['post']>;
+  postWrite?: MobileLanTransport['post'];
 };
 
 type RouteProbe = Pick<CodeReadRoutes, 'probe'>;
@@ -70,18 +80,19 @@ async function probeEnrollment(routes: RouteProbe, state: LanEnrollmentState, si
   const task = routes.probe('lan', async scope => {
     if (lifetime.aborted || !enrollment || !transport) return withdrawn;
     const { identityHandle, hostname, port } = enrollment;
-    const permissionDenied = new WeakSet<AbortSignal>();
+    const localFailure = new WeakMap<AbortSignal, typeof localNetworkDenied | typeof localKeyUnavailable>();
     const observe = async <T>(signal: AbortSignal, operation: () => Promise<T>) => {
       try { return await operation(); }
       catch (error) {
-        if (error instanceof MobileLanPermissionDenied) permissionDenied.add(signal);
+        if (error instanceof MobileLanPermissionDenied) localFailure.set(signal, localNetworkDenied);
+        if (error instanceof MobileLanKeyUnavailable) localFailure.set(signal, localKeyUnavailable);
         throw error;
       }
     };
     const read = <T>(abort: AbortSignal | undefined, operation: (signal: AbortSignal) => Promise<CodeReadResult<T>>) =>
       whileEnrolled(lifetime, abort, async current => {
         const result = await operation(current);
-        return permissionDenied.has(current) ? localNetworkDenied : result;
+        return localFailure.get(current) ?? result;
       });
     let client: ReturnType<typeof pairedLanReadClient>;
     try {
