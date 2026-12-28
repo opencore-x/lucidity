@@ -1,6 +1,6 @@
 # Paired Desktop LAN reads
 
-LUCI-642. The daemon listener and Desktop route are opt-in composition points. The daemon starts the listener only with `LUCIDITY_DAEMON_PAIRED_LAN=1` (see `docs/paired-lan-enrollment.md`). Desktop does not call its route yet.
+LUCI-642. The daemon listener and Desktop route are opt-in composition points. The daemon starts the listener only with `LUCIDITY_DAEMON_PAIRED_LAN=1` (see `docs/paired-lan-enrollment.md`). Desktop reads through `apps/desktop/src/pairedLanDesktop.ts` instead of this route, behind its own switch (see `docs/paired-lan-desktop.md`).
 
 ## Compose the daemon
 
@@ -33,3 +33,9 @@ node --import tsx --test ../../scripts/offline-desktop/pairedLan.test.ts
 Use the workspace's compiled dependency artifacts, or its TypeScript source mapping. Run the LAN test separately from the offline pipe test launcher, which blocks every TCP socket.
 
 The integration fixture uses a fresh Desktop adapter, generated disposable TLS credentials, the actual daemon listener, the scoped Settings projection and SQLite-backed history. It changes the resolver output 20 times on IPv4 loopback, with a stale address ahead of the one listener. It records listener readiness, cold reads, p50 and p95, and requires zero hosted fetches and nonfixture dials. It exercises cancellation, in-flight revocation, expiry, credential replacement and isolated-network fallback. Enrollment and discovery are supplied by the fixture. Physical address changes and Wi-Fi isolation, installed credential custody, and native peers still need verification.
+
+The key owner fixture needs macOS with a Secure Enclave and Xcode's Swift compiler. From `apps/desktop`:
+
+```sh
+node --import tsx --test ../../scripts/offline-desktop/pairedLanHelper.test.ts
+```

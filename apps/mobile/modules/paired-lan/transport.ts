@@ -3,15 +3,20 @@ import {
   PairedLanReadError, throwIfLanReadAborted,
 } from '@lucidity/shared/paired-lan-reads';
 import type { CodeReadScope } from '@lucidity/shared';
+import { PAIRED_LAN_WRITE_BYTES } from '@lucidity/shared/paired-lan-writes';
+import { utf8ToBytes } from '@noble/hashes/utils';
+import type { PairedLanKeys } from '../../lib/pairedLanEnrollmentOwner';
 import type { MobileLanOwner } from '../../lib/mobileLanReads';
 import { appliedLanGrant } from '../../lib/pairedLanGrant';
-import type { MobileLanEnrollment, MobileLanTransport } from '../../lib/pairedLanReadRoute';
+import { MobileLanKeyUnavailable, MobileLanPermissionDenied, MobileLanSelectionChanged,
+  type MobileLanEnrollment, type MobileLanTransport } from '../../lib/pairedLanReadRoute';
 
 export interface PairedLanNative {
   resolve(id: string, handle: string, hostname: string): Promise<string[]>;
   post(id: string, handle: string, hostname: string, port: number, address: string, body: string, budget: number):
     Promise<{ status: number; body: string }>;
   cancel(id: string): void | Promise<void>;
+  supportsWrites?(): boolean;
 }
 
 export interface PairedLanSelectionNative extends PairedLanNative {
@@ -25,12 +30,28 @@ export function eligiblePairedLanOwner(
   version: number | string,
   loadNative: () => PairedLanSelectionNative | null,
 ): MobileLanOwner | undefined {
-  if (!enabled) return;
-  // Android discovery uses the API 34 NSD service-info callbacks.
-  if (platform !== 'ios' && !(platform === 'android' && typeof version === 'number' &&
-    Number.isInteger(version) && version >= 34)) return;
+  if (!supportsPairedLan(enabled, platform, version)) return;
   const native = loadNative();
   if (typeof native?.select === 'function') return pairedLanOwner(native);
+}
+
+export function eligiblePairedLanKeys(
+  enabled: boolean,
+  platform: string,
+  version: number | string,
+  loadNative: () => PairedLanKeys | null,
+): PairedLanKeys | undefined {
+  if (!supportsPairedLan(enabled, platform, version)) return;
+  const native = loadNative();
+  const operations = ['prepareIdentity', 'signIdentity', 'installIdentity', 'matchesIdentity',
+    'discardIdentity', 'applyEnrollment', 'withdrawEnrollment'] as const;
+  if (native && operations.every(operation => typeof native[operation] === 'function')) return native;
+}
+
+function supportsPairedLan(enabled: boolean, platform: string, version: number | string) {
+  // Android discovery uses the API 34 NSD service-info callbacks.
+  return enabled && (platform === 'ios' || (platform === 'android' && typeof version === 'number' &&
+    Number.isInteger(version) && version >= 34));
 }
 
 export function pairedLanOwner(native: PairedLanSelectionNative,
@@ -75,6 +96,9 @@ async function runNative<T>(native: PairedLanNative, signal: AbortSignal, start:
   } catch (error) {
     throwIfLanReadAborted(signal);
     const code = (error as { code?: string } | null)?.code;
+    if (code === 'LAN_PERMISSION_DENIED') throw new MobileLanPermissionDenied();
+    if (code === 'LAN_KEY_UNAVAILABLE') throw new MobileLanKeyUnavailable();
+    if (code === 'LAN_SELECTION_CHANGED') throw new MobileLanSelectionChanged();
     if (code === 'LAN_UNREACHABLE') throw new PairedLanReadError('unreachable');
     if (code === 'LAN_DENIED') throw new PairedLanReadError('denied');
     throw new PairedLanReadError('failed');
@@ -86,19 +110,22 @@ async function runNative<T>(native: PairedLanNative, signal: AbortSignal, start:
 /** Bind the bridge to a native enrollment handle before any discovery. */
 export function bindPairedLanNative(native: PairedLanNative | null, identityHandle: string): MobileLanTransport | undefined {
   if (!native || !identityHandle) return;
+  const post = (limit: number): MobileLanTransport['post'] => async (handle, { hostname, port, address }, body, signal, budget) => {
+    const target = pairedLanTarget({ hostname, port });
+    if (handle !== identityHandle || !isPairedLanAddress(address) || !Number.isInteger(budget) || budget < 1 || budget > 800 ||
+        !body.length || (limit === PAIRED_LAN_WRITE_BYTES ? utf8ToBytes(body).length : body.length) > limit)
+      throw new PairedLanReadError('denied');
+    const reply = await runNative(native, signal, id => native.post(id, handle, target.hostname, target.port, address, body, budget));
+    if (!Number.isInteger(reply.status) || reply.status < 100 || reply.status > 599 ||
+        typeof reply.body !== 'string' || reply.body.length > PAIRED_LAN_REPLY_BYTES) throw new PairedLanReadError('failed');
+    return reply;
+  };
   return {
     async resolveLocal(hostname, signal) {
       const canonical = pairedLanTarget({ hostname, port: 1 }).hostname;
       return runNative(native, signal, id => native.resolve(id, identityHandle, canonical));
     },
-    async post(handle, { hostname, port, address }, body, signal, budget) {
-      const target = pairedLanTarget({ hostname, port });
-      if (handle !== identityHandle || !isPairedLanAddress(address) || !Number.isInteger(budget) || budget < 1 || budget > 800 ||
-          !body.length || body.length > PAIRED_LAN_REQUEST_BYTES) throw new PairedLanReadError('denied');
-      const reply = await runNative(native, signal, id => native.post(id, handle, target.hostname, target.port, address, body, budget));
-      if (!Number.isInteger(reply.status) || reply.status < 100 || reply.status > 599 ||
-          typeof reply.body !== 'string' || reply.body.length > PAIRED_LAN_REPLY_BYTES) throw new PairedLanReadError('failed');
-      return reply;
-    },
+    post: post(PAIRED_LAN_REQUEST_BYTES),
+    ...(native.supportsWrites?.() ? { postWrite: post(PAIRED_LAN_WRITE_BYTES) } : {}),
   };
 }

@@ -193,6 +193,7 @@ export interface DispatchDeps {
   runtime?: () => ComputerRuntime;
   progressChecks?: CodingProgressChecks;
   controls?: AgentControls;
+  steerLinkedReply?: AgentControls['steer'];
   providerAccounts?: (command: ProviderAccountCommand) => Promise<ProviderAccountsView>;
   models?: (provider: AgentProvider, context?: AgentCommandContext, sessionId?: string) => Promise<ExecutorModel[]>;
   accountUsage?: (query: AccountUsageQuery) => Promise<AccountUsageResult>;
@@ -288,7 +289,7 @@ function sendStreamEvent(
  * attachment store so they outlive the video cache. An already accepted request resolves nothing,
  * so a replayed acceptance never rereads an upload that may have expired since.
  */
-async function resolveAttachments(req: HarnessRequest, deps: DispatchDeps): Promise<
+async function resolveAttachments(req: HarnessRequest, deps: Pick<DispatchDeps, 'turnLogs' | 'attachments' | 'videos' | 'askAttachments'>): Promise<
   { images?: HarnessImage[]; files?: FileUploadMetadata[]; attachments: ChatAttachment[]; ids: string[]; bound: string[] } | undefined> {
   if ((req.kind !== 'code' && req.kind !== 'ask') || deps.turnLogs.runtime.command(req.id)) return undefined;
   const imageIds = req.uploadedImages ?? [];
@@ -330,6 +331,19 @@ async function resolveSteering(req: Extract<HarnessRequest, { kind: 'steer' }>, 
   const attachments = await store.references(ids);
   const bound = await store.bind(ids, req.targetId);
   return { images: [...(req.images ?? []), ...uploaded], prompt: context ? `${req.prompt}\n\n${context}` : req.prompt, attachments, ids, bound, uploadedImageIds: imageIds };
+}
+
+/** Runs a control request that did not come through the relay, and returns what would have answered it. */
+export async function answerControl(request: HarnessRequest,
+  dispatch: (raw: string, send: DispatchDeps['send']) => Promise<void>, pass: DispatchDeps['send']) {
+  // Stop answers with the turn's own frames, so it has no control reply to capture.
+  let answer: Record<string, unknown> = { kind: 'control', requestId: request.id, accepted: true };
+  await dispatch(JSON.stringify(request), frame => {
+    const event = frame as Record<string, unknown>;
+    if (event.requestId !== request.id) return pass(frame);
+    answer = event.type === 'error' ? { kind: 'control', requestId: request.id, accepted: false, message: event.message } : event;
+  });
+  return answer;
 }
 
 /**
@@ -484,7 +498,7 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
       if (req.action === 'reorder') {
         if (req.senderKind !== 'human' || !req.expectedOrder) throw new Error('Reordering requires the current human queue view.');
         deps.turnQueue.reorder(req.targetId, req.expectedOrder, req.beforeId);
-      } else await deps.turnQueue.control(req.targetId, req.action, req.activeId);
+      } else await deps.turnQueue.control(req.targetId, req.action, req.activeId, !!deps.steerLinkedReply && req.senderKind === 'human');
       if (req.action === 'steer' && req.activeId)
         deps.workspaces?.recordQueuedSteering(req.activeId, req.targetId);
       send({ kind: 'control', requestId: req.id, accepted: true });
@@ -603,11 +617,13 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     const result = deps.controls
       ? await deps.controls.once(req.id, JSON.stringify(req), async () => {
           if (control.kind === 'steer') {
-            // A linked turn can only act within the original exchange. Let the
-            // composer deliver the person's instruction in its own turn instead.
             const target = deps.turnLogs.runtime.command(control.targetId);
-            if (target?.kind === 'code' && target.agentContinuationOf) throw new Error(STEER_UNAVAILABLE);
-            await deps.controls!.steer(control.targetId, steering!.prompt, steering!.images, control.id);
+            if (target?.kind === 'code' && target.agentContinuationOf) {
+              if (control.senderKind !== 'human' || !deps.steerLinkedReply) throw new Error(STEER_UNAVAILABLE);
+              await deps.steerLinkedReply(control.targetId, steering!.prompt, steering!.images, control.id);
+            } else {
+              await deps.controls!.steer(control.targetId, steering!.prompt, steering!.images, control.id);
+            }
           } else
             deps.controls!.approve(
               control.targetId,
@@ -1242,6 +1258,7 @@ export interface RoomClientOptions {
   onProviderHealth?: (listener: () => void) => () => void;
   progressChecks?: CodingProgressChecks;
   controls?: AgentControls;
+  steerLinkedReply?: AgentControls['steer'];
   providerAccounts?: (command: ProviderAccountCommand) => Promise<ProviderAccountsView>;
   models?: (provider: AgentProvider, context?: AgentCommandContext, sessionId?: string) => Promise<ExecutorModel[]>;
   accountUsage?: (query: AccountUsageQuery) => Promise<AccountUsageResult>;
@@ -1288,7 +1305,8 @@ export interface RoomClientOptions {
 }
 
 export interface RoomClientHandle {
-  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'> & Pick<RelayCodeController, 'relayReachable' | 'holder'>;
+  verifiedCodeAdmission?: Pick<VerifiedCodeAdmission, 'fence' | 'route'> & Pick<RelayCodeController, 'holder'> &
+    { act(request: import('@lucidity/shared').HarnessRequest): Promise<Record<string, unknown>> };
   enqueueCode(request: import('@lucidity/shared').CodeRequest): void;
   /** Cancel a queued agent turn unless it has already started. Resolves whether it was cancelled. */
   cancelQueued(id: string): Promise<boolean>;
@@ -1690,6 +1708,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
         backgroundWait,
       }),
     settings: opts.turnSettings,
+    steerLinkedReply: opts.steerLinkedReply,
     steer: opts.controls
       ? (targetId, prompt, images) => opts.controls!.steer(targetId, prompt, images)
       : undefined,
@@ -1700,6 +1719,12 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
     admission: opts.admission!, workspaces: opts.workspaces!, logs: turnLogs, queue: durableQueue,
     authority: opts.verifiedCodeController?.authority,
     retainHolder: opts.verifiedCodeController?.retainHolder,
+    async uploads(request) {
+      const resolved = await resolveAttachments(request as HarnessRequest, { turnLogs, attachments: opts.attachments });
+      return resolved && { ...resolved, async release() {
+        if (resolved.bound.length && !turnLogs.runtime.command(request.id)) await opts.attachments!.unbind(resolved.bound, request.id);
+      } };
+    },
   }) : undefined;
 
   if (opts.speech) {
@@ -1861,7 +1886,8 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
           }
         } catch { /* ordinary request */ }
       }
-      void dispatch(raw, { attachmentPeers }).catch((err) => {
+      // Only requests from the authenticated room can enter the human linked-steer path.
+      void dispatch(raw, { attachmentPeers, steerLinkedReply: opts.steerLinkedReply }).catch((err) => {
         log(
           `dispatch error: ${err instanceof Error ? err.message : String(err)}`,
         );
@@ -1953,9 +1979,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
   const gate = relayCodeController?.gate;
   const verifiedCodeAdmission = gate && {
     get fence() { return gate.fence; },
-    get relayReachable() { return relayCodeController!.relayReachable; },
     holder: () => relayCodeController!.holder(),
     route: gate.route.bind(gate),
+    act: (request: import('@lucidity/shared').HarnessRequest) =>
+      answerControl(request, (raw, send) => dispatch(raw, { send }), turnSend),
   };
   return { stop, push: sendRaw, pushRepos, verifiedCodeAdmission, enqueueCode(request) {
     if (stopped) throw new Error('Lucidity is stopping. Reconnect before sending.');

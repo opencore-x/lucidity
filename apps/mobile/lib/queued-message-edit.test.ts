@@ -83,7 +83,7 @@ test('editing retains video metadata and checks the clip before cancelling', asy
   };
   const withVideo: AskMessage[] = [
     { ...messages[0]!, images: [{ uri: 'thumbnail.jpg', video }] },
-    messages[1]!,
+    { ...messages[1]!, separateTurn: 'video' },
   ];
   let cancelled = false;
   const options = {

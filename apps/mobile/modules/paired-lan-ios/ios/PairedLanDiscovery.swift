@@ -24,7 +24,10 @@ final class PairedLanDiscovery {
         let query = Unmanaged<PairedLanDiscovery>.fromOpaque(context).takeUnretainedValue()
         query.answer(flags: flags, error: error, address: address)
       }, Unmanaged.passUnretained(self).toOpaque())
-    guard status == kDNSServiceErr_NoError, let service else { finish(.failure(.failed)); return }
+    guard status == kDNSServiceErr_NoError, let service else {
+      finish(.failure(status == kDNSServiceErr_PolicyDenied ? .permissionDenied : .failed))
+      return
+    }
     guard DNSServiceSetDispatchQueue(service, queue) == kDNSServiceErr_NoError else {
       finish(.failure(.failed))
       return
@@ -39,6 +42,7 @@ final class PairedLanDiscovery {
       // Finish off the DNS-SD callback stack so it can complete before deallocation.
       queue.async { [weak self] in
         if error == kDNSServiceErr_NoSuchName { self?.completeDiscovery() }
+        else if error == kDNSServiceErr_PolicyDenied { self?.finish(.failure(.permissionDenied)) }
         else { self?.finish(.failure(.failed)) }
       }
       return

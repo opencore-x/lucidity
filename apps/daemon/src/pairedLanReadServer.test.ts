@@ -8,7 +8,8 @@ import { nodePairedLanReadClient } from '@lucidity/shared/paired-lan-node';
 import { pairedLanTestCertificates } from './pairedLanReadTestCertificates.js';
 import { startPairedLanReads, type VerifiedPairedLanGrant } from './pairedLanReadLifecycle.js';
 import { createPairedLanReadServer } from './pairedLanReadServer.js';
-import { OFFLINE_READ_LEASE_MS, ScopedComputerReads, type OfflineReadSession } from './scopedReads.js';
+import { ScopedComputerReads, type OfflineReadSession } from './scopedReads.js';
+import { PAIRED_LAN_LEASE_MS } from '@lucidity/shared/paired-lan-enrollment';
 
 const hostname = 'fixture.local';
 const scope = { repoId: 'fixture/main', revision: '1' };
@@ -29,7 +30,7 @@ test('mutually authenticated loopback reads and final denial behavior', async t 
   const certs = pairedLanTestCertificates(t, hostname);
   let now = Date.now();
   const lease: OfflineReadSession['lease'] = {
-    ...peer, id: 'fixture-lease', issuedAt: now, expiresAt: now + OFFLINE_READ_LEASE_MS, settings: true, history: scope,
+    ...peer, id: 'fixture-lease', issuedAt: now, expiresAt: now + PAIRED_LAN_LEASE_MS, settings: true, history: scope,
   };
   let enrolled = true;
   let configReads = 0;

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { createPairedLanEnrollmentControl } from '../../apps/api/src/routes/pairedLanEnrollmentControl.js';
-import { type LanEnrollment, PAIRED_LAN_LEASE_MS } from '../../packages/shared/dist/pairedLanEnrollment.js';
+import { type LanEnrollment, PAIRED_LAN_LEASE_MS, PAIRED_LAN_RENEW_AFTER_MS } from '../../packages/shared/dist/pairedLanEnrollment.js';
 import { pairedLanClientEnrollment, type InstalledLanEnrollment, type LanClientSelection } from '../../packages/shared/dist/pairedLanClientEnrollment.js';
 import { pairedLanClientStore } from '../../packages/shared/dist/pairedLanClientStore.js';
 import { nodePairedLanReadClient } from '../../packages/shared/dist/pairedLanNode.js';
@@ -98,7 +98,7 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
       return result;
     },
     authorize: (_pair, scope) => JSON.stringify(scope) === JSON.stringify(read) ? permissionUntil : undefined });
-  let permissionUntil = now + 12 * 60_000;
+  let permissionUntil = now + 2 * PAIRED_LAN_LEASE_MS;
   let service = host();
   let storedClient: string | null = null;
   let installs = 0;
@@ -235,8 +235,10 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
     } finally { release(); historyGate = undefined; permissionUntil = deadline; }
   }
 
+  await enrollment.refresh();
+  assert.equal(installs, 1, 'a fresh lease is not replaced');
   available = false;
-  now += 250_000;
+  now += PAIRED_LAN_RENEW_AFTER_MS;
   await assert.rejects(enrollment.refresh()!, /Fixture control outage/);
   const offline = await issued.probe(peer, signal);
   assert.equal(offline.state, 'ready');
@@ -251,6 +253,8 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   await enrollment.refresh();
   assert.equal(installs, 1);
   compatible = true;
+  // A short permission, so the replacement can be seen to run out.
+  permissionUntil = now + 12 * 60_000;
   await enrollment.refresh();
   const second = await enrollment.active();
   assert.ok(second && second.handle !== first.handle);
@@ -262,11 +266,23 @@ test('fresh verified pairing issues and rotates real TLS credentials with bounde
   assert.equal(await enrollment.active(), undefined);
   assert.equal((await transport(second).probe(peer, signal)).state, 'denied');
   available = true;
+  permissionUntil = now + 12 * 60_000;
   await enrollment.refresh();
   const third = await enrollment.active();
   assert.ok(third);
   assert.equal(third.enrollment.lease.expiresAt, permissionUntil);
   const revoked = transport(third);
+  assert.equal((await revoked.probe(peer, signal)).state, 'ready');
+  const monotonic = performance.now.bind(performance);
+  let passed = 0;
+  t.mock.method(performance, 'now', () => monotonic() + passed);
+  const wall = now;
+  passed = 12 * 60_000;
+  now = third.enrollment.lease.issuedAt;
+  assert.equal(await enrollment.active(), undefined, 'setting the clock back does not extend the device lease');
+  assert.equal((await revoked.probe(peer, signal)).state, 'denied', 'nor the Mac grant');
+  passed = 0;
+  now = wall;
   assert.equal((await revoked.probe(peer, signal)).state, 'ready');
   runtime.revision = 'runtime-replaced';
   assert.equal((await revoked.probe(peer, signal)).state, 'denied');

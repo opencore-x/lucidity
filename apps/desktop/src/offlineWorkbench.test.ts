@@ -34,7 +34,7 @@ test('an offline Desktop with nothing cached opens this Mac\'s conversations rea
   await until(() => rows().length === 2 && rows().some(row => row.messages.length > 0));
   assert.deepEqual(rows().map(row => row.name), ['Main', 'Fixture worktree']);
   for (const row of rows()) {
-    assert.equal(row.composerNotice, 'Offline. Reading from this Mac, read-only.');
+    assert.equal(row.composerNotice, 'Offline. Reading from this Mac. A draft waits here until you reconnect.');
     for (const action of [row.canSend, row.canQueue, row.writable, row.toolsAvailable, row.shellCommandsAvailable, row.canArchive])
       assert.ok(!action);
   }
@@ -57,4 +57,25 @@ test('an offline Desktop with nothing cached opens this Mac\'s conversations rea
   workbench.reconcile();
   await until(() => rows().length === 2);
   assert.equal(workbench.snapshot.localAccessRefused, undefined);
+});
+
+test('after a cold start offline, a message held for the AI says it is waiting for internet', async t => {
+  const message = 'Waiting for internet. This will run when you’re back online.';
+  const queued = '01900000-0000-7000-8000-000000000002';
+  const read = async (request: HostReadRequest): Promise<HostReadResult> => {
+    if (request.kind === 'discoverWorkspaces') return { status: 'ready', computerId, response: { kind: 'workspaceDiscovery',
+      requestId: request.id, workspaces: [{ repoId, workerId, label: 'Fixture worktree', revision: '0' }] } };
+    return { status: 'ready', computerId, response: { kind: 'workspaces', requestId: request.id, snapshot: { workers: [],
+      runs: [{ requestId: queued, prompt: 'Held prompt', terminated: false, frames: [{ type: 'accepted', requestId: queued, seq: 1 },
+        { type: 'queue_state', requestId: queued, seq: 2, state: 'queued', waiting: 'connection', message }] }] } } };
+  };
+  const view = { auth: 'signed-in', workReady: true, account: { id: 'account', name: 'Fixture', email: 'fixture@example.com' },
+    connected: false, presence: null };
+  const workbench = new RemoteWorkbench({ view, subscribe: () => () => {}, hostReads: { read } } as unknown as WorkbenchConnection, () => {});
+  t.after(() => workbench.close());
+  workbench.reconcile();
+  await until(() => !!workbench.snapshot.workspaces[0]?.queue.length);
+  const row = workbench.snapshot.workspaces[0]!;
+  assert.deepEqual(row.queue.map(item => [item.text, item.waitingForInternet]), [['Held prompt', true]]);
+  assert.ok(!row.canSend && !row.canQueue);
 });

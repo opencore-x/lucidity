@@ -39,7 +39,7 @@ test('read evidence never becomes a write grant, and write evidence is not read 
   assert.equal(HostReadEvidenceSchema.safeParse(write).success, false);
 });
 
-test('a write grant needs its Desktop to hold control, lasts 15 minutes and is not revived', async () => {
+test('a write grant needs its Desktop to hold control, lasts 24 hours and is not revived', async () => {
   const f = fixture();
   f.hold({ accountId: write.accountId, deviceId: 'phone', generation: 'first' });
   assert.equal(await f.accept(), false);
@@ -47,7 +47,7 @@ test('a write grant needs its Desktop to hold control, lasts 15 minutes and is n
   assert.equal(await f.accept(), false);
   f.hold({ accountId: write.accountId, deviceId: write.controllerDeviceId, generation: 'first' });
   assert.equal(await f.accept(), true);
-  assert.equal(SAME_HOST_OFFLINE_WRITE_MS, 15 * 60_000);
+  assert.equal(SAME_HOST_OFFLINE_WRITE_MS, 24 * 60 * 60_000);
   assert.equal(f.grants.find(token)?.grantExpiresAt, write.issuedAt + SAME_HOST_OFFLINE_WRITE_MS);
   assert.equal(f.grants.find('6'.repeat(64)), undefined);
 

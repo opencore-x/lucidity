@@ -28,8 +28,11 @@ test('running queue state and control responses preserve structured steering den
 
 test('queue state preserves positions and accepts older receipts without one', () => {
   const state = { type: 'queue_state', requestId: id, state: 'queued' };
-  for (const frame of [state, { ...state, queuePosition: 0 }, { ...state, queuePosition: 99 }])
+  for (const frame of [state, { ...state, queuePosition: 0 }, { ...state, queuePosition: 99, separateTurn: 'scheduled-task' }])
     assert.deepEqual(HarnessStreamEventSchema.parse(frame), frame);
+  assert.equal(HarnessStreamEventSchema.safeParse({ ...state, steeringBlocked: 'scheduled-task' }).success, false);
+  const newer = HarnessStreamEventSchema.parse({ ...state, queuePosition: 2, separateTurn: 'a-newer-reason' });
+  assert.ok(newer.type === 'queue_state' && newer.queuePosition === 2 && newer.separateTurn === undefined);
   for (const queuePosition of [-1, 0.5, '1'])
     assert.equal(HarnessStreamEventSchema.safeParse({ ...state, queuePosition }).success, false);
 });

@@ -22,12 +22,10 @@ export function hostReadPrincipal(credential: string) {
 /** Main-process storage uses the existing OS-backed credential encryption.
  * Callers must invalidate their lifecycle before clearing persisted credentials.
  */
-export class HostReadCredentialFile {
+export class EncryptedFile<T> {
   private writing: Promise<unknown> = Promise.resolve();
-  private readonly file: string;
-  constructor(directory: string, private readonly encryption: CredentialEncryption) {
-    this.file = join(directory, 'host-read.enc');
-  }
+  constructor(private readonly file: string, private readonly schema: z.ZodType<T>,
+    private readonly encryption: CredentialEncryption, private readonly maxBytes: number) {}
 
   async load() {
     await this.writing;
@@ -37,12 +35,12 @@ export class HostReadCredentialFile {
     try {
       const info = await handle.stat();
       if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0 ||
-          info.size > 16_384 || !await this.encryption.available())
-        throw Error('Host read credential storage is unavailable.');
+          info.size > this.maxBytes || !await this.encryption.available())
+        throw Error('Encrypted credential storage is unavailable.');
       const buffer = Buffer.alloc(info.size);
       if ((await handle.read(buffer, 0, buffer.length, 0)).bytesRead !== info.size)
-        throw Error('Host read credential changed.');
-      return storedSchema.parse(JSON.parse(await this.encryption.decrypt(buffer)));
+        throw Error('Encrypted credential changed.');
+      return this.schema.parse(JSON.parse(await this.encryption.decrypt(buffer)));
     } finally { await handle.close(); }
   }
 
@@ -57,11 +55,11 @@ export class HostReadCredentialFile {
     try { await directory.sync(); } finally { await directory.close(); }
   }
 
-  save(enrollment: StoredHostRead, current = () => true) {
-    const validated = storedSchema.parse(enrollment);
+  save(value: T, current = () => true) {
+    const validated = this.schema.parse(value);
     return this.change(async () => {
       if (!current()) return;
-      if (!await this.encryption.available()) throw Error('Host read credential storage is unavailable.');
+      if (!await this.encryption.available()) throw Error('Encrypted credential storage is unavailable.');
       const data = await this.encryption.encrypt(JSON.stringify(validated));
       const temporary = `${this.file}.${randomUUID()}.tmp`;
       try {
@@ -79,5 +77,11 @@ export class HostReadCredentialFile {
       try { await unlink(this.file); } catch (error) { if (missing(error)) return; throw error; }
       await this.syncDirectory();
     });
+  }
+}
+
+export class HostReadCredentialFile extends EncryptedFile<StoredHostRead> {
+  constructor(directory: string, encryption: CredentialEncryption) {
+    super(join(directory, 'host-read.enc'), storedSchema, encryption, 16_384);
   }
 }

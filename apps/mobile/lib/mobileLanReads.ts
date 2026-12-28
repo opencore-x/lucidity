@@ -4,7 +4,9 @@ import {
 } from '@lucidity/shared/paired-lan-reads';
 import { uuidv7 } from 'uuidv7';
 import type { LanGrant } from './pairedLanGrant';
-import { probeMobileLanReadRoute, retireMobileLanReadRoute, type MobileLanEnrollment, type MobileLanTransport } from './pairedLanReadRoute';
+import { localKeyUnavailable, localNetworkDenied, MobileLanKeyUnavailable, MobileLanPermissionDenied,
+  probeMobileLanReadRoute, retireMobileLanReadRoute,
+  type MobileLanEnrollment, type MobileLanTransport } from './pairedLanReadRoute';
 
 export type MobileLanSelection = { enrollment: MobileLanEnrollment; transport: MobileLanTransport };
 
@@ -38,9 +40,10 @@ const LOOKUP_RETRY_MS = 30_000;
 
 /** `outside` has a usable lease that does not cover the read. `none` has no usable lease. */
 function lanCoverage(request: CodeReadRequest, scope: CodeReadScope, grant?: LanGrant) {
-  if (!grant || grant.expiresAt <= Date.now() || !samePairedLanScope(grant.scope, scope)) return 'none';
+  if (!grant || !samePairedLanScope(grant.scope, scope) || grant.current?.() === false || grant.expiresAt <= Date.now()) return 'none';
   if (request.kind === 'getConfig') return grant.read.settings ? 'covered' : 'outside';
-  if (request.kind !== 'workspaces') return 'covered';
+  if (grant.read.conversations) return 'covered';
+  if (request.kind === 'discoverWorkspaces') return 'outside';
   const { command } = request;
   const { history } = grant.read;
   return history && history.repoId === command.repoId &&
@@ -92,6 +95,7 @@ export class MobileLanReads {
   private target = new AbortController();
   private selection?: Promise<Prepared>;
   private lookupFailedAt?: number;
+  private localNetworkBlocked = false;
   private preparing = 0;
   private foreground = true;
   private readonly unsubscribe: () => void;
@@ -142,6 +146,7 @@ export class MobileLanReads {
     this.lifetime = new AbortController();
     this.selection = undefined;
     this.lookupFailedAt = undefined;
+    this.localNetworkBlocked = false;
     this.preparing = 0;
     this.routes.bind();
     retireMobileLanReadRoute(this.routes);
@@ -151,12 +156,23 @@ export class MobileLanReads {
 
   /** Remember a lookup that found nothing, so it does not delay every read the relay can serve. */
   private watched(transport: MobileLanTransport, lifetime: AbortSignal): MobileLanTransport {
+    const grant = this.owner.granted();
+    const check = () => {
+      if (grant?.current?.() === false) throw new PairedLanReadError('denied');
+    };
     const note = (found: boolean) => {
       if (!lifetime.aborted) this.lookupFailedAt = found ? undefined : Date.now();
     };
     return {
-      post: transport.post,
+      async post(...args) {
+        check();
+        const result = await transport.post(...args);
+        check();
+        if (!lifetime.aborted && !args[3].aborted && (result.status === 401 || result.status === 403)) grant?.refused?.();
+        return result;
+      },
       async resolveLocal(hostname, signal) {
+        check();
         try {
           const addresses = await transport.resolveLocal(hostname, signal);
           note(addresses.length > 0);
@@ -174,10 +190,12 @@ export class MobileLanReads {
     let selection: MobileLanSelection;
     try {
       selection = await this.owner.select(scope, signal);
-    } catch {
+    } catch (error) {
       if (signal.aborted) return retired;
       // Ask again on the next read. The native module may only be starting up.
       this.selection = undefined;
+      if (error instanceof MobileLanPermissionDenied) return localNetworkDenied;
+      if (error instanceof MobileLanKeyUnavailable) return localKeyUnavailable;
       return unselected;
     }
     try {
@@ -253,6 +271,17 @@ export class MobileLanReads {
       if (relayServes(relay, scope)) return { result: await this.readOverRelay(request, scope, relay, signal) };
       return { result: coverage === 'outside' ? uncovered : denied };
     }
+    const readWithPermissionOff = async (): Promise<Attempt> => {
+      this.localNetworkBlocked = true;
+      return { result: relayServes(relay, scope)
+        ? await this.readOverRelay(request, scope, relay, signal) : localNetworkDenied };
+    };
+    const readWithoutLocalKey = async (): Promise<Attempt> => {
+      this.selection = undefined;
+      return { result: relayServes(relay, scope)
+        ? await this.readOverRelay(request, scope, relay, signal) : localKeyUnavailable };
+    };
+    if (this.localNetworkBlocked) return readWithPermissionOff();
     if (this.lookupFailedAt !== undefined && Date.now() - this.lookupFailedAt < LOOKUP_RETRY_MS &&
         relayServes(relay, scope)) return { result: await this.readOverRelay(request, scope, relay, signal) };
     const lifetime = this.lifetime.signal;
@@ -271,6 +300,8 @@ export class MobileLanReads {
         if (lanCoverage(request, scope, this.owner.granted()) !== 'covered') return { result: retired, asked: true };
         return { result: relayServes(relay, scope) ? await this.readOverRelay(request, scope, relay, signal) : denied };
       }
+      if (selected === localNetworkDenied) return readWithPermissionOff();
+      if (selected === localKeyUnavailable) return readWithoutLocalKey();
       if (selected.state !== 'ready') return { result: selected, asked: true };
       const currentSelection = async () => {
         if (reading.signal.aborted || (selected.value.leaseExpiresAt ?? Infinity) <= Date.now()) return false;
@@ -289,7 +320,10 @@ export class MobileLanReads {
         },
       }, reading.signal), reading.interrupted]);
       if (signal) throwIfLanReadAborted(signal);
-      return { result: lifetime.aborted ? retired : result, asked: true };
+      if (lifetime.aborted) return { result: retired, asked: true };
+      if (result === localNetworkDenied) return readWithPermissionOff();
+      if (result === localKeyUnavailable) return readWithoutLocalKey();
+      return { result, asked: true };
     } catch (error) {
       if (lifetime.aborted) return { result: retired, asked: true };
       throw error;

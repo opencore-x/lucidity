@@ -1,5 +1,6 @@
 export * from './worktreePlan.js';
 export * from './files.js';
+export * from './queued-turn.js';
 export * from './dayPlanning.js';
 export * from './workspaces.js';
 export * from './conversationSearch.js';
@@ -543,11 +544,14 @@ export {
   discoveryCursor, matchesDiscoveryPage, pageDiscovery, parseDiscoveryReply,
   type DiscoveredWorkspace, type WorkspaceDiscoveryPage, type WorkspaceDiscoveryReply,
 } from './workspaceDiscovery.js';
-export { deliverFrozenCode, freezeCodeSend, type CodeSendRoute, type CodeSendReply, type FrozenCodeSend } from './verifiedCodeDelivery.js';
+export { deliverFrozenCode, freezeCodeSend, freezeSameMacSend, type CodeSendRoute, type CodeSendReply, type CodeSendMessage, type FrozenCodeSend } from './verifiedCodeDelivery.js';
 export { RELAY_CODE_CONTROLLER_TYPE, RELAY_CODE_CONTROLLER_MS, RelayCodeControllerSchema, type RelayCodeControllerState } from './relayCodeController.js';
 export { HOST_READ_CONTROL_PATH, HOST_READ_CONTROL_MS, SAME_HOST_OFFLINE_READ_MS, HostReadOfferSchema, HostReadEvidenceSchema, type HostReadEvidence } from './hostReadControl.js';
 export {
-  HOST_WRITE_CONTROL_PATH, SAME_HOST_OFFLINE_WRITE_MS, HOST_WRITE_RENEW_MS, HOST_WRITE_WORKTREES, HostWriteWorktreeSchema,
-  HostWriteOfferSchema, HostWriteEvidenceSchema, HostWriteSendSchema, HostWriteReplySchema,
+  HOST_WRITE_CONTROL_PATH, SAME_HOST_OFFLINE_WRITE_MS, HOST_WRITE_RENEW_MS, HOST_WRITE_WORKTREES, DIRECT_SEND_LIMIT, HostWriteWorktreeSchema,
+  HostWriteOfferSchema, HostWriteEvidenceSchema, HostWriteSendSchema, HostWriteDirectSendSchema, HostWriteReplySchema,
+  HostWriteTargetSchema, type HostWriteTarget, SAME_HOST_MAIN_FEATURE,
+  HOST_WRITE_OUTPUT_TURNS, HostWriteOutputSchema, HostWriteOutputReplySchema, type HostWriteOutput,
+  HostWriteActionSchema, HostWriteActionReplySchema,
   type HostWriteWorktree, type HostWriteEvidence,
 } from './hostWriteControl.js';

@@ -11,3 +11,9 @@ export function sameHostReadDirectory(env: NodeJS.ProcessEnv, platform: NodeJS.P
 export function sameHostWriteDirectory(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, home: string) {
   return env.LUCIDITY_DESKTOP_HOST_WRITES === '1' && platform === 'darwin' ? join(home, '.lucidity', 'offline-writes') : undefined;
 }
+
+/** Keeps same-Mac write offers, encrypted, across a Desktop restart. Off unless set. */
+export function keepSameHostWrites(env: NodeJS.ProcessEnv) {
+  return env.LUCIDITY_DESKTOP_KEEP_HOST_WRITES === '1';
+}
+

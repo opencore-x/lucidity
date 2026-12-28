@@ -1,5 +1,5 @@
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { applyTurnTiming, type TurnTimingFrame } from '@lucidity/shared';
+import { applyTurnTiming, separateTurnBlocksDraft, type TurnTimingFrame } from '@lucidity/shared';
 
 export function transcriptTime(at: unknown): number | undefined {
   return typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 ? at : undefined;
@@ -79,8 +79,24 @@ export function canSteerQueued(messages: AskMessage[], lucidId: string): boolean
   const at = messages.findIndex((message) => message.id === lucidId && message.state === 'queued');
   const queued = messages[at];
   const user = at > 0 ? messages[at - 1] : undefined;
-  return queued?.agentHandoff?.kind !== 'team-request' && !queued?.blockedBy &&
+  return !!queued && showQueuedSend(queued) && !queued.blockedBy &&
     user?.role === 'user' && !user.replyTo && (!!user.text.trim() || !!user.images?.length);
+}
+
+export function showQueuedSend(message: AskMessage): boolean {
+  return !message.separateTurn && !message.outbox && !message.agentHandoff?.continuationOf &&
+    message.agentHandoff?.kind !== 'team-request';
+}
+
+export function queuedDraftRestricted(messages: AskMessage[], id: string): boolean {
+  const index = messages.findIndex(message => message.id === id);
+  const message = messages[index];
+  if (message?.agentHandoff?.continuationOf || message?.agentHandoff?.kind === 'team-request') return true;
+  const reason = message?.separateTurn;
+  if (!reason) return false;
+  // Mobile edits its own local video draft directly, without asking the daemon for the video.
+  if (reason === 'video') return !messages[index - 1]?.images?.some(image => image.video);
+  return separateTurnBlocksDraft(reason);
 }
 
 export function anchorSteering(user: AskMessage, active: AskMessage): AskMessage {

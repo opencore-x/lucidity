@@ -64,8 +64,11 @@ export function installerConfig({ desktop, application, output, electronVersion,
       executableName: 'Lucidity Build',
       extendInfo: {
         CFBundleDisplayName: 'Lucidity Build',
-        NSLocalNetworkUsageDescription: 'Lucidity downloads chat attachments directly from your paired computer on this network.',
+        NSLocalNetworkUsageDescription: 'Lucidity downloads chat attachments and reads conversations directly from your paired computer on this network.',
+        NSBonjourServices: ['_lucidity-reads._tcp'],
       },
+      // The Wi-Fi key helper. It only runs when the paired LAN switch is on.
+      extraResources: [{ from: path.join(desktop, 'dist-native', arch, 'lucidity-lan-helper'), to: 'lucidity-lan-helper' }],
       ...(unsignedTest ? { identity: '-' } : {}),
     },
   };
