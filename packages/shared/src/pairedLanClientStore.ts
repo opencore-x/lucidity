@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  grantsLanRead, LanEnrollment, LanOffer, PAIRED_LAN_CLOCK_SKEW_MS, PAIRED_LAN_LEASE_MS, pairedLanLeaseLive, sameLanRead,
+  grantsLanRead, LanEnrollment, LanOffer, PAIRED_LAN_CLOCK_SKEW_MS, PAIRED_LAN_LEASE_MS, pairedLanLeaseLive, sameLanRead, sameLanWrite,
   type LanPair,
 } from './pairedLanEnrollment.js';
 import { samePairedLanScope } from './pairedLanReads.js';
@@ -10,7 +10,7 @@ const stored = z.strictObject({
   version: z.literal(1),
   active: z.strictObject({ handle: z.string().min(1).max(128), enrollment: LanEnrollment,
     /** What was asked for. The lease may hold less, and then it answers only this request. */
-    asked: LanOffer.shape.read.optional() }).optional(),
+    asked: LanOffer.shape.read.optional(), askedWrite: LanOffer.shape.write }).optional(),
   revoked: z.array(z.string().max(120)).max(4096),
 });
 type NativeIdentity = Pick<PairedLanProtectedClient, 'prepare' | 'sign' | 'discard'> & {
@@ -81,11 +81,13 @@ export function pairedLanClientStore(options: {
     install: (revision, handle, enrollment, signal) => serialize(async () => {
       const saved = await load();
       const asked = options.current()?.read;
-      const valid = () => !signal.aborted && selected(revision, enrollment, asked) && !withdrawing.has(handle) && !saved.revoked.includes(binding(enrollment.pair));
+      const askedWrite = options.current()?.write;
+      const valid = () => !signal.aborted && selected(revision, enrollment, asked) && !withdrawing.has(handle) &&
+        (!enrollment.lease.write || sameLanWrite(enrollment.lease.write, askedWrite)) && !saved.revoked.includes(binding(enrollment.pair));
       if (!valid() || (saved.active && binding(saved.active.enrollment.pair) === binding(enrollment.pair) &&
           saved.active.enrollment.lease.issuedAt >= enrollment.lease.issuedAt)) return false;
       if (!await options.native.installIdentity(revision, handle, enrollment) || !valid()) return false;
-      await persist({ ...saved, active: { handle, enrollment, asked } });
+      await persist({ ...saved, active: { handle, enrollment, asked, askedWrite } });
       if (!valid()) {
         await persist(saved);
         return false;
