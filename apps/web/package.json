@@ -1,5 +1,5 @@
 {
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "name": "@lucidity/web",
   "private": true,
   "type": "module",
