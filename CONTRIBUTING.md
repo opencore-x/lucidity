@@ -4,15 +4,7 @@ Thanks for the interest. A few notes on the current state.
 
 ## Pull requests
 
-**Not currently accepted.** Lucidity is in early solo-led development and the
-architecture is changing rapidly (the three-transport model, the agent-mediated
-communications layer, and the local daemon are all being designed and
-prototyped at the moment). Reviewing external PRs against a shifting target
-isn't productive yet.
-
-This will change once the architecture stabilizes. When PRs open up, this
-file will be updated and a `good-first-issue` label will start appearing on
-the issue tracker.
+We're preparing Lucidity for open source. Public pull requests will open once we've published the code in scope, its license, and the contribution terms.
 
 ## Issues are welcome
 
@@ -53,11 +45,7 @@ Update [`CHANGELOG.md`](CHANGELOG.md) alongside each user-visible feature or fix
 
 ## Licensing of contributions
 
-When PRs do open up, contributions will be accepted under the license that
-applies to the material they modify (the Lucidity Commercial License for
-Lucidity-owned code; existing upstream licenses for third-party material).
-Contributors will be asked to confirm they have the right to submit their
-work under those terms.
+See [`LICENSE`](LICENSE) for the terms that apply to this checkout. The contribution terms will describe how to license new work and confirm the rights to submit it.
 
 ## Conduct
 

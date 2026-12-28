@@ -241,7 +241,7 @@ Commercial licensing, partnerships, or just want to talk: ankit@sejw.al
 
 ## Contributing
 
-PRs are not currently accepted — see [`CONTRIBUTING.md`](CONTRIBUTING.md). Issues, bug reports, and design feedback are welcome.
+We're preparing Lucidity for open source. We'll update [the contribution guide](CONTRIBUTING.md) when public pull requests open. Bug reports, feature ideas, and design feedback are welcome.
 
 ## Security
 
