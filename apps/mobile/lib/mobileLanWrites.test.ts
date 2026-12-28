@@ -140,6 +140,15 @@ test('one saved Worktree text reaches the agent over Wi-Fi and follows its accep
   assert.equal(f.posts, 1);
 });
 
+test('a lease for reading every conversation still needs its own write list to send over Wi-Fi', async () => {
+  const f = fixture();
+  f.active!.read = { conversations: true, settings: true };
+  delete f.active!.write;
+  await f.attempt();
+  assert.deepEqual(f.calls, ['save', 'relay send']);
+  assert.equal(f.posts, 0);
+});
+
 test('a lost Wi-Fi reply during relay flapping is reconciled after reopening before another send', async () => {
   const f = fixture();
   const post = f.transport.postWrite!;

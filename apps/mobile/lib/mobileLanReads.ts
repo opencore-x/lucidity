@@ -42,7 +42,8 @@ const LOOKUP_RETRY_MS = 30_000;
 function lanCoverage(request: CodeReadRequest, scope: CodeReadScope, grant?: LanGrant) {
   if (!grant || !samePairedLanScope(grant.scope, scope) || grant.current?.() === false || grant.expiresAt <= Date.now()) return 'none';
   if (request.kind === 'getConfig') return grant.read.settings ? 'covered' : 'outside';
-  if (request.kind !== 'workspaces') return 'covered';
+  if (grant.read.conversations) return 'covered';
+  if (request.kind === 'discoverWorkspaces') return 'outside';
   const { command } = request;
   const { history } = grant.read;
   return history && history.repoId === command.repoId &&
