@@ -100,6 +100,9 @@ try {
   rmSync(join(directory, 'certificate-expired'));
   expireCertificate = false;
   withdrawOnReply = true;
+  assert.equal(await probe('rotated', 'fixture.local', 'phone', 'write'), '200 {}',
+    'the delivery owner receives the authenticated write outcome after local withdrawal');
+  rmSync(join(directory, 'withdrawn'));
   assert.equal(await probe('rotated'), 'LAN_DENIED');
   await new Promise(resolve => server.close(resolve));
   server = undefined;

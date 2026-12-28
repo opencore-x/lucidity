@@ -10,12 +10,21 @@ export class MobileLanPermissionDenied extends PairedLanReadError {
   constructor() { super('denied'); }
 }
 
+export class MobileLanKeyUnavailable extends PairedLanReadError {
+  constructor() { super('denied'); }
+}
+
+export class MobileLanSelectionChanged extends PairedLanReadError {
+  constructor() { super('denied'); }
+}
+
 export const localNetworkDenied = { state: 'denied', reason: 'Local network access is off.' } as const;
 
 export type MobileLanTransport = {
   resolveLocal: PairedLanReadIo['resolveLocal'];
   /** The native transport verifies both peers using the credentials for this handle. */
   post(identityHandle: string, ...args: Parameters<PairedLanReadIo['post']>): ReturnType<PairedLanReadIo['post']>;
+  postWrite?: MobileLanTransport['post'];
 };
 
 type RouteProbe = Pick<CodeReadRoutes, 'probe'>;

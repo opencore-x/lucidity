@@ -7,7 +7,7 @@ import { getSharedRoomClient } from '@/lib/roomClient';
 import { viewedLanConversation } from '@/lib/pairedLanViewing';
 import { useComputerStore } from '@/stores/computerStore';
 import { API_URL } from '@/stores/envStore';
-import { installedLanReadsEnabled, installedPairedLanKeys } from '../modules/paired-lan';
+import { installedLanReadsEnabled, installedMobileLanWriteOwner, installedPairedLanKeys } from '../modules/paired-lan';
 import { version } from '../package.json';
 
 // Well inside the last minute of a lease, when renewal starts.
@@ -24,9 +24,10 @@ export function usePairedLanEnrollment(accountId: string | null | undefined, dev
   // Another account never asks for the last one's conversation.
   React.useEffect(() => () => viewedLanConversation.set(undefined), [accountId]);
   React.useEffect(() => {
-    if (!installedLanReadsEnabled || !accountId) return;
+    const writes = !!installedMobileLanWriteOwner();
+    if ((!installedLanReadsEnabled && !writes) || !accountId) return;
     const owner = pairedLanEnrollmentOwner({
-      enabled: installedLanReadsEnabled, apiUrl: API_URL, keys: installedPairedLanKeys, accountId,
+      enabled: true, apiUrl: API_URL, keys: installedPairedLanKeys, accountId,
       provision: mobilePairedLanProvisioning,
       onRestored(scope) {
         if (!getSharedRoomClient()?.restorePairedLanReads(scope)) return;
@@ -40,10 +41,13 @@ export function usePairedLanEnrollment(accountId: string | null | undefined, dev
     });
     const update = () => {
       const computer = useComputerStore.getState();
+      const write = writes ? getSharedRoomClient()?.pairedCodeWriteState() : undefined;
       void owner.update(pairedLanInput({
         accountId, deviceId: installation.current, presence: computer.account === accountId ? computer.presence : null,
         online: computer.status === 'open', foreground: AppState.currentState === 'active',
         release: version, conversation: viewedLanConversation.get(),
+        writeTenure: write?.scope?.accountId === accountId && write.scope.deviceId === installation.current
+          ? write.tenure : undefined,
       }));
     };
     const stopComputer = useComputerStore.subscribe(update);

@@ -6,7 +6,7 @@ import { isPhoto, transferAttachment, withUploadIds } from '@/lib/outboxTransfer
 import { getSharedRoomClient, type AskCallbacks, type LucidRoomClient } from '@/lib/roomClient';
 import { useComputerStore } from '@/stores/computerStore';
 import { useOutboxStore } from '@/stores/outboxStore';
-import { recoverOrSendCode, verifiedCodeWritesFor } from '@/lib/savedCodeDelivery';
+import { canTryCodeLan, recoverOrSendCode, verifiedCodeWritesFor } from '@/lib/savedCodeDelivery';
 
 /** Connection trouble clears by itself, so a message can wait for it. Other blocks need the user. */
 export const queuesFor = (available: Availability) =>
@@ -26,6 +26,8 @@ function readiness(item: OutboxItem, provider?: ComputerProvider) {
   if (!client || AppState.currentState !== 'active') return wait(item.note);
   if (useComputerStore.getState().presence?.computer?.id !== item.computerId)
     return wait('Saved for another computer. Edit it to send it here.');
+  const code = client.availability('code', provider);
+  if (queuesFor(code) && canTryCodeLan(client, item)) return { ready: true };
   const images = item.images ?? [];
   const needs = [
     'turn-queue',
@@ -36,7 +38,7 @@ function readiness(item: OutboxItem, provider?: ComputerProvider) {
     ...(images.some((image) => image.video) ? ['video-upload'] : []),
   ];
   for (const available of [
-    client.availability('code', provider),
+    code,
     ...needs.map((feature) => client.availability(feature)),
   ])
     if (!available.canSend) return wait(waitingFor(available));
@@ -109,30 +111,31 @@ export function dispatchSavedCode(input: {
   ])) as unknown as AskCallbacks;
   const tracked = trackDelivery(guarded, update);
   void recoverOrSendCode(item, request, revision, {
-    assertCurrent: () => {
+    assertCurrent: (requireRelay = true) => {
       const live = client.codeDeliveryScope();
-      if (!current() || !scoped() || !live.ready || live.connection !== connection)
+      if (!current() || !scoped() || (requireRelay && (!live.ready || live.connection !== connection)))
         throw new Error('The account, computer or conversation changed. Your message is saved.');
       if (item.revision !== undefined && item.revision !== revision)
         throw new OutboxRejected('This conversation changed. Your message is saved for review.');
     },
     verified: {
       provider: () => verifiedCodeWritesFor(client),
+      relayReady: () => client.pairedCodeWriteState().relayReady && client.availability('code').canSend,
       target: () => {
         const { account } = useOutboxStore.getState();
-        const presence = client.getComputerPresence();
-        if (AppState.currentState === 'active' && account && presence?.computer?.id === item.computerId &&
-            presence.readOnly === false && presence.runtime?.features.includes('durable-delivery') &&
-            client.availability('code').canSend)
-          return { accountId: account, computerId: item.computerId, protocol: presence.runtime.protocol };
+        const scope = verifiedCodeWritesFor(client)?.scope();
+        if (AppState.currentState === 'active' && scope?.accountId === account && scope.computerId === item.computerId)
+          return scope;
       },
     },
     save: (wire, frozen) => useOutboxStore.getState().patch(item.id, { sent: { ...context, wire, frozen } }),
     receipt: async wire => {
       if (!client.getComputerPresence()?.runtime?.features.includes('durable-delivery'))
         throw new OutboxRejected('Update your computer to confirm this saved message before retrying.');
-      return (await client.workspaces({ action: 'delivery-status', repoId: wire.repoId, workerId: wire.workerId,
+      const receiptEpoch = client.codeDeliveryScope().connection;
+      const result = (await client.workspaces({ action: 'delivery-status', repoId: wire.repoId, workerId: wire.workerId,
         checkout: wire.mode === 'in-place', requestId: wire.id }))?.delivery;
+      return client.codeDeliveryScope().connection === receiptEpoch ? result : undefined;
     },
     send: wire => {
       client.forget(item.id);
