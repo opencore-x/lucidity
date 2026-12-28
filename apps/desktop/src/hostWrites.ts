@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, HOST_WRITE_CONTROL_PATH, HOST_WRITE_RENEW_MS,
   HOST_READ_CONTROL_MS, HOST_WRITE_WORKTREES, HostWriteActionReplySchema, HostWriteOfferSchema, HostWriteOutputReplySchema, HostWriteReplySchema,
-  HostWriteWorktreeSchema, isHostedApiUrl, SAME_HOST_OFFLINE_WRITE_MS,
-  type CodeReadScope, type CodeSendReply, type FrozenCodeSend, type HostWriteWorktree, type HostWriteOutput,
+  HostWriteWorktreeSchema, isHostedApiUrl, SAME_HOST_MAIN_FEATURE, SAME_HOST_OFFLINE_WRITE_MS,
+  type CodeReadScope, type CodeSendMessage, type CodeSendReply, type HostWriteTarget, type HostWriteWorktree, type HostWriteOutput,
 } from '@lucidity/shared';
 import { discoverHostReadSocket } from '@lucidity/shared/host-read-discovery';
 import { z } from 'zod';
@@ -28,9 +28,9 @@ const unconfirmed = { state: 'unavailable' } as const;
 
 export type HostWriteRoute = {
   scope: CodeReadScope;
-  send(input: FrozenCodeSend): Promise<CodeSendReply>;
-  receipt(input: FrozenCodeSend): Promise<CodeSendReply>;
-  /** What the named turns of this worktree have saved since each cursor, or nothing when unreachable. */
+  send(input: CodeSendMessage): Promise<CodeSendReply>;
+  receipt(input: CodeSendMessage): Promise<CodeSendReply>;
+  /** What the named turns of this conversation have saved since each cursor, or nothing when unreachable. */
   output(turns: HostWriteOutput['turns']): Promise<HostWriteFrame[] | undefined>;
   /** Stop, steer, a queue action or an approval. `unjudged` means nothing happened. */
   act(request: { id: string }): Promise<HostWriteAnswer>;
@@ -46,8 +46,12 @@ const closeSaveMs = 3000;
 const outputLimit = 32 * 1024 * 1024;
 
 /** `age` is how old the offer was at `since`, a machine uptime, so a clock moved back cannot make
- * it younger. `confirmed` means the agent has accepted it since it was offered or read back. */
-type Offer = { token: string; at: number; age: number; since: number; confirmed: boolean; worktrees: HostWriteWorktree[] };
+ * it younger. `confirmed` means the agent has accepted it since it was offered or read back.
+ * `checkouts` are the repositories whose Main it covers. */
+type Covered = { worktrees: HostWriteWorktree[]; checkouts?: string[] };
+type Offer = Covered & { token: string; at: number; age: number; since: number; confirmed: boolean };
+const covers = (offer: Covered, { repoId, workerId }: HostWriteTarget) => workerId
+  ? offer.worktrees.some(item => item.repoId === repoId && item.workerId === workerId) : !!offer.checkouts?.includes(repoId);
 type Pair = { computer: string; pairedAt?: string; protocol?: number; version?: string };
 /** How far behind its last save the clock may be before saved offers are dropped. */
 const clockSlackMs = 60_000;
@@ -60,7 +64,8 @@ const keptSchema = z.strictObject({
   features: z.array(z.string().max(100)).max(500),
   seen: z.number(), uptime: z.number(),
   offers: z.array(z.strictObject({ token: secret, at: z.number(), age: z.number(),
-    worktrees: z.array(HostWriteWorktreeSchema).max(HOST_WRITE_WORKTREES) })).max(offerLimit),
+    worktrees: z.array(HostWriteWorktreeSchema).max(HOST_WRITE_WORKTREES),
+    checkouts: z.array(z.string().max(300)).max(HOST_WRITE_WORKTREES).optional() })).max(offerLimit),
 });
 type Kept = z.infer<typeof keptSchema>;
 
@@ -119,7 +124,7 @@ function post(socketPath: string, token: string, path: string, body?: unknown,
 export class DesktopHostWrites {
   private offers: Offer[] = [];
   private registration?: HostReadRegistration;
-  private worktrees?: () => HostWriteWorktree[];
+  private targets?: () => HostWriteTarget[];
   private identity?: string;
   private pair?: Pair;
   private reachable = false;
@@ -161,8 +166,8 @@ export class DesktopHostWrites {
     kept?: Pick<KeptHostWrites, 'load' | 'save' | 'clear'>;
   }) { this.now = options.now ?? Date.now; this.uptime = options.uptime ?? uptime; }
 
-  /** The workbench names the worktrees a grant may cover, and hears when saved offers change. */
-  bind(worktrees: () => HostWriteWorktree[], changed?: () => void) { this.worktrees = worktrees; this.changed = changed; }
+  /** The workbench names the conversations a grant may cover, and hears when saved offers change. */
+  bind(targets: () => HostWriteTarget[], changed?: () => void) { this.targets = targets; this.changed = changed; }
 
   get keeps() { return !!this.options.kept; }
 
@@ -292,7 +297,8 @@ export class DesktopHostWrites {
     try {
       await kept.save({ identity, release: this.options.release, apiUrl: this.options.apiUrl, link, pair,
         features: this.offeredFeatures ?? [], seen: this.savedAt, uptime: this.uptime(),
-        offers: offers.map(offer => ({ token: offer.token, at: offer.at, age: this.age(offer), worktrees: offer.worktrees })),
+        offers: offers.map(offer => ({ token: offer.token, at: offer.at, age: this.age(offer), worktrees: offer.worktrees,
+          checkouts: offer.checkouts })),
       }, () => generation === this.generation);
     } catch {
       // A failed save should clear its old file unless the grant was already invalidated.
@@ -313,7 +319,7 @@ export class DesktopHostWrites {
       saved.apiUrl === this.options.apiUrl && link && link.id === saved.link.id && sha256Hex(link.proof) === saved.link.proof &&
       !(this.pair && repaired(saved.pair, this.pair)) && now >= saved.seen - clockSlackMs;
     const offers = usable ? saved.offers.map(offer => ({ token: offer.token, at: offer.at, worktrees: offer.worktrees,
-      age: Math.max(now - offer.at, offer.age + away), since: up, confirmed: false }))
+      checkouts: offer.checkouts, age: Math.max(now - offer.at, offer.age + away), since: up, confirmed: false }))
       .filter(offer => offer.age < SAME_HOST_OFFLINE_WRITE_MS) : [];
     if (!usable || !offers.length) {
       // An offer made while this was being read has its own save.
@@ -335,7 +341,7 @@ export class DesktopHostWrites {
     this.probed = { at: this.now(), ino: this.found?.ino ?? 0 };
     if (!socket) return;
     for (const offer of [...this.offers]) {
-      const verified = await post(socket, offer.token, '/verify', offer.worktrees[0]);
+      const verified = await post(socket, offer.token, '/verify', offer.worktrees[0] ?? { repoId: offer.checkouts?.[0] });
       if (!verified) this.found = undefined;
       if (!verified || verified.status === 503 || !this.offers.includes(offer)) return;
       if (verified.status === 200) { offer.confirmed = true; return; }
@@ -399,12 +405,17 @@ export class DesktopHostWrites {
 
   private async offer(lifecycle: AbortSignal) {
     const ready = this.ready();
-    if (!ready || !this.worktrees) return;
+    if (!ready || !this.targets) return;
     const { registration } = ready;
-    const worktrees = this.worktrees().sort((a, b) => b.workerId.localeCompare(a.workerId)).slice(0, HOST_WRITE_WORKTREES);
-    if (!worktrees.length) return;
+    const targets = this.targets();
+    const features = this.options.current().view.presence?.runtime?.features;
+    const worktrees = targets.filter((item): item is HostWriteWorktree => !!item.workerId)
+      .sort((a, b) => b.workerId.localeCompare(a.workerId)).slice(0, HOST_WRITE_WORKTREES);
+    const main = features?.includes(SAME_HOST_MAIN_FEATURE)
+      ? targets.flatMap(item => item.workerId ? [] : [item.repoId]).sort().slice(0, HOST_WRITE_WORKTREES) : [];
+    if (!worktrees.length && !main.length) return;
     // A reconnect or a control change starts a new controller tenure, which needs a new grant.
-    const key = JSON.stringify([this.identity, this.pair, this.connections, ready.controlRevision, worktrees]);
+    const key = JSON.stringify([this.identity, this.pair, this.connections, ready.controlRevision, worktrees, main]);
     if (this.last?.key === key && this.now() - this.last.at < (this.last.ok ? HOST_WRITE_RENEW_MS : retryMs)) return;
     const { generation, connections, controlTenure } = this;
     const current = () => {
@@ -417,22 +428,32 @@ export class DesktopHostWrites {
     if (!current() || !matchesLink(link)) return;
     const token = randomBytes(32).toString('hex');
     const at = this.now(), since = this.uptime();
-    const features = this.options.current().view.presence?.runtime?.features;
     this.last = { key, at, ok: false };
-    const response = await (this.options.fetch ?? fetch)(new URL(HOST_WRITE_CONTROL_PATH, this.options.apiUrl), {
+    const send = (checkouts?: string[]) => (this.options.fetch ?? fetch)(new URL(HOST_WRITE_CONTROL_PATH, this.options.apiUrl), {
       method: 'POST', redirect: 'error', signal: AbortSignal.any([lifecycle, AbortSignal.timeout(15_000)]),
       body: JSON.stringify(HostWriteOfferSchema.parse({ release: this.options.release, tokenDigest: sha256Hex(token),
-        scope: 'code:write', worktrees })),
+        scope: 'code:write', worktrees, checkouts })),
       headers: { Authorization: `Bearer ${registration.credential}`, 'Content-Type': 'application/json',
         [DEVICE_INSTALLATION_PROOF_HEADER]: registration.installationProof,
         [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: registration.link.proof },
     });
+    let checkouts = main.length ? main : undefined;
+    let response = await send(checkouts);
+    if (!current()) return;
+    // A service from before Main can't read an offer that names it. The worktrees are offered alone.
+    if (checkouts && (response.status === 400 || response.status === 413)) {
+      if (!worktrees.length) return void (this.last = { key, at, ok: true });
+      const retryLink = await this.options.localLink();
+      if (!current() || !matchesLink(retryLink)) return;
+      checkouts = undefined;
+      response = await send();
+    }
     if (!current()) return;
     if (response.status === 202) {
       const latestLink = await this.options.localLink();
       if (!current() || !matchesLink(latestLink)) return;
       this.last = { key, at, ok: true };
-      this.offers = [{ token, at, age: 0, since, confirmed: false, worktrees }, ...this.offers].slice(0, offerLimit);
+      this.offers = [{ token, at, age: 0, since, confirmed: false, worktrees, checkouts }, ...this.offers].slice(0, offerLimit);
       this.link = { id: link.id, proof: sha256Hex(link.proof) };
       this.offeredFeatures = features;
       this.persist();
@@ -462,19 +483,18 @@ export class DesktopHostWrites {
     })().catch(() => undefined).finally(() => { this.looking = undefined; });
   }
 
-  private live(target: HostWriteWorktree) {
-    return this.offers.filter(offer => this.age(offer) < SAME_HOST_OFFLINE_WRITE_MS &&
-      offer.worktrees.some(item => item.repoId === target.repoId && item.workerId === target.workerId));
+  private live(target: HostWriteTarget) {
+    return this.offers.filter(offer => this.age(offer) < SAME_HOST_OFFLINE_WRITE_MS && covers(offer, target));
   }
 
-  /** Whether a send to this worktree could be tried without the relay. */
-  covers(target: HostWriteWorktree) { return this.live(target).length > 0; }
+  /** Whether a send to this conversation could be tried without the relay. */
+  covers(target: HostWriteTarget) { return this.live(target).length > 0; }
 
-  /** Whether the agent has confirmed one of them, for a worktree Desktop only knows from this Mac. */
-  holds(target: HostWriteWorktree) { return this.live(target).some(offer => offer.confirmed); }
+  /** Whether the agent has confirmed one of them, for a conversation Desktop only knows from this Mac. */
+  holds(target: HostWriteTarget) { return this.live(target).some(offer => offer.confirmed); }
 
   /** A route the daemon on this Mac confirms right now, or none. None is not a refusal. */
-  async route(target: HostWriteWorktree, limits = patient): Promise<HostWriteRoute | undefined> {
+  async route(target: HostWriteTarget, limits = patient): Promise<HostWriteRoute | undefined> {
     this.observe();
     const lifecycle = this.lifecycle.signal;
     const offers = this.live(target);
@@ -498,7 +518,7 @@ export class DesktopHostWrites {
       // Remembered so the timer notices a new agent process.
       this.probed = { at: this.now(), ino: this.found?.ino ?? this.probed.ino };
       if (!offer.confirmed) { offer.confirmed = true; this.notify(); }
-      const exchange = async (path: '/send' | '/receipt', input: FrozenCodeSend): Promise<CodeSendReply> => {
+      const exchange = async (path: '/send' | '/receipt', input: CodeSendMessage): Promise<CodeSendReply> => {
         if (lifecycle.aborted) return unconfirmed;
         const { id, repoId, workerId, revision, body, digest } = input;
         const reply = await post(socket, token, path, { id, repoId, workerId, revision, body, digest },
