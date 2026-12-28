@@ -90,10 +90,12 @@ export function verifiedCodeRoutes(provider: VerifiedCodeWriteProvider, now = Da
         if (op === 'send' && receiptGeneration !== undefined && receiptGeneration !== originalGeneration)
           return review;
         const result = await before.route[op](input);
-        // A route can report transport loss explicitly. A denial, stale grant
-        // or ambiguous reply must never be converted to a routing failure.
+        // Keep a refusal from the peer. A new LAN grant can reconcile an unconfirmed write,
+        // but a receipt from the retired grant cannot authorize another send.
         if (result.state === 'denied' || result.state === 'review') return result;
         const after = current(input);
+        if (kind === 'lan' && result.state === 'unavailable' && after.state === 'ready' &&
+            after.generation !== originalGeneration) return result;
         if (originalExpiry <= now()) return review;
         if (after.state === 'unavailable' && result.state === 'unavailable') return result;
         if (after.state !== 'ready' || after.generation !== originalGeneration) return review;

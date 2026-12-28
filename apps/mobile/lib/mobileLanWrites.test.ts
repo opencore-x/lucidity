@@ -3,6 +3,7 @@ import test from 'node:test';
 import { CodeRequestSchema, type CodeRequest, type FrozenCodeSend } from '@lucidity/shared';
 import { PairedLanReadError } from '@lucidity/shared/paired-lan-reads';
 import { PairedLanWriteSchema } from '@lucidity/shared/paired-lan-writes';
+import { pairedLanOwner } from '../modules/paired-lan/transport';
 import { mobileLanWrites } from './mobileLanWrites';
 import type { MobileLanOwner } from './mobileLanReads';
 import { OutboxRejected, OutboxRunner, type OutboxItem } from './outbox';
@@ -79,8 +80,58 @@ function fixture() {
     dropRelay: () => { relayReady = false; }, reopen: () => { relayReady = true; provider = connect(); },
     loseControl: () => { tenure = undefined; }, expire: () => { clock += 31_000; },
     removeGrant: () => { active = undefined; },
+    renew: () => {
+      active = { ...active!, id: '01900000-0000-4000-8000-000000000024', expiresAt: clock + 60_000 };
+    },
   };
 }
+
+function useAppleBridge(f: ReturnType<typeof fixture>, post: (body: string) => Promise<{ status: number; body: string }>) {
+  const apple = pairedLanOwner({
+    supportsWrites: () => true,
+    async select() { return { identityHandle: 'apple-selection', hostname: 'fixture.local', port: 8192 }; },
+    addListener: () => ({ remove() {} }),
+    async resolve() { return ['127.0.0.1']; },
+    async post(_id, _handle, _host, _port, _address, body) {
+      assert.equal(PairedLanWriteSchema.parse(JSON.parse(body)).kind, 'paired-lan-send');
+      f.calls.push('apple post');
+      return post(body);
+    },
+    cancel() {},
+  });
+  f.owner.select = apple.select;
+}
+
+for (const [code, relay] of [
+  ['LAN_DENIED', []],
+  ['LAN_FAILED', ['relay receipt', 'relay send']],
+  ['LAN_UNREACHABLE', ['relay send']],
+  ['LAN_PERMISSION_DENIED', ['relay send']],
+] as const) {
+  test(`the iPhone bridge maps ${code} during a write`, async () => {
+    const f = fixture();
+    useAppleBridge(f, async () => { throw { code }; });
+    if (code === 'LAN_DENIED') await assert.rejects(f.attempt(), OutboxRejected);
+    else await f.attempt();
+    assert.ok(f.calls.includes('apple post'));
+    assert.deepEqual(f.calls.filter(call => call.startsWith('relay')), relay);
+  });
+}
+
+test('renewing the lease during an iPhone send checks the receipt before retrying', async () => {
+  const f = fixture();
+  const post = f.transport.postWrite!;
+  useAppleBridge(f, async body => {
+    // The agent accepted the old send, then the device retired its connection.
+    await post('key', { hostname: 'fixture.local', port: 8192, address: '127.0.0.1' },
+      body, new AbortController().signal, 200);
+    f.renew();
+    throw { code: 'LAN_FAILED' };
+  });
+  await f.attempt();
+  assert.equal(f.posts, 1);
+  assert.deepEqual(f.calls.slice(-2), ['relay receipt', 'accepted']);
+});
 
 test('one saved Worktree text reaches the agent over Wi-Fi and follows its accepted receipt', async () => {
   const f = fixture();

@@ -34,6 +34,7 @@ public final class PairedLanReadsModule: Module {
   public func definition() -> ModuleDefinition {
     Name("PairedLanReads")
     Events("onSelectionChanged")
+    Function("supportsWrites") { true }
     Function("leaseClock") { () -> [String: Any]? in
       var length = 37
       var bytes = [CChar](repeating: 0, count: length)
@@ -49,11 +50,11 @@ public final class PairedLanReadsModule: Module {
     AsyncFunction("select") { (account: String, device: String, computer: String, version: Int, promise: Promise) in
       self.queue.async {
         let scope = PairedLanAppleScope(accountId: account, deviceId: device, computerId: computer, protocolVersion: version)
-        guard !self.stopped, self.foreground, self.monitor != nil, let selected = self.enrollment.selection(scope: scope),
-              self.enrollment.load(selected) != nil else {
+        guard !self.stopped, self.foreground, self.monitor != nil, let selected = self.enrollment.selection(scope: scope) else {
           self.reject(promise, .denied)
           return
         }
+        guard self.load(selected, promise) != nil else { return }
         promise.resolve(["identityHandle": self.token, "hostname": selected.record.hostname, "port": Int(selected.record.port)])
       }
     }
@@ -144,10 +145,18 @@ public final class PairedLanReadsModule: Module {
 
   private func accepts(_ id: String) -> Bool { !stopped && jobs[id] == nil && jobs.count < 8 }
 
+  private func load(_ selected: PairedLanAppleEnrollmentLookup.Selection, _ promise: Promise) -> PairedLanCredential? {
+    guard let credential = enrollment.load(selected) else {
+      promise.reject("LAN_KEY_UNAVAILABLE", "The phone cannot access its paired LAN key.")
+      return nil
+    }
+    return credential
+  }
+
   private func resolve(_ id: String, _ handle: String, _ hostname: String, _ promise: Promise) {
     guard accepts(id) else { reject(promise, .failed); return }
-    guard let enrolled = selection(handle, hostname),
-          enrollment.load(enrolled) != nil else { reject(promise, .denied); return }
+    guard let enrolled = selection(handle, hostname) else { reject(promise, .denied); return }
+    guard load(enrolled, promise) != nil else { return }
     let lookup = PairedLanDiscovery(queue: queue) { [weak self] result in
       guard let self else { return }
       self.jobs.removeValue(forKey: id)
@@ -174,11 +183,12 @@ public final class PairedLanReadsModule: Module {
     guard let enrolled = selection(handle, hostname), port == enrolled.record.port,
           enrolled.record.matchesBody(body),
           let discovery = discoveries[handle], discovery.selected === enrolled, discovery.expiresAt > .now(),
-          discovery.addresses.contains(address), let credential = enrollment.load(enrolled) else {
+          discovery.addresses.contains(address) else {
       reject(promise, PairedLanEnvelope.localFailure(body))
       return
     }
-    let read = PairedLanHTTPS(queue: queue, credential: credential, current: { [weak self] in
+    guard let credential = load(enrolled, promise) else { return }
+    let request = PairedLanHTTPS(queue: queue, credential: credential, current: { [weak self] in
       guard let self else { return false }
       return !self.stopped && handle == self.token && self.enrollment.isCurrent(enrolled)
     }) { [weak self] result in
@@ -189,8 +199,8 @@ public final class PairedLanReadsModule: Module {
       case .failure(let error): self.reject(promise, error)
       }
     }
-    jobs[id] = read.cancel
-    read.post(address: address, body: body, budget: budget)
+    jobs[id] = request.cancel
+    request.post(address: address, body: body, budget: budget)
   }
 
   private func reject(_ promise: Promise, _ error: PairedLanFailure) { promise.reject(error.rawValue, error.rawValue) }
