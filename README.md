@@ -1,16 +1,14 @@
-# Lucidity
+# Lucidity Build
 
 > Your personal assistant. The interesting part is what happens when two of them meet.
 
 [![License](https://img.shields.io/badge/license-Commercial-blue)](LICENSE) · [lucidity.build](https://lucidity.build/)
 
-**Status:** Active development, building in public. Some of what's described below works today; some is documented design that hasn't shipped yet. See [Shipped](#shipped) and [On the roadmap](#on-the-roadmap) for the honest split.
+Lucidity Build is in active development and welcomes contributions. See [Shipped](#shipped) for what works today and [On the roadmap](#on-the-roadmap) for what's planned.
 
 See the [changelog](CHANGELOG.md) for release history and changes awaiting release.
 
-Internal development uses `dev` for feature integration and `main` for verified
-release batches. See the [development and release workflow](docs/development-workflow.md)
-before opening PRs, merging or publishing.
+Open pull requests against `dev`. See the [contribution guide](CONTRIBUTING.md) for setup and checks.
 
 **Company pilot:** mobile **0.2.0 (1180)** and computer agent **0.3.0** are available
 for a small supervised trial. New Android testers will use Google Play internal
@@ -188,6 +186,8 @@ packages/
 
 ## Development
 
+Use Node.js 22, which CI runs, and pnpm 10.28.1, which the root package manifest pins.
+
 ```bash
 pnpm install
 pnpm dev          # Start all packages
@@ -241,7 +241,7 @@ Commercial licensing, partnerships, or just want to talk: ankit@sejw.al
 
 ## Contributing
 
-We're preparing Lucidity for open source. We'll update [the contribution guide](CONTRIBUTING.md) when public pull requests open. Bug reports, feature ideas, and design feedback are welcome.
+Bug reports, feature ideas, design feedback, and pull requests are welcome.
 
 ## Security
 
