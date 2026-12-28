@@ -24,6 +24,10 @@ function fixture() {
   const state = {
     handle: 'identity-one', address: '192.168.4.2', unavailable: false, denied: false, discoveryFailed: false,
     selects: 0, lookups: 0, held: undefined as ReturnType<typeof gate> | undefined, expiresAt: Date.now() + 60_000,
+    failure: undefined as { phase: 'select' | 'resolve' | 'probe' | 'read'; code: string } | undefined,
+  };
+  const failAt = (phase: NonNullable<typeof state.failure>['phase']) => {
+    if (state.failure?.phase === phase) throw { code: state.failure.code };
   };
   const entered = gate();
   const posts: string[] = [];
@@ -33,6 +37,7 @@ function fixture() {
   const native: PairedLanSelectionNative = {
     async select(...args) {
       state.selects++;
+      failAt('select');
       if (state.denied || JSON.stringify(args) !== JSON.stringify(Object.values(scope))) throw { code: 'LAN_DENIED' };
       return { identityHandle: state.handle, hostname: 'paired.local', port: 3771 };
     },
@@ -43,6 +48,7 @@ function fixture() {
     async resolve(_id, handle) {
       assert.equal(handle, state.handle);
       state.lookups++;
+      failAt('resolve');
       if (state.discoveryFailed) throw { code: 'LAN_FAILED' };
       return state.unavailable ? [] : [state.address];
     },
@@ -50,6 +56,7 @@ function fixture() {
       posts.push(address);
       assert.equal(handle, state.handle);
       const envelope = JSON.parse(body);
+      failAt(envelope.kind === 'paired-lan-probe' ? 'probe' : 'read');
       if (envelope.kind === 'paired-lan-probe') return { status: 200, body: JSON.stringify({
         scope, leaseId: 'fixture-lease', expiresAt: state.expiresAt,
       }) };
@@ -75,6 +82,34 @@ test('the supervisor can read with the React Native AbortSignal implementation',
   t.after(() => { f.reads.close(); globalThis.AbortController = original; });
   assert.equal(new AbortController().signal.throwIfAborted, undefined);
   assert.deepEqual(await f.reads.read(history, f.relay), { state: 'ready', value: reply });
+});
+
+for (const phase of ['select', 'resolve', 'probe', 'read'] as const) {
+  test(`an unusable phone key during ${phase} can read only through the same-computer relay`, async t => {
+    const f = fixture();
+    t.after(() => f.reads.close());
+    f.state.failure = { phase, code: 'LAN_KEY_UNAVAILABLE' };
+    const otherRelay = { ...f.relay, pair: () => ({ ...scope, computerId: 'another-computer' }) };
+    assert.deepEqual(await f.reads.read(history, otherRelay), {
+      state: 'denied', reason: 'This phone cannot use its paired Wi-Fi key.',
+    });
+    assert.equal(f.relays(), 0);
+    assert.deepEqual(await f.reads.read(history, f.relay), { state: 'ready', value: reply });
+    assert.equal(f.relays(), 1);
+    f.state.failure = undefined;
+    assert.deepEqual(await f.reads.read(history, f.relay), { state: 'ready', value: reply });
+    assert.equal(f.relays(), 1, 'a key that can be used again restores direct reads');
+  });
+}
+
+test('the iPhone locked-key handshake falls back and a bad server pin still stops the read', async t => {
+  const f = fixture();
+  t.after(() => f.reads.close());
+  f.state.failure = { phase: 'read', code: 'LAN_UNREACHABLE' };
+  assert.deepEqual(await f.reads.read(history, f.relay), { state: 'ready', value: reply });
+  f.state.failure = { phase: 'read', code: 'LAN_DENIED' };
+  assert.equal((await f.reads.read(history, f.relay)).state, 'denied');
+  assert.equal(f.relays(), 1);
 });
 
 test('on-demand mobile history discovers address changes and falls back only for unavailability', async t => {
