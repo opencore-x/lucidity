@@ -3,6 +3,7 @@ import { accountDevices, and, computerCredentials, eq, isNull } from '@lucidity/
 import type { Context } from 'hono';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, HostWriteEvidenceSchema, HostWriteOfferSchema,
+  SAME_HOST_MAIN_FEATURE,
   type HostReadEvidence, type HostWriteEvidence,
 } from '@lucidity/shared';
 import { getCurrentUser } from '../lib/auth.js';
@@ -49,7 +50,7 @@ function ready(accountId: string, computerId: string, deviceId: string, release:
   if (hostReadUpdatePending(accountId, computerId, deviceId, release, runtime.protocol)) return null;
 }
 
-async function current(e: HostReadEvidence, group?: string) {
+async function current(e: HostReadEvidence, group?: string, feature?: string) {
   const [host, desktop] = await Promise.all([pairedHost(e.accountId), installedDevice(e.accountId, e.desktop, true)]);
   if (!host || !desktop || desktop.installationId !== e.deviceId || desktop.installationProofHash !== e.desktopProof ||
       (group !== undefined && desktop.installationGroupId !== group) ||
@@ -57,7 +58,8 @@ async function current(e: HostReadEvidence, group?: string) {
       host.principal !== e.host || host.proof !== e.hostProof) return false;
   const runtime = ready(e.accountId, e.computerId, e.deviceId, e.release);
   if (runtime === null) return null;
-  return runtime?.appVersion === e.version && runtime?.protocol === e.protocol;
+  if (runtime?.appVersion !== e.version || runtime?.protocol !== e.protocol) return false;
+  return feature && !runtime.features.includes(feature) ? null : true;
 }
 
 /** `group` is the identity the relay names for this Desktop when it holds Code control. */
@@ -102,11 +104,11 @@ export default createHostReadControl({
 /** A separate grant with its own switch, offers and shapes. A read grant never reaches this route. */
 export const hostWriteControl = createHostReadControl<HostWriteEvidence>({
   enabled: () => process.env.LUCIDITY_HOST_WRITE_CONTROL === '1',
-  contract: { offer: HostWriteOfferSchema, evidence: HostWriteEvidenceSchema, maxSize: 24_576 },
+  contract: { offer: HostWriteOfferSchema, evidence: HostWriteEvidenceSchema, maxSize: 48_000 },
   async desktop(c, release) {
     const found = await desktopBinding(c, release);
     return found && { ...found.binding, controllerDeviceId: found.group };
   },
   host: hostIdentity,
-  current: evidence => current(evidence, evidence.controllerDeviceId),
+  current: evidence => current(evidence, evidence.controllerDeviceId, evidence.checkouts && SAME_HOST_MAIN_FEATURE),
 });

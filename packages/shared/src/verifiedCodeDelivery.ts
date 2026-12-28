@@ -26,14 +26,26 @@ export type CodeSendRoute = {
   send(input: FrozenCodeSend): Promise<CodeSendReply>;
 };
 
-export function freezeCodeSend(scope: CodeReadScope, input: unknown, digest: (body: string) => string): FrozenCodeSend {
+/** A frozen message for a worktree, or for Main when it names no worker. Only the same-Mac route
+ * takes Main. */
+export type CodeSendMessage = Omit<FrozenCodeSend, 'workerId'> & { readonly workerId?: string };
+
+function freeze(scope: CodeReadScope, input: unknown, digest: (body: string) => string, main: boolean): CodeSendMessage {
   const request = CodeRequestSchema.parse(input);
-  if (!request.workerId || request.mode === 'in-place' || !request.queue || !request.stream ||
-      !request.expectedConversationRevision || request.senderKind !== 'human')
+  const addressed = request.mode === 'in-place' ? main && !request.workerId : !!request.workerId;
+  if (!addressed || !request.queue || !request.stream || !request.expectedConversationRevision || request.senderKind !== 'human')
     throw new Error('Select a revisioned worktree for this queued Code message.');
   const body = JSON.stringify(request);
-  return Object.freeze({ scope: Object.freeze({ ...scope }), body, digest: digest(body),
-    id: request.id, repoId: request.repoId, workerId: request.workerId, revision: request.expectedConversationRevision });
+  return Object.freeze({ scope: Object.freeze({ ...scope }), body, digest: digest(body), id: request.id, repoId: request.repoId,
+    ...(request.workerId ? { workerId: request.workerId } : {}), revision: request.expectedConversationRevision });
+}
+
+export function freezeCodeSend(scope: CodeReadScope, input: unknown, digest: (body: string) => string) {
+  return freeze(scope, input, digest, false) as FrozenCodeSend;
+}
+
+export function freezeSameMacSend(scope: CodeReadScope, input: unknown, digest: (body: string) => string) {
+  return freeze(scope, input, digest, true);
 }
 
 /** Route adapters distinguish transport loss from a server denial. The outbox
