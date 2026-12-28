@@ -207,6 +207,19 @@ test('control moving in discovery prevents the Wi-Fi send', async () => {
   assert.equal(f.calls.at(-1), 'relay send');
 });
 
+for (const phase of ['select', 'discovery'] as const) {
+  test(`a phone-side denial during ${phase} retires the lease and sends over the relay without a receipt check`, async () => {
+    const f = fixture();
+    const refuse = async () => { throw new PairedLanReadError('denied'); };
+    if (phase === 'select') f.owner.select = refuse;
+    else f.transport.resolveLocal = refuse;
+    await f.attempt();
+    assert.equal(f.active, undefined);
+    assert.equal(f.posts, 0);
+    assert.deepEqual(f.calls.filter(call => call.startsWith('relay')), ['relay send']);
+  });
+}
+
 for (const status of [401, 403, 200, 'bad certificate'] as const) {
   test(`Mac refusal ${status} keeps the saved message and never tries the relay`, async () => {
     const f = fixture();
