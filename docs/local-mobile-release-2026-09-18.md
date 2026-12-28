@@ -74,7 +74,7 @@ signed archive/IPA for a later direct upload over a working connection.
 ## Preserved artifacts
 
 Private release directory:
-`/Users/ankitsejwal/.lucidity/releases/0.2.5-notes-local-2026-09-18/`.
+`~/.lucidity/releases/0.2.5-notes-local-2026-09-18/`.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |

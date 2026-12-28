@@ -9,7 +9,7 @@ Continue **PR [#346](https://github.com/opencore-x/lucidity/pull/346)** on
 The PR is open as a draft while Ankit tests the app and refines the UX.
 
 On this Mac, work in **`/private/tmp/lucidity-card-studio`**. The main checkout at
-`/Users/ankitsejwal/Projects/opencore/lucidity` is on
+`~/Projects/opencore/lucidity` is on
 `ui/mobile-polish-and-durable-queue` and contains other agents' changes. Preserve
 that checkout; edits there will not reach the running Card Studio Metro server.
 On another machine, fetch and check out `feat/card-studio` from the same repository.
