@@ -1,8 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import {
-  DIRECT_SEND_LIMIT, HOST_WRITE_CONTROL_PATH, HarnessRequestSchema, HostWriteActionSchema, HostWriteEvidenceSchema, HostWriteOutputSchema, HostWriteSendSchema,
-  HostWriteWorktreeSchema, type HostWriteEvidence, type HostWriteOutput,
+  DIRECT_SEND_LIMIT, HOST_WRITE_CONTROL_PATH, HarnessRequestSchema, HostWriteActionSchema, HostWriteEvidenceSchema, HostWriteOutputSchema, HostWriteDirectSendSchema,
+  HostWriteTargetSchema, type HostWriteEvidence, type HostWriteOutput, type HostWriteTarget,
 } from '@lucidity/shared';
 import { COMPUTER_INSTALLATION_PROOF_FILE } from '@lucidity/shared/device-proof-file';
 import { privateDirectory } from '../hostReads/grants.js';
@@ -20,13 +20,19 @@ const sendLimit = DIRECT_SEND_LIMIT + 1024 * 1024;
 /** Roughly how much output one reply carries. A larger single frame still goes alone. */
 const outputBytes = 512 * 1024;
 
-/** Saved frames of turns that belong to this worktree. Any other ID is left out. */
-function output(turnLogs: TurnLogStore, { repoId, workerId, turns }: HostWriteOutput) {
+/** Whether a saved turn belongs to this worktree, or to this Main. */
+function belongs(turnLogs: TurnLogStore, id: string, { repoId, workerId }: HostWriteTarget) {
+  const command = turnLogs.runtime.command(id);
+  return command?.kind === 'code' && command.repoId === repoId && command.workerId === workerId &&
+    (command.mode === 'in-place') !== !!workerId;
+}
+
+/** Saved frames of turns that belong to this conversation. Any other ID is left out. */
+function output(turnLogs: TurnLogStore, { turns, ...target }: HostWriteOutput) {
   const frames: unknown[] = [];
   let bytes = 0;
   for (const { id, after } of turns) {
-    const command = turnLogs.runtime.command(id);
-    if (command?.kind !== 'code' || command.repoId !== repoId || command.workerId !== workerId) continue;
+    if (!belongs(turnLogs, id, target)) continue;
     for (const frame of turnLogs.read(id, after).frames) {
       bytes += Buffer.byteLength(JSON.stringify(frame));
       if (frames.length && bytes > outputBytes) return { frames };
@@ -36,18 +42,15 @@ function output(turnLogs: TurnLogStore, { repoId, workerId, turns }: HostWriteOu
   return { frames };
 }
 
-/** A control request, which can't start a turn, and whether it only names turns of this worktree. */
-function action(turnLogs: TurnLogStore, raw: unknown, { repoId, workerId }: { repoId: string; workerId: string }) {
+/** A control request, which can't start a turn, and whether it only names turns of this conversation. */
+function action(turnLogs: TurnLogStore, raw: unknown, target: HostWriteTarget) {
   const parsed = HarnessRequestSchema.safeParse(raw);
   if (!parsed.success) return;
   const request = parsed.data;
   if (request.kind !== 'cancel' && request.kind !== 'steer' && request.kind !== 'permission' && request.kind !== 'queue-control') return;
   // Reading a queued draft stays on the relay with the rest of editing.
   if (request.kind === 'queue-control' && request.action === 'draft') return;
-  const owned = (id: string) => {
-    const command = turnLogs.runtime.command(id);
-    return command?.kind === 'code' && command.repoId === repoId && command.workerId === workerId;
-  };
+  const owned = (id: string) => belongs(turnLogs, id, target);
   const running = request.kind === 'queue-control' ? request.activeId : undefined;
   return { request, owned: owned(request.targetId) && (!running || owned(running)) };
 }
@@ -55,7 +58,7 @@ function action(turnLogs: TurnLogStore, raw: unknown, { repoId, workerId }: { re
 const direct = (grant: HostWriteGrant): DirectGrant => ({ accountId: grant.accountId, computerId: grant.computerId,
   deviceId: grant.controllerDeviceId, protocol: grant.protocol, version: grant.version,
   pairingGeneration: grant.pairedAt, controllerGeneration: grant.controllerGeneration,
-  expiresAt: grant.grantExpiresAt, worktrees: grant.worktrees });
+  expiresAt: grant.grantExpiresAt, worktrees: grant.worktrees, checkouts: grant.checkouts });
 
 /** The same-Mac transport: a private socket in front of the direct write door. It holds the grant,
  * and the door decides whether a message may be written. */
@@ -110,9 +113,9 @@ export async function startDaemonHostWrites(options: {
       return found && direct(found);
     };
     if (req.url === '/verify') {
-      const worktree = HostWriteWorktreeSchema.safeParse(body);
+      const target = HostWriteTargetSchema.safeParse(body);
       const current = grant();
-      const access = worktree.success ? door.access(current, worktree.data) : 'refused';
+      const access = target.success ? door.access(current, target.data) : 'refused';
       if (access === 'refused') throw new OfflineReadDenied();
       // Nothing has been judged yet, so Desktop keeps the message for later rather than failing it.
       if (access === 'unknown') reply(res, 503);
@@ -132,22 +135,22 @@ export async function startDaemonHostWrites(options: {
     if (req.url === '/action') {
       const wanted = HostWriteActionSchema.safeParse(body);
       if (!wanted.success) throw new OfflineReadDenied();
-      const worktree = { repoId: wanted.data.repoId, workerId: wanted.data.workerId };
-      const asked = action(options.turnLogs, wanted.data.request, worktree);
+      const target = { repoId: wanted.data.repoId, workerId: wanted.data.workerId };
+      const asked = action(options.turnLogs, wanted.data.request, target);
       if (!asked) throw new OfflineReadDenied();
-      const answer = await door.act(grant, worktree, asked.request, asked.owned);
+      const answer = await door.act(grant, target, asked.request, asked.owned);
       if (answer === 'refused') throw new OfflineReadDenied();
       if (answer === 'unknown') reply(res, 503);
       else reply(res, 200, answer);
       return;
     }
-    const message = HostWriteSendSchema.safeParse(body);
+    const message = HostWriteDirectSendSchema.safeParse(body);
     if (!message.success) throw new OfflineReadDenied();
     reply(res, 200, await door[req.url === '/send' ? 'send' : 'receipt']('same-host', grant, message.data));
   }
   const listener = await listenPrivately(directory, server);
 
-  // The poller's scope is a read setting. A write grant takes its worktrees from the offer.
+  // The poller's scope is a read setting. A write grant takes its conversations from the offer.
   const enrollment = new RelayHostReadEnrollment<HostWriteEvidence>({ grants, installation,
     scope: () => ({ conversations: true }), fetch: options.fetch,
     control: { path: HOST_WRITE_CONTROL_PATH, evidence: HostWriteEvidenceSchema } });
