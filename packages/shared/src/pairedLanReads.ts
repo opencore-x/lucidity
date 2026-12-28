@@ -161,7 +161,9 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
 
   function failure(error: unknown, signal: AbortSignal): CodeReadResult<never> {
     throwIfLanReadAborted(signal);
-    return error instanceof PairedLanReadError && (error.code === 'unreachable' || error.code === 'moved')
+    if (error instanceof PairedLanReadError && error.code === 'moved')
+      return { state: 'unavailable', reason: 'workspace-changed' };
+    return error instanceof PairedLanReadError && error.code === 'unreachable'
       ? { state: 'unavailable' }
       : { state: 'denied', reason: 'Could not verify the paired LAN read.' };
   }

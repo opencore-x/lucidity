@@ -19,7 +19,7 @@ export type CodeReadRequest = z.infer<typeof requestSchema>;
 export type RelayCodeReadRequest = Exclude<CodeReadRequest, { kind: 'discoverWorkspaces' }>;
 export type CodeReadReply = HarnessResponse | WorkspaceDiscoveryReply;
 export type CodeReadResult<T = CodeReadReply> = { state: 'ready'; value: T } |
-  { state: 'unavailable' } | { state: 'denied'; reason: string };
+  { state: 'unavailable'; reason?: 'workspace-changed' } | { state: 'denied'; reason: string };
 
 export type CodeReadScope = { accountId: string; deviceId: string; computerId: string; protocol: number };
 export type DirectReadRoute = 'same-host' | 'lan';
@@ -125,7 +125,8 @@ export class CodeReadRoutes {
       if (epoch !== this.epoch || this.sessions.get(route) !== session) return scopeChanged;
       if (session.value.expiresAt <= this.now()) return invalidSession;
       const checked = correlated(result);
-      this.observe(route, checked, session.value.expiresAt);
+      if (checked.state !== 'unavailable' || checked.reason !== 'workspace-changed')
+        this.observe(route, checked, session.value.expiresAt);
       if (checked.state !== 'unavailable') return checked;
     }
     signal?.throwIfAborted();
