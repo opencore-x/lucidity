@@ -1,4 +1,10 @@
-# License audit, 26 November 2026
+# License audit
+
+## MIT transition, 28 December 2026
+
+Lucidity-owned source in this checkout uses the [MIT License](../LICENSE). This transition updates first-party license files, manifests and the npm release validator. Prior releases retain their original terms. Third-party code, artwork, model weights, binaries and dependencies retain their own terms and notices. The earlier audit below documents the assets and distributions it examined. Check each new release artifact for the applicable terms and notices before publication.
+
+## Historical audit, 26 November 2026
 
 Lucidity-owned code now uses the existing Lucidity Commercial License, including the daemon, runtime, shared, database, MCP, notes, decisions and tooling packages. The application license terms remain the same; the scope now explicitly preserves third-party terms and prior releases. Package manifests point to their applicable license file. This change does not retract the AGPL license or source already distributed with npm 0.9.6, or the MIT permissions on earlier tooling releases. See the [GNU copyright-holder FAQ](https://www.gnu.org/licenses/gpl-faq.html#ReleaseUnderGPLAndNF).
 

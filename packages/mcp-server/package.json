@@ -1,5 +1,5 @@
 {
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "name": "@lucidity/mcp-server",
   "version": "0.9.6",
   "private": true,

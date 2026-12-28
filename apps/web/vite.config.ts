@@ -31,8 +31,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.png', 'apple-touch-icon.png'],
       manifest: {
-        name: 'Lucidity',
-        short_name: 'Lucidity',
+        name: 'Lucidity Build',
+        short_name: 'Lucidity Build',
         description: 'Task management, clarified.',
         theme_color: '#06b6d4',
         background_color: '#0a0a0a',

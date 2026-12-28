@@ -1,5 +1,5 @@
 {
-  "license": "SEE LICENSE IN ../../../LICENSE",
+  "license": "MIT",
   "name": "lucidity-watermelondb-pilot",
   "private": true,
   "version": "0.0.0",

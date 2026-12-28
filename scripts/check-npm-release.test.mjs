@@ -23,7 +23,7 @@ function fixture(t) {
   const manifest = {
     name: '@opencorelabs/lucidity',
     version: '1.2.3',
-    license: 'SEE LICENSE IN LICENSE',
+    license: 'MIT',
     repository: { url: 'git+https://github.com/opencore-x/lucidity.git' },
   };
   write('npm/package.json', JSON.stringify(manifest));

@@ -1,16 +1,14 @@
-# Lucidity
+# Lucidity Build
 
 > Your personal assistant. The interesting part is what happens when two of them meet.
 
-[![License](https://img.shields.io/badge/license-Commercial-blue)](LICENSE) · [lucidity.build](https://lucidity.build/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) · [lucidity.build](https://lucidity.build/)
 
-**Status:** Active development, building in public. Some of what's described below works today; some is documented design that hasn't shipped yet. See [Shipped](#shipped) and [On the roadmap](#on-the-roadmap) for the honest split.
+Lucidity Build is in active development and welcomes contributions. See [Shipped](#shipped) for what works today and [On the roadmap](#on-the-roadmap) for what's planned.
 
 See the [changelog](CHANGELOG.md) for release history and changes awaiting release.
 
-Internal development uses `dev` for feature integration and `main` for verified
-release batches. See the [development and release workflow](docs/development-workflow.md)
-before opening PRs, merging or publishing.
+Open pull requests against `dev`. See the [contribution guide](CONTRIBUTING.md) for setup and checks.
 
 **Company pilot:** mobile **0.2.0 (1180)** and computer agent **0.3.0** are available
 for a small supervised trial. New Android testers will use Google Play internal
@@ -179,14 +177,16 @@ apps/
   mobile/     Expo React Native app
   web/        TanStack Start web app
 packages/
-  db/                  Drizzle ORM schema + migrations  [Commercial]
-  shared/              Zod schemas and TypeScript types [Commercial]
-  mcp-server/          MCP server for AI clients        [Commercial]
-  eslint-config/       Shared ESLint config             [Commercial]
-  typescript-config/   Shared tsconfig                  [Commercial]
+  db/                  Drizzle ORM schema + migrations
+  shared/              Zod schemas and TypeScript types
+  mcp-server/          MCP server for AI clients
+  eslint-config/       Shared ESLint config
+  typescript-config/   Shared tsconfig
 ```
 
 ## Development
+
+Use Node.js 22, which CI runs, and pnpm 10.28.1, which the root package manifest pins.
 
 ```bash
 pnpm install
@@ -228,7 +228,7 @@ Single `.env` file at the monorepo root. Copy `.env.example` and fill in:
 ## Licensing
 
 Lucidity-owned code, including the daemon, runtime, shared libraries, applications
-and tooling, uses the **Lucidity Commercial License**. Third-party code, fonts,
+and tooling, uses the **MIT License**. Third-party code, fonts,
 icons and dependencies retain their own licenses and notices. Previously
 published versions retain their original licenses.
 
@@ -237,11 +237,11 @@ records coverage, preserved third-party terms and release limitations.
 
 ## Contact
 
-Commercial licensing, partnerships, or just want to talk: ankit@sejw.al
+For partnerships or general enquiries, email ankit@sejw.al.
 
 ## Contributing
 
-PRs are not currently accepted — see [`CONTRIBUTING.md`](CONTRIBUTING.md). Issues, bug reports, and design feedback are welcome.
+Bug reports, feature ideas, design feedback, and pull requests are welcome.
 
 ## Security
 
