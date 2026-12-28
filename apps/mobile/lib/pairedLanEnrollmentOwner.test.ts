@@ -14,7 +14,7 @@ const ready = {
 };
 const conversation = { repoId: 'repo', revision: '0', workerId: '01900000-0000-7000-8000-000000000002' };
 
-function setup(enabled = true) {
+function setup(enabled = true, support: 'wide' | 'old computer' | 'old API' = 'old computer') {
   let time = 1_000_000;
   let saved: string | null = null;
   let keys = 0;
@@ -25,6 +25,7 @@ function setup(enabled = true) {
   const calls: string[] = [];
   const held = new Set<string>();
   const reads: LanOffer['read'][] = [];
+  const offers: LanOffer[] = [];
   let applied: string | undefined;
   let withdrawing = () => {};
   const move = (next: number) => next > revision && !!(revision = next);
@@ -68,17 +69,23 @@ function setup(enabled = true) {
         : new Response(null, { status: 204 });
     }
     if (path === '/') {
-      const offer = JSON.parse(String(init!.body)) as LanOffer;
+      const offered = JSON.parse(String(init!.body)) as LanOffer;
+      offers.push(offered);
+      if (support === 'old API' && offered.conversations) return new Response(null, { status: 400 });
+      const { conversations, ...narrow } = offered;
+      const offer = support === 'wide' && conversations ? offered : narrow;
       reads.push(offer.read);
       challenge = { id: '01900000-0000-4000-8000-' + String(reads.length).padStart(12, '0'), pair, offer,
-        issuedAt: time, deadline: time + 90_000 };
+        issuedAt: time, deadline: time + 90_000, ...(offer.write ? { controllerDeviceId: pair.deviceRecord } : {}) };
       return Response.json(challenge, { status: 201 });
     }
     if (path.endsWith('/proof')) return new Response(null, { status: 204 });
     const certificate = 'Y2VydA==';
     return Response.json({ pair, endpoint: { hostname: 'lucidity-fixture.local', port: 4000 }, server: certificate,
       anchor: certificate, client: certificate, lease: { id: challenge!.id, issuedAt: challenge!.issuedAt,
-        expiresAt: challenge!.issuedAt + 300_000, read: challenge!.offer.read } } satisfies LanEnrollment);
+        expiresAt: challenge!.issuedAt + 300_000,
+        read: challenge!.offer.conversations ? { conversations: true, settings: challenge!.offer.read.settings } : challenge!.offer.read,
+        write: challenge!.offer.write } } satisfies LanEnrollment);
   };
   let loaded = 0;
   const boot = { boot: 'first-boot', elapsed: 10_000 };
@@ -105,11 +112,11 @@ function setup(enabled = true) {
       } });
       return {
         ...enrollment,
+        async renew() {
+          renewal = true;
+          try { await enrollment.refresh(); } finally { renewal = false; }
+        },
         ...(offline ? {
-          async renew() {
-            renewal = true;
-            try { await enrollment.refresh(); } finally { renewal = false; }
-          },
           restore: async () => offlineLanSelection(saved, () => boot, () => time),
           retireStored: async (_account: string, handle?: string) => {
             const active = handle ?? (saved && JSON.parse(saved).active?.handle);
@@ -122,7 +129,7 @@ function setup(enabled = true) {
   });
   const owner = makeOwner();
   return {
-    owner, calls, held, reads,
+    owner, calls, held, reads, offers,
     reopen() {
       const record = JSON.parse(saved!);
       saved = JSON.stringify({ ...record, mobileClock: stampLanEnrollment(record.active.enrollment.lease.id, boot, time) });
@@ -143,6 +150,55 @@ function setup(enabled = true) {
 
 const offline = { state: 'waiting' as const, accountId: ready.scope.accountId, computerId: computer,
   installation: { deviceId: ready.scope.deviceId, release: ready.release } };
+
+const anotherChat = { ...conversation, workerId: '01900000-0000-7000-8000-000000000004' };
+
+for (const support of ['old computer', 'old API'] as const) {
+  test(`${support} can still enroll only the chat on screen`, async () => {
+    const lan = setup(true, support);
+    await lan.owner.update({ ...ready, conversation });
+    assert.deepEqual(lan.offers.map(offer => offer.conversations), support === 'old API' ? [true, undefined] : [true]);
+    assert.deepEqual(appliedLanGrant.get()?.read, { settings: true, history: conversation });
+    lan.advance(1000);
+    await lan.owner.update({ ...ready, conversation: anotherChat });
+    assert.deepEqual(appliedLanGrant.get()?.read, { settings: true, history: anotherChat });
+  });
+}
+
+test('switching chats with a wide lease keeps the same enrollment offline and on reconnect', async () => {
+  const lan = setup(true, 'wide');
+  await lan.owner.update({ ...ready, conversation });
+  const grant = appliedLanGrant.get();
+  assert.deepEqual(grant?.read, { conversations: true, settings: true });
+  const calls = lan.calls.length;
+  await lan.owner.update({ ...offline, conversation: anotherChat });
+  await lan.owner.tick();
+  assert.equal(lan.calls.length, calls);
+  await lan.owner.update({ ...ready, conversation: anotherChat });
+  await lan.owner.tick();
+  assert.equal(lan.offers.length, 1);
+  assert.equal(appliedLanGrant.get()?.id, grant?.id);
+  lan.advance(250_000);
+  await lan.owner.tick();
+  assert.equal(lan.offers.length, 2);
+  assert.deepEqual(lan.offers[1]?.read.history, anotherChat);
+});
+
+test('changing the Worktree list or retaking control renews writes while keeping the wide read', async () => {
+  const lan = setup(true, 'wide');
+  const input = (view: typeof conversation, writeTenure: number) => ({ ...ready, conversation: view, writeTenure,
+    write: { worktrees: [{ repoId: view.repoId, workerId: view.workerId }] } });
+  for (const next of [input(conversation, 1), input(anotherChat, 1), input(anotherChat, 2)]) {
+    lan.advance(1000);
+    await lan.owner.update(next);
+    assert.deepEqual(appliedLanGrant.get()?.read, { conversations: true, settings: true });
+    assert.deepEqual(appliedLanGrant.get()?.write, next.write);
+    assert.equal(appliedLanGrant.get()?.writeTenure, next.writeTenure);
+    assert.deepEqual(lan.offers.at(-1)?.read.history, next.conversation);
+  }
+  assert.equal(lan.offers.length, 3);
+  assert.ok(lan.offers.every(offer => offer.conversations));
+});
 
 test('reopens offline under the saved lease, then checks the pairing and revocation online', async () => {
   const lan = setup();

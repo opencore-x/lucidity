@@ -74,10 +74,12 @@ export function pairedLanClientStore(options: {
     load: revision => serialize(async () => {
       const saved = await load();
       const active = saved.active;
-      if (!active || saved.revoked.includes(binding(active.enrollment.pair)) ||
-          !selected(revision, active.enrollment, active.asked)) return;
+      if (!active || saved.revoked.includes(binding(active.enrollment.pair))) return;
+      // A lease for every conversation can be reused as the selected chat changes.
+      const asked = () => active.enrollment.lease.read.conversations ? options.current()?.read : active.asked;
+      if (!selected(revision, active.enrollment, asked())) return;
       if (!withdrawing.has(active.handle) && await options.native.matchesIdentity(active.handle, active.enrollment) &&
-          !withdrawing.has(active.handle) && selected(revision, active.enrollment, active.asked)) return active;
+          !withdrawing.has(active.handle) && selected(revision, active.enrollment, asked())) return active;
     }),
     install: (revision, handle, enrollment, signal) => serialize(async () => {
       const saved = await load();

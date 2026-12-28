@@ -215,8 +215,9 @@ export function pairedLanEnrollmentOwner(options: {
     if (!loaded) return;
     if (reopened && !sameLanPair(reopened.enrollment.pair, loaded)) { retire(); return; }
     pair = loaded;
+    const asked = mine.read;
     selection = { revision: mine.revision, scope, generation: pair.generation, daemonRelease: pair.daemonRelease,
-      release, read: mine.read, identity, ...(mine.input.write ? { write: mine.input.write } : {}) };
+      release, read: asked, conversations: true, identity, ...(mine.input.write ? { write: mine.input.write } : {}) };
     installed = undefined;
     // A failed renewal leaves the current lease in place until it expires.
     const newTenure = mine.input.writeTenure !== undefined && mine.input.writeTenure !== writeTenure;
@@ -247,6 +248,8 @@ export function pairedLanEnrollmentOwner(options: {
       ...(native.retireStored ? { refused: () => { if (applied === active.handle) retire(); } } : {}) });
     appliedLanGrant.viewing(bound.read.history);
     if (reopened) options.onRestored?.(mine.input.fromStoredPairing ? scope : undefined);
+    // A computer can downgrade a renewal while the phone is already viewing another chat.
+    if (!read.conversations && !sameLanRead(asked, mine.read)) again = true;
   }
 
   /** Call on a timer well inside the lease. Safe to call at any time. */
@@ -318,9 +321,14 @@ export function pairedLanEnrollmentOwner(options: {
     const read: LanClientSelection['read'] = viewed.success ? viewed.data : { settings: true };
     if (bound && bound.key !== key) retire();
     appliedLanGrant.viewing(input.conversation);
-    // Presence repeats often. Only a return from waiting is worth a request ahead of the timer.
-    if (bound && sameLanRead(bound.read, read) && sameLanWrite(bound.input.write, input.write) &&
-        bound.input.writeTenure === input.writeTenure) return resumed ? tick() : Promise.resolve();
+    const grant = appliedLanGrant.get();
+    const coversConversations = grant?.read.conversations && grant.expiresAt > now() && grant.current?.() !== false;
+    if (bound && (sameLanRead(bound.read, read) || coversConversations) &&
+        sameLanWrite(bound.input.write, input.write) && bound.input.writeTenure === input.writeTenure) {
+      // Keep the current chat in the next offer in case the computer grants only one.
+      bound.read = read;
+      return resumed ? tick() : Promise.resolve();
+    }
     // Another conversation: enroll again. The current lease serves until the new one is installed.
     selection = undefined;
     provisioning?.cancel();
