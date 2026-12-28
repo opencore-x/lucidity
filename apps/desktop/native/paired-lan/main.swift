@@ -188,7 +188,7 @@ private final class PairedLanHelper {
     guard accepts(id) else { fail(id, .failed); return }
     guard let selected = lookup.selection(scope: scope), selected.record.hostname == hostname,
           port == selected.record.port, selected.record.matchesBody(body),
-          let credential = lookup.load(selected) else { fail(id, .denied); return }
+          let credential = lookup.load(selected) else { fail(id, PairedLanEnvelope.localFailure(body)); return }
     let read = PairedLanHTTPS(queue: queue, credential: credential, current: { [weak self] in
       self?.lookup.isCurrent(selected) == true
     }) { [weak self] result in
