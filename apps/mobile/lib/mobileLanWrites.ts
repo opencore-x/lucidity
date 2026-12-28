@@ -35,6 +35,7 @@ export function mobileLanWrites(owner: MobileLanOwner, state: (fallback?: CodeRe
 
   async function run(kind: 'send' | 'receipt', input: FrozenCodeSend, held: LanGrant): Promise<CodeSendReply> {
     const live = () => grantFor(input.scope.computerId, input.repoId, input.workerId)?.id === held.id;
+    const retire = () => { if (owner.granted()?.id === held.id) held.refused?.(); };
     if (!live()) return unsent;
     const quick = state(held.scope).relayReady;
     let unsubscribe: (() => void) | undefined;
@@ -59,7 +60,7 @@ export function mobileLanWrites(owner: MobileLanOwner, state: (fallback?: CodeRe
           try {
             const reply = await post(enrollment.identityHandle, { ...enrollment, address }, body, signal, fast ? 200 : 800);
             const result = pairedLanWriteReply(reply.status, reply.body);
-            if (result.state === 'denied' && owner.granted()?.id === held.id) held.refused?.();
+            if (result.state === 'denied') retire();
             return result;
           } catch (error) {
             if (!(error instanceof PairedLanReadError) || error.code !== 'unreachable') throw error;
@@ -72,9 +73,8 @@ export function mobileLanWrites(owner: MobileLanOwner, state: (fallback?: CodeRe
       if (error instanceof MobileLanPermissionDenied || error instanceof MobileLanKeyUnavailable) return unsent;
       if (error instanceof MobileLanSelectionChanged) return posting ? unconfirmed : unsent;
       if (error instanceof PairedLanReadError && error.code === 'denied') {
-        if (!posting && !live()) return unsent;
-        if (owner.granted()?.id === held.id) held.refused?.();
-        return pairedLanWriteDenied;
+        retire();
+        return posting ? pairedLanWriteDenied : unsent;
       }
       return posting ? unconfirmed : unsent;
     } finally {
