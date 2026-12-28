@@ -146,12 +146,12 @@ test('a staged offer for every conversation is withheld from an agent that stopp
 });
 
 /** The shared client enrollment and store, as Desktop and the phone run them. */
-function client(f: Computer, fetcher: typeof fetch) {
+function client(f: Computer, fetcher: typeof fetch, write?: LanClientSelection['write']) {
   const keys = new Map<string, KeyObject>();
   let saved: string | null = null;
   const selection: LanClientSelection = { revision: '1', scope: { accountId, deviceId: f.phone.name, computerId, protocol: 1 },
     generation: f.runtime.generation, daemonRelease: f.runtime.daemonRelease, release: 'client-release',
-    read: { settings: true }, conversations: true, identity: f.phone.credential };
+    read: { settings: true }, conversations: true, write, identity: f.phone.credential };
   const enrollment = pairedLanClientEnrollment({ enabled: true, apiUrl, signal: AbortSignal.timeout(20_000), fetch: fetcher,
     now: f.now, current: () => selection, wait: async () => { await f.service.refresh(); },
     protectedClient: pairedLanClientStore({ current: () => selection, now: f.now,
@@ -189,4 +189,21 @@ test('the shared client installs a wide lease, and falls back where the control 
   };
   assert.deepEqual(await client(older, before)(), { settings: true });
   assert.equal(refused, 1);
+});
+
+test('a control plane from before sending too gets the offer without either field', macOnly, async t => {
+  const f = await computer(t, { conversations: true });
+  const refused: string[][] = [];
+  const oldest: typeof fetch = async (input, init) => {
+    const body = init?.method === 'POST' && typeof init.body === 'string' ? init.body : '';
+    const fields = ['"conversations"', '"write"'].filter(name => body.includes('"publicKey"') && body.includes(name));
+    if (fields.length) {
+      refused.push(fields);
+      return new Response(null, { status: 400 });
+    }
+    return f.fetcher(input, init);
+  };
+  f.takeControl(f.phone);
+  assert.deepEqual(await client(f, oldest, { worktrees: f.targets })(), { settings: true });
+  assert.deepEqual(refused, [['"conversations"', '"write"']]);
 });

@@ -1,16 +1,25 @@
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { uuidv7 } from 'uuidv7';
-import type { CodeReadRequest, CodeReadResult, VerifiedReadSession, WorkspaceCommand, WorkspaceSnapshot } from '@lucidity/shared';
+import {
+  HOST_WRITE_WORKTREES, type CodeReadRequest, type CodeReadResult, type CodeSendMessage, type CodeSendReply,
+  type HostWriteWorktree, type VerifiedReadSession, type WorkspaceCommand, type WorkspaceSnapshot,
+} from '@lucidity/shared';
 import {
   loadLanClientPairing, type LanClientSelection, type pairedLanClientEnrollment,
 } from '@lucidity/shared/paired-lan-client-enrollment';
-import { LanOffer, sameLanRead, type LanEnrollment, type LanPair } from '@lucidity/shared/paired-lan-enrollment';
 import {
-  matchesPairedLanHistoryScope, PairedLanReadError, pairedLanReadClient, type PairedLanReadIo,
+  LanOffer, LanWritePermission, sameLanRead, sameLanWrite, type LanEnrollment, type LanPair,
+} from '@lucidity/shared/paired-lan-enrollment';
+import {
+  matchesPairedLanHistoryScope, PairedLanReadError, pairedLanReadClient, samePairedLanScope, type PairedLanReadIo,
 } from '@lucidity/shared/paired-lan-reads';
+import {
+  PAIRED_LAN_WRITE_BYTES, pairedLanWriteBody, pairedLanWriteDenied, pairedLanWriteReply,
+} from '@lucidity/shared/paired-lan-writes';
 import type { CredentialEncryption } from './auth.js';
 import type { HostReadRequest, HostReadResult } from './hostReadClient.js';
+import type { HostWriteLimits, HostWriteRoute } from './hostWrites.js';
 import { desktopPairedLanProvisioning } from './pairedLanProvisioning.js';
 import type { pairedLanHelper } from './pairedLanHelper.js';
 import type { ConnectionView } from './protocol.js';
@@ -21,6 +30,11 @@ const CUSTODY_RETRY_MS = 5 * 60_000;
 const READ_BUDGET_MS = 2000;
 /** How long the Mac has to answer before a connected relay is asked as well. */
 const HEAD_START_MS = 300;
+/** A send with nowhere else to go waits this long for the Mac. */
+const SEND_BUDGET_MS = 5000;
+/** A lease that came without the sends asked for is asked for again, less often each time. */
+const WRITE_RETRY_MS = 30_000;
+const WRITE_RETRY_MAX_MS = 10 * 60_000;
 
 type Helper = ReturnType<typeof pairedLanHelper>;
 type Reader = { read(request: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> };
@@ -35,6 +49,9 @@ type Lease = {
   /** What was asked for. The Mac may have granted less. */
   asked: Read;
   read: Grant;
+  /** The Workers it may send to, when the Mac granted that. */
+  write?: LanEnrollment['lease']['write'];
+  writeTenure?: number;
   expiresAt: number;
   client: ReturnType<typeof pairedLanReadClient>;
 };
@@ -45,7 +62,19 @@ export function pairedLanHelperPath(env: NodeJS.ProcessEnv, platform: NodeJS.Pla
 }
 
 const unavailable = { status: 'unavailable' } as const;
+const unsent = { state: 'unavailable', unsent: true } as const;
+const unconfirmed = { state: 'unavailable' } as const;
 const headStart = () => delay(HEAD_START_MS, 'slow' as const, { ref: false });
+
+/** A send that skips the relay over Wi-Fi. Wi-Fi carries no output reading or actions. */
+export type PairedLanSendRoute = Pick<HostWriteRoute, 'scope' | 'send' | 'receipt'>;
+
+/** As many of the newest Workers as one lease may name. */
+function writable(worktrees: HostWriteWorktree[]) {
+  const newest = [...worktrees].sort((a, b) => b.workerId.localeCompare(a.workerId)).slice(0, HOST_WRITE_WORKTREES);
+  while (newest.length && !LanWritePermission.safeParse({ worktrees: newest }).success) newest.pop();
+  return newest.length ? { worktrees: newest } : undefined;
+}
 
 /** One local reader: the same-Mac route where it can answer, then the paired Mac over Wi-Fi. */
 export function pairedLanReadsAfter(sameHost: Reader | undefined, wifi: Reader): Reader {
@@ -81,6 +110,8 @@ export function desktopPairedLan(options: {
   view(): ConnectionView;
   credential(): string | undefined;
   installationProof(): string | undefined;
+  /** Asks to send as well. Off by default, behind its own switch. */
+  writes?: boolean;
   fetch?: typeof fetch;
   now?: () => number;
 }) {
@@ -97,6 +128,16 @@ export function desktopPairedLan(options: {
   let session: VerifiedReadSession | undefined;
   let refused: string | undefined;
   let viewed: Conversation | undefined;
+  /** Whether the Mac answered its last check fast enough to be tried ahead of a working relay. */
+  let quick = false;
+  let worktrees: (() => HostWriteWorktree[]) | undefined;
+  let observedTenure: number | undefined;
+  /** The control tenure and Workers the current lease was asked for. */
+  let askedFor: string | undefined;
+  /** How many leases in a row came without sending, and when the last one did. */
+  let ungranted = 0, ungrantedAt = 0;
+  /** The Mac could not judge a send with this lease, as after its agent restarts. */
+  let stale = false;
   let custodyFailedAt: number | undefined;
   let sequence = 0;
   let running: Promise<void> | undefined;
@@ -117,13 +158,29 @@ export function desktopPairedLan(options: {
       (active.computerId ?? held.scope.computerId) === held.scope.computerId && held.expiresAt > now();
   }
 
+  function controlTenure(view: ConnectionView) {
+    const presence = view.presence;
+    if (presence?.readOnly === false && presence.controllerId && presence.controllerId === presence.deviceId)
+      return presence.controlRevision;
+  }
+
+  function observeControl(view: ConnectionView) {
+    if (!view.connected || !view.presence) return;
+    observedTenure = controlTenure(view);
+    if (lease?.writeTenure !== undefined && observedTenure !== lease.writeTenure) {
+      lease.writeTenure = undefined;
+      askedFor = undefined;
+    }
+  }
+
   function forget() {
     lease = session = undefined;
   }
 
   function retire() {
     const handle = lease?.handle;
-    bound = selection = pair = undefined;
+    bound = selection = pair = askedFor = undefined;
+    ungranted = 0;
     forget();
     provisioning?.cancel();
     void helper.withdraw().catch(() => {});
@@ -149,9 +206,12 @@ export function desktopPairedLan(options: {
   async function probe(signal: AbortSignal) {
     const held = lease;
     if (!held || held.id === refused || !current(held)) return;
+    const started = performance.now();
     const result = await held.client.probe(held.scope, signal, { leaseId: held.id, expiresAt: held.expiresAt })
       .catch(() => undefined);
-    if (lease === held) session = result?.state === 'ready' ? result.value : undefined;
+    if (lease !== held) return;
+    session = result?.state === 'ready' ? result.value : undefined;
+    quick = performance.now() - started < HEAD_START_MS;
   }
 
   function provision() {
@@ -210,13 +270,21 @@ export function desktopPairedLan(options: {
     // One the Mac has refused is, which the next conversation then does.
     const read: Read = lease?.read.conversations && lease.id !== refused ? lease.asked
       : asked.success ? asked.data : { settings: true };
-    const same = selection && sameLanRead(selection.read, read) && selection.generation === pair.generation &&
-      selection.identity.credential === credential;
+    const latest = options.view();
+    if (options.writes) observeControl(latest);
+    const writeTenure = options.writes && latest.connected && latest.presence?.computer?.id === scope.computerId
+      ? controlTenure(latest) : undefined;
+    const write = writeTenure === undefined ? undefined : writable(worktrees?.() ?? []);
+    const tenure = write && JSON.stringify([writeTenure, write.worktrees]);
+    const due = ungranted > 0 && now() - ungrantedAt >= Math.min(WRITE_RETRY_MS * 2 ** (ungranted - 1), WRITE_RETRY_MAX_MS);
+    const replace = !!tenure && (tenure !== askedFor || stale || due);
+    const same = selection && sameLanRead(selection.read, read) && sameLanWrite(selection.write, write) &&
+      selection.generation === pair.generation && selection.identity.credential === credential;
     selection = { revision: same ? selection!.revision : String(++sequence), scope, generation: pair.generation,
-      daemonRelease: runtime.appVersion, release: options.release, read, conversations: true, identity };
+      daemonRelease: runtime.appVersion, release: options.release, read, conversations: true, write, identity };
     provisioning ??= provision();
     // A failed renewal leaves the current lease in place until it expires.
-    await provisioning.refresh()?.catch(() => {});
+    await provisioning.refresh(replace)?.catch(() => {});
     const installed = await provisioning.active();
     if (bound !== key) return;
     if (!installed) {
@@ -229,9 +297,14 @@ export function desktopPairedLan(options: {
     if (installed.handle === lease?.handle) return;
     const { enrollment, handle } = installed;
     if (!await helper.apply(handle, enrollment) || bound !== key) return;
-    const { id, read: granted, expiresAt } = enrollment.lease;
+    const { id, read: granted, write: grantedWrite, expiresAt } = enrollment.lease;
     session = undefined;
-    lease = { handle, id, scope, asked: read, read: granted, expiresAt,
+    ungranted = !tenure || grantedWrite ? 0 : tenure === askedFor ? ungranted + 1 : 1;
+    ungrantedAt = now();
+    askedFor = writeTenure === observedTenure ? tenure : undefined;
+    stale = false;
+    lease = { handle, id, scope, asked: read, read: granted, write: grantedWrite,
+      writeTenure: writeTenure === observedTenure ? writeTenure : undefined, expiresAt,
       client: pairedLanReadClient(enrollment.endpoint, transport(scope)) };
   }
 
@@ -287,10 +360,69 @@ export function desktopPairedLan(options: {
     void tick();
   }
 
+  const sendable = (target: HostWriteWorktree) => {
+    const held = lease;
+    if (!held || held.id === refused || stale || !current(held) || held.writeTenure === undefined) return;
+    const view = options.view();
+    if (view.connected && controlTenure(view) !== held.writeTenure) return;
+    if (held.write?.worktrees.some(item => item.repoId === target.repoId && item.workerId === target.workerId)) return held;
+  };
+
+  const writes = {
+    /** The workbench names the Workers a lease may cover. */
+    bind(list: () => HostWriteWorktree[]) { worktrees = list; },
+    /** Whether a send to this Worker could be tried over Wi-Fi. */
+    covers: (target: HostWriteWorktree) => !!sendable(target),
+    /** `limits` are given while the relay could carry the send instead. Then only a Mac that just
+     * answered quickly is tried, and nothing waits to find out. */
+    async route(target: HostWriteWorktree, limits?: HostWriteLimits): Promise<PairedLanSendRoute | undefined> {
+      const held = sendable(target);
+      if (!held) return;
+      if (!limits && !session) await probe(AbortSignal.any([lifetime.signal, AbortSignal.timeout(READ_BUDGET_MS)]));
+      const currentGrant = () => sendable(target) === held;
+      if (!currentGrant() || !session || (limits && !quick)) return;
+      const binding = { scope: held.scope, leaseId: held.id, expiresAt: held.expiresAt };
+      const retire = () => {
+        if (lease !== held) return;
+        refused = held.id;
+        session = undefined;
+      };
+      const ask = async (kind: 'send' | 'receipt', input: CodeSendMessage): Promise<CodeSendReply> => {
+        if (!currentGrant() || !samePairedLanScope(binding.scope, input.scope) ||
+            input.repoId !== target.repoId || input.workerId !== target.workerId) return unsent;
+        const body = pairedLanWriteBody(kind, binding, { ...input, workerId: target.workerId });
+        if (Buffer.byteLength(body) > PAIRED_LAN_WRITE_BYTES) return unsent;
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(limits?.answer ?? SEND_BUDGET_MS)]);
+        try {
+          const { status, body: reply } = await held.client.post(body, signal, {
+            canPost: currentGrant, connectBudget: limits?.open, lookupBudget: limits?.open, localDenial: retire,
+          });
+          const result = pairedLanWriteReply(status, reply);
+          if (status === 401 || status === 403) retire();
+          if (status === 200 && result.state === 'unavailable' && lease === held) stale = true;
+          return result;
+        } catch (error) {
+          // Wait for the next successful probe before trying a send through this lease again.
+          if (lease === held) session = undefined;
+          if (error instanceof PairedLanReadError && error.code === 'denied') {
+            retire();
+            return pairedLanWriteDenied;
+          }
+          return error instanceof PairedLanReadError && error.code === 'unreachable' ? unsent : unconfirmed;
+        }
+      };
+      return { scope: held.scope, send: input => ask('send', input), receipt: input => ask('receipt', input) };
+    },
+  };
+
   const timer = setInterval(() => void tick(), TICK_MS);
   timer.unref();
 
   return {
+    /** Present only with the switch on. */
+    writes: options.writes ? writes : undefined,
+    observeControl,
+
     /** The newest page of a conversation: from the Mac when covered, otherwise from `relay`. */
     async history(command: WorkspaceCommand, revision: string | undefined, active: boolean,
       relay: () => Promise<WorkspaceSnapshot>, signal: AbortSignal): Promise<WorkspaceSnapshot> {

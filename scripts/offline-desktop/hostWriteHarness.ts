@@ -10,6 +10,7 @@ import { createHostReadControl } from '../../apps/api/src/room/hostReadControl.j
 import { RelayCodeControllerPublisher } from '../../apps/api/src/room/codeController.js';
 import { RoomRegistry, type PeerSocket } from '../../apps/api/src/room/registry.js';
 import { WorkspaceRegistry } from '../../apps/daemon/src/coding/workspaceRegistry.js';
+import { conversationKey } from '../../apps/daemon/src/runtimeStore.js';
 import { startDaemonHostWrites } from '../../apps/daemon/src/hostWrites/host.js';
 import { LaneQueue } from '../../apps/daemon/src/queue.js';
 import { createDirectWriteDoor } from '../../apps/daemon/src/room/directWriteDoor.js';
@@ -28,7 +29,15 @@ import {
   type HostWriteEvidence,
 } from '../../packages/shared/src/index.js';
 import { RoomClient, type ClientSocket } from '../../packages/shared/src/roomClient.js';
-import { allowLocalSocket } from './no-network.mjs';
+import { allowLocalSocket, allowLoopbackPort } from './no-network.mjs';
+import { createPairedLanEnrollmentControl } from '../../apps/api/src/routes/pairedLanEnrollmentControl.js';
+import { pairedLanIssuer } from '../../apps/daemon/src/pairedLan/certificates.js';
+import { pairedLanEnrollment } from '../../apps/daemon/src/pairedLan/enrollment.js';
+import { lanIdentityBinding, openLanIdentity } from '../../apps/daemon/src/pairedLan/identity.js';
+import { PairedLanLeaseStore } from '../../apps/daemon/src/pairedLan/leaseStore.js';
+import { desktopPairedLan } from '../../apps/desktop/src/pairedLanDesktop.js';
+import { PAIRED_LAN_LEASE_MS } from '../../packages/shared/src/pairedLanEnrollment.js';
+import { softwareHelper } from './softwareLanHelper.js';
 import { AgentControls } from '../../apps/daemon/src/agentControls.js';
 import { answerControl, dispatchRequest, type DispatchDeps } from '../../apps/daemon/src/room/client.js';
 import type { AgentExecutor } from '../../packages/runtime/src/index.js';
@@ -67,7 +76,9 @@ type Frame = Record<string, unknown>;
 export async function hostWriteFixture(t: TestContext, count = 1,
   /** `keep` gives Desktop this Mac's chat list, as offline reads do, and says whether it keeps
    * offers. `main` lets the computer code in Main. `older` is a side from before Main offers. */
-  options: { keep?: boolean; main?: boolean; older?: 'computer' | 'service' } = {}) {
+  options: { keep?: boolean; main?: boolean; older?: 'computer' | 'service';
+    wifi?: { writes?: boolean; sameMac?: boolean; refused?: boolean } } = {}) {
+  const { wifi } = options;
   const root = await mkdtemp('/private/tmp/lucidity-host-write.');
   // One hook, so Desktop stops using the socket before it is closed and disallowed.
   const teardown: (() => unknown)[] = [() => rm(root, { recursive: true, force: true })];
@@ -90,7 +101,8 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     const path = join(root, `worker-${index}`);
     mkdirSync(path);
     logs.runtime.set('workers', workerId, { workerId, repoId, path, title: `Fixture ${index}`, state: 'ready',
-      workspaceId: workerId, conversationId: workerId, createdAt: pairedAt, updatedAt: pairedAt });
+      workspaceId: workerId, conversationId: conversationKey({ kind: 'code', repoId, workerId }),
+      createdAt: pairedAt, updatedAt: pairedAt });
   }
   const workspaces = new WorkspaceRegistry(logs.runtime, () => [{ id: repoId, path: repo }]);
   const machine = { ...config, allowInPlace: !!options.main };
@@ -104,6 +116,7 @@ export async function hostWriteFixture(t: TestContext, count = 1,
   let daemonOnline = false, desktopOnline = true;
   /** Code requests that reached the computer through the relay. */
   const relayed: string[] = [];
+  const relayReceipts: string[] = [];
   /** Requests whose frames the computer put on the relay, where every other client reads them. */
   const published = new Set<string>();
   let socket: (ClientSocket & { deliver(frame: Frame): void }) | undefined;
@@ -113,7 +126,7 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     sendRaw: frame => {
       if (!daemonOnline) return;
       published.add((frame as Frame).requestId as string);
-      toDesktop(frame as Frame);
+      if (!hooks.dropTurnFrames) toDesktop(frame as Frame);
     },
     async execute(request) {
       starts.push(request.id);
@@ -156,7 +169,7 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     { now, workspaces, logs, queue, admission, retainHolder: true, authority: door.authority,
       uploads: async request => hooks.uploads?.(request.id) });
   /** Test hook around the gate's send and receipt, to lose replies or move the relay mid-request. */
-  const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T>; silent?: boolean;
+  const hooks: { send?: <T>(run: () => Promise<T>) => Promise<T>; silent?: boolean; dropTurnFrames?: boolean;
     uploads?: (id: string) => Awaited<ReturnType<CodeUploads>>; execute?: (id: string) => Promise<void> } = {};
   /** Turns a fixture left running, which Stop can abort. */
   const inFlight = new Map<string, AbortController>();
@@ -275,12 +288,15 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     if (request.kind === 'repos') return reply({ kind: 'repos', repos: [{ id: repoId, branch: 'main', allowInPlace: machine.allowInPlace }] });
     if (request.kind === 'getConfig') return reply({ kind: 'config', config: machine });
     if (request.kind === 'workspaces') {
+      const command = request.command as Frame;
+      if (command.action === 'delivery-status') relayReceipts.push(command.requestId as string);
       try {
         return reply({ kind: 'workspaces', snapshot: await workspaces.command(request.command as never, request.id as string) });
       } catch (error) { return reply({ type: 'error', message: (error as Error).message }); }
     }
     if (request.kind === 'pull') {
-      for (const frame of logs.read(request.targetId as string, request.sinceSeq as number).frames) toDesktop(frame as Frame);
+      if (!hooks.dropTurnFrames)
+        for (const frame of logs.read(request.targetId as string, request.sinceSeq as number).frames) toDesktop(frame as Frame);
       return;
     }
     if (request.kind === 'code') {
@@ -318,7 +334,8 @@ export async function hostWriteFixture(t: TestContext, count = 1,
   const otherAccount = randomUUID();
   let signedIn = true, signedInAs = account;
   const view = (): ConnectionView => ({ auth: signedIn ? 'signed-in' : 'signed-out', account: signedIn ? signedInAs : undefined,
-    connected: client.connected, presence: client.presence, workReady: true, localComputerId: computerId,
+    connected: client.connected, presence: client.presence, workReady: true,
+    localComputerId: wifi && !wifi.sameMac ? 'another-mac' : computerId,
     device: { id: desktop.installationId, name: 'Synthetic desktop', kind: 'desktop' } } as ConnectionView);
   /** Stands in for safeStorage, so nothing real is touched. */
   const sealed: { available: boolean; readable: boolean; beforeEncrypt?: () => Promise<void> } = { available: true, readable: true };
@@ -350,6 +367,57 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     },
     remove: (identity: string, id: string) => { acceptedAt.set(id, performance.now()); return outbox.remove(identity, id); },
   };
+  const lan = wifi && await pairedWifi(wifi.writes ?? true);
+  /** The hosted enrollment control, the agent's enrollment and listener on loopback, and Desktop's
+   * own client with a software key in place of the Secure Enclave helper. */
+  async function pairedWifi(sending: boolean) {
+    const hostRecord = randomUUID(), deviceRecord = randomUUID(), generation = 'e'.repeat(64);
+    const identity = await openLanIdentity(root, lanIdentityBinding(['send-fixture']));
+    /** Whether the hosted control grants sending, and what it has been asked. */
+    const asked = { offers: 0, polls: 0 }, sends = { allowed: !wifi?.refused };
+    const app = createPairedLanEnrollmentControl({
+      enabled: () => true, writes: () => sends.allowed, now,
+      async authenticate(c, role) {
+        const auth = c.req.header('Authorization');
+        if (role === 'host' && auth === 'Bearer ' + computerKey)
+          return { accountId: account.id, deviceRecord: hostRecord, generation, computerId };
+        if (role === 'client' && auth === 'Bearer ' + desktopCredential) return { accountId: account.id, deviceRecord };
+      },
+      pairing: async () => ({ host: hostRecord, generation, computerId, deviceId: desktop.installationId,
+        controllerDeviceId: desktop.group, clientRelease: 'fixture-release' }),
+      compatibility: () => ({ protocol, daemonRelease: version }),
+    });
+    const fetcher: typeof fetch = async (url, init) => {
+      const { pathname, search } = new URL(String(url));
+      const path = pathname.replace('/api/paired-lan-enrollment', '');
+      // Only a client posts to the root, to ask for a lease.
+      if (init?.method === 'POST' && !path) asked.offers++;
+      const response = await app.request((path || '/') + search, init);
+      if (path === '/pending') asked.polls++;
+      return response;
+    };
+    const runtime = { accountId: account.id, computerId, protocol, daemonRelease: version, generation,
+      endpoint: { hostname: identity.hostname, port: identity.port }, serverCertificate: identity.serverCertificate,
+      revision: 'initial' };
+    const agent = pairedLanEnrollment({ enabled: true, apiUrl: HOSTED_API_URL, signal: signal.signal, fetch: fetcher, now,
+      store: await PairedLanLeaseStore.open(identity.directory), issue: pairedLanIssuer(identity.issuer),
+      identity: () => ({ credential: computerKey, installationProof: computerProof }), current: () => runtime,
+      authorize: () => now() + PAIRED_LAN_LEASE_MS, writes: door });
+    const listener = await agent.startReads({ enabled: true, address: '127.0.0.1', port: 0, identity: identity.tls,
+      sources: { config: () => { throw Error('unused'); }, history: scope => workspaces.readScopedHistory(scope) } });
+    assert.ok(listener);
+    runtime.endpoint.port = listener.port;
+    releases.push(allowLoopbackPort(listener.port));
+    const poll = setInterval(() => void agent.refresh()?.catch(() => {}), 25);
+    // Until the computer has polled once, the control does not know it can grant sending.
+    await until(() => asked.polls > 0, 'the computer to ask for requests');
+    const helper = softwareHelper();
+    const reads = desktopPairedLan({ apiUrl: HOSTED_API_URL, release: 'fixture-release', directory: root,
+      helper: helper.helper, fetch: fetcher, encryption, view, now, writes: sending,
+      credential: () => signedIn ? desktopCredential : undefined, installationProof: () => desktopProof });
+    teardown.push(() => { clearInterval(poll); reads.close(); return listener.close(); });
+    return { reads, network: helper.network, asked, sends };
+  }
   const mainRevision = () => workspaces.editorWorkspace({ repoId, checkout: true }).revision;
   /** The agent's saved conversations, as offline reads serve them. */
   const read = async (asked: HostReadRequest): Promise<HostReadResult> => {
@@ -362,9 +430,14 @@ export async function hostWriteFixture(t: TestContext, count = 1,
       snapshot: await workspaces.command(asked.command as never, asked.id) as never } };
   };
   const connection: WorkbenchConnection & { hostWrites: DesktopHostWrites } = {
-    get view() { return view(); }, get client() { return client; }, get hostWrites() { return writes; },
-    ...(options.keep === undefined ? {} : { hostReads: { read } }),
-    subscribe: listener => client.subscribe(event => { void writes.update(registration); listener(event); }),
+    get view() { return view(); }, get client() { return client; }, get hostWrites() { return writes; }, pairedLan: lan?.reads,
+    ...(lan && !wifi?.sameMac ? { hostReads: { read: lan.reads.read } }
+      : options.keep === undefined ? {} : { hostReads: { read } }),
+    subscribe: listener => client.subscribe(event => {
+      void writes.update(registration);
+      lan?.reads.observeControl(view());
+      listener(event);
+    }),
   };
   client.subscribe(() => {});
   const openWorkbench = () => new RemoteWorkbench(connection, () => {}, () => true, { store, retryMs: 25 });
@@ -399,7 +472,20 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     const seen = served;
     await until(() => served >= seen + 2, 'the daemon to claim the offer');
   };
-  await enrol();
+  /** Desktop takes control and renews its Wi-Fi lease until it may send to every worktree. */
+  const enrolWifi = async () => {
+    input(desktopSocket);
+    const covered = () => workers.every(workerId => lan!.reads.writes?.covers({ repoId, workerId }));
+    const end = performance.now() + 10_000;
+    do {
+      await pause(60);
+      await lan!.reads.tick();
+      assert.ok(performance.now() < end, 'Timed out waiting for the Wi-Fi lease');
+    } while (!covered());
+    await lan!.reads.tick();
+  };
+  if (!wifi || wifi.sameMac) await enrol();
+  else if ((wifi.writes ?? true) && !wifi.refused) await enrolWifi();
 
   const rowFor = (workerId: string) => rows().find(row => row.workerId === workerId)!;
   return {
@@ -407,7 +493,7 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     sendMain: (text = 'Fixture message') => workbench.call('send', { workspaceId: mainRow().id, text }),
     /** Main is cleared on the computer, which moves its conversation on. */
     clearMain: () => workspaces.command({ action: 'clear-history', repoId, checkout: true, revision: mainRevision() } as never, randomUUID()),
-    keptPath, sealed, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
+    keptPath, sealed, lanes, admission, starts, relayed, relayReceipts, hooks, calls, errors, acceptedAt, ids,
     door, queue, published, now, requests, controls, inFlight, steered,
     outputReads: () => outputReads,
     /** One saved frame, also put on the relay when the computer is connected to it. */
@@ -415,7 +501,7 @@ export async function hostWriteFixture(t: TestContext, count = 1,
       const frame = logs.append(id, { requestId: id, ...event });
       if (daemonOnline) toDesktop(frame as Frame);
     },
-    rowFor, enrol, daemonUp, daemonDown, desktopUp, desktopDown, installed, repoId, registration,
+    rowFor, enrol, enrolWifi, lan, daemonUp, daemonDown, desktopUp, desktopDown, installed, repoId, registration,
     get host() { return host; },
     get workbench() { return workbench; },
     get writes() { return writes; },
