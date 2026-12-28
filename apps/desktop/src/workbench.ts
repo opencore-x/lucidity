@@ -1,7 +1,7 @@
 import { AccountRoutes, checkingAccountRoute, type AccountRouteReadMode, type ExclusiveAccount, type RouteTarget } from './exclusiveAccount.js';
 import { messageReplyNotice, type MessageReplyAvailability } from './messageReplyAvailability.js';
-import { HOST_WRITE_OUTPUT_TURNS, separateTurnBlocksDraft, separateTurnMessage, codeReceiptDecision, deliverFrozenCode, freezeCodeSend, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE, DIRECT_SEND_LIMIT } from '@lucidity/shared';
-import { isDirectWorktreeSend, isVerifiedWorktreeText, restoreFrozenCodeSend, verifiedCodeRoutes, type VerifiedCodeWriteProvider } from '@lucidity/shared/client-code-writes';
+import { HOST_WRITE_OUTPUT_TURNS, separateTurnBlocksDraft, separateTurnMessage, codeReceiptDecision, deliverFrozenCode, freezeCodeSend, freezeSameMacSend, unconfirmedCodeError, createCodeTurnTrace, isOrdinaryCodeTraceRequest, HarnessRequestSchema, AttachmentReadCommandSchema, AttachmentReadResultSchema, type AttachmentReadCommand, type AttachmentReadResult, type FileUploadCommand, type FileUploadReceipt, WORKTREE_UNAVAILABLE_CODE, DIRECT_SEND_LIMIT } from '@lucidity/shared';
+import { isSameMacSend, isVerifiedWorktreeText, restoreFrozenCodeSend, verifiedCodeRoutes, type VerifiedCodeWriteProvider } from '@lucidity/shared/client-code-writes';
 import { computerIssue } from './workbenchNotices.js';
 import { confirmedOrder, movableOrder, sameOrder, validateMove } from './queueOrder.js';
 import { settleLostReply } from './lostReply.js';
@@ -48,6 +48,7 @@ const ACT_DIRECT = { open: 200, answer: 5000 };
 /** With the relay up, a direct attempt that is this slow is left to it. */
 const QUICK_DIRECT = { open: 200, answer: 1000 };
 const DIRECT_REFUSAL = 'Your computer did not accept this message, so it was not sent. It is saved here. Retry to send it.';
+const CONVERSATION_CHANGED = 'This conversation changed before the message arrived. Open the current conversation to continue.';
 
 function accountDeliveryError(account: ExclusiveAccount): string {
   const detail = account.state === 'conflict' ? 'This conversation cannot use the required account.'
@@ -229,10 +230,8 @@ export class RemoteWorkbench {
     this.codeTrace = deliveryOptions.trace ?? desktopCodeTrace;
     this.deliveryStore = deliveryOptions.store ?? new MemoryDeliveryStore();
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
-    connection.hostWrites?.bind(() => [...this.entries.values()].flatMap(entry => {
-      const { repoId, workerId } = entry.workspace;
-      return repoId && workerId && this.takesSameMac(entry) ? [{ repoId, workerId }] : [];
-    }), () => {
+    connection.hostWrites?.bind(() => [...this.entries.values()].flatMap(entry =>
+      this.takesSameMac(entry) ? [this.sameMacTarget(entry)!] : []), () => {
       if (this.closed) return;
       // Saved offers changed, which decides what can be sent while the relay is away.
       if (!this.ready) for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, 0);
@@ -441,9 +440,8 @@ export class RemoteWorkbench {
   private unfinishedHere(): Map<Conversation, string[]> {
     const found = new Map<Conversation, Set<string>>();
     const add = (entry: Conversation, id: string) => {
-      const { repoId, workerId, mode } = entry.workspace;
       const pending = this.deliveries.get(id);
-      if (!repoId || !workerId || mode === 'in-place' || (pending && !isShellDelivery(pending) && pending.frozen)) return;
+      if (!this.sameMacTarget(entry) || (pending && !isShellDelivery(pending) && pending.frozen)) return;
       found.set(entry, (found.get(entry) ?? new Set()).add(id));
     };
     for (const [id, entry] of this.directTurns) {
@@ -469,8 +467,7 @@ export class RemoteWorkbench {
     let received = false, reached = true;
     for (const [entry, ids] of this.unfinishedHere()) {
       const current = () => !this.closed && !this.ready && this.entries.get(entry.workspace.id) === entry;
-      const target = { repoId: entry.workspace.repoId!, workerId: entry.workspace.workerId! };
-      const route = await this.connection.hostWrites?.route(target, QUICK_DIRECT).catch(() => undefined);
+      const route = await this.connection.hostWrites?.route(this.sameMacTarget(entry)!, QUICK_DIRECT).catch(() => undefined);
       if (!current()) continue;
       const frames = await route?.output(ids.map(id => {
         const run = entry.runs.get(id);
@@ -1092,16 +1089,13 @@ export class RemoteWorkbench {
         }
         if (decision === 'accepted' || decision === 'accepted-previous-revision') {
           if (lookup !== undefined) this.codeTrace.emit(id, 'delivery_status_accepted', undefined, lookup);
-          if (decision === 'accepted-previous-revision') {
-            entry.runs.delete(id); this.runOwners.delete(id);
-            this.connection.client?.unwatchTurn(id); this.watches.delete(id);
-          }
+          if (decision === 'accepted-previous-revision') return this.acceptedBeforeConversationChanged(id, entry);
           this.confirmDelivery(id, true); this.scheduleHistory(entry); return;
         }
         if (lookup !== undefined && receipt.state === 'missing')
           this.codeTrace.emit(id, 'delivery_status_missing', undefined, lookup);
         if (decision === 'unavailable') { this.failDelivery(item, 'This message needs attention on your computer before it can continue.'); return; }
-        if (decision === 'changed') { this.failDelivery(item, 'This conversation changed before the message arrived. Open the current conversation to continue.'); return; }
+        if (decision === 'changed') { this.failDelivery(item, CONVERSATION_CHANGED); return; }
       }
       if (!this.ready) return;
       if (this.connection.view.presence?.readOnly !== false) {
@@ -1169,27 +1163,31 @@ export class RemoteWorkbench {
       this.publish();
     }
   }
-  /** A writable worktree with no account lock. Never Main. One Desktop only knows from this Mac
-   * counts once the agent has confirmed a saved offer for it. */
+  /** What a same-Mac offer names for this conversation: its worktree, or its repository's Main. */
+  private sameMacTarget(entry: Conversation) {
+    const { repoId, workerId, mode } = entry.workspace;
+    if (!repoId || (mode === 'in-place') === !!workerId) return;
+    return { repoId, ...(workerId ? { workerId } : {}) };
+  }
+  /** A writable conversation with no account lock. Main is writable when the computer allows coding
+   * there. One Desktop only knows from this Mac counts once the agent has confirmed a saved offer. */
   private takesSameMac(entry: Conversation) {
-    const { repoId, workerId, mode, writable } = entry.workspace;
-    if (!repoId || !workerId || mode === 'in-place' || this.archiving.has(entry) || this.exclusive(entry)) return false;
-    return entry.local ? !!this.connection.hostWrites?.holds({ repoId, workerId }) : !!writable;
+    const target = this.sameMacTarget(entry);
+    if (!target || this.archiving.has(entry) || this.exclusive(entry)) return false;
+    return entry.local ? !!this.connection.hostWrites?.holds(target) : !!entry.workspace.writable;
   }
   private changeable(entry: Conversation) { return !!entry.workspace.writable || (!!entry.local && this.takesSameMac(entry)); }
   /** What the computer could do: as last heard, or as saved with the offers. */
   private get remembered() { return this.knownFeatures ?? this.connection.hostWrites?.features; }
   private coveredHere(entry: Conversation) {
-    const { repoId, workerId } = entry.workspace;
-    return !!repoId && !!workerId && this.takesSameMac(entry) && !!this.connection.hostWrites?.covers({ repoId, workerId });
+    return this.takesSameMac(entry) && !!this.connection.hostWrites?.covers(this.sameMacTarget(entry)!);
   }
-  /** The worktree this message could be offered to on this Mac, when a grant covers it. */
+  /** The conversation this message could be offered to on this Mac, when a grant covers it. */
   private directTarget(item: Delivery, entry: Conversation) {
-    const writes = this.connection.hostWrites;
-    const { repoId, workerId } = entry.workspace;
-    if (writes && !item.frozen && repoId && workerId && this.takesSameMac(entry) && item.request.repoId === repoId &&
-        item.request.workerId === workerId && isDirectWorktreeSend(item.request) && this.fitsDirect(item.request) &&
-        writes.covers({ repoId, workerId })) return { repoId, workerId };
+    const writes = this.connection.hostWrites, target = this.sameMacTarget(entry);
+    if (writes && !item.frozen && target && this.takesSameMac(entry) && item.request.repoId === target.repoId &&
+        item.request.workerId === target.workerId && isSameMacSend(item.request) && this.fitsDirect(item.request) &&
+        writes.covers(target)) return target;
   }
   /** Only attachments can make a message large. They cross the socket with it, so no upload is needed. */
   private fitsDirect(request: Delivery['request']) {
@@ -1214,7 +1212,7 @@ export class RemoteWorkbench {
       // With the relay up there is somewhere else to go, so a slow agent gets little time.
       const route = await writes.route(target, this.ready ? QUICK_DIRECT : undefined);
       if (!route || !current()) return;
-      const frozen = freezeCodeSend(route.scope, item.request, codeDigest);
+      const frozen = freezeSameMacSend(route.scope, item.request, codeDigest);
       if (item.unsent || this.firstSends.has(id)) {
         if (item.unsent) {
           // Persist before dispatch. A crash after this is checked, never replayed blindly.
@@ -1237,15 +1235,21 @@ export class RemoteWorkbench {
         if (known.state !== 'receipt') return this.failDelivery(latest, unsure);
         const decision = codeReceiptDecision(known.value, id, item.revision, frozen.digest);
         if (decision === 'accepted') return this.acceptedOnThisMac(id, entry);
-        if (decision !== 'resend') return this.failDelivery(latest, unsure);
+        if (decision === 'accepted-previous-revision') return this.acceptedBeforeConversationChanged(id, entry);
+        if (decision !== 'resend') return this.failDelivery(latest, decision === 'changed' ? CONVERSATION_CHANGED : unsure);
         if (!current()) return;
         this.firstSends.delete(id);
       }
       const reply = await route.send(frozen);
       if (!kept() || reply.state === 'unavailable') return;
       if (reply.state === 'denied') return this.failDelivery(latest, DIRECT_REFUSAL);
-      if (reply.state === 'receipt' && codeReceiptDecision(reply.value, id, item.revision, frozen.digest) === 'accepted')
-        return this.acceptedOnThisMac(id, entry);
+      if (reply.state === 'receipt') {
+        const decision = codeReceiptDecision(reply.value, id, item.revision, frozen.digest);
+        if (decision === 'accepted') return this.acceptedOnThisMac(id, entry);
+        if (decision === 'accepted-previous-revision') return this.acceptedBeforeConversationChanged(id, entry);
+        // The agent kept nothing, so the relay would only say the same.
+        if (decision === 'changed') return this.failDelivery(latest, CONVERSATION_CHANGED);
+      }
       if (this.ready) return;
       this.failDelivery(latest, reply.state === 'review' ? reply.reason : unsure);
     } catch {
@@ -1259,6 +1263,15 @@ export class RemoteWorkbench {
       }
       this.publish();
     }
+  }
+  private acceptedBeforeConversationChanged(id: string, entry: Conversation) {
+    entry.runs.delete(id);
+    this.runOwners.delete(id);
+    this.directTurns.delete(id);
+    this.connection.client?.unwatchTurn(id);
+    this.watches.delete(id);
+    this.confirmDelivery(id, true);
+    this.scheduleHistory(entry);
   }
   private acceptedOnThisMac(id: string, entry: Conversation) {
     this.confirmDelivery(id, true);
@@ -1556,8 +1569,7 @@ export class RemoteWorkbench {
     else this.requireControl(entry);
   }
   private async actHere(entry: Conversation, input: { id: string }) {
-    const { repoId, workerId } = entry.workspace;
-    const route = await this.connection.hostWrites?.route({ repoId: repoId!, workerId: workerId! }, ACT_DIRECT).catch(() => undefined);
+    const route = await this.connection.hostWrites?.route(this.sameMacTarget(entry)!, ACT_DIRECT).catch(() => undefined);
     const answer = route ? await route.act(input) : 'unjudged' as const;
     this.followDelay = FOLLOW.fast;
     this.followHere();

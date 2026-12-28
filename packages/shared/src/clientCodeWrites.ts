@@ -28,10 +28,11 @@ export function isVerifiedWorktreeText(wire: CodeRequest) {
 const directFields = new Set([...textFields, 'replyTo', 'fastMode', 'provider', 'handoff', 'uploadedImages', 'uploadedFiles',
   'expectedBranch']);
 
-/** What the agent takes without the relay: a queued message for a worktree, with its attachments,
- * reply tag and model choices. Commands, videos and resumed runs stay on the relay. */
-export function isDirectWorktreeSend(wire: CodeRequest) {
-  return !!wire.workerId && wire.mode !== 'in-place' && wire.senderKind === 'human' && !!wire.queue && !!wire.stream &&
+/** What the agent on the same Mac takes without the relay: a queued message for a worktree or for
+ * Main, with its attachments, reply tag and model choices. Commands, videos and resumed runs stay on
+ * the relay. */
+export function isSameMacSend(wire: CodeRequest) {
+  return (wire.mode === 'in-place') !== !!wire.workerId && wire.senderKind === 'human' && !!wire.queue && !!wire.stream &&
     !!wire.expectedConversationRevision && !wire.videos?.length && !wire.prompt.trimStart().startsWith('/') &&
     Object.entries(wire).every(([key, value]) => value === undefined || directFields.has(key));
 }

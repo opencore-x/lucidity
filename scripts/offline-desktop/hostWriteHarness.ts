@@ -24,7 +24,8 @@ import { DesktopHostWrites, KeptHostWrites } from '../../apps/desktop/src/hostWr
 import type { ConnectionView } from '../../apps/desktop/src/protocol.js';
 import { RemoteWorkbench, type WorkbenchConnection } from '../../apps/desktop/src/workbench.js';
 import {
-  HOSTED_API_URL, HOST_WRITE_CONTROL_PATH, HostWriteEvidenceSchema, HostWriteOfferSchema, type HostWriteEvidence,
+  HOSTED_API_URL, HOST_WRITE_CONTROL_PATH, HostWriteEvidenceSchema, HostWriteOfferSchema, SAME_HOST_MAIN_FEATURE,
+  type HostWriteEvidence,
 } from '../../packages/shared/src/index.js';
 import { RoomClient, type ClientSocket } from '../../packages/shared/src/roomClient.js';
 import { allowLocalSocket } from './no-network.mjs';
@@ -64,8 +65,9 @@ type Frame = Record<string, unknown>;
  * workbench, room client and outbox, the relay's controller arbiter and write-control route,
  * an in-memory relay and a fake provider. */
 export async function hostWriteFixture(t: TestContext, count = 1,
-  /** Give Desktop this Mac's chat list, as offline reads do, and say whether it keeps offers. */
-  options: { keep?: boolean } = {}) {
+  /** `keep` gives Desktop this Mac's chat list, as offline reads do, and says whether it keeps
+   * offers. `main` lets the computer code in Main. `older` is a side from before Main offers. */
+  options: { keep?: boolean; main?: boolean; older?: 'computer' | 'service' } = {}) {
   const root = await mkdtemp('/private/tmp/lucidity-host-write.');
   // One hook, so Desktop stops using the socket before it is closed and disallowed.
   const teardown: (() => unknown)[] = [() => rm(root, { recursive: true, force: true })];
@@ -91,6 +93,7 @@ export async function hostWriteFixture(t: TestContext, count = 1,
       workspaceId: workerId, conversationId: workerId, createdAt: pairedAt, updatedAt: pairedAt });
   }
   const workspaces = new WorkspaceRegistry(logs.runtime, () => [{ id: repoId, path: repo }]);
+  const machine = { ...config, allowInPlace: !!options.main };
   const admission = new WorkAdmission(), lanes = new LaneQueue();
   admission.resume();
   /** Every entry to the fake provider, and every durable admission. */
@@ -127,21 +130,28 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     version, protocol, controllerDeviceId: desktop.group });
   const control = createHostReadControl<HostWriteEvidence>({
     enabled: () => true, now,
-    contract: { offer: HostWriteOfferSchema, evidence: HostWriteEvidenceSchema, maxSize: 24_576 },
+    contract: { offer: HostWriteOfferSchema, evidence: HostWriteEvidenceSchema, maxSize: 48_000 },
     desktop: async () => binding(),
     host: async () => ({ accountId: account.id, principal: hash(computerKey) }),
     current: async () => true,
   });
+  /** Offers the service was asked to take. */
+  const offered: Frame[] = [];
   /** Daemon polls that were handed an offer. */
   let served = 0;
   const controlFetch = (async (url: string | URL, init?: RequestInit) => {
     assert.equal(new URL(url).pathname, HOST_WRITE_CONTROL_PATH);
+    if (init?.body) {
+      const offer = JSON.parse(init.body as string) as Frame;
+      offered.push(offer);
+      if (options.older === 'service' && 'checkouts' in offer) return new Response(null, { status: 400 });
+    }
     const response = await control.request('/', init);
     if (!init?.method && response.status === 200) served++;
     return response;
   }) as typeof fetch;
 
-  const door = createDirectWriteDoor({ accepting: () => admission.accepting, now });
+  const door = createDirectWriteDoor({ accepting: () => admission.accepting, inPlace: () => machine.allowInPlace, now });
   const controller = new RelayCodeController(computerId, protocol, version,
     { now, workspaces, logs, queue, admission, retainHolder: true, authority: door.authority,
       uploads: async request => hooks.uploads?.(request.id) });
@@ -155,7 +165,7 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     steer: async (_id: string, prompt: string) => { steered.push(prompt); } } as unknown as AgentExecutor]);
   const handle = (raw: string, send: (frame: unknown) => void) => dispatchRequest(raw, { send, admission, turnLogs: logs,
     turnQueue: queue, controls, workspaces, inFlight, recordAcceptance: true,
-    sendRaw: frame => { if (daemonOnline) toDesktop(frame as Frame); return daemonOnline; } } as unknown as DispatchDeps);
+    sendRaw: (frame: unknown) => { if (daemonOnline) toDesktop(frame as Frame); return daemonOnline; } } as unknown as DispatchDeps);
   door.attach({
     act: request => answerControl(request, handle, () => {}),
     get fence() { return controller.gate.fence; },
@@ -189,7 +199,8 @@ export async function hostWriteFixture(t: TestContext, count = 1,
   let desktopSocket: PeerSocket = peer(toDesktop), daemonSocket: PeerSocket | undefined;
   const presence = () => ({ type: 'presence', readOnly: false, daemonConnected: daemonOnline,
     computer: { id: computerId, name: 'Fixture Mac', pairedAt, lastSeenAt: pairedAt },
-    runtime: { protocol, appVersion: version, managedUpdates: 1, features: ['code', 'durable-delivery', 'image-uploads', 'file-attachments', 'message-replies', 'steer', 'queue-control', 'queue-status', 'queue-pause', 'queue-batch'],
+    runtime: { protocol, appVersion: version, managedUpdates: 1, features: ['code', 'durable-delivery', 'image-uploads', 'file-attachments', 'message-replies', 'steer', 'queue-control', 'queue-status', 'queue-pause', 'queue-batch',
+      ...(options.older === 'computer' ? [] : [SAME_HOST_MAIN_FEATURE])],
       permissions: ['coding'], defaults: { chat: 'claude', code: 'claude' },
       providers: { claude: { auth: 'authenticated', allowance: 'unknown' }, codex: { auth: 'authenticated', allowance: 'unknown' } } },
     ...rooms.controlPresence(account.id, desktopSocket) });
@@ -261,8 +272,8 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     // As on the relay, an action from a device without control takes it.
     if (envelope.type === 'client_command' && envelope.claimAttention !== false) input(desktopSocket);
     if (!daemonOnline) return;
-    if (request.kind === 'repos') return reply({ kind: 'repos', repos: [{ id: repoId, branch: 'main', allowInPlace: false }] });
-    if (request.kind === 'getConfig') return reply({ kind: 'config', config });
+    if (request.kind === 'repos') return reply({ kind: 'repos', repos: [{ id: repoId, branch: 'main', allowInPlace: machine.allowInPlace }] });
+    if (request.kind === 'getConfig') return reply({ kind: 'config', config: machine });
     if (request.kind === 'workspaces') {
       try {
         return reply({ kind: 'workspaces', snapshot: await workspaces.command(request.command as never, request.id as string) });
@@ -339,10 +350,13 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     },
     remove: (identity: string, id: string) => { acceptedAt.set(id, performance.now()); return outbox.remove(identity, id); },
   };
+  const mainRevision = () => workspaces.editorWorkspace({ repoId, checkout: true }).revision;
   /** The agent's saved conversations, as offline reads serve them. */
   const read = async (asked: HostReadRequest): Promise<HostReadResult> => {
     if (asked.kind === 'discoverWorkspaces') return { status: 'ready', computerId, response: { kind: 'workspaceDiscovery',
-      requestId: asked.id, workspaces: workers.map((workerId, index) => ({ repoId, workerId, label: `Fixture ${index}`, revision: '0' })) } };
+      requestId: asked.id, workspaces: [
+        ...workers.map((workerId, index) => ({ repoId, workerId, label: `Fixture ${index}`, revision: '0' })),
+        ...(options.main ? [{ repoId, label: 'Main', revision: mainRevision() }] : [])] } };
     assert.ok(asked.kind === 'workspaces');
     return { status: 'ready', computerId, response: { kind: 'workspaces', requestId: asked.id,
       snapshot: await workspaces.command(asked.command as never, asked.id) as never } };
@@ -370,6 +384,12 @@ export async function hostWriteFixture(t: TestContext, count = 1,
   await until(() => rows().length === count, 'the worktrees to be listed');
   for (const row of rows()) await workbench.call('activate', { workspaceId: row.id });
   await until(() => rows().every(row => row.canSend || row.canQueue), 'the worktrees to accept messages');
+  const mainRow = () => workbench.snapshot.workspaces.find(row => !row.workerId)!;
+  if (options.main) {
+    await until(() => !!mainRow(), 'Main to be listed');
+    await workbench.call('activate', { workspaceId: mainRow().id });
+    await until(() => mainRow().canSend || mainRow().canQueue === true, 'Main to accept messages');
+  }
 
   /** Desktop takes control, offers, and the daemon's poll claims the offer. */
   const enrol = async () => {
@@ -383,7 +403,10 @@ export async function hostWriteFixture(t: TestContext, count = 1,
 
   const rowFor = (workerId: string) => rows().find(row => row.workerId === workerId)!;
   return {
-    root, workers, get client() { return client; }, logs,
+    root, workers, get client() { return client; }, logs, workspaces, machine, offered, mainRow, mainRevision,
+    sendMain: (text = 'Fixture message') => workbench.call('send', { workspaceId: mainRow().id, text }),
+    /** Main is cleared on the computer, which moves its conversation on. */
+    clearMain: () => workspaces.command({ action: 'clear-history', repoId, checkout: true, revision: mainRevision() } as never, randomUUID()),
     keptPath, sealed, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
     door, queue, published, now, requests, controls, inFlight, steered,
     outputReads: () => outputReads,
@@ -417,7 +440,7 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     /** The same Desktop signed in to someone else, or back again. */
     async switchAccount(other: boolean) {
       signedInAs = other ? { ...account, id: otherAccount } : account;
-      writes.observe();
+      void writes.update(registration);
       workbench.reconcile();
     },
     /** The computer's socket reopens but has not registered, so the relay has yet to name anyone. */
