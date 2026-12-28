@@ -62,6 +62,7 @@ export function observeTurn(
   message = applyTurnTiming(message, event);
   if (event.type === 'queue_state') {
     message.state = event.state === 'running' ? 'streaming' : 'queued';
+    message.separateTurn = event.separateTurn;
     message.jobWait = event.backgroundWait ? event.message : undefined;
   }
   if (event.type === 'compaction') message.compacting = event.phase === 'start';

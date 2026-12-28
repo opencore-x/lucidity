@@ -15,7 +15,9 @@ export type FrozenCodeSend = Readonly<{
 
 export type CodeSendReply =
   | { state: 'receipt'; value: NonNullable<WorkspaceSnapshot['delivery']> }
-  | { state: 'unavailable' }
+  | { state: 'unavailable'; unsent?: true }
+  /** The relay client is following the acknowledgement itself. */
+  | { state: 'submitted' }
   | { state: 'denied' | 'review'; reason: string };
 
 export type CodeSendRoute = {
@@ -24,20 +26,33 @@ export type CodeSendRoute = {
   send(input: FrozenCodeSend): Promise<CodeSendReply>;
 };
 
-export function freezeCodeSend(scope: CodeReadScope, input: unknown, digest: (body: string) => string): FrozenCodeSend {
+/** A frozen message for a worktree, or for Main when it names no worker. Only the same-Mac route
+ * takes Main. */
+export type CodeSendMessage = Omit<FrozenCodeSend, 'workerId'> & { readonly workerId?: string };
+
+function freeze(scope: CodeReadScope, input: unknown, digest: (body: string) => string, main: boolean): CodeSendMessage {
   const request = CodeRequestSchema.parse(input);
-  if (!request.workerId || request.mode === 'in-place' || !request.queue || !request.stream ||
-      !request.expectedConversationRevision || request.senderKind !== 'human')
+  const addressed = request.mode === 'in-place' ? main && !request.workerId : !!request.workerId;
+  if (!addressed || !request.queue || !request.stream || !request.expectedConversationRevision || request.senderKind !== 'human')
     throw new Error('Select a revisioned worktree for this queued Code message.');
   const body = JSON.stringify(request);
-  return Object.freeze({ scope: Object.freeze({ ...scope }), body, digest: digest(body),
-    id: request.id, repoId: request.repoId, workerId: request.workerId, revision: request.expectedConversationRevision });
+  return Object.freeze({ scope: Object.freeze({ ...scope }), body, digest: digest(body), id: request.id, repoId: request.repoId,
+    ...(request.workerId ? { workerId: request.workerId } : {}), revision: request.expectedConversationRevision });
+}
+
+export function freezeCodeSend(scope: CodeReadScope, input: unknown, digest: (body: string) => string) {
+  return freeze(scope, input, digest, false) as FrozenCodeSend;
+}
+
+export function freezeSameMacSend(scope: CodeReadScope, input: unknown, digest: (body: string) => string) {
+  return freeze(scope, input, digest, true);
 }
 
 /** Route adapters distinguish transport loss from a server denial. The outbox
  * persists the frozen body and scope before dispatch and supplies it on recovery. */
 export async function deliverFrozenCode(input: FrozenCodeSend, host: {
   recovering: boolean;
+  waitForRoute?: boolean;
   current(): { scope: CodeReadScope; repoId: string; workerId: string; revision: string } | undefined;
   save(input: FrozenCodeSend): Promise<void>;
   routes: readonly CodeSendRoute[];
@@ -65,13 +80,14 @@ export async function deliverFrozenCode(input: FrozenCodeSend, host: {
       if (receipt.state !== 'receipt') return receipt;
       const decision = codeReceiptDecision(receipt.value, input.id, input.revision, input.digest);
       if (decision === 'accepted') return receipt;
+      if (decision === 'unavailable' && host.waitForRoute) continue;
       if (decision !== 'resend') return uncertain;
     }
     const reply = await route.send(input);
     if (!current()) return changed;
-    if (reply.state === 'unavailable') { reconcile = true; continue; }
+    if (reply.state === 'unavailable') { reconcile ||= !reply.unsent; continue; }
     if (reply.state !== 'receipt') return reply;
     return codeReceiptDecision(reply.value, input.id, input.revision, input.digest) === 'accepted' ? reply : uncertain;
   }
-  return reconcile ? uncertain : { state: 'unavailable' };
+  return reconcile && !host.waitForRoute ? uncertain : { state: 'unavailable' };
 }

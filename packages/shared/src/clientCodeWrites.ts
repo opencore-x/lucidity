@@ -25,6 +25,18 @@ export function isVerifiedWorktreeText(wire: CodeRequest) {
     Object.entries(wire).every(([key, value]) => value === undefined || textFields.has(key));
 }
 
+const directFields = new Set([...textFields, 'replyTo', 'fastMode', 'provider', 'handoff', 'uploadedImages', 'uploadedFiles',
+  'expectedBranch']);
+
+/** What the agent on the same Mac takes without the relay: a queued message for a worktree or for
+ * Main, with its attachments, reply tag and model choices. Commands, videos and resumed runs stay on
+ * the relay. */
+export function isSameMacSend(wire: CodeRequest) {
+  return (wire.mode === 'in-place') !== !!wire.workerId && wire.senderKind === 'human' && !!wire.queue && !!wire.stream &&
+    !!wire.expectedConversationRevision && !wire.videos?.length && !wire.prompt.trimStart().startsWith('/') &&
+    Object.entries(wire).every(([key, value]) => value === undefined || directFields.has(key));
+}
+
 function sameScope(a: CodeReadScope, b: CodeReadScope) {
   return a.accountId === b.accountId && a.computerId === b.computerId &&
     a.deviceId === b.deviceId && a.protocol === b.protocol;
@@ -79,10 +91,12 @@ export function verifiedCodeRoutes(provider: VerifiedCodeWriteProvider, now = Da
         if (op === 'send' && receiptGeneration !== undefined && receiptGeneration !== originalGeneration)
           return review;
         const result = await before.route[op](input);
-        // A route can report transport loss explicitly. A denial, stale grant
-        // or ambiguous reply must never be converted to a routing failure.
+        // Keep a refusal from the peer. A new LAN grant can reconcile an unconfirmed write,
+        // but a receipt from the retired grant cannot authorize another send.
         if (result.state === 'denied' || result.state === 'review') return result;
         const after = current(input);
+        if (kind === 'lan' && result.state === 'unavailable' && after.state === 'ready' &&
+            after.generation !== originalGeneration) return result;
         if (originalExpiry <= now()) return review;
         if (after.state === 'unavailable' && result.state === 'unavailable') return result;
         if (after.state !== 'ready' || after.generation !== originalGeneration) return review;

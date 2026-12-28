@@ -6,7 +6,11 @@ export type LanGrant = {
   id: string;
   scope: CodeReadScope;
   read: LanEnrollment['lease']['read'];
+  write?: LanEnrollment['lease']['write'];
+  writeTenure?: number;
   expiresAt: number;
+  current?(): boolean;
+  refused?(): void;
 };
 
 /** A read waits this long for a renewal in progress before keeping the answer it has. */

@@ -1,4 +1,4 @@
-import { CONVERSATION_OCCURRENCE_SEARCH } from '@lucidity/shared';
+import { CONVERSATION_OCCURRENCE_SEARCH, SAME_HOST_MAIN_FEATURE } from '@lucidity/shared';
 import { effectiveModelLoadouts, legacyModelFields } from '../models/loadouts.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -79,7 +79,7 @@ export function computerRuntime(opts: RoomClientOptions): ComputerRuntime {
       ...(opts.commands ? ['commands'] : []),
       ...(opts.mcpStatus ? ['mcp-status'] : []),
       ...(opts.controls ? ['permission', 'steer', 'steer-images', 'steer-unavailable-receipt'] : []),
-      ...(opts.codeHandler ? ['code', 'file-attachments', 'pasted-text-previews', 'coding-activity'] : []),
+      ...(opts.codeHandler ? ['code', 'file-attachments', 'pasted-text-previews', 'coding-activity', SAME_HOST_MAIN_FEATURE] : []),
       ...(opts.progressChecks ? ['progress-check'] : []),
       ...(opts.workspaces && opts.codeHandler ? ['message-replies'] : []),
       ...(opts.workspaces ? ['workspaces', 'checkout-history', 'conversation-search', CONVERSATION_OCCURRENCE_SEARCH, 'repo-settings', 'worktree-delete', 'workspace-models', 'worktree-roles', 'desktop-navigation'] : []),

@@ -653,10 +653,11 @@ function TurnStatus({
  *  the old SF Symbol). `size` is the orb's tuned 20pt inline preset; the container box is squared to
  *  match so it lines up on the text baseline. Shared by the pre-first-token "Thinking…" line and the
  *  in-flight tool line so the motion never drops out mid-turn (#313). */
-function WorkingGlyph({ size = 20, state = 'working' }: { size?: 64 | 20; state?: OrbState }) {
+function WorkingGlyph({ size = 20, state = 'working', paused = false }: { size?: 64 | 20; state?: OrbState; paused?: boolean }) {
+  const reduceMotion = useReducedMotion();
   return (
     <RNHostView matchContents>
-      <ThinkingOrb state={state} size={size} theme="auto" />
+      <ThinkingOrb state={state} size={size} theme="auto" paused={paused || reduceMotion} />
     </RNHostView>
   );
 }
@@ -861,9 +862,10 @@ const LucidBubble = React.memo(function LucidBubble({
   const onSelectionReply = replyId && replyToMessage ? (selection: string) => replyToMessage(msg, replyId, selection) : undefined;
   // The provider retrying a failed request; the elapsed counter below re-renders this each second.
   const retrying = working ? retryLine(msg) : undefined;
-  const thinkingWord = useThinkingWord(activity !== 'detached' && working && !hasBody && !msg.compacting && !retrying);
+  const jobWait = working && !msg.approvals?.length && !msg.compacting && !retrying ? msg.jobWait : undefined;
+  const thinkingWord = useThinkingWord(activity !== 'detached' && working && !hasBody && !msg.compacting && !retrying && !jobWait);
   // Seconds this turn has been processing — shown beside the thinking word and the live tool line.
-  const elapsed = useElapsedSeconds(activity !== 'detached' && !missingCodeReply && isActiveTurn(msg), msg);
+  const elapsed = useElapsedSeconds(activity !== 'detached' && !missingCodeReply && !jobWait && isActiveTurn(msg), msg);
   // Reveal the reply smoothly while it streams; settled bubbles show their full text at once.
   const revealed = useRevealedText(activity === 'only' ? '' : msg.text, activity !== 'only' && working);
   const workingLog = workingLogText(msg.log, msg.text);
@@ -873,17 +875,22 @@ const LucidBubble = React.memo(function LucidBubble({
     : showConnectionNotice
     ? <TurnStatus state={msg.state} note={msg.note} hasBody={hasBody} elapsed={elapsed} failure={msg.failure} dark={dark} />
     : <WorkingGlyph />;
-  const liveStatus = !hasBody ? (
+  const liveStatus = jobWait ? (
+    <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <WorkingGlyph state="searching" paused />
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: hasBody ? 13 : 15 })]}>{jobWait}</UIText>
+    </HStack>
+  ) : !hasBody ? (
     <HStack spacing={7} modifiers={[fullWidthLeading]}>
       <WorkingGlyph size={20} state={orbStateForTurn(msg.tools, false)} />
-      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait ?? `${thinkingWord}…`}</UIText>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 15 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? `${thinkingWord}…`}</UIText>
       <Spacer />
       <ElapsedLabel secs={elapsed} />
     </HStack>
   ) : <>
     {!hasTools ? <HStack modifiers={[fullWidthLeading]}><WorkingGlyph size={20} state="shaping" /></HStack> : null}
-    {msg.compacting || retrying || msg.jobWait ? <HStack spacing={7} modifiers={[fullWidthLeading]}>
-      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying ?? msg.jobWait}</UIText>
+    {msg.compacting || retrying ? <HStack spacing={7} modifiers={[fullWidthLeading]}>
+      <UIText modifiers={[foregroundStyle(MUTED), font({ size: 13 })]}>{msg.compacting ? 'Compacting context…' : retrying}</UIText>
       <Spacer /><ElapsedLabel secs={elapsed} />
     </HStack> : <ToolLine tools={msg.tools ?? []} working elapsed={elapsed} />}
   </>;

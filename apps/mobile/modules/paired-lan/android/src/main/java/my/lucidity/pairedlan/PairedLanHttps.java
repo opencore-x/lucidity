@@ -36,9 +36,10 @@ import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509KeyManager;
 import javax.net.ssl.X509TrustManager;
 
-/** HTTP framing for the one POST accepted by the paired read listener. */
+/** HTTP framing for the paired LAN listener's two endpoints. */
 final class PairedLanHttps {
   static final int REQUEST_LIMIT = 16 * 1024;
+  static final int WRITE_LIMIT = 256 * 1024;
   private static final int REPLY_LIMIT = 16 * 1024 * 1024;
   private static final int HEADER_LIMIT = 8192;
   private static final Pattern HOST = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.local");
@@ -61,6 +62,15 @@ final class PairedLanHttps {
 
   static boolean validHost(String name) { return HOST.matcher(name).matches(); }
 
+  static boolean servesHostname(X509Certificate leaf, String hostname) throws CertificateException {
+    Collection<List<?>> names = leaf.getSubjectAlternativeNames();
+    if (names != null) for (List<?> name : names) {
+      if (name.size() == 2 && Integer.valueOf(2).equals(name.get(0)) &&
+          name.get(1) instanceof String && hostname.equalsIgnoreCase((String) name.get(1))) return true;
+    }
+    return false;
+  }
+
   static InetAddress localAddress(String text) {
     String[] parts = text.split("\\.", -1);
     if (parts.length != 4) return null;
@@ -80,22 +90,24 @@ final class PairedLanHttps {
 
   static Reply post(Socket tcp, InetAddress address, String hostname, int port, int connectMs, byte[] body,
                     X509KeyManager client, X509Certificate enrolledClient, X509Certificate root, X509Certificate peer,
-                    BooleanSupplier current)
+                    BooleanSupplier current, boolean write)
       throws IOException, GeneralSecurityException {
     if (!validHost(hostname) || port < 1 || port > 65535 || connectMs < 1 || connectMs > 800 ||
-        address == null || localAddress(address.getHostAddress()) == null || body.length < 1 || body.length > REQUEST_LIMIT ||
+        address == null || localAddress(address.getHostAddress()) == null || body.length < 1 ||
+        body.length > (write ? WRITE_LIMIT : REQUEST_LIMIT) ||
         enrolledClient == null)
       throw new Failure("LAN_DENIED");
-    requireCurrent(current);
+    requireCurrent(current, write);
     SSLContext context = SSLContext.getInstance("TLSv1.3");
     context.init(new KeyManager[] {client}, new TrustManager[] {trust(hostname, root, peer)}, null);
     // Only failures from the TCP connect itself are eligible for fallback.
     try { tcp.connect(new InetSocketAddress(address, port), connectMs); }
     catch (SocketTimeoutException | NoRouteToHostException | ConnectException unavailable) {
-      requireCurrent(current);
+      requireCurrent(current, write);
       throw new Failure("LAN_UNREACHABLE");
     }
-    requireCurrent(current);
+    requireCurrent(current, write);
+    boolean authenticated = false;
     try (SSLSocket tls = (SSLSocket) context.getSocketFactory().createSocket(tcp, hostname, port, true)) {
       SSLParameters parameters = tls.getSSLParameters();
       parameters.setProtocols(new String[] {"TLSv1.3"});
@@ -106,23 +118,26 @@ final class PairedLanHttps {
       Certificate[] local = tls.getSession().getLocalCertificates();
       if (local == null || local.length == 0 || !(local[0] instanceof X509Certificate) ||
           !MessageDigest.isEqual(local[0].getEncoded(), enrolledClient.getEncoded())) throw new Failure("LAN_DENIED");
-      requireCurrent(current);
+      requireCurrent(current, write);
+      authenticated = true;
       OutputStream output = tls.getOutputStream();
-      String headers = "POST /v1/paired-reads HTTP/1.1\r\nHost: " + hostname + ":" + port +
+      String path = write ? "/v1/paired-writes" : "/v1/paired-reads";
+      String headers = "POST " + path + " HTTP/1.1\r\nHost: " + hostname + ":" + port +
           "\r\nContent-Type: application/json\r\nContent-Length: " + body.length + "\r\nConnection: close\r\n\r\n";
       output.write(headers.getBytes(StandardCharsets.US_ASCII));
       output.write(body);
       output.flush();
       Reply reply = readReply(new BufferedInputStream(tls.getInputStream()));
-      requireCurrent(current);
+      if (!write) requireCurrent(current, false);
       return reply;
     } catch (SSLException denied) {
+      if (write && authenticated) throw denied;
       throw new Failure("LAN_DENIED");
     }
   }
 
-  private static void requireCurrent(BooleanSupplier current) throws Failure {
-    if (!current.getAsBoolean()) throw new Failure("LAN_DENIED");
+  private static void requireCurrent(BooleanSupplier current, boolean write) throws Failure {
+    if (!current.getAsBoolean()) throw new Failure(write ? "LAN_SELECTION_CHANGED" : "LAN_DENIED");
   }
 
   private static X509TrustManager trust(String host, X509Certificate root, X509Certificate peer)
@@ -144,12 +159,7 @@ final class PairedLanHttps {
       @Override public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
         verifier.checkServerTrusted(chain, authType);
         if (chain.length == 0 || !MessageDigest.isEqual(chain[0].getEncoded(), expected)) throw new CertificateException("Wrong peer.");
-        Collection<List<?>> names = chain[0].getSubjectAlternativeNames();
-        if (names != null) for (List<?> name : names) {
-          if (name.size() == 2 && Integer.valueOf(2).equals(name.get(0)) &&
-              name.get(1) instanceof String && host.equalsIgnoreCase((String) name.get(1))) return;
-        }
-        throw new CertificateException("Wrong paired hostname.");
+        if (!servesHostname(chain[0], host)) throw new CertificateException("Wrong paired hostname.");
       }
     };
   }

@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type ComponentProps } from 'react';
+import { separateTurnBlocksDraft, separateTurnLabel } from '@lucidity/shared';
 import { createPortal } from 'react-dom';
 import { ArrowUp, ChevronDown, ChevronUp, File, FileImage, FileText, GripVertical, Hammer, Maximize2, LoaderCircle, Pause, Pencil, Play, Trash2 } from 'lucide-react';
 import { useQueueReorder } from './useQueueReorder';
@@ -148,9 +149,10 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
     <div className="queue-messages" ref={reorder.list} data-moving={reorder.source !== undefined || undefined} id={queueContentId} hidden={!expanded}>
     {queue.map((prompt, index) => <div className={`queue-message${prompt.agentHandoff ? ' agent-handoff' : ''}`} aria-busy={(prompt.pending && !prompt.delivery?.retryable && !prompt.delivery?.removable) || pending?.id === prompt.id}
       data-dragging={reorder.source === index || undefined} data-drop={reorder.indicator(index)}
-      data-linked={prompt.agentHandoff?.continuationOf ? true : undefined}
+      data-linked={prompt.agentHandoff?.continuationOf ? true : undefined} data-separate-turn={!!prompt.separateTurn || undefined}
       data-pending={pending?.id === prompt.id || undefined} key={prompt.id}>
       <div className="queue-message-content">{prompt.agentHandoff && <AgentMessageLabel at={prompt.at} handoff={prompt.agentHandoff} workspaces={workspaces} onOpenWorkspace={onOpenWorkspace} />}
+        {prompt.separateTurn && <p className="queue-message-note">{separateTurnLabel(prompt.separateTurn)}</p>}
         {prompt.note && <p className="queue-message-note">{prompt.note}</p>}
         {prompt.delivery?.retryable && <InlineNotice className="message-delivery" text={prompt.delivery.label}
           actions={<>
@@ -166,7 +168,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
         {prompt.delivery?.removable && !prompt.delivery.retryable ?
           <QueueButton label="Remove saved message" title="Remove this message before it sends." disabled={!!pending}
             onClick={() => void run('discardDelivery', prompt.id)}><Trash2 size={14} /></QueueButton> : <>
-        <span className="queue-edit">
+        {(prompt.agentHandoff || !prompt.separateTurn || !separateTurnBlocksDraft(prompt.separateTurn)) && <span className="queue-edit">
           {prompt.agentHandoff ? <QueueButton label="View full agent message" title="Read the full agent message."
             onClick={() => setViewed(prompt)}><Maximize2 size={14} /></QueueButton> : <QueueButton label="Edit queued message"
             title={prompt.replyTo ? 'Cancel this message and tag the original again to keep its reference.' : editBlocked ? 'Send or clear your draft before editing a queued message.'
@@ -176,7 +178,7 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
             {pending?.id === prompt.id && pending.action === 'editQueued'
               ? <LoaderCircle size={14} className="queue-action-spinner" /> : <Pencil size={14} />}
           </QueueButton>}
-        </span>
+        </span>}
         <span className="queue-remove">
           <QueueButton label="Remove queued message" title="Remove this message from the queue." disabled={workspace.queueChecking || prompt.pending || !!pending || changingBatch || changingPause || !workspace.writable}
             onClick={() => void run('dropQueued', prompt.id)}>
@@ -184,14 +186,14 @@ export function QueuedMessages({ workspace, workspaces, onOpenWorkspace, onActio
               ? <LoaderCircle size={14} className="queue-action-spinner" /> : <Trash2 size={14} />}
           </QueueButton>
         </span>
-        <span className="queue-send">
+        {!prompt.separateTurn && <span className="queue-send">
           <QueueButton label="Send to current turn" title={prompt.agentHandoff?.continuationOf ? 'Linked continuations run as a separate turn.' : prompt.agentHandoff?.kind === 'team-request' ? 'Approved requests run as a separate turn.' : prompt.replyTo ? 'This message will run as a separate turn with its tagged message.' : prompt.pending ? 'Waiting for the computer to receive this message.' : steerHint}
             disabled={workspace.queueChecking || !!prompt.agentHandoff?.continuationOf || prompt.agentHandoff?.kind === 'team-request' || !!prompt.replyTo || prompt.pending || !!pending || changingBatch || changingPause || !workspace.writable || accountBlocked || !workspace.canSteerQueued || !!workspace.reviewRequestId}
             onClick={() => void run('steerQueued', prompt.id)}>
             {pending?.id === prompt.id && pending.action === 'steerQueued'
               ? <LoaderCircle size={14} className="queue-action-spinner" /> : <ArrowUp size={14} />}
           </QueueButton>
-        </span>
+        </span>}
         <QueueButton {...reorder.grip(index)} label="Reorder queued message" className="queue-grip"
           title={!workspace.canReorderQueue ? 'Reordering needs two waiting messages and an updated computer.'
             : 'Drag to reorder or press Space, then use the arrow keys.'}>

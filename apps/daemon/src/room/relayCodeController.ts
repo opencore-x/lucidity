@@ -34,12 +34,18 @@ export class RelayCodeController {
   get relayReachable() { return this.reachable; }
 
   /** While the relay is away, the device it named last still holds control. A silent network
-   * death outlives the relay's short lease, so the lease expiring is not what ends that. */
+   * death outlives the relay's short lease, so a lapsed lease does not end that either: only the
+   * relay naming someone else, or nobody, does. Without retention, control ends with the lease. */
   holder(): CodeHolder | undefined {
-    if (!this.reachable) return this.named;
-    const controller = this.current();
-    if (controller && this.accountId)
-      return { accountId: this.accountId, deviceId: controller.deviceId, generation: controller.generation };
+    if (this.reachable) {
+      // Until registration the relay can already forward a new holder's message without naming it.
+      if (!this.nonce) return;
+      const controller = this.current();
+      if (controller && this.accountId)
+        return { accountId: this.accountId, deviceId: controller.deviceId, generation: controller.generation };
+      if (!this.retainHolder) return;
+    }
+    return this.named;
   }
 
   /** The socket is open, so the relay may forward before registration completes. */
@@ -87,7 +93,8 @@ export class RelayCodeController {
     }
     this.sequence = state.sequence;
     this.accountId = state.accountId;
-    const previous = this.current();
+    // A renewal that arrives after a lapse is the same tenure, so it must not retire it.
+    const previous = this.retainHolder ? this.named : this.current();
     const now = this.now();
     // Cap remote validity even if a clock or relay is misconfigured.
     this.controller = state.controller && state.controller.expiresAt > now

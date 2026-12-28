@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
+import { SAME_HOST_OFFLINE_WRITE_MS } from '../../packages/shared/src/index.js';
 import { hostWriteFixture, pause, until } from './hostWriteHarness.js';
 import { attempted } from './no-network.mjs';
 
@@ -125,6 +126,17 @@ test('a phone that held control when the daemon dropped keeps it, and a returned
   assert.equal(await f.writes.route(target), undefined, 'the earlier grant belongs to an earlier tenure');
 });
 
+test('when only Desktop loses the relay, it keeps control and sends from this Mac', macOnly, async t => {
+  const f = await hostWriteFixture(t);
+  f.desktopLost();
+  await until(() => !f.client.connected, 'Desktop to drop');
+  await f.send(f.workers[0]!);
+  await until(() => f.acceptedAt.size === 1, 'acceptance from this Mac', 15_000);
+  assert.deepEqual(f.relayed, []);
+  f.takeControlOnPhone();
+  assert.equal(await f.writes.route({ repoId: f.repoId, workerId: f.workers[0]! }), undefined, 'a phone takes it away');
+});
+
 for (const [name, revoke] of [
   ['sign-out', (f: Fixture) => f.signOut()],
   ['unpairing', async (f: Fixture) => { (await import('node:fs')).rmSync(`${f.root}/config.json`); }],
@@ -132,7 +144,7 @@ for (const [name, revoke] of [
   ['a daemon restart', (f: Fixture) => f.restartHost()],
   ['a daemon update', (f: Fixture) => f.restartHost({ ...f.installed, version: '0.19.0' })],
   ['a daemon draining for an update', async (f: Fixture) => { void f.admission.pause(); }],
-  ['an expired grant', async (f: Fixture) => { f.advance(15 * 60_000); }],
+  ['an expired grant', async (f: Fixture) => { f.advance(SAME_HOST_OFFLINE_WRITE_MS); }],
   ['a relay that refuses the computer', async (f: Fixture) => { f.host.relayDenied(); }],
 ] as const) {
   test(`${name} stops same-Mac sends at once and keeps the message`, macOnly, async t => {
@@ -163,7 +175,7 @@ test('a refusal is final and never moves to the relay', macOnly, async t => {
   const f = await hostWriteFixture(t);
   await f.relayDown();
   // Authority ends after Desktop chose the route and before the gate judges the message.
-  f.hooks.send = async run => { f.advance(15 * 60_000); return run(); };
+  f.hooks.send = async run => { f.advance(SAME_HOST_OFFLINE_WRITE_MS); return run(); };
   await f.send(f.workers[0]!);
   await until(() => {
     const row = f.rowFor(f.workers[0]!);

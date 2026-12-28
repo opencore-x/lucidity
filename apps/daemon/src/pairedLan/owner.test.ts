@@ -197,6 +197,49 @@ test('serves the enrolled device, refuses another and drops a revoked one', { sk
   await until(async () => await listening(service().port) && await own() !== 200);
 });
 
+/** Enrolls one device whose request the control plane stamped `aheadMs` ahead of this Mac's clock. */
+async function enrollWithMacBehind(t: TestContext, aheadMs: number) {
+  const { state, start, service } = await host(t);
+  const owner = await start();
+  owner.setRelayAvailable(true);
+  await owner.refresh();
+  const key = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const issuedAt = Date.now() + aheadMs;
+  const challenge: LanChallenge = { id: randomUUID(), issuedAt, deadline: issuedAt + 90_000,
+    pair: { peer, deviceRecord, generation: state.generation, clientRelease: 'c', daemonRelease: '1.0.0' },
+    offer: { computerId: 'computer', release: 'c', read: { settings: true },
+      publicKey: key.publicKey.export({ format: 'der', type: 'spki' }).toString('base64') } };
+  state.pending = { ...challenge,
+    signature: sign('sha256', Buffer.from(lanProofMessage(challenge)), key.privateKey).toString('base64') };
+  owner.relayDenied();
+  owner.setRelayAvailable(true);
+  await owner.refresh();
+  return { state, service, key };
+}
+
+test('serves a device enrolled while this Mac clock is slightly behind', { skip }, async t => {
+  const { state, service, key } = await enrollWithMacBehind(t, 5_000);
+  await until(() => !!state.result);
+  const enrollment = state.result!;
+  const pem = (der: string) => new X509Certificate(Buffer.from(der, 'base64')).toString();
+  const body = JSON.stringify({ kind: 'paired-lan-probe', scope: peer });
+  const status = await new Promise<number>(resolve => {
+    const call = https({ host: '127.0.0.1', port: service().port, servername: service().hostname, method: 'POST',
+      path: '/v1/paired-reads', ca: pem(enrollment.anchor), cert: pem(enrollment.client),
+      key: key.privateKey.export({ format: 'pem', type: 'pkcs8' }) as string, agent: false,
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } },
+    response => { response.resume(); resolve(response.statusCode!); });
+    call.on('error', () => resolve(0));
+    call.end(body);
+  });
+  assert.equal(status, 200);
+});
+
+test('refuses a request stamped further ahead than the clock tolerance', { skip }, async t => {
+  const { state } = await enrollWithMacBehind(t, 10 * 60_000);
+  assert.equal(state.result, undefined);
+});
+
 test('binds only wired or Wi-Fi private addresses', () => {
   const entry = (address: string, internal = false) => ({ address, internal, family: 'IPv4' }) as never;
   assert.equal(lanInterfaceAddress({ lo0: [entry('127.0.0.1', true)], utun3: [entry('10.0.0.2')],

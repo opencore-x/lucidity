@@ -56,7 +56,7 @@ test('Code indicators need current presence after each reconnect and hide eviden
   assert.equal(connection()[3]?.value, 'Access needs verification');
 });
 
-async function connectLanFixture(t: TestContext, granted?: () => LanGrant | undefined) {
+async function connectLanFixture(t: TestContext, granted?: () => LanGrant | undefined, cold = false) {
   const scope = { accountId: 'account', deviceId: 'this-one', computerId: 'c1', protocol: 1 };
   const trace: string[] = [];
   const config = {
@@ -111,6 +111,14 @@ async function connectLanFixture(t: TestContext, granted?: () => LanGrant | unde
       if (answer?.status) return { status: answer.status, body: '' };
       if (kind === 'getConfig')
         return { status: 200, body: JSON.stringify({ kind: 'config', requestId, config: { ...config, oauthToken: 'fixture-only' } }) };
+      if (lan.grant?.read.conversations) {
+        if (kind === 'discoverWorkspaces') return { status: 200, body: JSON.stringify({ kind: 'workspaceDiscovery', requestId,
+          workspaces: [{ repoId: 'repo', workerId: otherWorker, label: 'Worker', revision: '0' }] }) };
+        const current = command.workerId === otherWorker && command.repoId === 'repo' ? workerReply()
+          : command.checkout ? mainReply(command.repoId, command.repoId === 'repo' ? '4' : '5') : undefined;
+        return current ? { status: 200, body: JSON.stringify({ kind: 'workspaces', requestId, snapshot: current }) }
+          : { status: 409, body: '' };
+      }
       // The Mac refuses anything outside the lease, as the daemon does.
       if (command.repoId !== leased.repoId || command.workerId || (command.revision ?? '4') !== leased.revision)
         return { status: 403, body: '' };
@@ -121,7 +129,7 @@ async function connectLanFixture(t: TestContext, granted?: () => LanGrant | unde
   }, granted ?? (() => lan.grant));
   const { client, socket } = await makeClient({ indicatorScope: scope, pairedLan: { accountId: scope.accountId, deviceId: scope.deviceId, owner } });
   t.after(() => client.close());
-  socket().open();
+  if (!cold) socket().open();
   const history = { action: 'history', repoId: 'repo', checkout: true, revision: '4' } as const;
   return { client, socket: socket(), scope, config, snapshot, history, trace, lan };
 }
@@ -403,6 +411,40 @@ test('a read of a leased conversation that moved on uses the relay, and is refus
   });
 });
 
+test('a wide lease opens Main and Worktree chats and discovers current chats without the relay', async t => {
+  const f = await connectLanFixture(t);
+  f.lan.grant!.read = { conversations: true, settings: true };
+  goOffline(f);
+  const sent = f.socket.sent.length;
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+  assert.deepEqual(await f.client.workspaces({ action: 'history', repoId: 'repo', workerId: otherWorker }), workerReply());
+  assert.deepEqual(await f.client.workspaces({ action: 'history', repoId: 'second', checkout: true }), mainReply('second', '5'));
+  const id = '01900000-0000-7000-8000-000000000004';
+  const discovery = { id, kind: 'discoverWorkspaces' } as const;
+  assert.deepEqual(await f.client.readCode(discovery), { state: 'ready', value: { kind: 'workspaceDiscovery', requestId: id,
+    workspaces: [{ repoId: 'repo', workerId: otherWorker, label: 'Worker', revision: '0' }] } });
+  assert.deepEqual(f.trace, ['probe', 'workspaces', 'workspaces', 'workspaces', 'discoverWorkspaces']);
+  f.lan.grant!.read = { settings: true, history: { repoId: 'repo', revision: '4' } };
+  assert.equal((await f.client.readCode(discovery)).state, 'denied');
+  assert.equal(f.trace.length, 5);
+  assert.equal(f.socket.sent.length, sent);
+});
+
+test('a 409 from a removed Worktree leaves the wide lease and other offline chats available', async t => {
+  const f = await connectLanFixture(t);
+  const grant = f.lan.grant!;
+  grant.read = { conversations: true, settings: true };
+  goOffline(f);
+  const sent = f.socket.sent.length;
+  const missingWorker = '01900000-0000-7000-8000-000000000005';
+  await assert.rejects(f.client.workspaces({ action: 'history', repoId: 'repo', workerId: missingWorker }));
+  assert.equal(f.client.codeReadRoutes.directEvidence(f.scope)[0]?.state, 'verified');
+  assert.equal(f.lan.grant, grant);
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+  assert.deepEqual(f.trace, ['probe', 'workspaces', 'workspaces']);
+  assert.equal(f.socket.sent.length, sent);
+});
+
 /** A Main read the Mac has not answered yet, under an applied lease the test can renew. */
 async function inFlight(t: TestContext, ...answers: { status?: number; conversation?: string }[]) {
   const f = await connectLanFixture(t, appliedLanGrant.get);
@@ -545,6 +587,25 @@ test('a computer off the relay keeps its LAN binding for history and Settings re
       assert.equal(client.readsOnLanOnly(), true);
     });
   }
+});
+
+test('restored scope can read before relay presence and rejects an unpairing or expired clock', async t => {
+  const f = await connectLanFixture(t, undefined, true);
+  let valid = true;
+  f.lan.grant!.current = () => valid;
+  assert.equal(f.client.readsOnLanOnly(), false);
+  assert.equal(f.client.restorePairedLanReads({ ...f.scope, accountId: 'other' }), false);
+  assert.equal(f.client.restorePairedLanReads(f.scope), true);
+  assert.equal(f.client.readsOnLanOnly(), true);
+  assert.deepEqual(await f.client.workspaces(f.history), f.snapshot);
+  assert.deepEqual(await new Promise((resolve, reject) => f.client.getConfig(resolve, reject)), f.config);
+  const reads = f.trace.length;
+  valid = false;
+  assert.equal(f.client.readsOnLanOnly(), false);
+  await assert.rejects(f.client.workspaces(f.history));
+  assert.equal(f.trace.length, reads);
+  f.socket.message({ type: 'presence', daemonConnected: false, runtime: null, computer: null });
+  assert.equal(f.client.restorePairedLanReads(f.scope), false);
 });
 
 test('a computer off the relay is unbound at once by any change of target', async t => {
@@ -1343,6 +1404,9 @@ test('a paused queue reaches the message, and Resume reports refusal, a lost soc
     const queued = client.ask('later', { ...NOOP, onQueueState: (_state, _seq, next) => { held = next; } });
     socket().message({ type: 'queue_state', requestId: queued, state: 'queued', paused: true, waiting: 'connection', message: 'Not sent.', seq: 1 });
     assert.deepEqual(held, { blockedBy: undefined, message: 'Not sent.', paused: true, waiting: true });
+
+    socket().message({ type: 'queue_state', requestId: queued, state: 'queued', separateTurn: 'scheduled-task', seq: 2 });
+    assert.equal((held as { separateTurn?: string }).separateTurn, 'scheduled-task');
 
     const accepted = client.controlQueued(queued, 'resume');
     const wire = JSON.parse(socket().sent.at(-1)!);

@@ -14,11 +14,12 @@ import {
   CodeReadRoutes,
   type CodeReadRequest,
   type CodeReadResult,
+  type CodeReadScope,
   type CodeConnectionInput,
   interactiveRoomRequest,
   passiveRoomRequest,
   type DeviceActivity,
-  HarnessStreamEventSchema,
+  HarnessStreamEventSchema, SeparateTurnReasonSchema, type SeparateTurnReason,
   ControlResponseSchema,
   VideoUploadReceiptSchema,
   RecallResponseSchema,
@@ -245,7 +246,7 @@ export interface AskCallbacks {
   onCompaction?: (phase: 'start' | 'end', seq?: number) => void;
   /** The provider is retrying a failed request by itself. Never sent by an older computer. */
   onRetry?: (retry: ProviderRetry, seq?: number) => void;
-  onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string; paused?: boolean; waiting?: boolean; jobWait?: string }) => void;
+  onQueueState?: (state: 'queued' | 'running', seq?: number, held?: { blockedBy?: string; message?: string; paused?: boolean; waiting?: boolean; jobWait?: string; separateTurn?: SeparateTurnReason }) => void;
   onControl?: (result: { accepted: boolean; message?: string }) => void;
   onModels?: (models: AgentModelOption[]) => void;
   onUsage?: (usage: AiUsage) => void;
@@ -669,6 +670,23 @@ export class LucidRoomClient {
   codeDeliveryScope() {
     return { connection: this.supervisor.epoch, computer: this.computerEpoch, ready: this.status === 'open' && this.daemonConnected };
   }
+
+  pairedCodeWriteState(fallback?: CodeReadScope) {
+    const relayOpen = this.status === 'open' && !this.isSocketLikelyDead();
+    const fresh = this.verifiedPresenceEpoch === this.supervisor.epoch;
+    const relayReady = relayOpen && fresh && this.daemonConnected;
+    const owner = this.opts.indicatorScope;
+    const presence = this.computerPresence;
+    if (!this.foreground || this.closedByUser || this.refused || !owner || presence?.computer === null)
+      return { relayReady: false };
+    const computerId = presence?.computer?.id ?? fallback?.computerId;
+    const protocol = presence?.runtime?.protocol ?? (fallback?.computerId === computerId ? fallback?.protocol : undefined);
+    const scope = computerId && protocol ? { ...owner, computerId, protocol } : undefined;
+    // During a relay outage the Mac still checks the last tenure it was told about.
+    const tenure = (!relayOpen || fresh) && !this.yielded && presence?.readOnly === false && presence.deviceId &&
+      presence.controllerId === presence.deviceId ? presence.controlRevision : undefined;
+    return { scope, tenure, relayReady };
+  }
   readonly codeReadRoutes = new CodeReadRoutes();
   codeConnectionInput(scope: { accountId: string; deviceId: string; computerId?: string }): CodeConnectionInput {
     const owner = this.opts.indicatorScope;
@@ -691,9 +709,32 @@ export class LucidRoomClient {
     };
   }
   private readonly lanReads?: MobileLanReads;
+  private restoredLanScope?: CodeReadScope;
+
+  restorePairedLanReads(scope?: CodeReadScope): boolean {
+    const pairing = this.opts.pairedLan;
+    if (!this.lanReads || !pairing || this.closedByUser) return false;
+    if (!scope) {
+      if (!this.restoredLanScope) return false;
+      this.restoredLanScope = undefined;
+      this.lanReads.bind();
+      return true;
+    }
+    const current = this.computerPresence?.computer?.id;
+    if (this.refused || this.yielded || scope.accountId !== pairing.accountId || scope.deviceId !== pairing.deviceId ||
+        this.computerPresence?.computer === null || (current && current !== scope.computerId) ||
+        (this.status === 'open' && this.daemonConnected)) return false;
+    this.restoredLanScope = scope;
+    this.lanReads.bind(scope);
+    return true;
+  }
 
   /** The relay cannot serve this computer now, but a paired LAN binding still can. */
   readsOnLanOnly() {
+    if (this.restoredLanScope) {
+      const grant = this.opts.pairedLan?.owner.granted();
+      if (!grant || grant.current?.() === false || grant.expiresAt <= Date.now()) return false;
+    }
     return !!this.lanReads?.bound && !(this.status === 'open' && this.daemonConnected && !this.isSocketLikelyDead());
   }
 
@@ -1921,9 +1962,12 @@ export class LucidRoomClient {
         const protocol = parsed.data.runtime?.protocol;
         const pairing = this.opts.pairedLan;
         if (this.lanReads && pairing) {
-          if (computerId && protocol)
+          if (computerId && protocol) {
+            this.restoredLanScope = undefined;
             this.lanReads.bind({ accountId: pairing.accountId, deviceId: pairing.deviceId, computerId, protocol });
-          else this.lanReads.retain(computerId);
+          } else if (parsed.data.computer !== undefined || !this.restoredLanScope) {
+            this.lanReads.retain(computerId);
+          }
         } else this.codeReadRoutes.observePair(computerId, protocol);
         if (computerId && this.lastComputerId && this.lastComputerId !== computerId) {
           this.computerEpoch++;
@@ -2125,7 +2169,8 @@ export class LucidRoomClient {
       if (retry) cb.onRetry?.(retry, seq);
     } else if (ev.type === 'queue_state') {
       this.clearTimeout(ev.requestId);
-      cb.onQueueState?.(ev.state, seq, { blockedBy: ev.blockedBy, message: ev.message, paused: ev.paused, waiting: ev.waiting === 'connection', ...(ev.backgroundWait ? { jobWait: ev.message } : {}) });
+      const separateTurn = SeparateTurnReasonSchema.safeParse(ev.separateTurn).data;
+      cb.onQueueState?.(ev.state, seq, { ...(separateTurn ? { separateTurn } : {}), blockedBy: ev.blockedBy, message: ev.message, paused: ev.paused, waiting: ev.waiting === 'connection', ...(ev.backgroundWait ? { jobWait: ev.message } : {}) });
       // Not for a turn the watchdog asked about: its `running` is the answer to a question,
       // and a first-token clock on a turn that is quietly mid-build would mark it interrupted.
       const ask = this.probed.get(ev.requestId);

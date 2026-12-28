@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from 'react-dom';
 import { Archive, ChevronDown, ChevronRight, FolderOpen, Folders, Inbox, LoaderCircle, LockKeyhole, Megaphone, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Settings2, X } from 'lucide-react';
 import type { Workspace } from '../src/protocol';
+import { liveTranscriptActivity } from '../src/conversation';
 import type { RepositoryPendingCount } from '@lucidity/shared';
 import { IconButton, Modal } from './ui';
 import { workspaceIsWorking, workspaceNeedsAttention, workspaceReviewReceipt, workspaceStatusLabel } from './workspaceStatus';
@@ -194,7 +195,10 @@ export const RepositorySidebar = memo(function RepositorySidebar({ workspaces, r
               const item = byId.get(itemId)!;
               const receipt = workspaceReviewReceipt(item);
               const readyForReview = !!receipt && receipt !== reviewedWorktreeRuns[item.id] && !archiving.has(item.id);
-              const status = readyForReview ? 'Ready to review' : sidebarStatus(item);
+              const working = workspaceIsWorking(item);
+              const activity = working ? liveTranscriptActivity(item.messages)?.message : undefined;
+              const jobWait = !activity?.compacting && !activity?.retrying ? activity?.waitingOnJob : undefined;
+              const status = readyForReview ? 'Ready to review' : jobWait ?? sidebarStatus(item);
               const orchestrator = item.orchestrationMode === 'orchestrator' && !item.orchestrationPending;
               const role = orchestrator ? 'Orchestrator' : parent ? `Worker for ${worktreeName(parent)}` : '';
               const account = item.exclusiveAccount;
@@ -229,7 +233,7 @@ export const RepositorySidebar = memo(function RepositorySidebar({ workspaces, r
                   }}
                   onClick={() => onSelect(item)}>
                   <WorkspaceLabel name={worktreeName(item)} isolated={!!item.isolated} branch={item.branch}
-                    working={workspaceIsWorking(item)} failed={item.providerTurnFailed} readyForReview={readyForReview} orchestrator={orchestrator} />
+                    working={working && !jobWait} failed={item.providerTurnFailed} readyForReview={readyForReview} orchestrator={orchestrator} />
                   {rowLock && <LockKeyhole className="workspace-account-lock" size={12} aria-hidden="true" />}
                 </button>
                 <div className="sidebar-row-actions">

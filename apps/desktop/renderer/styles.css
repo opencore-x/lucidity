@@ -1480,6 +1480,8 @@ button.composer-orchestration-label[aria-disabled='true'] { cursor: default; }
 }
 .queue-grip { touch-action: none; }
 .queue-grip:not(:disabled) { cursor: grab; }
+.queue-message[data-separate-turn] .queue-actions { position: static; margin-right: -10px; }
+.queue-message[data-separate-turn] .queue-actions::before { display: none; }
 .queue-messages[data-moving] { user-select: none; cursor: grabbing; }
 .queue-message[data-dragging] { background: var(--accent-soft); outline: 1px solid var(--accent); }
 .queue-message[data-dragging] .queue-grip { cursor: grabbing; color: var(--accent); }
