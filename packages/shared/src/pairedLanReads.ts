@@ -121,22 +121,32 @@ function decodeReply(request: PairedLanReadRequest, body: string): PairedLanRead
 
 export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedLanReadIo) {
   const target = pairedLanTarget(enrolledTarget);
-  async function exchange(body: string, signal: AbortSignal): Promise<string> {
+  async function post(body: string, signal: AbortSignal, options: {
+    canPost?(): boolean; connectBudget?: number; lookupBudget?: number; localDenial?(): void;
+  } = {}): ReturnType<PairedLanReadIo['post']> {
     throwIfLanReadAborted(signal);
     try {
       // Nothing has reached the peer yet, so a lookup that fails leaves the read to another route.
       // A denial is the platform's verdict on the enrollment itself, and stays one.
-      const addresses = await io.resolveLocal(target.hostname, signal).catch(cause => {
-        if (cause instanceof PairedLanReadError && cause.code === 'denied') throw cause;
+      const lookup = options.lookupBudget === undefined ? signal
+        : AbortSignal.any([signal, AbortSignal.timeout(options.lookupBudget)]);
+      const addresses = await io.resolveLocal(target.hostname, lookup).then(result => {
+        throwIfLanReadAborted(lookup);
+        return result;
+      }).catch(cause => {
+        if (cause instanceof PairedLanReadError && cause.code === 'denied') {
+          if (!options.localDenial) throw cause;
+          options.localDenial();
+        }
         throw new PairedLanReadError('unreachable', { cause });
       });
       throwIfLanReadAborted(signal);
       const endpoints = [...new Set(addresses.filter(isPairedLanAddress))].slice(0, 4);
-      const dialUntil = performance.now() + DIAL_BUDGET_MS;
+      const dialUntil = performance.now() + (options.connectBudget ?? DIAL_BUDGET_MS);
       for (const [index, address] of endpoints.entries()) {
         // Reserve time for the other addresses if this one does not connect.
         const connectTimeout = Math.floor((dialUntil - performance.now()) / (endpoints.length - index));
-        if (connectTimeout < 1) break;
+        if (connectTimeout < 1 || options.canPost?.() === false) break;
         let response;
         try {
           response = await io.post({ ...target, address }, body, signal, connectTimeout);
@@ -146,17 +156,22 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
           throw error;
         }
         throwIfLanReadAborted(signal);
-        if (response.status === 401 || response.status === 403) throw new PairedLanReadError('denied');
-        if (response.status === 409) throw new PairedLanReadError('moved');
-        if (response.status !== 200 || response.body.length > PAIRED_LAN_REPLY_BYTES)
-          throw new PairedLanReadError('failed');
-        return response.body;
+        return response;
       }
       throw new PairedLanReadError('unreachable');
     } catch (error) {
       throwIfLanReadAborted(signal);
       throw error;
     }
+  }
+
+  async function exchange(body: string, signal: AbortSignal): Promise<string> {
+    const response = await post(body, signal);
+    if (response.status === 401 || response.status === 403) throw new PairedLanReadError('denied');
+    if (response.status === 409) throw new PairedLanReadError('moved');
+    if (response.status !== 200 || response.body.length > PAIRED_LAN_REPLY_BYTES)
+      throw new PairedLanReadError('failed');
+    return response.body;
   }
 
   function failure(error: unknown, signal: AbortSignal): CodeReadResult<never> {
@@ -169,6 +184,9 @@ export function pairedLanReadClient(enrolledTarget: PairedLanTarget, io: PairedL
   }
 
   return {
+    /** Send and receipt use the same pinned transport with their own HTTP status handling. */
+    post,
+
     async read(request: PairedLanReadRequest, signal: AbortSignal): Promise<PairedLanReadReply> {
       const body = JSON.stringify(request);
       return decodeReply(JSON.parse(body), await exchange(body, signal));

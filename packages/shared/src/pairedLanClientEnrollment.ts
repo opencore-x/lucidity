@@ -97,13 +97,14 @@ export function pairedLanClientEnrollment(options: {
   }
 
   let running: { revision: string; controller: AbortController; task: Promise<void> } | undefined;
-  function refresh() {
+  /** `replace` asks for a new lease although the saved one is recent, for a grant it cannot gain. */
+  function refresh(replace = false) {
     const activeSelection = live();
     if (running && activeSelection?.revision === running.revision) return running.task;
     running?.controller.abort();
     if (!activeSelection) return;
     const selection = { ...activeSelection, scope: { ...activeSelection.scope }, identity: { ...activeSelection.identity },
-      read: LanOffer.shape.read.parse(activeSelection.read) };
+      read: LanOffer.shape.read.parse(activeSelection.read), write: LanOffer.shape.write.parse(activeSelection.write) };
     const { revision, identity } = selection;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, options.signal, AbortSignal.timeout(PAIRED_LAN_ENROLLMENT_WINDOW_MS)]);
@@ -126,7 +127,7 @@ export function pairedLanClientEnrollment(options: {
         }
         if (!valid()) return;
         const { issuedAt, expiresAt } = saved.enrollment.lease;
-        if (status.status !== 204 || ((!selection.write || sameLanWrite(selection.write, saved.askedWrite)) &&
+        if (status.status !== 204 || (!replace && (!selection.write || sameLanWrite(selection.write, saved.askedWrite)) &&
             now() < issuedAt + PAIRED_LAN_RENEW_AFTER_MS && expiresAt > now() + 60_000)) return;
       }
       const key = await store.prepare(revision);

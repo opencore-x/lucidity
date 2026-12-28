@@ -60,6 +60,22 @@ test('the read adapter distinguishes absence from final responses and rejects st
   }
 });
 
+test('a write uses the HTTP status and rechecks its grant after lookup', async () => {
+  let current = true, calls = 0;
+  const client = pairedLanReadClient(target, {
+    async resolveLocal() {
+      current = false;
+      return ['127.0.0.1', '127.0.0.2'];
+    },
+    async post() { calls++; return { status: 403, body: '' }; },
+  });
+  const signal = new AbortController().signal;
+  await assert.rejects(client.post('message', signal, { canPost: () => current }), { code: 'unreachable' });
+  assert.equal(calls, 0);
+  assert.deepEqual(await client.post('message', signal), { status: 403, body: '' });
+  assert.equal(calls, 1);
+});
+
 test('cancellation discards late resolution and late authenticated replies', async () => {
   const cancelled = new Error('Test scope changed');
   for (const phase of ['resolveLocal', 'post'] as const) {
