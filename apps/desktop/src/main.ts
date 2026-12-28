@@ -38,7 +38,7 @@ import { PeopleService } from './peopleService.js';
 import { RepositoryRequestService } from './repositoryRequestService.js';
 import { NotesService, noteMethods } from './notesService.js';
 import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
-import { sameHostReadDirectory, sameHostWriteDirectory } from './sameHostReads.js';
+import { keepSameHostWrites, sameHostReadDirectory, sameHostWriteDirectory } from './sameHostReads.js';
 import { pairedLanHelperPath } from './pairedLanDesktop.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
@@ -639,6 +639,7 @@ app.whenReady().then(async () => {
       // Off by default. Installed Keychain, startup and update checks are still required before enabling it.
       hostReadDirectory: sameHostReadDirectory(process.env, process.platform, homedir()),
       hostWriteDirectory: sameHostWriteDirectory(process.env, process.platform, homedir()),
+      keepHostWrites: keepSameHostWrites(process.env),
       pairedLanHelper: pairedLanHelperPath(process.env, process.platform, process.resourcesPath),
       apiUrl: API_URL,
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || PAIRING_WEB_ORIGIN,

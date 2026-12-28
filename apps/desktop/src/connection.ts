@@ -18,7 +18,7 @@ import { loadDeviceProfile, saveDeviceProfile } from './deviceProfile.js';
 import { DesktopHostReadEnrollment, type HostReadRegistration } from './hostReadEnrollment.js';
 import { HostReadCredentialFile } from './hostReadCredential.js';
 import { SupervisedHostReads } from './supervisedHostReads.js';
-import { DesktopHostWrites } from './hostWrites.js';
+import { DesktopHostWrites, KeptHostWrites } from './hostWrites.js';
 import { desktopPairedLan, pairedLanReadsAfter, type DesktopPairedLan } from './pairedLanDesktop.js';
 import { pairedLanHelper } from './pairedLanHelper.js';
 import { selectOfflineConversation, type OfflineStartup } from './offlineDiscovery.js';
@@ -33,6 +33,7 @@ interface Options {
   release?: string;
   hostReadDirectory?: string;
   hostWriteDirectory?: string;
+  keepHostWrites?: boolean;
   /** The Wi-Fi key helper. Absent, nothing enrolls, reads over the network or starts it. */
   pairedLanHelper?: string;
   encryption: CredentialEncryption;
@@ -95,14 +96,17 @@ export class DesktopConnection {
       return { ...view, signInRequired: view.signInRequired || this.updates?.signInRequired || this.signingOut };
     };
     const credential = () => this.closed ? undefined : this.auth.credential;
+    const kept = new KeptHostWrites(options.directory, options.encryption);
     if (release && hostWriteDirectory) {
       this.hostWrites = new DesktopHostWrites({ apiUrl: options.apiUrl, release, directory: hostWriteDirectory,
         current: () => ({
           view: { ...this.view, signInRequired: this.view.signInRequired || this.updates?.signInRequired || this.signingOut },
           credential: this.closed ? undefined : this.auth.credential,
         }),
-        localLink: () => this.local.deviceRosterLink(true) });
+        localLink: () => this.local.deviceRosterLink(true), kept: options.keepHostWrites ? kept : undefined });
     }
+    // With keeping off, anything an earlier start saved goes.
+    if (!this.hostWrites?.keeps) void kept.clear().catch(() => {});
     if (release && directory) {
       const store = new HostReadCredentialFile(options.directory, options.encryption);
       this.hostEnrollment = new DesktopHostReadEnrollment({ apiUrl: options.apiUrl, directory, release, store,

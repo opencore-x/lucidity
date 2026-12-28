@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { TestContext } from 'node:test';
@@ -18,7 +19,8 @@ import { DurableTurnQueue } from '../../apps/daemon/src/room/turnQueue.js';
 import { TurnLogStore } from '../../apps/daemon/src/turnLog.js';
 import { WorkAdmission } from '../../apps/daemon/src/updates/admission.js';
 import { FileDeliveryStore } from '../../apps/desktop/src/deliveryStore.js';
-import { DesktopHostWrites } from '../../apps/desktop/src/hostWrites.js';
+import type { HostReadRequest, HostReadResult } from '../../apps/desktop/src/hostReadClient.js';
+import { DesktopHostWrites, KeptHostWrites } from '../../apps/desktop/src/hostWrites.js';
 import type { ConnectionView } from '../../apps/desktop/src/protocol.js';
 import { RemoteWorkbench, type WorkbenchConnection } from '../../apps/desktop/src/workbench.js';
 import {
@@ -61,7 +63,9 @@ type Frame = Record<string, unknown>;
 /** One synthetic Mac: the real daemon gate, queue, SQLite and same-Mac socket, the real Desktop
  * workbench, room client and outbox, the relay's controller arbiter and write-control route,
  * an in-memory relay and a fake provider. */
-export async function hostWriteFixture(t: TestContext, count = 1) {
+export async function hostWriteFixture(t: TestContext, count = 1,
+  /** Give Desktop this Mac's chat list, as offline reads do, and say whether it keeps offers. */
+  options: { keep?: boolean } = {}) {
   const root = await mkdtemp('/private/tmp/lucidity-host-write.');
   // One hook, so Desktop stops using the socket before it is closed and disallowed.
   const teardown: (() => unknown)[] = [() => rm(root, { recursive: true, force: true })];
@@ -74,8 +78,9 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   secret('computer-installation-proof', computerProof);
   const installed = { apiUrl: HOSTED_API_URL, apiKey: computerKey, computerId, protocol, version, installationProof: computerProof };
 
-  let offset = 0;
+  let offset = 0, booted = 0;
   const now = () => Math.floor(performance.timeOrigin + performance.now()) + offset;
+  const machineUptime = () => uptime() + booted / 1000;
 
   const logs = new TurnLogStore({ dir: join(root, 'turns') });
   const workers = Array.from({ length: count }, (_, index) => `01900000-0000-7000-8000-${String(index + 1).padStart(12, '0')}`);
@@ -295,18 +300,28 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
   };
 
   let request = 0;
-  const client = new RoomClient({ url: 'https://fixture.invalid/api/room', deviceId: desktop.installationId,
+  const openClient = () => new RoomClient({ url: 'https://fixture.invalid/api/room', deviceId: desktop.installationId,
     automaticControl: true, release: 'fixture-release', retryMs: 20, socket: connect,
     requestId: () => `01900000-0000-7000-9000-${String(++request).padStart(12, '0')}` });
+  let client = openClient();
   const otherAccount = randomUUID();
   let signedIn = true, signedInAs = account;
   const view = (): ConnectionView => ({ auth: signedIn ? 'signed-in' : 'signed-out', account: signedIn ? signedInAs : undefined,
     connected: client.connected, presence: client.presence, workReady: true, localComputerId: computerId,
     device: { id: desktop.installationId, name: 'Synthetic desktop', kind: 'desktop' } } as ConnectionView);
+  /** Stands in for safeStorage, so nothing real is touched. */
+  const sealed = { available: true, readable: true };
+  const scramble = (value: Buffer) => Buffer.from(value.map(byte => byte ^ 0x5a));
+  mkdirSync(join(root, 'desktop-keep'));
+  const keptPath = join(root, 'desktop-keep', 'host-write.enc');
+  const kept = new KeptHostWrites(join(root, 'desktop-keep'), { available: async () => sealed.available,
+    encrypt: async value => scramble(Buffer.from(value)),
+    decrypt: async value => { assert.ok(sealed.readable, 'Fixture cannot decrypt'); return scramble(value).toString('utf8'); } });
+  let pairingProof = computerProof;
   const openWrites = () => new DesktopHostWrites({ apiUrl: HOSTED_API_URL, release: 'fixture-release',
-    directory: join(root, 'offline-writes'), now,
+    directory: join(root, 'offline-writes'), now, uptime: machineUptime, kept: options.keep ? kept : undefined,
     current: () => ({ view: view(), credential: signedIn ? desktopCredential : undefined }),
-    localLink: async () => ({ id: computerId, proof: computerProof }),
+    localLink: async () => ({ id: computerId, proof: pairingProof }),
     fetch: (url, init) => { calls.push('offer'); return controlFetch(url, init); } });
   let writes = openWrites();
   const registration = { credential: desktopCredential, deviceId: desktop.installationId, installationProof: desktopProof,
@@ -324,8 +339,17 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     },
     remove: (identity: string, id: string) => { acceptedAt.set(id, performance.now()); return outbox.remove(identity, id); },
   };
+  /** The agent's saved conversations, as offline reads serve them. */
+  const read = async (asked: HostReadRequest): Promise<HostReadResult> => {
+    if (asked.kind === 'discoverWorkspaces') return { status: 'ready', computerId, response: { kind: 'workspaceDiscovery',
+      requestId: asked.id, workspaces: workers.map((workerId, index) => ({ repoId, workerId, label: `Fixture ${index}`, revision: '0' })) } };
+    assert.ok(asked.kind === 'workspaces');
+    return { status: 'ready', computerId, response: { kind: 'workspaces', requestId: asked.id,
+      snapshot: await workspaces.command(asked.command as never, asked.id) as never } };
+  };
   const connection: WorkbenchConnection & { hostWrites: DesktopHostWrites } = {
-    get view() { return view(); }, client, get hostWrites() { return writes; },
+    get view() { return view(); }, get client() { return client; }, get hostWrites() { return writes; },
+    ...(options.keep === undefined ? {} : { hostReads: { read } }),
     subscribe: listener => client.subscribe(event => { void writes.update(registration); listener(event); }),
   };
   client.subscribe(() => {});
@@ -359,7 +383,8 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
 
   const rowFor = (workerId: string) => rows().find(row => row.workerId === workerId)!;
   return {
-    root, workers, client, logs, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
+    root, workers, get client() { return client; }, logs,
+    keptPath, sealed, lanes, admission, starts, relayed, hooks, calls, errors, acceptedAt, ids,
     door, queue, published, now, requests, controls, inFlight, steered,
     outputReads: () => outputReads,
     /** One saved frame, also put on the relay when the computer is connected to it. */
@@ -371,14 +396,26 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     get host() { return host; },
     get workbench() { return workbench; },
     get writes() { return writes; },
-    /** A new Desktop process: what it saved survives, the grants it held in memory don't. */
-    restartDesktop() {
+    /** A new Desktop process: what it saved survives, the rest doesn't. `between` runs while it is closed. */
+    async restartDesktop(between?: () => void) {
       workbench.close();
       writes.close();
+      client.close();
+      socket = undefined;
+      // Let the closing save land, as it would before the process exits.
+      await pause(30);
+      between?.();
+      client = openClient();
+      client.subscribe(() => {});
       writes = openWrites();
       workbench = openWorkbench();
+      client.start();
+      void writes.update();
       workbench.reconcile();
     },
+    /** Closed Desktop only: another account, or this Mac paired again. */
+    signInAsAnother: () => { signedInAs = { ...account, id: otherAccount }; },
+    pairAgain: () => { pairingProof = 'ef'.repeat(32); },
     /** The same Desktop signed in to someone else, or back again. */
     async switchAccount(other: boolean) {
       signedInAs = other ? { ...account, id: otherAccount } : account;
@@ -408,7 +445,9 @@ export async function hostWriteFixture(t: TestContext, count = 1) {
     },
     desktopLost,
     signOut: async () => { signedIn = false; await writes.invalidate(); },
-    advance: (ms: number) => { offset += ms; },
+    advance: (ms: number) => { offset += ms; booted += ms; },
+    /** Only the wall clock moves. */
+    setClock: (ms: number) => { offset += ms; },
     send: (workerId: string, text = 'Fixture message') => workbench.call('send', { workspaceId: rowFor(workerId).id, text }),
     /** Messages Desktop still holds for this worktree. */
     saved: async () => outbox.list(JSON.stringify([account.id, computerId])),
