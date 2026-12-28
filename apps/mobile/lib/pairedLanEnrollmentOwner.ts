@@ -4,7 +4,7 @@ import {
 } from '@lucidity/shared/paired-lan-client-enrollment';
 import type { pairedLanClientStore } from '@lucidity/shared/paired-lan-client-store';
 import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
-import { LanOffer, sameLanPair, sameLanRead, type LanPair } from '@lucidity/shared/paired-lan-enrollment';
+import { LanOffer, pairedLanLeaseLive, sameLanPair, sameLanRead, sameLanWrite, type LanPair } from '@lucidity/shared/paired-lan-enrollment';
 import { appliedLanGrant } from './pairedLanGrant';
 import type { LanLeaseClock, OfflineSelection } from './pairedLanOfflineEnrollment';
 
@@ -33,11 +33,12 @@ export type PairedLanInput =
   | { state: 'waiting'; accountId: string; computerId?: string;
       installation?: { deviceId: string; release: string }; online?: true; conversation?: PairedLanConversation }
   | { state: 'ready'; scope: Scope; daemonRelease: string; release: string; conversation?: PairedLanConversation;
-      fromStoredPairing?: true };
+      fromStoredPairing?: true; write?: LanOffer['write']; writeTenure?: number };
 
 export function pairedLanInput(app: {
   accountId?: string | null; deviceId?: string | null; presence: ComputerPresence | null;
   online: boolean; foreground: boolean; release: string; conversation?: PairedLanConversation;
+  writeTenure?: number;
 }): PairedLanInput {
   const { accountId, deviceId, presence, release, conversation } = app;
   if (!accountId || presence?.computer === null) return { state: 'gone' };
@@ -48,8 +49,11 @@ export function pairedLanInput(app: {
       ...(app.foreground && deviceId && computerId ? { installation: { deviceId, release }, conversation } : {}),
       ...(app.foreground && app.online ? { online: true } : {}) };
   if (runtime.managedUpdates !== 1 || !runtime.appVersion) return { state: 'gone' };
+  const write = app.writeTenure !== undefined && conversation?.workerId
+    ? LanOffer.shape.write.safeParse({ worktrees: [{ repoId: conversation.repoId, workerId: conversation.workerId }] }).data
+    : undefined;
   return { state: 'ready', scope: { accountId, deviceId, computerId, protocol: runtime.protocol },
-    daemonRelease: runtime.appVersion, release, conversation };
+    daemonRelease: runtime.appVersion, release, conversation, ...(write ? { write, writeTenure: app.writeTenure } : {}) };
 }
 
 type Ready = Extract<PairedLanInput, { state: 'ready' }>;
@@ -89,6 +93,7 @@ export function pairedLanEnrollmentOwner(options: {
   let waiting = true;
   let sequence = 0;
   let nativeRevision = 0;
+  let writeTenure: number | undefined;
   let running: Promise<void> | undefined;
   let again = false;
 
@@ -117,6 +122,7 @@ export function pairedLanEnrollmentOwner(options: {
     const account = restored?.enrollment.pair.peer.accountId ?? bound?.input.scope.accountId ?? options.accountId;
     bound = selection = pair = undefined;
     restored = restoreTarget = undefined;
+    writeTenure = undefined;
     provisioning?.cancel();
     const store = account ? protectedStore() : undefined;
     withdraw();
@@ -210,10 +216,11 @@ export function pairedLanEnrollmentOwner(options: {
     if (reopened && !sameLanPair(reopened.enrollment.pair, loaded)) { retire(); return; }
     pair = loaded;
     selection = { revision: mine.revision, scope, generation: pair.generation, daemonRelease: pair.daemonRelease,
-      release, read: mine.read, identity };
+      release, read: mine.read, identity, ...(mine.input.write ? { write: mine.input.write } : {}) };
     installed = undefined;
     // A failed renewal leaves the current lease in place until it expires.
-    await (reopened ? native.renew?.() ?? native.refresh() : native.refresh())?.catch(() => {});
+    const newTenure = mine.input.writeTenure !== undefined && mine.input.writeTenure !== writeTenure;
+    await ((reopened || newTenure) ? native.renew?.() ?? native.refresh() : native.refresh())?.catch(() => {});
     const active = await native.active();
     if (mine !== bound) return;
     if (!active) {
@@ -230,8 +237,12 @@ export function pairedLanEnrollmentOwner(options: {
     if (!ok || bound?.key !== mine.key) return;
     restored = undefined;
     applied = active.handle;
-    const { id, read, expiresAt } = active.enrollment.lease;
+    const { id, read, write, expiresAt } = active.enrollment.lease;
+    writeTenure = sameLanWrite(mine.input.write, active.askedWrite) ? mine.input.writeTenure : undefined;
+    const leaseCurrent = write && writeTenure !== undefined ? () => pairedLanLeaseLive(active.enrollment.lease, now()) : undefined;
+    leaseCurrent?.();
     appliedLanGrant.set({ id, scope, read, expiresAt,
+      ...(leaseCurrent ? { write, writeTenure, current: leaseCurrent } : {}),
       ...(reopened?.handle === active.handle ? { current: reopened.current } : {}),
       ...(native.retireStored ? { refused: () => { if (applied === active.handle) retire(); } } : {}) });
     appliedLanGrant.viewing(bound.read.history);
@@ -308,7 +319,8 @@ export function pairedLanEnrollmentOwner(options: {
     if (bound && bound.key !== key) retire();
     appliedLanGrant.viewing(input.conversation);
     // Presence repeats often. Only a return from waiting is worth a request ahead of the timer.
-    if (bound && sameLanRead(bound.read, read)) return resumed ? tick() : Promise.resolve();
+    if (bound && sameLanRead(bound.read, read) && sameLanWrite(bound.input.write, input.write) &&
+        bound.input.writeTenure === input.writeTenure) return resumed ? tick() : Promise.resolve();
     // Another conversation: enroll again. The current lease serves until the new one is installed.
     selection = undefined;
     provisioning?.cancel();

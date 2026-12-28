@@ -374,13 +374,14 @@ class PairedLanReadsModule : Module() {
     worker.execute {
       val current = { !socket.isClosed && isCurrent(handle, selected) && networkApproved() }
       try {
-        val client = enrollment.loadForRequest(selected) ?: throw PairedLanHttps.Failure(DENIED)
+        val client = enrollment.loadForRequest(selected) ?:
+          throw PairedLanHttps.Failure(if (isCurrent(handle, selected)) DENIED else SELECTION_CHANGED)
         if (write) PairedLanEnrollmentLookup.checkSigning(client, enrolled)
         val reply = PairedLanHttps.post(socket, numeric, hostname, port, budget, bytes,
           client, enrolled.clientCertificate, enrolled.root, enrolled.peer, current, write)
         handler.post {
-          val refusal = write && (reply.status == 401 || reply.status == 403)
-          if (!refusal && (!isCurrent(handle, selected) || !networkApproved())) finish(job, error = SELECTION_CHANGED)
+          // The delivery owner keeps a received refusal even if the local grant has since changed.
+          if (!write && (!isCurrent(handle, selected) || !networkApproved())) finish(job, error = SELECTION_CHANGED)
           else finish(job, mapOf("status" to reply.status, "body" to reply.body))
         }
       } catch (error: Exception) {

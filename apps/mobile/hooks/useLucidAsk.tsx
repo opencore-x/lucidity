@@ -40,7 +40,9 @@ import {
   type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
-import { installedMobileLanOwner } from '../modules/paired-lan';
+import { installedMobileLanOwner, installedMobileLanWriteOwner } from '../modules/paired-lan';
+import { mobileLanWrites } from '@/lib/mobileLanWrites';
+import { bindVerifiedCodeWrites } from '@/lib/savedCodeDelivery';
 import { usePairedLanEnrollment } from './usePairedLanEnrollment';
 import { useReadsOnLanOnly } from './useReadsOnLanOnly';
 import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
@@ -433,6 +435,8 @@ function useLucidAskState() {
       // re-dial the socket every time it changed identity.
       onChatEvent: (e) => chatSinkRef.current?.(e),
     });
+    const writeOwner = installedMobileLanWriteOwner();
+    const unbindWrites = writeOwner && bindVerifiedCodeWrites(client, mobileLanWrites(writeOwner, scope => client.pairedCodeWriteState(scope)));
     // An account switch may recreate the client after a rename, without reloading the provider.
     client.setDeviceProfile(currentControlDevice());
     client.activity(AppState.currentState === 'active' ? 'foreground' : 'background');
@@ -442,6 +446,7 @@ function useLucidAskState() {
     setSharedRoomClient(client);
     void client.connect();
     return () => {
+      unbindWrites?.();
       setSharedRoomClient(null);
       if (clientRef.current === client) clientRef.current = null;
       client.close();

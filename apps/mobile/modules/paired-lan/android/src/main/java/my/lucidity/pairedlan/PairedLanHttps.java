@@ -128,7 +128,7 @@ final class PairedLanHttps {
       output.write(body);
       output.flush();
       Reply reply = readReply(new BufferedInputStream(tls.getInputStream()));
-      if (!write || (reply.status != 401 && reply.status != 403)) requireCurrent(current, write);
+      if (!write) requireCurrent(current, false);
       return reply;
     } catch (SSLException denied) {
       if (write && authenticated) throw denied;
