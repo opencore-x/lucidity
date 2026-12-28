@@ -642,6 +642,7 @@ app.whenReady().then(async () => {
       hostWriteDirectory: sameHostWriteDirectory(process.env, process.platform, homedir()),
       keepHostWrites: keepSameHostWrites(process.env),
       pairedLanHelper: pairedLanHelperPath(process.env, process.platform, process.resourcesPath),
+      pairedLanWrites: process.env.LUCIDITY_DESKTOP_PAIRED_LAN_WRITES === '1',
       apiUrl: API_URL,
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || PAIRING_WEB_ORIGIN,
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),

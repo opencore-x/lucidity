@@ -65,7 +65,7 @@ export interface WorkbenchConnection {
   readonly view: ConnectionView;
   readonly client?: RoomClient;
   readonly hostReads?: Pick<SupervisedHostReads, 'read'>;
-  readonly pairedLan?: Pick<DesktopPairedLan, 'history'>;
+  readonly pairedLan?: Pick<DesktopPairedLan, 'history'> & Partial<Pick<DesktopPairedLan, 'writes'>>;
   readonly hostWrites?: Pick<DesktopHostWrites, 'bind' | 'route' | 'covers' | 'holds' | 'keeps' | 'features'>;
   readonly verifiedCodeWrites?: VerifiedCodeWriteProvider;
   ensureCapability?(request: DoctorRequest): void;
@@ -229,16 +229,18 @@ export class RemoteWorkbench {
     this.codeTrace = deliveryOptions.trace ?? desktopCodeTrace;
     this.deliveryStore = deliveryOptions.store ?? new MemoryDeliveryStore();
     this.unsubscribe = connection.subscribe((event) => this.receive(event));
-    connection.hostWrites?.bind(() => [...this.entries.values()].flatMap(entry => {
+    const sendable = () => [...this.entries.values()].flatMap(entry => {
       const { repoId, workerId } = entry.workspace;
       return repoId && workerId && this.takesSameMac(entry) ? [{ repoId, workerId }] : [];
-    }), () => {
+    });
+    connection.hostWrites?.bind(sendable, () => {
       if (this.closed) return;
       // Saved offers changed, which decides what can be sent while the relay is away.
       if (!this.ready) for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, 0);
       this.publish();
       this.followHere();
     });
+    connection.pairedLan?.writes?.bind(sendable);
     this.poll = setInterval(() => {
       if (!visible() || !this.online || !this.ready || !this.activeId) return;
       void this.refreshAccounts('poll');
@@ -398,6 +400,8 @@ export class RemoteWorkbench {
           : canQueue && !this.ready
           ? this.coveredHere(entry)
             ? 'Relay unreachable. Messages go straight to this Mac.'
+            : this.coveredByWifi(entry)
+            ? 'Relay unreachable. Messages go to your computer over Wi-Fi.'
             : 'Your computer is away. Messages send when it is back.'
           : !this.online
           ? connection.connected && connection.presence?.daemonConnected === false ? 'Your computer is offline.' : 'Reconnecting to your computer…'
@@ -454,11 +458,11 @@ export class RemoteWorkbench {
     if (active) for (const run of active.runs.values()) if (!run.terminated) add(active, run.requestId);
     return new Map([...found].map(([entry, ids]) => [entry, [...ids].slice(0, HOST_WRITE_OUTPUT_TURNS)]));
   }
-  /** Reads output from the agent on this Mac while the relay cannot deliver it. Nothing is
+  /** Reads output from the paired computer while the relay cannot deliver it. Nothing is
    * scheduled unless a turn is unfinished, so an idle window costs nothing. */
   private followHere(): void {
-    if (this.followTimer || this.followingNow || this.closed || this.ready || !this.connection.hostWrites ||
-        !this.unfinishedHere().size) return;
+    if (this.followTimer || this.followingNow || this.closed || this.ready ||
+        !(this.connection.hostWrites || this.connection.pairedLan?.writes) || !this.unfinishedHere().size) return;
     this.followTimer = setTimeout(() => {
       this.followTimer = undefined;
       this.followingNow = true;
@@ -472,6 +476,12 @@ export class RemoteWorkbench {
       const target = { repoId: entry.workspace.repoId!, workerId: entry.workspace.workerId! };
       const route = await this.connection.hostWrites?.route(target, QUICK_DIRECT).catch(() => undefined);
       if (!current()) continue;
+      if (!route && this.coveredByWifi(entry)) {
+        // Wi-Fi reads no output, so the conversation is read again, at the slow pace.
+        await this.offlineHistory(entry).catch(() => {});
+        reached = false;
+        continue;
+      }
       const frames = await route?.output(ids.map(id => {
         const run = entry.runs.get(id);
         return { id, after: run ? this.contiguousSeq(run) : 0 };
@@ -1183,13 +1193,22 @@ export class RemoteWorkbench {
     const { repoId, workerId } = entry.workspace;
     return !!repoId && !!workerId && this.takesSameMac(entry) && !!this.connection.hostWrites?.covers({ repoId, workerId });
   }
-  /** The worktree this message could be offered to on this Mac, when a grant covers it. */
-  private directTarget(item: Delivery, entry: Conversation) {
-    const writes = this.connection.hostWrites;
+  private coveredByWifi(entry: Conversation) {
     const { repoId, workerId } = entry.workspace;
-    if (writes && !item.frozen && repoId && workerId && this.takesSameMac(entry) && item.request.repoId === repoId &&
-        item.request.workerId === workerId && isDirectWorktreeSend(item.request) && this.fitsDirect(item.request) &&
-        writes.covers({ repoId, workerId })) return { repoId, workerId };
+    return !!repoId && !!workerId && this.takesSameMac(entry) && !!this.connection.pairedLan?.writes?.covers({ repoId, workerId });
+  }
+  /** The worktree this message could skip the relay to, and by which way: the agent on this Mac,
+   * else the paired computer over Wi-Fi, which takes text only. */
+  private directTarget(item: Delivery, entry: Conversation) {
+    const { repoId, workerId } = entry.workspace;
+    if (item.frozen || !repoId || !workerId || !this.takesSameMac(entry) || item.request.repoId !== repoId ||
+        item.request.workerId !== workerId || !isDirectWorktreeSend(item.request) || !this.fitsDirect(item.request)) return;
+    const target = { repoId, workerId };
+    const { hostWrites, pairedLan } = this.connection;
+    if (hostWrites?.covers(target)) return { writes: hostWrites, target };
+    const { images, files, uploadedImages, uploadedFiles, handoff, replyTo } = item.request;
+    if (pairedLan?.writes?.covers(target) && !images?.length && !files?.length && !uploadedImages?.length &&
+        !uploadedFiles?.length && !handoff && !replyTo) return { writes: pairedLan.writes, target };
   }
   /** Only attachments can make a message large. They cross the socket with it, so no upload is needed. */
   private fitsDirect(request: Delivery['request']) {
@@ -1197,12 +1216,13 @@ export class RemoteWorkbench {
       .reduce((size, item) => size + item.dataBase64.length, 0);
     return inline + (request.handoff?.transcript.length ?? 0) * 3 + request.prompt.length * 3 < DIRECT_SEND_LIMIT - 65_536;
   }
-  /** Offer the message to the agent on this Mac, whether or not the relay is up. A refusal is final.
-   * Anything that may have left is checked by receipt before either route sends it again. */
+  /** Offer the message to the computer without the relay, whether or not the relay is up. A refusal is
+   * final. Anything that may have left is checked by receipt before any route sends it again. */
   private async deliverDirect(item: Delivery, entry: Conversation) {
-    const id = item.request.id, epoch = this.epoch, writes = this.connection.hostWrites;
-    const target = this.directTarget(item, entry);
-    if (!writes || !target) { this.scheduleDelivery(item); return; }
+    const id = item.request.id, epoch = this.epoch;
+    const direct = this.directTarget(item, entry);
+    if (!direct) { this.scheduleDelivery(item); return; }
+    const { writes, target } = direct;
     let latest = item;
     const kept = () => !this.closed && epoch === this.epoch && this.deliveries.get(id) === latest &&
       this.entries.get(item.workspaceId) === entry;

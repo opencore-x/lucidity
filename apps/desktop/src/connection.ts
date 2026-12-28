@@ -36,6 +36,7 @@ interface Options {
   keepHostWrites?: boolean;
   /** The Wi-Fi key helper. Absent, nothing enrolls, reads over the network or starts it. */
   pairedLanHelper?: string;
+  pairedLanWrites?: boolean;
   encryption: CredentialEncryption;
   openBrowser(url: string): Promise<void>;
   approved?(): void;
@@ -117,7 +118,7 @@ export class DesktopConnection {
     if (release && helper) {
       this.pairedLan = desktopPairedLan({ apiUrl: options.apiUrl, release, directory: options.directory,
         encryption: options.encryption, helper: pairedLanHelper(helper), view, credential,
-        installationProof: () => this.installationProof });
+        installationProof: () => this.installationProof, writes: options.pairedLanWrites });
       this.hostReads = pairedLanReadsAfter(this.hostReads, this.pairedLan);
     }
   }
@@ -413,6 +414,7 @@ export class DesktopConnection {
     void this.hostEnrollment?.update(this.hostRegistration);
     void this.hostWrites?.update(this.hostRegistration);
     const connection = this.view;
+    this.pairedLan?.observeControl(connection);
     if (this.memoryComputerId && (connection.auth !== 'signed-in' || !connection.presence?.daemonConnected
       || connection.presence.computer?.id !== this.memoryComputerId)) {
       this.memoryComputerId = undefined;
