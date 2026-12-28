@@ -97,6 +97,7 @@ let computerSetup: ComputerSetup;
 let desktopUpdates: ReturnType<typeof startDesktopAppUpdates>;
 let restartForUpdate = false;
 let quitting = false;
+let closingServices = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
 let devRendererReady = false;
@@ -278,7 +279,7 @@ async function createWindow() {
       reason: details.reason,
       exitCode: details.exitCode,
     });
-    if (quitting || !window || window.isDestroyed()) return;
+    if (closingServices || quitting || !window || window.isDestroyed()) return;
     clearTimeout(closeTimer);
     closeRequested = false;
     void dialog
@@ -742,13 +743,14 @@ function cancelClose() {
   closeRequested = false;
   restartForUpdate = false;
 }
-function closeServices() {
+async function closeServices() {
   workbench?.close();
   automationChat?.close();
-  connection?.close();
+  await connection?.close();
 }
-app.once('will-quit', () => { if (restartForUpdate) closeServices(); });
+app.once('will-quit', () => { if (restartForUpdate) void closeServices(); });
 function finishClose() {
+  if (closingServices || quitting) return;
   clearTimeout(closeTimer);
   if (restartForUpdate) {
     if (desktopUpdates?.status.kind !== 'ready' && desktopUpdates?.status.kind !== 'install-failed') { cancelClose(); return; }
@@ -756,12 +758,15 @@ function finishClose() {
     desktopUpdates.install();
     return;
   }
-  quitting = true;
-  closeServices();
-  app.quit();
+  closingServices = true;
+  closeRequested = true;
+  void closeServices().catch(() => diagnostic('close-service-error')).finally(() => {
+    quitting = true;
+    app.quit();
+  });
 }
 function requestClose(installUpdate = false) {
-  if (closeRequested) return;
+  if (closeRequested || closingServices) return;
   closeRequested = true;
   restartForUpdate = installUpdate;
   if (!window || window.isDestroyed()) {

@@ -41,6 +41,7 @@ export type HostWriteFrame = Record<string, unknown> & { requestId: string; seq:
 /** How long one direct attempt may take to find the agent, and then to be answered. */
 export type HostWriteLimits = { open: number; answer: number };
 const patient: HostWriteLimits = { open: 3000, answer: 3000 };
+const closeSaveMs = 3000;
 /** Room for one oversized frame, which the agent sends alone. */
 const outputLimit = 32 * 1024 * 1024;
 
@@ -128,6 +129,7 @@ export class DesktopHostWrites {
   private lifecycle = new AbortController();
   private timer?: ReturnType<typeof setInterval>;
   private closed = false;
+  private closing?: Promise<void>;
   private found?: { path: string; dev: number; ino: number };
   private looking?: Promise<string | undefined>;
   private link?: Kept['link'];
@@ -186,13 +188,25 @@ export class DesktopHostWrites {
   }
 
   close() {
+    return this.closing ??= this.finishClose();
+  }
+
+  private async finishClose() {
     this.closed = true;
     clearInterval(this.timer);
-    if (!this.options.kept) return void this.invalidate();
+    const { kept } = this.options;
+    if (!kept) return void this.invalidate();
     // Quitting is not signing out. The saved offers stay for the next start.
-    if (this.offers.length) this.persist();
+    const hadOffers = this.offers.length > 0;
+    this.offers = this.offers.filter(offer => this.age(offer) < SAME_HOST_OFFLINE_WRITE_MS);
+    const saved = this.offers.length ? this.persist() : hadOffers ? kept.clear().catch(() => {}) : undefined;
     this.lifecycle.abort();
     this.offers = [];
+    if (saved) {
+      const deadline = AbortSignal.timeout(closeSaveMs);
+      await within(saved, deadline);
+      if (deadline.aborted) this.generation++;
+    }
   }
 
   /** Without keeping, the workbench has nothing new to hear. */
@@ -253,21 +267,25 @@ export class DesktopHostWrites {
     return Math.max(this.now() - offer.at, offer.age + Math.max(0, this.uptime() - offer.since) * 1000);
   }
 
-  private persist() {
+  private async persist() {
     const { kept } = this.options;
     const { offers, identity, link, pair, generation } = this;
     if (!kept) return;
     // Closing empties the list, which must not read as there being nothing to keep.
-    if (!offers.length || !identity || !link || !pair) return void (this.closed || kept.clear().catch(() => {}));
+    if (!offers.length || !identity || !link || !pair) {
+      if (!this.closed) await kept.clear().catch(() => {});
+      return;
+    }
     this.savedAt = this.now();
-    // An offer that cannot be saved safely is not left half kept.
-    const drop = () => void kept.clear().catch(() => {});
     try {
-      void kept.save({ identity, release: this.options.release, apiUrl: this.options.apiUrl, link, pair,
+      await kept.save({ identity, release: this.options.release, apiUrl: this.options.apiUrl, link, pair,
         features: this.offeredFeatures ?? [], seen: this.savedAt, uptime: this.uptime(),
         offers: offers.map(offer => ({ token: offer.token, at: offer.at, age: this.age(offer), worktrees: offer.worktrees })),
-      }, () => generation === this.generation).catch(drop);
-    } catch { drop(); }
+      }, () => generation === this.generation);
+    } catch {
+      // A failed save should clear its old file unless the grant was already invalidated.
+      if (generation === this.generation) await kept.clear().catch(() => {});
+    }
   }
 
   /** Reads back what an earlier process saved, for this sign-in, pairing and Mac only. */

@@ -310,12 +310,12 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     connected: client.connected, presence: client.presence, workReady: true, localComputerId: computerId,
     device: { id: desktop.installationId, name: 'Synthetic desktop', kind: 'desktop' } } as ConnectionView);
   /** Stands in for safeStorage, so nothing real is touched. */
-  const sealed = { available: true, readable: true };
+  const sealed: { available: boolean; readable: boolean; beforeEncrypt?: () => Promise<void> } = { available: true, readable: true };
   const scramble = (value: Buffer) => Buffer.from(value.map(byte => byte ^ 0x5a));
   mkdirSync(join(root, 'desktop-keep'));
   const keptPath = join(root, 'desktop-keep', 'host-write.enc');
   const kept = new KeptHostWrites(join(root, 'desktop-keep'), { available: async () => sealed.available,
-    encrypt: async value => scramble(Buffer.from(value)),
+    encrypt: async value => { await sealed.beforeEncrypt?.(); return scramble(Buffer.from(value)); },
     decrypt: async value => { assert.ok(sealed.readable, 'Fixture cannot decrypt'); return scramble(value).toString('utf8'); } });
   let pairingProof = computerProof;
   const openWrites = () => new DesktopHostWrites({ apiUrl: HOSTED_API_URL, release: 'fixture-release',
@@ -399,11 +399,9 @@ export async function hostWriteFixture(t: TestContext, count = 1,
     /** A new Desktop process: what it saved survives, the rest doesn't. `between` runs while it is closed. */
     async restartDesktop(between?: () => void) {
       workbench.close();
-      writes.close();
+      await writes.close();
       client.close();
       socket = undefined;
-      // Let the closing save land, as it would before the process exits.
-      await pause(30);
       between?.();
       client = openClient();
       client.subscribe(() => {});

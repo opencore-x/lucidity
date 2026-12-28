@@ -67,6 +67,27 @@ test('what is saved holds no readable token', macOnly, async t => {
   assert.ok(!saved.includes('token') && !saved.includes('offers'));
 });
 
+test('an orderly close waits for the final encrypted offer', macOnly, async t => {
+  const f = await offline(t);
+  await f.writes.tick();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.sealed.beforeEncrypt = () => {
+    entered.resolve();
+    return release.promise;
+  };
+  let reopenedDesktop = false;
+  const restart = f.restartDesktop(() => { reopenedDesktop = true; });
+  try {
+    await entered.promise;
+    assert.equal(reopenedDesktop, false);
+  } finally {
+    release.resolve();
+    await restart;
+  }
+  await reopened(f, direct);
+});
+
 test('a running turn can be stopped after reopening offline', macOnly, async t => {
   const f = await offline(t);
   let finish!: () => void;

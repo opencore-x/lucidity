@@ -328,7 +328,19 @@ export class DesktopConnection {
     }, signal);
   }
 
-  close(): void { this.closed = true; this.hostEnrollment?.close(); this.hostWrites?.close(); this.pairedLan?.close(); this.codeReadRoutes.bind(); this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
+  close(): Promise<void> | undefined {
+    this.closed = true;
+    this.hostEnrollment?.close();
+    const saved = this.hostWrites?.close();
+    this.pairedLan?.close();
+    this.codeReadRoutes.bind();
+    this.peer?.close();
+    clearTimeout(this.deviceTimer);
+    this.auth.close();
+    this.client?.close();
+    this.updates?.close();
+    return saved;
+  }
 
   private synchronize(): void {
     if (this.closed) return;
