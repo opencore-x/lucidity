@@ -35,7 +35,8 @@ export async function startPairedLanReads(options: {
   };
   /** Present only while Wi-Fi sending is switched on. */
   writes?: Pick<DirectWriteDoor, 'send' | 'receipt'>;
-  sources: Pick<ConstructorParameters<typeof ScopedComputerReads>[0], 'config' | 'history'>;
+  /** `conversations` is consulted only for a lease that covers every conversation. */
+  sources: Pick<ConstructorParameters<typeof ScopedComputerReads>[0], 'config' | 'history' | 'conversations'>;
   signal: AbortSignal;
   now?: () => number;
 }) {

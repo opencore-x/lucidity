@@ -15,6 +15,8 @@ export type LanClientSelection = Readonly<{
   release: string;
   read: LanOffer['read'];
   write?: LanOffer['write'];
+  /** Set by a client that can use a lease for every conversation. `read` is what it gets otherwise. */
+  conversations?: true;
   identity: LanControlIdentity;
 }>;
 
@@ -69,7 +71,8 @@ export function pairedLanClientEnrollment(options: {
       current.identity.installationProof === selection.identity.installationProof &&
       samePairedLanScope(current.scope, selection.scope) && current.generation === selection.generation &&
       current.release === selection.release && current.daemonRelease === selection.daemonRelease &&
-      sameLanRead(current.read, selection.read) && sameLanWrite(current.write, selection.write);
+      sameLanRead(current.read, selection.read) && sameLanWrite(current.write, selection.write) &&
+      current.conversations === selection.conversations;
   };
   const wait = options.wait ?? ((ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -88,7 +91,7 @@ export function pairedLanClientEnrollment(options: {
     const parsed = LanEnrollment.safeParse(saved.enrollment);
     if (!parsed.success || !selected(selection, parsed.data.pair)) return;
     const { lease } = parsed.data;
-    if (!grantsLanRead(selection.read, lease.read) || lease.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS || lease.expiresAt <= now() ||
+    if (!grantsLanRead(selection.read, lease.read, selection.conversations) || lease.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS || lease.expiresAt <= now() ||
         lease.expiresAt - lease.issuedAt > PAIRED_LAN_LEASE_MS) return;
     return { handle: saved.handle, enrollment: parsed.data, ...(saved.askedWrite ? { askedWrite: saved.askedWrite } : {}) };
   }
@@ -130,12 +133,14 @@ export function pairedLanClientEnrollment(options: {
       let installed = false;
       try {
         if (!valid()) return;
-        const readOnly = { computerId: selection.scope.computerId, release: selection.release,
+        const narrow = { computerId: selection.scope.computerId, release: selection.release,
           read: selection.read, publicKey: key.publicKey };
-        let offer = LanOffer.parse({ ...readOnly, ...(selection.write ? { write: selection.write } : {}) });
+        let offer = LanOffer.parse({ ...narrow, ...(selection.write ? { write: selection.write } : {}),
+          ...(selection.conversations ? { conversations: selection.conversations } : {}) });
         let response = await control(identity, '', 'POST', signal, offer);
-        if (valid() && response.status === 400 && offer.write) {
-          offer = readOnly;
+        // A control plane from before either field refuses the whole offer.
+        if (valid() && response.status === 400 && (offer.write || offer.conversations)) {
+          offer = narrow;
           response = await control(identity, '', 'POST', signal, offer);
         }
         if (!valid() || response.status !== 201) return;
@@ -143,6 +148,7 @@ export function pairedLanClientEnrollment(options: {
         if (!valid() || !selected(selection, challenge.pair) || challenge.offer.computerId !== offer.computerId ||
             challenge.offer.release !== offer.release || !sameLanRead(challenge.offer.read, offer.read) ||
             (challenge.offer.write && (!challenge.controllerDeviceId || !sameLanWrite(challenge.offer.write, offer.write))) ||
+            (challenge.offer.conversations && !offer.conversations) ||
             challenge.offer.publicKey !== key.publicKey || challenge.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS ||
             challenge.deadline <= now() || challenge.deadline - challenge.issuedAt !== PAIRED_LAN_ENROLLMENT_WINDOW_MS) return;
         const proof = LanProof.parse({ signature: await store.sign(revision, key.handle, lanProofMessage(challenge)) });
@@ -157,7 +163,8 @@ export function pairedLanClientEnrollment(options: {
             const enrollment = LanEnrollment.parse(await result.json());
             const { lease } = enrollment;
             if (valid() && sameLanPair(enrollment.pair, challenge.pair) && lease.id === challenge.id &&
-                grantsLanRead(selection.read, lease.read) && (!lease.write || sameLanWrite(lease.write, challenge.offer.write)) &&
+                grantsLanRead(selection.read, lease.read, challenge.offer.conversations) &&
+                (!lease.write || sameLanWrite(lease.write, challenge.offer.write)) &&
                 lease.issuedAt === challenge.issuedAt &&
                 lease.expiresAt <= challenge.issuedAt + PAIRED_LAN_LEASE_MS && lease.expiresAt > now()) {
               installed = await store.install(revision, key.handle, enrollment, signal);

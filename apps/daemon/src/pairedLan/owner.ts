@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { COMPUTER_INSTALLATION_PROOF_FILE } from '@lucidity/shared/device-proof-file';
 import { isPairedLanAddress } from '@lucidity/shared/paired-lan-reads';
 import type { DirectWriteDoor } from '../room/directWriteDoor.js';
-import { OfflineReadDenied, type ScopedComputerReads } from '../scopedReads.js';
+import { OfflineReadDenied, type OfflineConversationSource, type ScopedComputerReads } from '../scopedReads.js';
 import { assertPrivateControlPath } from '../updates/privateControlPath.js';
 import { publishWithDnsSd, type LanPublisher } from './discovery.js';
 import { loadLanHostPairing, startPairedLanEnrollment } from './enrollment.js';
@@ -37,6 +37,8 @@ export async function startPairedLanOwner(options: {
   installed?: Installation;
   sources: Pick<ConstructorParameters<typeof ScopedComputerReads>[0], 'config' | 'history'>;
   allowInPlace(): boolean;
+  /** Passed only when Wi-Fi may read every current conversation. */
+  conversations?: Pick<OfflineConversationSource, 'list' | 'find'>;
   /** The shared door, passed only when Wi-Fi sending is switched on. */
   writes?: DirectWriteDoor;
   signal: AbortSignal;
@@ -103,6 +105,7 @@ export async function startPairedLanOwner(options: {
       service = await startPairedLanEnrollment({ enabled: true, apiUrl: installed!.apiUrl, signal: active,
         fetch: options.fetch, now: options.now, directory: identity.directory, issuer: identity.issuer,
         writes: options.writes,
+        conversations: options.conversations,
         identity: () => runtime() ? identityOf : undefined, current: runtime,
         authorize: (pair, read) => authorizeLanRead(lanHost, options.allowInPlace(), pair, read,
           (options.now ?? Date.now)()) });

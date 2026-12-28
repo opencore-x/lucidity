@@ -51,12 +51,13 @@ export function pairedLanClientStore(options: {
     catch (error) { failed = true; throw error; }
   };
   const binding = (pair: LanPair) => pair.generation + ':' + pair.deviceRecord;
-  const selected = (revision: string, enrollment: LanEnrollment, asked = enrollment.lease.read) => {
+  const selected = (revision: string, enrollment: LanEnrollment, asked: LanClientSelection['read'] = enrollment.lease.read) => {
     const current = options.current();
     const { pair, lease } = enrollment;
     return current?.revision === revision && current.generation === pair.generation &&
       current.daemonRelease === pair.daemonRelease && current.release === pair.clientRelease &&
-      samePairedLanScope(current.scope, pair.peer) && sameLanRead(current.read, asked) && grantsLanRead(asked, lease.read) &&
+      samePairedLanScope(current.scope, pair.peer) && sameLanRead(current.read, asked) &&
+      grantsLanRead(asked, lease.read, current.conversations) &&
       lease.issuedAt <= now() + PAIRED_LAN_CLOCK_SKEW_MS && lease.expiresAt - lease.issuedAt <= PAIRED_LAN_LEASE_MS &&
       pairedLanLeaseLive(lease, now());
   };
