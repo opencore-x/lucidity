@@ -90,15 +90,29 @@ test('an orderly close waits for the final encrypted offer', macOnly, async t =>
 
 test('a running turn can be stopped after reopening offline', macOnly, async t => {
   const f = await offline(t);
-  let finish!: () => void;
-  f.hooks.execute = id => new Promise<void>(resolve => {
-    finish = () => { f.logs.append(id, { type: 'done', requestId: id, text: 'Stopped', sessionId: 'fixture-session' }); resolve(); };
-  });
+  const stop = new AbortController();
+  f.hooks.execute = async id => {
+    f.inFlight.set(id, stop);
+    await new Promise<void>(resolve => {
+      if (stop.signal.aborted) resolve();
+      else stop.signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+    f.inFlight.delete(id);
+    f.emit(id, { type: 'cancelled' });
+  };
   await f.restartDesktop();
-  await reopened(f, direct);
-  await f.send(f.workers[0]!);
-  await until(() => f.rowFor(f.workers[0]!).canStopHere === true && !!f.rowFor(f.workers[0]!).activeTurnId, 'a turn to stop');
-  finish();
+  const workerId = f.workers[0]!;
+  const row = await reopened(f, direct);
+  try {
+    await f.send(workerId);
+    await until(() => f.rowFor(workerId).canStopHere === true && !!f.rowFor(workerId).activeTurnId, 'a turn to stop');
+    const stopping = f.workbench.call('stop', { workspaceId: row.id });
+    f.workbench.reconcile();
+    await stopping;
+    await until(() => !f.rowFor(workerId).hasActiveTurn, 'the stopped turn');
+    assert.equal(stop.signal.aborted, true);
+    assert.deepEqual(f.relayed, []);
+  } finally { stop.abort(); }
 });
 
 test('a message saved before the restart runs once', macOnly, async t => {
