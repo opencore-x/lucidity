@@ -106,7 +106,7 @@ Tasks, projects, notes and AI coding, together on your desktop.
 
 ## Source and license
 
-The daemon and bundled Lucidity libraries use the Lucidity Commercial License in `LICENSE`. Current packages omit original Lucidity TypeScript/Swift source, declarations and source maps. Third-party dependencies retain their own licenses and notices. Previously published versions, including 0.9.6, retain their original AGPL licensing and included source. Compiled JavaScript remains inspectable.
+This checkout licenses the daemon and bundled Lucidity libraries under the [MIT License](LICENSE). Release archives contain compiled JavaScript alongside the required license and notice files. Published versions retain their original terms, including the AGPL license and bundled source in npm 0.9.6.
 
 ## Building a release
 

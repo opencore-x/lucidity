@@ -2,7 +2,7 @@
 
 > Your personal assistant. The interesting part is what happens when two of them meet.
 
-[![License](https://img.shields.io/badge/license-Commercial-blue)](LICENSE) · [lucidity.build](https://lucidity.build/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE) · [lucidity.build](https://lucidity.build/)
 
 Lucidity Build is in active development and welcomes contributions. See [Shipped](#shipped) for what works today and [On the roadmap](#on-the-roadmap) for what's planned.
 
@@ -177,11 +177,11 @@ apps/
   mobile/     Expo React Native app
   web/        TanStack Start web app
 packages/
-  db/                  Drizzle ORM schema + migrations  [Commercial]
-  shared/              Zod schemas and TypeScript types [Commercial]
-  mcp-server/          MCP server for AI clients        [Commercial]
-  eslint-config/       Shared ESLint config             [Commercial]
-  typescript-config/   Shared tsconfig                  [Commercial]
+  db/                  Drizzle ORM schema + migrations
+  shared/              Zod schemas and TypeScript types
+  mcp-server/          MCP server for AI clients
+  eslint-config/       Shared ESLint config
+  typescript-config/   Shared tsconfig
 ```
 
 ## Development
@@ -228,7 +228,7 @@ Single `.env` file at the monorepo root. Copy `.env.example` and fill in:
 ## Licensing
 
 Lucidity-owned code, including the daemon, runtime, shared libraries, applications
-and tooling, uses the **Lucidity Commercial License**. Third-party code, fonts,
+and tooling, uses the **MIT License**. Third-party code, fonts,
 icons and dependencies retain their own licenses and notices. Previously
 published versions retain their original licenses.
 
@@ -237,7 +237,7 @@ records coverage, preserved third-party terms and release limitations.
 
 ## Contact
 
-Commercial licensing, partnerships, or just want to talk: ankit@sejw.al
+For partnerships or general enquiries, email ankit@sejw.al.
 
 ## Contributing
 

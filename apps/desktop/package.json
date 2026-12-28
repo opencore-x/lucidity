@@ -1,7 +1,7 @@
 {
   "name": "@lucidity/desktop",
   "private": true,
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "version": "0.7.0",
   "description": "Lucidity Build desktop workbench for your paired computer.",
   "main": "dist-main/main.cjs",
