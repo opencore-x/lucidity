@@ -1,14 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { request } from 'node:http';
+import { uptime } from 'node:os';
+import { join } from 'node:path';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER, HOST_WRITE_CONTROL_PATH, HOST_WRITE_RENEW_MS,
-  HOST_WRITE_WORKTREES, HostWriteActionReplySchema, HostWriteOfferSchema, HostWriteOutputReplySchema, HostWriteReplySchema, isHostedApiUrl, SAME_HOST_OFFLINE_WRITE_MS,
+  HOST_READ_CONTROL_MS, HOST_WRITE_WORKTREES, HostWriteActionReplySchema, HostWriteOfferSchema, HostWriteOutputReplySchema, HostWriteReplySchema,
+  HostWriteWorktreeSchema, isHostedApiUrl, SAME_HOST_OFFLINE_WRITE_MS,
   type CodeReadScope, type CodeSendReply, type FrozenCodeSend, type HostWriteWorktree, type HostWriteOutput,
 } from '@lucidity/shared';
 import { discoverHostReadSocket } from '@lucidity/shared/host-read-discovery';
 import { z } from 'zod';
-import { hostReadPrincipal as sha256Hex } from './hostReadCredential.js';
+import type { CredentialEncryption } from './auth.js';
+import { EncryptedFile, hostReadPrincipal as sha256Hex } from './hostReadCredential.js';
 import type { HostReadRegistration } from './hostReadEnrollment.js';
 import type { ConnectionView } from './protocol.js';
 
@@ -40,8 +44,35 @@ const patient: HostWriteLimits = { open: 3000, answer: 3000 };
 /** Room for one oversized frame, which the agent sends alone. */
 const outputLimit = 32 * 1024 * 1024;
 
-type Offer = { token: string; at: number; worktrees: HostWriteWorktree[] };
+/** `age` is how old the offer was at `since`, a machine uptime, so a clock moved back cannot make
+ * it younger. `confirmed` means the agent has accepted it since it was offered or read back. */
+type Offer = { token: string; at: number; age: number; since: number; confirmed: boolean; worktrees: HostWriteWorktree[] };
 type Pair = { computer: string; pairedAt?: string; protocol?: number; version?: string };
+/** How far behind its last save the clock may be before saved offers are dropped. */
+const clockSlackMs = 60_000;
+const secret = z.string().regex(/^[a-f0-9]{64}$/);
+const keptSchema = z.strictObject({
+  identity: z.string().max(1000), release: z.string().max(256), apiUrl: z.string().max(512),
+  link: z.strictObject({ id: z.string().max(300), proof: secret }),
+  pair: z.strictObject({ computer: z.string().max(300), pairedAt: z.string().max(100).optional(),
+    protocol: z.number().int().optional(), version: z.string().max(256).optional() }),
+  features: z.array(z.string().max(100)).max(500),
+  seen: z.number(), uptime: z.number(),
+  offers: z.array(z.strictObject({ token: secret, at: z.number(), age: z.number(),
+    worktrees: z.array(HostWriteWorktreeSchema).max(HOST_WRITE_WORKTREES) })).max(offerLimit),
+});
+type Kept = z.infer<typeof keptSchema>;
+
+/** The offers of one sign-in, encrypted the way the sign-in itself is. */
+export class KeptHostWrites extends EncryptedFile<Kept> {
+  constructor(directory: string, encryption: CredentialEncryption) {
+    super(join(directory, 'host-write.enc'), keptSchema, encryption, 262_144);
+  }
+}
+
+const repaired = (before: Pair, now: Pair) => before.computer !== now.computer || before.pairedAt !== now.pairedAt ||
+  (before.protocol !== undefined && now.protocol !== undefined && before.protocol !== now.protocol) ||
+  (before.version !== undefined && now.version !== undefined && before.version !== now.version);
 
 const within = <T>(task: Promise<T>, signal: AbortSignal) => new Promise<T | undefined>(resolve => {
   const stop = () => resolve(undefined);
@@ -82,7 +113,8 @@ function post(socketPath: string, token: string, path: string, body?: unknown,
 }
 
 /** Desktop main only. Holds the bearers of this sign-in's same-Mac write grant in memory, so
- * quitting Desktop ends them. It offers only while this Desktop holds Code control. */
+ * quitting Desktop ends them unless it was given somewhere encrypted to keep them. It offers only
+ * while this Desktop holds Code control. */
 export class DesktopHostWrites {
   private offers: Offer[] = [];
   private registration?: HostReadRegistration;
@@ -98,7 +130,18 @@ export class DesktopHostWrites {
   private closed = false;
   private found?: { path: string; dev: number; ino: number };
   private looking?: Promise<string | undefined>;
+  private link?: Kept['link'];
+  private offeredFeatures?: string[];
+  private restoring = false;
+  private restored = false;
+  private changed?: () => void;
+  /** Ends a save or a restore that began before the offers were dropped. */
+  private generation = 0;
+  private savedAt = 0;
+  private probed = { at: 0, ino: 0 };
+  private ticking = false;
   private readonly now: () => number;
+  private readonly uptime: () => number;
 
   constructor(private readonly options: {
     apiUrl: string;
@@ -108,16 +151,25 @@ export class DesktopHostWrites {
     localLink(): Promise<{ id: string; proof: string } | undefined>;
     fetch?: typeof fetch;
     now?: () => number;
-  }) { this.now = options.now ?? Date.now; }
+    /** Seconds since the Mac started. */
+    uptime?: () => number;
+    /** Given only when offers should outlast this process. */
+    kept?: Pick<KeptHostWrites, 'load' | 'save' | 'clear'>;
+  }) { this.now = options.now ?? Date.now; this.uptime = options.uptime ?? uptime; }
 
-  /** The workbench names the worktrees a grant may cover. */
-  bind(worktrees: () => HostWriteWorktree[]) { this.worktrees = worktrees; }
+  /** The workbench names the worktrees a grant may cover, and hears when saved offers change. */
+  bind(worktrees: () => HostWriteWorktree[], changed?: () => void) { this.worktrees = worktrees; this.changed = changed; }
+
+  get keeps() { return !!this.options.kept; }
+
+  /** What the computer could do when the saved offers were made. */
+  get features() { return this.offers.length ? this.offeredFeatures : undefined; }
 
   update(registration?: HostReadRegistration) {
     if (this.closed) return;
     this.registration = registration;
     if (!this.timer) {
-      this.timer = setInterval(() => void this.refresh(), tickMs);
+      this.timer = setInterval(() => void this.tick(), tickMs);
       this.timer.unref?.();
     }
     return this.refresh();
@@ -136,20 +188,31 @@ export class DesktopHostWrites {
   close() {
     this.closed = true;
     clearInterval(this.timer);
-    void this.invalidate();
+    if (!this.options.kept) return void this.invalidate();
+    // Quitting is not signing out. The saved offers stay for the next start.
+    if (this.offers.length) this.persist();
+    this.lifecycle.abort();
+    this.offers = [];
   }
+
+  /** Without keeping, the workbench has nothing new to hear. */
+  private notify() { if (this.options.kept) this.changed?.(); }
 
   private async forget() {
     const tokens = this.offers.map(offer => offer.token);
     this.offers = [];
     this.last = undefined;
+    this.generation++;
+    void this.options.kept?.clear().catch(() => {});
     if (!tokens.length) return;
+    this.notify();
     const socket = await discoverHostReadSocket(this.options.directory).catch(() => undefined);
     if (socket) await Promise.all(tokens.map(token => post(socket, token, '/revoke')));
   }
 
   /** Drops what the current sign-in, pairing and control no longer allow. */
   private observe() {
+    if (this.closed) return;
     const { view, credential } = this.options.current();
     const identity = view.auth === 'signed-in' && !view.signInRequired && credential && view.account && view.device &&
       view.compatibility !== 'blocked' && view.compatibility !== 'updating'
@@ -159,15 +222,17 @@ export class DesktopHostWrites {
     const pair = computer ? { computer: computer.id, pairedAt: computer.pairedAt, protocol: runtime?.protocol,
       version: runtime?.appVersion } : undefined;
     const before = this.pair;
-    const changed = !!before && !!pair && (before.computer !== pair.computer || before.pairedAt !== pair.pairedAt ||
-      (before.protocol !== undefined && pair.protocol !== undefined && before.protocol !== pair.protocol) ||
-      (before.version !== undefined && pair.version !== undefined && before.version !== pair.version));
+    const changed = !!before && !!pair && repaired(before, pair);
     if (!identity || (this.identity && this.identity !== identity) || changed || view.presence?.computer === null) {
       if (this.identity || this.offers.length) void this.invalidate();
     }
     this.identity = identity;
     if (identity && pair) this.pair = { ...pair, protocol: pair.protocol ?? this.pair?.protocol,
       version: pair.version ?? this.pair?.version };
+    if (identity && this.options.kept && !this.restored) {
+      this.restored = this.restoring = true;
+      void this.restore(identity).catch(() => {}).finally(() => { this.restoring = false; });
+    }
     const reachable = view.connected && !!view.presence?.daemonConnected;
     if (reachable && !this.reachable) this.connections++;
     this.reachable = reachable;
@@ -182,6 +247,111 @@ export class DesktopHostWrites {
     const task = this.offer(this.lifecycle.signal).catch(() => { /* Retried on a later tick. */ })
       .finally(() => { if (this.offering === task) this.offering = undefined; });
     return this.offering = task;
+  }
+
+  private age(offer: Offer) {
+    return Math.max(this.now() - offer.at, offer.age + Math.max(0, this.uptime() - offer.since) * 1000);
+  }
+
+  private persist() {
+    const { kept } = this.options;
+    const { offers, identity, link, pair, generation } = this;
+    if (!kept) return;
+    // Closing empties the list, which must not read as there being nothing to keep.
+    if (!offers.length || !identity || !link || !pair) return void (this.closed || kept.clear().catch(() => {}));
+    this.savedAt = this.now();
+    // An offer that cannot be saved safely is not left half kept.
+    const drop = () => void kept.clear().catch(() => {});
+    try {
+      void kept.save({ identity, release: this.options.release, apiUrl: this.options.apiUrl, link, pair,
+        features: this.offeredFeatures ?? [], seen: this.savedAt, uptime: this.uptime(),
+        offers: offers.map(offer => ({ token: offer.token, at: offer.at, age: this.age(offer), worktrees: offer.worktrees })),
+      }, () => generation === this.generation).catch(drop);
+    } catch { drop(); }
+  }
+
+  /** Reads back what an earlier process saved, for this sign-in, pairing and Mac only. */
+  private async restore(identity: string) {
+    const kept = this.options.kept!, generation = this.generation;
+    const saved = await kept.load().catch(() => null);
+    if (saved === undefined) return;
+    const link = saved && await this.options.localLink().catch(() => undefined);
+    if (generation !== this.generation || this.closed) return;
+    const now = this.now(), up = this.uptime();
+    const away = saved ? Math.max(now - saved.seen, up >= saved.uptime ? (up - saved.uptime) * 1000 : 0) : 0;
+    const usable = saved && saved.identity === identity && saved.release === this.options.release &&
+      saved.apiUrl === this.options.apiUrl && link && link.id === saved.link.id && sha256Hex(link.proof) === saved.link.proof &&
+      !(this.pair && repaired(saved.pair, this.pair)) && now >= saved.seen - clockSlackMs;
+    const offers = usable ? saved.offers.map(offer => ({ token: offer.token, at: offer.at, worktrees: offer.worktrees,
+      age: Math.max(now - offer.at, offer.age + away), since: up, confirmed: false }))
+      .filter(offer => offer.age < SAME_HOST_OFFLINE_WRITE_MS) : [];
+    if (!usable || !offers.length) {
+      // An offer made while this was being read has its own save.
+      if (!this.offers.length) await kept.clear().catch(() => {});
+      return;
+    }
+    this.link ??= saved.link;
+    this.pair ??= saved.pair;
+    this.offeredFeatures ??= saved.features;
+    this.offers = [...this.offers, ...offers].slice(0, offerLimit);
+    await this.confirm();
+    this.persist();
+    this.notify();
+  }
+
+  /** Asks the agent which saved offer it still holds. Its grants are in memory, so a restart ends them. */
+  private async confirm() {
+    const socket = await within(this.socketPath(), AbortSignal.timeout(patient.open));
+    this.probed = { at: this.now(), ino: this.found?.ino ?? 0 };
+    if (!socket) return;
+    for (const offer of [...this.offers]) {
+      const verified = await post(socket, offer.token, '/verify', offer.worktrees[0]);
+      if (!verified) this.found = undefined;
+      if (!verified || verified.status === 503 || !this.offers.includes(offer)) return;
+      if (verified.status === 200) { offer.confirmed = true; return; }
+      if (verified.status === 403) this.refused(offer);
+    }
+  }
+
+  /** The agent refused this offer. One too old to still be waiting to be claimed has ended. */
+  private refused(offer: Offer) {
+    if (!this.options.kept) return;
+    const confirmed = offer.confirmed;
+    offer.confirmed = false;
+    const ended = this.age(offer) > HOST_READ_CONTROL_MS;
+    if (ended) {
+      this.offers = this.offers.filter(item => item !== offer);
+      this.persist();
+    }
+    if (ended || confirmed) this.notify();
+  }
+
+  /** Run by the timer. Saved offers are also expired, rechecked and recorded here. */
+  async tick() {
+    await this.refresh();
+    if (!this.options.kept || this.ticking || this.restoring || this.closed || !this.offers.length) return;
+    this.ticking = true;
+    try {
+      const live = this.offers.filter(offer => this.age(offer) < SAME_HOST_OFFLINE_WRITE_MS);
+      if (live.length !== this.offers.length) {
+        this.offers = live;
+        this.persist();
+        this.notify();
+      } else if (this.now() - this.savedAt >= HOST_WRITE_RENEW_MS) this.persist();
+      if (!this.offers.length || this.reachable) return;
+      const link = await this.options.localLink().catch(() => undefined);
+      if (this.link && (!link || link.id !== this.link.id || sha256Hex(link.proof) !== this.link.proof))
+        return void await this.forget();
+      const socket = await within(this.socketPath(), AbortSignal.timeout(patient.open));
+      if (!socket) return;
+      // A new socket is a new agent process, which holds none of the earlier grants.
+      const restarted = !!this.probed.ino && this.found?.ino !== this.probed.ino;
+      if (restarted) for (const offer of this.offers) offer.confirmed = false;
+      if (restarted || (!this.offers.some(offer => offer.confirmed) && this.now() - this.probed.at >= retryMs)) {
+        await this.confirm();
+        this.notify();
+      }
+    } finally { this.ticking = false; }
   }
 
   private ready() {
@@ -209,7 +379,8 @@ export class DesktopHostWrites {
     const link = await this.options.localLink();
     if (lifecycle.aborted || link?.id !== registration.link.id || link.proof !== registration.link.proof) return;
     const token = randomBytes(32).toString('hex');
-    const at = this.now();
+    const at = this.now(), since = this.uptime();
+    const features = this.options.current().view.presence?.runtime?.features;
     this.last = { key, at, ok: false };
     const response = await (this.options.fetch ?? fetch)(new URL(HOST_WRITE_CONTROL_PATH, this.options.apiUrl), {
       method: 'POST', redirect: 'error', signal: AbortSignal.any([lifecycle, AbortSignal.timeout(15_000)]),
@@ -222,7 +393,10 @@ export class DesktopHostWrites {
     if (lifecycle.aborted) return;
     if (response.status === 202) {
       this.last = { key, at, ok: true };
-      this.offers = [{ token, at, worktrees }, ...this.offers].slice(0, offerLimit);
+      this.offers = [{ token, at, age: 0, since, confirmed: false, worktrees }, ...this.offers].slice(0, offerLimit);
+      this.link = { id: link.id, proof: sha256Hex(link.proof) };
+      this.offeredFeatures = features;
+      this.persist();
     } else if (response.status < 500 && response.status !== 429) {
       // The service refused this Desktop. Keep no earlier grant from it.
       await this.forget();
@@ -249,12 +423,15 @@ export class DesktopHostWrites {
   }
 
   private live(target: HostWriteWorktree) {
-    return this.offers.filter(offer => offer.at + SAME_HOST_OFFLINE_WRITE_MS > this.now() &&
+    return this.offers.filter(offer => this.age(offer) < SAME_HOST_OFFLINE_WRITE_MS &&
       offer.worktrees.some(item => item.repoId === target.repoId && item.workerId === target.workerId));
   }
 
   /** Whether a send to this worktree could be tried without the relay. */
   covers(target: HostWriteWorktree) { return this.live(target).length > 0; }
+
+  /** Whether the agent has confirmed one of them, for a worktree Desktop only knows from this Mac. */
+  holds(target: HostWriteWorktree) { return this.live(target).some(offer => offer.confirmed); }
 
   /** A route the daemon on this Mac confirms right now, or none. None is not a refusal. */
   async route(target: HostWriteWorktree, limits = patient): Promise<HostWriteRoute | undefined> {
@@ -265,17 +442,22 @@ export class DesktopHostWrites {
     const deadline = AbortSignal.timeout(limits.open);
     const socket = await within(this.socketPath(), deadline);
     if (!socket) return;
-    for (const { token } of offers) {
+    for (const offer of offers) {
+      const { token } = offer;
       const verified = await post(socket, token, '/verify', target, deadline);
       if (lifecycle.aborted) return;
       // Nothing answered in time. The agent may have restarted, so look for its socket again.
       if (!verified) this.found = undefined;
       if (!verified || verified.status === 503) return;
-      const granted = verified?.status === 200 ? scopeSchema.safeParse(verified.body) : undefined;
+      if (verified.status === 403) this.refused(offer);
+      const granted = verified.status === 200 ? scopeSchema.safeParse(verified.body) : undefined;
       if (!granted?.success) continue;
       const { peer } = granted.data;
       const { view } = this.options.current();
       if (peer.accountId !== view.account?.id || peer.computerId !== view.localComputerId) return;
+      // Remembered so the timer notices a new agent process.
+      this.probed = { at: this.now(), ino: this.found?.ino ?? this.probed.ino };
+      if (!offer.confirmed) { offer.confirmed = true; this.notify(); }
       const exchange = async (path: '/send' | '/receipt', input: FrozenCodeSend): Promise<CodeSendReply> => {
         if (lifecycle.aborted) return unconfirmed;
         const { id, repoId, workerId, revision, body, digest } = input;

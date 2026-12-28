@@ -265,7 +265,7 @@ test('a Desktop restart while the agent is answering runs the message once', mac
   await f.send(f.workers[0]!);
   await until(() => f.starts.length === 1, 'the agent to take it');
   assert.equal((await f.saved()).length, 1);
-  f.restartDesktop();
+  await f.restartDesktop();
   release();
   await f.relayUp();
   await until(() => f.acceptedAt.size === 1, 'the restarted Desktop to confirm it', 15_000);

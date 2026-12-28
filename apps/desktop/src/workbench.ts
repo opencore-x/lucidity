@@ -66,7 +66,7 @@ export interface WorkbenchConnection {
   readonly client?: RoomClient;
   readonly hostReads?: Pick<SupervisedHostReads, 'read'>;
   readonly pairedLan?: Pick<DesktopPairedLan, 'history'>;
-  readonly hostWrites?: Pick<DesktopHostWrites, 'bind' | 'route' | 'covers'>;
+  readonly hostWrites?: Pick<DesktopHostWrites, 'bind' | 'route' | 'covers' | 'holds' | 'keeps' | 'features'>;
   readonly verifiedCodeWrites?: VerifiedCodeWriteProvider;
   ensureCapability?(request: DoctorRequest): void;
   doctorProgress?(id: string): DoctorProgress | undefined;
@@ -232,7 +232,13 @@ export class RemoteWorkbench {
     connection.hostWrites?.bind(() => [...this.entries.values()].flatMap(entry => {
       const { repoId, workerId } = entry.workspace;
       return repoId && workerId && this.takesSameMac(entry) ? [{ repoId, workerId }] : [];
-    }));
+    }), () => {
+      if (this.closed) return;
+      // Saved offers changed, which decides what can be sent while the relay is away.
+      if (!this.ready) for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery, 0);
+      this.publish();
+      this.followHere();
+    });
     this.poll = setInterval(() => {
       if (!visible() || !this.online || !this.ready || !this.activeId) return;
       void this.refreshAccounts('poll');
@@ -333,7 +339,7 @@ export class RemoteWorkbench {
       const view = this.project(entry);
       const { hiddenMessageIds, ...presentation } = view;
       const messages = hiddenMessageIds.size ? view.messages.filter(message => !hiddenMessageIds.has(message.id) || message.delivery) : view.messages;
-      if (!entry.local) approvals.push(...view.approvals);
+      if (!entry.local || this.coveredHere(entry)) approvals.push(...view.approvals);
       const account = this.exclusive(entry);
       const canQueue = this.canQueue(entry, view);
       const allowed = !account || account.state === 'ready';
@@ -376,17 +382,19 @@ export class RemoteWorkbench {
         activeTurnId: view.activeId,
         stopping: !!view.activeId && this.stops.has(view.activeId),
         canStopHere: this.actsHere(entry),
-        canPauseQueue: !!(((this.ready && control) || this.actsHere(entry)) && entry.workspace.writable && !this.archiving.has(entry) &&
+        canPauseQueue: !!(((this.ready && control) || this.actsHere(entry)) && this.changeable(entry) && !this.archiving.has(entry) &&
           this.features?.includes('queue-pause')),
-        canBatch: !!(((this.ready && control) || this.actsHere(entry)) && entry.workspace.writable && !this.archiving.has(entry) &&
+        canBatch: !!(((this.ready && control) || this.actsHere(entry)) && this.changeable(entry) && !this.archiving.has(entry) &&
           this.features?.includes('queue-batch')),
         canEditQueued: !!(this.ready && control && entry.workspace.writable &&
           connection.presence?.runtime?.features.includes('queue-draft')),
-        canSteerQueued: !!(allowed && ((this.ready && control) || this.actsHere(entry)) && entry.workspace.writable && this.steeringAvailable &&
+        canSteerQueued: !!(allowed && ((this.ready && control) || this.actsHere(entry)) && this.changeable(entry) && this.steeringAvailable &&
           view.activeId && !view.queueSteeringBlocked && !view.queueBlocked && !view.reviewRequestId),
         queueSteeringBlocked: view.queueSteeringBlocked,
         composerNotice: entry.local && !this.ready
-          ? 'Offline. Reading from this Mac. A draft waits here until you reconnect.'
+          ? this.coveredHere(entry)
+            ? 'Offline. Messages go straight to this Mac.'
+            : 'Offline. Reading from this Mac. A draft waits here until you reconnect.'
           : canQueue && !this.ready
           ? this.coveredHere(entry)
             ? 'Relay unreachable. Messages go straight to this Mac.'
@@ -604,6 +612,11 @@ export class RemoteWorkbench {
       for (const id of this.entries.keys()) if (!listed.has(id)) this.entries.delete(id);
       if (!this.activeId || !listed.has(this.activeId)) this.activeId = listed.values().next().value;
       this.publish();
+      // A saved message can only be sent from here when saved offers outlast a restart.
+      if (this.connection.hostWrites?.keeps) {
+        await this.restoreDeliveries();
+        for (const item of this.deliveries.values()) this.showDelivery(item);
+      }
       const active = this.activeId ? this.entries.get(this.activeId) : undefined;
       if (active && !active.loaded) await this.refreshHistory(active);
     } finally { this.discovering = false; }
@@ -935,18 +948,22 @@ export class RemoteWorkbench {
     for (const item of saved) {
       if (this.deliveries.has(item.request.id)) continue;
       this.deliveries.set(item.request.id, item);
-      const entry = this.entries.get(item.workspaceId);
-      if (!entry) continue;
-      entry.workspace.opened = true;
-      if (isShellDelivery(item)) { this.scheduleDelivery(item); continue; }
-      entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt, replyTo: item.request.replyTo, frames: [], terminated: false,
-        files: item.request.files, uploadedDocuments: item.uploadedDocuments, images: item.previewImages ?? item.request.images, imageOnly: item.request.imageOnly,
-        fileNames: [...(item.request.files?.map(file => file.name) ?? []), ...(item.uploadedDocuments?.map(file => file.name) ?? [])],
-        submittedWhileIdle: item.submittedWhileIdle ?? !item.request.afterRequestId, localDraft: true });
-      this.runOwners.set(item.request.id, entry);
-      this.scheduleDelivery(item);
+      this.showDelivery(item);
     }
     this.publish();
+  }
+  private showDelivery(item: StoredDelivery) {
+    const entry = this.entries.get(item.workspaceId);
+    if (!entry) return;
+    entry.workspace.opened = true;
+    if (isShellDelivery(item)) { this.scheduleDelivery(item); return; }
+    if (!entry.runs.has(item.request.id)) entry.runs.set(item.request.id, { requestId: item.request.id, prompt: item.request.prompt,
+      replyTo: item.request.replyTo, frames: [], terminated: false,
+      files: item.request.files, uploadedDocuments: item.uploadedDocuments, images: item.previewImages ?? item.request.images, imageOnly: item.request.imageOnly,
+      fileNames: [...(item.request.files?.map(file => file.name) ?? []), ...(item.uploadedDocuments?.map(file => file.name) ?? [])],
+      submittedWhileIdle: item.submittedWhileIdle ?? !item.request.afterRequestId, localDraft: true });
+    this.runOwners.set(item.request.id, entry);
+    this.scheduleDelivery(item);
   }
   private scheduleDelivery(item: StoredDelivery, delay?: number) {
     const id = item.request.id;
@@ -1007,6 +1024,8 @@ export class RemoteWorkbench {
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     if (this.earlierDelivery(item)) { this.scheduleDelivery(item); return; }
     if (!this.ready) return this.deliverDirect(item, entry);
+    // Still the row read from this Mac. The computer's own list replaces it shortly.
+    if (entry.local) { this.scheduleDelivery(item); return; }
     const account = this.exclusive(entry);
     // Do not upload or spend delivery retries while waiting for a fresh route.
     if (checkingAccountRoute(account)) return this.awaitRoute(id);
@@ -1147,11 +1166,16 @@ export class RemoteWorkbench {
       this.publish();
     }
   }
-  /** A writable worktree the computer itself listed, with no account lock. Never Main. */
+  /** A writable worktree with no account lock. Never Main. One Desktop only knows from this Mac
+   * counts once the agent has confirmed a saved offer for it. */
   private takesSameMac(entry: Conversation) {
-    return !entry.local && !!entry.workspace.workerId && entry.workspace.mode !== 'in-place' && !!entry.workspace.writable &&
-      !this.archiving.has(entry) && !this.exclusive(entry);
+    const { repoId, workerId, mode, writable } = entry.workspace;
+    if (!repoId || !workerId || mode === 'in-place' || this.archiving.has(entry) || this.exclusive(entry)) return false;
+    return entry.local ? !!this.connection.hostWrites?.holds({ repoId, workerId }) : !!writable;
   }
+  private changeable(entry: Conversation) { return !!entry.workspace.writable || (!!entry.local && this.takesSameMac(entry)); }
+  /** What the computer could do: as last heard, or as saved with the offers. */
+  private get remembered() { return this.knownFeatures ?? this.connection.hostWrites?.features; }
   private coveredHere(entry: Conversation) {
     const { repoId, workerId } = entry.workspace;
     return !!repoId && !!workerId && this.takesSameMac(entry) && !!this.connection.hostWrites?.covers({ repoId, workerId });
@@ -1507,7 +1531,7 @@ export class RemoteWorkbench {
     if (this.ready && (!account || this.connection.view.presence?.readOnly !== false)) return false;
     if (account && !this.recheckingOrdinary(entry, account)) return false;
     return !this.closed && !!this.identity && this.connection.view.auth === 'signed-in' &&
-      !!this.knownFeatures?.includes('durable-delivery') && entry.loaded && !!entry.workspace.writable &&
+      !!this.remembered?.includes('durable-delivery') && entry.loaded && this.changeable(entry) &&
       !entry.workspace.preparing && !this.archiving.has(entry) && !this.sending.has(entry) &&
       !entry.providerChoice && !view.reviewRequestId;
   }
@@ -1547,10 +1571,10 @@ export class RemoteWorkbench {
   }
   private requireWritableCheckout(entry: Conversation): void {
     if (this.archiving.has(entry)) throw new Error('This worktree is being archived.');
-    if (!entry.workspace.writable) throw new Error('This checkout is unavailable for changes. Create a worktree or enable Main checkout coding on your computer.');
+    if (!this.changeable(entry)) throw new Error('This checkout is unavailable for changes. Create a worktree or enable Main checkout coding on your computer.');
   }
   /** What the computer can do, remembered from before a dropped relay link. */
-  private get features() { return this.connection.view.presence?.runtime?.features ?? this.knownFeatures; }
+  private get features() { return this.connection.view.presence?.runtime?.features ?? this.remembered; }
   private get steeringAvailable(): boolean {
     const features = this.features;
     return !!(features?.includes('queue-control') && features.includes('steer'));
@@ -1802,7 +1826,8 @@ export class RemoteWorkbench {
         this.archiveAttempts.delete(entry); this.archiving.delete(entry);
       }
     }
-    for (const [id, entry] of this.entries) if (entry.local) this.entries.delete(id);
+    const local = new Set<string>();
+    for (const [id, entry] of this.entries) if (entry.local) { this.entries.delete(id); local.add(id); }
     const retained = new Set<string>();
     const checkoutRevisions = new Map(saved.checkoutRevisions?.map(({ repoId, revision }) => [repoId, revision]));
     const roles = new Map(saved.orchestration?.map(role => [this.workspaceId(role.repoId, role.workerId), role]));
@@ -1847,6 +1872,8 @@ export class RemoteWorkbench {
       const repo = this.repos.find((r) => r.id === worker.repoId);
       if (repo && worker.state !== 'archived') add(repo, worker);
     }
+    // A message still waiting from the offline view moves to the computer's own row.
+    for (const item of this.deliveries.values()) if (local.has(item.workspaceId)) this.showDelivery(item);
     for (const post of saved.automationPosts ?? []) {
       const entry = this.entries.get(this.workspaceId(post.repoId, post.workerId));
       if (!entry || entry.automationPost === post.runId) continue;
@@ -2348,10 +2375,10 @@ export class RemoteWorkbench {
       if (!this.ready || !entry.loaded) throw new Error('Wait for the saved conversation to reconnect before sending.');
     }
     const supports = (feature: string) =>
-      !!(queue ? this.knownFeatures : this.connection.view.presence?.runtime?.features)?.includes(feature);
+      !!(queue ? this.remembered : this.connection.view.presence?.runtime?.features)?.includes(feature);
     const replyTo = CodeRequestSchema.shape.replyTo.parse(replyInput);
     // With the relay away, the agent on this Mac checks the tagged message when the turn runs.
-    const directReply = !!replyTo && queue && !this.ready && this.coveredHere(entry) && !!this.knownFeatures?.includes('message-replies');
+    const directReply = !!replyTo && queue && !this.ready && this.coveredHere(entry) && !!this.remembered?.includes('message-replies');
     if (replyTo) {
       if (queue && !directReply) throw new Error('Tagged messages need your computer. Remove the tag, or send when it is back.');
       if (!directReply) this.requireMessageReplies();

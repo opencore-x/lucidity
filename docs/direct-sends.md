@@ -20,6 +20,14 @@ The door takes a queued message for a worktree with its images, files, reply tag
 
 With `LUCIDITY_DESKTOP_HOST_WRITES=1`, a queued text message for a worktree goes to the agent on this Mac first, relay up or down. The relay takes it instead when this Desktop does not hold control (its send is what takes control back), when no grant covers the worktree, or when the agent does not answer. With the relay up the attempt gets 200 ms to find the agent and 1 s to be answered, and anything that may have left is checked by receipt over the relay before it is sent again. Only a `denied` reply is a refusal: the message stays saved with Retry, and is not moved to the relay by itself. A 403 means the grant ended before anything was judged.
 
+## After Desktop is reopened
+
+Desktop holds its offers in memory, so quitting it ends them. `LUCIDITY_DESKTOP_KEEP_HOST_WRITES=1`, on top of `LUCIDITY_DESKTOP_HOST_WRITES=1`, also saves them in `host-write.enc` in Desktop's data folder, encrypted with Electron safeStorage as the sign-in is. With it off nothing is written and an earlier file is removed at startup. If safeStorage is unavailable or the file can't be read, the file is removed. There is no plain copy.
+
+A saved offer ends when it would have anyway, 24 hours after it was first made. A restart doesn't extend that. A clock set more than a minute behind the last save drops it, and its age also counts from how long the Mac has been up. Offers are tied to the sign-in, the Desktop build, this Mac's pairing and the agent's version and protocol. Sign-out, another account, unpairing or pairing again, a refusal and expiry remove them. A file that expires while Desktop is closed is removed at the next start.
+
+The agent is still the judge and keeps its grants in memory only, so restarting the agent or the Mac while offline ends sending, and nothing Desktop saved brings it back. After reopening, Desktop asks the agent whether it still holds an offer before it says messages go straight to this Mac. Listing the chats after a cold start still needs same-Mac offline reads.
+
 ## Live output
 
 While the relay is down, Desktop reads the output of unfinished turns from the agent with `/output` on the same socket: up to 16 turns of one granted worktree, each from the last frame Desktop has. It only reads frames the agent saved, so it runs nothing and can be repeated. It asks every 200 ms while frames arrive, slowing to 2 s when the turn is quiet and 5 s when the agent does not answer, and schedules nothing when no turn is unfinished. A turn started elsewhere (another agent, an automation) shows up when the conversation's history is read, and queue changes arrive as frames of the turns Desktop follows.
