@@ -204,10 +204,13 @@ public class AndroidHttpsFixture {
 
     try (Socket socket = new Socket()) {
       try {
+        boolean write = args.length > 5 && args[5].equals("write");
+        String body = write ? "{\"kind\":\"paired-lan-send\",\"message\":\"" + "x".repeat(20_000) + "\"}"
+            : "{\"kind\":\"paired-lan-probe\"}";
         var reply = PairedLanHttps.post(socket, PairedLanHttps.localAddress("127.0.0.1"), args[2],
-            Integer.parseInt(args[3]), 250, "{\"kind\":\"paired-lan-probe\"}".getBytes(),
+            Integer.parseInt(args[3]), 250, body.getBytes(),
             client, load(fixture.resolve("phone.pem")), root, peer,
-            () -> enrolled.current().getAsBoolean() && !Files.exists(fixture.resolve("withdrawn")));
+            () -> enrolled.current().getAsBoolean() && !Files.exists(fixture.resolve("withdrawn")), write);
         System.out.println(reply.status + " " + reply.body);
       } catch (PairedLanHttps.Failure failure) {
         System.out.println(failure.code);
