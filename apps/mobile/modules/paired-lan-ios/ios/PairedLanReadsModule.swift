@@ -174,7 +174,10 @@ public final class PairedLanReadsModule: Module {
     guard let enrolled = selection(handle, hostname), port == enrolled.record.port,
           enrolled.record.matchesBody(body),
           let discovery = discoveries[handle], discovery.selected === enrolled, discovery.expiresAt > .now(),
-          discovery.addresses.contains(address), let credential = enrollment.load(enrolled) else { reject(promise, .denied); return }
+          discovery.addresses.contains(address), let credential = enrollment.load(enrolled) else {
+      reject(promise, PairedLanEnvelope.localFailure(body))
+      return
+    }
     let read = PairedLanHTTPS(queue: queue, credential: credential, current: { [weak self] in
       guard let self else { return false }
       return !self.stopped && handle == self.token && self.enrollment.isCurrent(enrolled)

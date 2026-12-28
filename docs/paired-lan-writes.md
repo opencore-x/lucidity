@@ -79,6 +79,6 @@ Wi-Fi first while a grant is ready, the relay when nothing could have been sent:
 
 ## What the clients still need
 
-- iPhone and Mac: `PairedLanHTTPS` refuses anything but reads today, so it needs the two new kinds and the larger limit. Desktop's helper is compiled from the same file.
+- iPhone and Mac: the shared Swift transport posts the two kinds to the write path, and Desktop's helper is compiled from the same file. For them `LAN_DENIED` only ever means the peer refused. A lease or selection lost on the device is `LAN_FAILED`, which is uncertain and settled by receipt. `LAN_UNREACHABLE` and `LAN_PERMISSION_DENIED` sent nothing.
 - Android: the same in its native transport.
 - Desktop, iPhone and Android: a `lan` `VerifiedCodeWriteProvider` whose grant is ready only while the applied lease lists that Worker.

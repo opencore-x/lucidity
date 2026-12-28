@@ -62,21 +62,32 @@ try {
   run(enrollments, [directory]);
   const read = name => readFileSync(join(directory, name));
   const settings = name => ({ key: read(name + '.key'), cert: read(name + '.pem'), ca: read('ca.pem'), minVersion: 'TLSv1.3' });
+  const bodies = {
+    send: JSON.stringify({ kind: 'paired-lan-send', binding: {}, message: { body: 'x'.repeat(64 * 1024) } }),
+    receipt: JSON.stringify({ kind: 'paired-lan-receipt', binding: {}, message: {} }),
+    'send-too-large': JSON.stringify({ kind: 'paired-lan-send', binding: {}, message: { body: 'x'.repeat(256 * 1024) } }),
+    'probe-too-large': JSON.stringify({ kind: 'paired-lan-probe' }) + ' '.repeat(16 * 1024),
+  };
+  for (const [name, body] of Object.entries(bodies)) writeFileSync(join(directory, name), body);
+  let received;
+  let status = 200;
   let reads = 0;
   let withdraw = false;
   let expireCertificate = false;
   const handler = async (req, res) => {
     reads++;
     assert.equal(req.method, 'POST');
-    assert.equal(req.url, '/v1/paired-reads');
-    for await (const _chunk of req) { /* consume the complete request */ }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received = { path: req.url, body: Buffer.concat(chunks).toString('utf8') };
     if (withdraw) writeFileSync(join(directory, 'withdrawn'), '');
     if (expireCertificate) writeFileSync(join(directory, 'certificate-expired'), '');
-    res.writeHead(200, { 'Content-Length': 2, Connection: 'close' });
+    res.writeHead(status, { 'Content-Length': 2, Connection: 'close' });
     res.end('{}');
   };
-  const probe = async (port, mode = 'normal', expected = 'host', hostname = 'fixture.local') => {
-    const result = await promisify(execFile)(executable, [directory, String(port), hostname, expected, mode], { timeout: 10000 });
+  const probe = async (port, mode = 'normal', expected = 'host', hostname = 'fixture.local', body) => {
+    const result = await promisify(execFile)(executable, [directory, String(port), hostname, expected, mode,
+      ...(body ? [body] : [])], { timeout: 10000 });
     return result.stdout.trim();
   };
 
@@ -93,6 +104,35 @@ try {
   assert.equal(await probe(port, 'locked'), 'LAN_UNREACHABLE', 'a key that cannot sign is not a refusal');
   assert.equal(await probe(port, 'locked', 'rotated'), 'LAN_DENIED', 'a wrong server stays refused while locked');
   assert.equal(reads, 1);
+  assert.equal(received.path, '/v1/paired-reads');
+
+  const post = (body, mode = 'normal', expected = 'host') => probe(port, mode, expected, 'fixture.local', body);
+  for (const kind of ['send', 'receipt']) {
+    assert.equal(await post(kind), '200 {}');
+    assert.deepEqual(received, { path: '/v1/paired-writes', body: bodies[kind] });
+  }
+  status = 403;
+  assert.equal(await post('send'), '403', 'the peer\'s refusal reaches the caller as its status');
+  status = 200;
+  // Nothing leaves the device for these, and a write never reports that as the peer refusing.
+  const before = reads;
+  assert.equal(await post('send-too-large'), 'LAN_DENIED');
+  assert.equal(await post('probe-too-large'), 'LAN_DENIED');
+  assert.equal(await post('send', 'expired'), 'LAN_FAILED');
+  assert.equal(await post('send', 'wrong-client'), 'LAN_FAILED');
+  assert.equal(await post('send', 'locked'), 'LAN_UNREACHABLE');
+  assert.equal(await post('send', 'normal', 'rotated'), 'LAN_DENIED', 'a wrong server is a refusal for a send too');
+  assert.equal(reads, before);
+  withdraw = true;
+  assert.equal(await post('send'), 'LAN_FAILED', 'withdrawal during a send leaves it uncertain');
+  rmSync(join(directory, 'withdrawn'));
+  withdraw = false;
+  expireCertificate = true;
+  assert.equal(await post('receipt'), 'LAN_FAILED');
+  rmSync(join(directory, 'certificate-expired'));
+  expireCertificate = false;
+  reads = 1;
+
   listener.setSecureContext(settings('rotated'));
   assert.equal(await probe(port), 'LAN_DENIED');
   assert.equal(await probe(port, 'normal', 'rotated'), '200 {}');
@@ -117,7 +157,7 @@ try {
   assert.equal(await probe(port, 'cancel'), 'LAN_FAILED');
   assert.ok(Date.now() - cancelling < 5000, 'cancellation must stop the stalled connection before the TLS watchdog');
   assert.equal(accepted, 2);
-  console.log('Apple enrollment checks and Network.framework loopback passed: certificate validity during lookup and reply, legacy date extraction, mutual TLS, denial, cancellation, rotation and withdrawal.');
+  console.log('Apple enrollment checks and Network.framework loopback passed: certificate validity during lookup and reply, legacy date extraction, mutual TLS, denial, cancellation, rotation, withdrawal and sends.');
 } finally {
   if (listener) await close();
   rmSync(directory, { recursive: true, force: true });

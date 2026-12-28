@@ -64,15 +64,8 @@ final class PairedLanAppleRecord {
   }
 
   func matchesBody(_ body: String) -> Bool {
-    guard body.utf8.count <= 16 * 1024,
-          let envelope = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] else { return false }
-    switch envelope["kind"] as? String {
-    case "paired-lan-probe": return scope.matches(envelope["scope"] as? [String: Any])
-    case "paired-lan-read":
-      let binding = envelope["binding"] as? [String: Any]
-      return scope.matches(binding?["scope"] as? [String: Any])
-    default: return false
-    }
+    guard let envelope = PairedLanEnvelope(Data(body.utf8)) else { return false }
+    return scope.matches(envelope.scope)
   }
 }
 

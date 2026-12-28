@@ -65,6 +65,14 @@ struct IOSLoopbackFixture {
     precondition(!lookup.isCurrent(second) && lookup.load(second) == nil)
     precondition(trusted.matchesBody(#"{"kind":"paired-lan-probe","scope":{"accountId":"account","deviceId":"device","computerId":"computer","protocol":1}}"#))
     precondition(!trusted.matchesBody(#"{"kind":"paired-lan-read","binding":{"scope":{"accountId":"account","deviceId":"other","computerId":"computer","protocol":1}}}"#))
+    for kind in ["paired-lan-send", "paired-lan-receipt"] {
+      let write = { (device: String, padding: Int) in
+        #"{"kind":""# + kind + #"","message":{},"binding":{"scope":{"accountId":"account","deviceId":""# + device +
+          #"","computerId":"computer","protocol":1}}}"# + String(repeating: " ", count: padding)
+      }
+      precondition(trusted.matchesBody(write("device", 64 * 1024)) && !trusted.matchesBody(write("other", 0)))
+      precondition(!trusted.matchesBody(write("device", 256 * 1024)))
+    }
 
     let der = SecCertificateCopyData(leaf) as Data
     let legacy = PairedLanCertificateValidity(der: der)!
@@ -125,6 +133,7 @@ struct IOSLoopbackFixture {
       serverCertificate: enrolled.credential.serverCertificate, anchor: enrolled.credential.anchor,
       expiresAt: Date().addingTimeInterval(args[5] == "expired" ? -1 : 20))
 
+    let body = args.count > 6 ? String(decoding: try data(args[6]), as: UTF8.self) : "{\"kind\":\"paired-lan-probe\"}"
     let done = DispatchSemaphore(value: 0)
     let queue = DispatchQueue(label: "fixture")
     let request = PairedLanHTTPS(queue: queue, credential: fixture, current: {
@@ -137,7 +146,7 @@ struct IOSLoopbackFixture {
       done.signal()
     }
     queue.async {
-      request.post(address: "127.0.0.1", body: "{\"kind\":\"paired-lan-probe\"}", budget: 250)
+      request.post(address: "127.0.0.1", body: body, budget: 250)
       if args[5] == "cancel" { queue.asyncAfter(deadline: .now() + .milliseconds(500)) { request.cancel() } }
     }
     if done.wait(timeout: .now() + .seconds(8)) != .success { exit(1) }
