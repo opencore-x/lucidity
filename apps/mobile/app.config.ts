@@ -35,6 +35,7 @@ const iCloudVaultEnabled = process.env.LUCIDITY_ICLOUD_VAULT === '1';
 // container (so a dev build can't touch the real app's data). The project name stays Lucidity, so
 // both variants share one ios/ project and the release scripts' paths.
 const devVariant = APP_ENV !== 'production';
+const productionDisplayName = 'Lucidity Build';
 const syncAcceptance = process.env.LUCIDITY_SYNC_ACCEPTANCE === '1';
 if (syncAcceptance && (
   !devVariant ||
@@ -172,7 +173,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     infoPlist: {
       // The home-screen name. `name` stays Lucidity because it also names the Xcode project.
-      CFBundleDisplayName: devVariant ? 'Lucidity Dev' : 'Lucidity',
+      CFBundleDisplayName: devVariant ? 'Lucidity Dev' : productionDisplayName,
       // iOS shows this at the first local network request, which paired LAN reads make only when switched on.
       NSLocalNetworkUsageDescription: 'Lucidity reads your conversations directly from your Mac when the internet is down.',
       // iPhone stays portrait (the top-level `orientation: 'portrait'`), but iPad gets all four so
@@ -208,6 +209,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     'expo-router',
+    ...(!devVariant ? [['./plugins/withAndroidAppName', productionDisplayName] as [string, string]] : []),
     // Store profiles enable iCloud on iOS and retain local storage on Android.
     // This is a build-time rollout switch, not a user provider picker.
     ...(iCloudVaultEnabled ? [iCloudVaultPlugin] : []),
@@ -268,7 +270,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // ActivityIndicator in the app was spinning in. See the plugin.
     './plugins/withAndroidAccent',
     './plugins/withAppIntents',
-    './plugins/withWatchCapture',
+    ['./plugins/withWatchCapture', { displayName: devVariant ? 'Lucidity' : productionDisplayName }],
     './plugins/withCodingActivity',
     // Attach photos to Lucid (#157): library + camera permission strings for the composer
     // attach button. Downscaling/paste use expo-image-manipulator/expo-clipboard (no plugin).
