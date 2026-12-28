@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-If you discover a security issue in Lucidity, please report it privately so it can be triaged before public disclosure.
+If you discover a security issue in Lucidity Build, please report it privately so it can be triaged before public disclosure.
 
 **Email:** ankit@sejw.al
 
@@ -10,8 +10,10 @@ Please include:
 
 - A description of the issue and its potential impact
 - Steps to reproduce, or a proof of concept if you have one
-- The affected component (e.g., `apps/api`, `packages/mcp-server`, mobile app)
+- The affected component and version, if known
 - Your contact info if you're open to follow-up questions
+
+Redact credentials and personal data from logs and screenshots before sending them.
 
 You should expect an initial response within a few days. Critical issues will be prioritized.
 
@@ -20,6 +22,8 @@ You should expect an initial response within a few days. Critical issues will be
 In scope:
 
 - The Hono API (`apps/api`)
+- The desktop app (`apps/desktop`)
+- The local daemon (`apps/daemon`) and agent runtime (`packages/runtime`)
 - The MCP server (`packages/mcp-server`)
 - The mobile app (`apps/mobile`)
 - The web app (`apps/web`)
