@@ -183,7 +183,7 @@ export class RemoteWorkbench {
   private entries = new Map<string, Conversation>();
   private runOwners = new Map<string, Conversation>();
   private receipts = new Map<string, Receipt>();
-  private stops = new Map<string, { promise: Promise<void>; finish(error?: Error): void }>();
+  private stops = new Map<string, { entry: Conversation; promise: Promise<void>; finish(error?: Error): void }>();
   private deliveries = new Map<string, StoredDelivery>();
   private savingDeliveries = new Set<string>();
   private deliveryBusy = new Set<string>();
@@ -531,7 +531,10 @@ export class RemoteWorkbench {
       this.modelCatalogs.clear();
     }
     if (!ready || view.presence?.readOnly !== false) {
-      for (const stop of this.stops.values()) stop.finish(new Error('Stop could not be confirmed. Reconnect and take control before trying again.'));
+      for (const stop of this.stops.values()) {
+        if (!ready && this.coveredHere(stop.entry)) continue;
+        stop.finish(new Error('Stop could not be confirmed. Reconnect and take control before trying again.'));
+      }
     }
     if (cameOnline) this.routeFailures = 0;
     if (!ready) {
@@ -2327,7 +2330,7 @@ export class RemoteWorkbench {
     };
     // Retry only this turn. A lost cancellation or terminal frame must never stop its successor.
     const timer = setInterval(send, 1000);
-    this.stops.set(targetId, { promise, finish });
+    this.stops.set(targetId, { entry, promise, finish });
     this.publish(); send();
     return promise;
   }
