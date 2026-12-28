@@ -30,6 +30,9 @@ export type OfflineConversationSource = {
   list(): OfflineConversation[] | Promise<OfflineConversation[]>;
   /** Nothing for an archived, removed or unknown conversation. */
   find(target: Pick<OfflineHistoryScope, 'repoId' | 'workerId'>): OfflineHistoryScope | undefined;
+  /** What a read of something no longer current throws, where a plain denial would be taken as a
+   * refusal of the whole lease. */
+  gone?(): OfflineReadDenied;
 };
 export type OfflineReadLease = OfflineReadPeer & {
   id: string;
@@ -38,7 +41,7 @@ export type OfflineReadLease = OfflineReadPeer & {
   settings?: true;
   /** Paired LAN: the one conversation revision that was granted. */
   history?: OfflineHistoryScope;
-  /** Same Mac only, and honoured only by a reader that was given a conversation source. */
+  /** Every current conversation, honoured only by a reader that was given a conversation source. */
   conversations?: true;
 };
 export type OfflineReadSession = { peer: OfflineReadPeer; lease: OfflineReadLease; compatible: boolean };
@@ -96,6 +99,8 @@ export class ScopedComputerReads {
       const { command } = request;
       const workerId = 'workerId' in command ? command.workerId : undefined;
       const scope = conversations ? conversations.find({ repoId: command.repoId, workerId }) : lease.history;
+      if (conversations && (!scope || (command.revision !== undefined && command.revision !== scope.revision)))
+        throw conversations.gone?.() ?? new OfflineReadDenied();
       if (!scope || !revision.safeParse(scope.revision).success || command.repoId !== scope.repoId ||
           workerId !== scope.workerId || (command.revision !== undefined && command.revision !== scope.revision))
         throw new OfflineReadDenied();
@@ -114,9 +119,9 @@ export class ScopedComputerReads {
         after.issuedAt !== lease.issuedAt || after.expiresAt !== lease.expiresAt ||
         (request.kind !== 'getConfig' && (after.conversations !== lease.conversations ||
           after.history?.repoId !== lease.history?.repoId ||
-          after.history?.workerId !== lease.history?.workerId || after.history?.revision !== lease.history?.revision)) ||
-        granted()?.revision !== target?.revision)
+          after.history?.workerId !== lease.history?.workerId || after.history?.revision !== lease.history?.revision)))
       throw new OfflineReadDenied();
+    if (granted()?.revision !== target?.revision) throw conversations?.gone?.() ?? new OfflineReadDenied();
     if (result.kind === 'workspaces') {
       const { snapshot } = result;
       if (!target) throw new OfflineReadDenied();

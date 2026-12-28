@@ -3,11 +3,12 @@ import { X509Certificate } from 'node:crypto';
 import {
   LanEndpoint, LanEnrollment, LanRequest, LanPeer, LanPair as LanPairSchema, PAIRED_LAN_CONTROL_REQUEST_BYTES,
   PAIRED_LAN_CLOCK_SKEW_MS, PAIRED_LAN_ENROLLMENT_WINDOW_MS, PAIRED_LAN_LEASE_MS,
-  pairedLanLeaseLive, sameLanRead, type LanPair,
+  pairedLanLeaseLive, sameLanRead, type LanPair, type LanReadGrant,
 } from '@lucidity/shared/paired-lan-enrollment';
 import { pairedLanControlClient, type LanControlIdentity } from '@lucidity/shared/paired-lan-control-client';
 import { startPairedLanReads, type VerifiedPairedLanGrant } from '../pairedLanReadLifecycle.js';
 import type { DirectGrant, DirectWriteDoor } from '../room/directWriteDoor.js';
+import { OfflineReadMoved, type OfflineConversationSource } from '../scopedReads.js';
 import { lanClientKey, pairedLanIssuer } from './certificates.js';
 import { PairedLanLeaseStore } from './leaseStore.js';
 
@@ -33,6 +34,9 @@ type Options = {
   authorize(pair: LanPair, read: LanEnrollment['lease']['read']): number | undefined;
   /** Present only while Wi-Fi sending is switched on. */
   writes?: Pick<DirectWriteDoor, 'holder' | 'send' | 'receipt'>;
+  /** Present only while a device that asks may be given every current conversation. Without it the
+   * leases that were given that are over too. */
+  conversations?: Pick<OfflineConversationSource, 'list' | 'find'>;
   issue: ReturnType<typeof pairedLanIssuer>;
   fetch?: typeof fetch;
   now?: () => number;
@@ -91,10 +95,15 @@ export function pairedLanEnrollment(options: Options) {
   /** By lease. Held only in memory, so a restart or a new listener ends sending, and the saved journal
    * stays readable by an agent without Wi-Fi writes. */
   const sends = new Map<string, Pick<DirectGrant, 'deviceId' | 'pairingGeneration' | 'controllerGeneration' | 'worktrees'>>();
-  /** The enrollment as the client gets it, naming what it may send to. */
+  const every = ({ settings }: LanReadGrant): LanReadGrant => ({ ...(settings ? { settings } : {}), conversations: true });
+  /** What a lease reads. The journal holds what it would read if it covered one conversation. */
+  const readOf = (lease: LanEnrollment['lease']): LanReadGrant => options.store.coversConversations(lease.id)
+    ? every(lease.read) : lease.read;
+  /** The enrollment as the client gets it, naming what it may read and send to. */
   const issued = (enrollment: LanEnrollment) => {
-    const found = sends.get(enrollment.lease.id);
-    return found ? { ...enrollment, lease: { ...enrollment.lease, write: { worktrees: [...found.worktrees] } } } : enrollment;
+    const lease = { ...enrollment.lease, read: readOf(enrollment.lease) };
+    const found = sends.get(lease.id);
+    return { ...enrollment, lease: found ? { ...lease, write: { worktrees: [...found.worktrees] } } : lease };
   };
 
   function grant(fingerprint256: string): VerifiedPairedLanGrant | undefined {
@@ -103,15 +112,17 @@ export function pairedLanEnrollment(options: Options) {
     const entry = options.store.records().find(value => value.fingerprint256 === fingerprint256);
     if (!entry) return;
     const { pair, lease, endpoint, server } = entry.enrollment;
+    if (options.store.coversConversations(lease.id) && !options.conversations) return;
+    const read = readOf(lease);
     if (!matches(runtime, pair) || server !== runtime.serverCertificate || endpoint.hostname !== runtime.endpoint.hostname || endpoint.port !== runtime.endpoint.port ||
         endpoint.serviceName !== runtime.endpoint.serviceName ||
         lease.issuedAt > now() + PAIRED_LAN_CLOCK_SKEW_MS || lease.expiresAt - lease.issuedAt > PAIRED_LAN_LEASE_MS ||
         !pairedLanLeaseLive(lease, now()) ||
         // A policy deadline counted from now must not refuse a lease because the clock stepped back a little.
-        !((options.authorize(pair, lease.read) ?? 0) + PAIRED_LAN_CLOCK_SKEW_MS >= lease.expiresAt)) return;
+        !((options.authorize(pair, read) ?? 0) + PAIRED_LAN_CLOCK_SKEW_MS >= lease.expiresAt)) return;
     return { fingerprint256: entry.fingerprint256, daemonRelease: pair.daemonRelease,
-      peer: { ...pair.peer }, lease: { ...pair.peer, settings: lease.read.settings,
-      history: lease.read.history && { ...lease.read.history }, id: lease.id, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt } };
+      peer: { ...pair.peer }, lease: { ...pair.peer, settings: read.settings, conversations: read.conversations,
+      history: read.history && { ...read.history }, id: lease.id, issuedAt: lease.issuedAt, expiresAt: lease.expiresAt } };
   }
 
   function writeGrant(fingerprint256: string): DirectGrant | undefined {
@@ -122,7 +133,8 @@ export function pairedLanEnrollment(options: Options) {
     return { ...found, accountId, computerId, protocol, version: read.daemonRelease, expiresAt: read.lease.expiresAt };
   }
 
-  async function startReads(reads: Omit<Parameters<typeof startPairedLanReads>[0], 'authority' | 'signal' | 'now' | 'writes'>) {
+  async function startReads(reads: Omit<Parameters<typeof startPairedLanReads>[0], 'authority' | 'signal' | 'now' | 'writes' | 'sources'> &
+    { sources: Pick<Parameters<typeof startPairedLanReads>[0]['sources'], 'config' | 'history'> }) {
     const live = current();
     if (!reads.enabled || !reads.identity || !live) return;
     if (new X509Certificate(reads.identity.cert).raw.toString('base64') !== live.serverCertificate ||
@@ -137,6 +149,9 @@ export function pairedLanEnrollment(options: Options) {
       }
     };
     const listener = await startPairedLanReads({ ...reads, signal: options.signal, now, writes: options.writes,
+      // A read of something no longer current must not look like a refusal of the whole lease.
+      sources: { ...reads.sources, conversations: options.conversations &&
+        { ...options.conversations, gone: () => new OfflineReadMoved() } },
       authority: { runtime, grant: fingerprint => bound ? grant(fingerprint) : undefined,
         write: fingerprint => bound ? writeGrant(fingerprint) : undefined } });
     if (listener) {
@@ -180,8 +195,9 @@ export function pairedLanEnrollment(options: Options) {
           entry.deviceRecord === pair.deviceRecord && entry.generation === pair.generation)));
       }
       if (incomplete || !latest()) return;
-      // Only an agent that says it can read a write offer is sent one.
-      const pending = await call(identity, options.writes ? '/pending?write=1' : '/pending', 'GET', signal);
+      // Only an agent that says it can read a write offer, or one for every conversation, is sent one.
+      const able = [...(options.writes ? ['write=1'] : []), ...(options.conversations ? ['conversations=1'] : [])];
+      const pending = await call(identity, able.length ? '/pending?' + able.join('&') : '/pending', 'GET', signal);
       if (!latest() || pending.status !== 200) return;
       const request = LanRequest.parse(await pending.json());
       const { pair, offer, issuedAt, deadline, id } = request;
@@ -197,13 +213,16 @@ export function pairedLanEnrollment(options: Options) {
         read = { settings: true };
         allowedUntil = options.authorize(pair, read);
       }
+      const broad = !!options.conversations && !!offer.conversations;
+      const granted = broad ? every(offer.read) : read;
+      if (broad) allowedUntil = options.authorize(pair, granted);
       if (!lanClientKey(request) || !allowedUntil || allowedUntil <= now()) {
         await call(identity, resultPath, 'DELETE', signal);
         return;
       }
       const saved = options.store.records().find(entry => entry.enrollment.lease.id === id);
       if (saved) {
-        if (grant(saved.fingerprint256) && sameLanRead(saved.enrollment.lease.read, read))
+        if (grant(saved.fingerprint256) && sameLanRead(readOf(saved.enrollment.lease), granted))
           await call(identity, resultPath + '/result', 'PUT', signal, issued(saved.enrollment));
         return;
       }
@@ -211,11 +230,12 @@ export function pairedLanEnrollment(options: Options) {
       if (!certs || !valid() || certs.server !== runtime.serverCertificate || certs.validFrom > now()) return;
       const expiresAt = Math.min(issuedAt + PAIRED_LAN_LEASE_MS, allowedUntil, certs.validTo);
       const live = () => valid() && pairedLanLeaseLive({ id, issuedAt, expiresAt }, now()) &&
-        (options.authorize(pair, read) ?? 0) >= expiresAt;
+        (options.authorize(pair, granted) ?? 0) >= expiresAt;
       const enrollment = LanEnrollment.parse({ pair, endpoint: runtime.endpoint,
         anchor: certs.anchor, client: certs.client, server: certs.server,
         lease: { id, issuedAt, expiresAt, read } });
-      if (!live() || !await options.store.install({ enrollment, fingerprint256: certs.fingerprint256 }, now(), live) || !live()) return;
+      if (!live() || !await options.store.install({ enrollment, fingerprint256: certs.fingerprint256 }, now(), live, broad) ||
+          !live()) return;
       const kept = new Set(options.store.records().map(entry => entry.enrollment.lease.id));
       for (const lease of sends.keys()) if (!kept.has(lease)) sends.delete(lease);
       const holder = options.writes?.holder();

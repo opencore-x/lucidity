@@ -66,7 +66,8 @@ struct PairedLanEnvelope {
       scope = envelope["scope"] as? [String: Any]
     case "paired-lan-read":
       guard let request = envelope["request"] as? [String: Any],
-            request["kind"] as? String == "getConfig" || (request["kind"] as? String == "workspaces" &&
+            request["kind"] as? String == "getConfig" || request["kind"] as? String == "discoverWorkspaces" ||
+              (request["kind"] as? String == "workspaces" &&
               (request["command"] as? [String: Any])?["action"] as? String == "history") else { return nil }
       writes = false
       scope = bound

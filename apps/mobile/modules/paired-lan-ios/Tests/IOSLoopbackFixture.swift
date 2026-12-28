@@ -65,6 +65,8 @@ struct IOSLoopbackFixture {
     precondition(!lookup.isCurrent(second) && lookup.load(second) == nil)
     precondition(trusted.matchesBody(#"{"kind":"paired-lan-probe","scope":{"accountId":"account","deviceId":"device","computerId":"computer","protocol":1}}"#))
     precondition(!trusted.matchesBody(#"{"kind":"paired-lan-read","binding":{"scope":{"accountId":"account","deviceId":"other","computerId":"computer","protocol":1}}}"#))
+    precondition(trusted.matchesBody(#"{"kind":"paired-lan-read","request":{"kind":"discoverWorkspaces"},"binding":{"scope":{"accountId":"account","deviceId":"device","computerId":"computer","protocol":1}}}"#))
+    precondition(!trusted.matchesBody(#"{"kind":"paired-lan-read","request":{"kind":"setConfig"},"binding":{"scope":{"accountId":"account","deviceId":"device","computerId":"computer","protocol":1}}}"#))
     for kind in ["paired-lan-send", "paired-lan-receipt"] {
       let write = { (device: String, padding: Int) in
         #"{"kind":""# + kind + #"","message":{},"binding":{"scope":{"accountId":"account","deviceId":""# + device +

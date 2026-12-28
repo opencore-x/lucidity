@@ -5,7 +5,7 @@ import type { CodeReadRequest, CodeReadResult, VerifiedReadSession, WorkspaceCom
 import {
   loadLanClientPairing, type LanClientSelection, type pairedLanClientEnrollment,
 } from '@lucidity/shared/paired-lan-client-enrollment';
-import { LanOffer, sameLanRead, type LanPair } from '@lucidity/shared/paired-lan-enrollment';
+import { LanOffer, sameLanRead, type LanEnrollment, type LanPair } from '@lucidity/shared/paired-lan-enrollment';
 import {
   matchesPairedLanHistoryScope, PairedLanReadError, pairedLanReadClient, type PairedLanReadIo,
 } from '@lucidity/shared/paired-lan-reads';
@@ -26,6 +26,7 @@ type Helper = ReturnType<typeof pairedLanHelper>;
 type Reader = { read(request: HostReadRequest, signal: AbortSignal): Promise<HostReadResult> };
 type Scope = LanClientSelection['scope'];
 type Read = LanClientSelection['read'];
+type Grant = LanEnrollment['lease']['read'];
 type Conversation = NonNullable<Read['history']>;
 type Lease = {
   handle: string;
@@ -33,7 +34,7 @@ type Lease = {
   scope: Scope;
   /** What was asked for. The Mac may have granted less. */
   asked: Read;
-  read: Read;
+  read: Grant;
   expiresAt: number;
   client: ReturnType<typeof pairedLanReadClient>;
 };
@@ -56,9 +57,12 @@ export function pairedLanReadsAfter(sameHost: Reader | undefined, wifi: Reader):
 }
 const refusedByMac = 'Your computer refused this read over Wi-Fi. Try again.';
 
-function covers(read: Read, request: CodeReadRequest) {
+function covers(read: Grant, request: CodeReadRequest) {
   if (request.kind === 'getConfig') return !!read.settings;
-  if (request.kind !== 'workspaces' || !read.history) return false;
+  if (request.kind !== 'workspaces') return false;
+  // The Mac checks each conversation as it is asked for.
+  if (read.conversations) return true;
+  if (!read.history) return false;
   const { command } = request;
   return read.history.repoId === command.repoId && read.history.revision === command.revision &&
     read.history.workerId === ('workerId' in command ? command.workerId : undefined);
@@ -202,11 +206,14 @@ export function desktopPairedLan(options: {
       AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]), options.fetch);
     if (!pair || bound !== key) return;
     const asked = LanOffer.shape.read.safeParse({ settings: true, history: viewed });
-    const read: Read = asked.success ? asked.data : { settings: true };
+    // A lease for every conversation already covers the one now on screen, so it is not replaced for it.
+    // One the Mac has refused is, which the next conversation then does.
+    const read: Read = lease?.read.conversations && lease.id !== refused ? lease.asked
+      : asked.success ? asked.data : { settings: true };
     const same = selection && sameLanRead(selection.read, read) && selection.generation === pair.generation &&
       selection.identity.credential === credential;
     selection = { revision: same ? selection!.revision : String(++sequence), scope, generation: pair.generation,
-      daemonRelease: runtime.appVersion, release: options.release, read, identity };
+      daemonRelease: runtime.appVersion, release: options.release, read, conversations: true, identity };
     provisioning ??= provision();
     // A failed renewal leaves the current lease in place until it expires.
     await provisioning.refresh()?.catch(() => {});

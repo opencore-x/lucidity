@@ -731,6 +731,10 @@ async function main(): Promise<void> {
     speech: speech.view(),
   });
   const installationProof = loadOrCreateDeviceProof(join(CONFIG_DIR, COMPUTER_INSTALLATION_PROOF_FILE));
+  const conversations = {
+    list: () => workspaces.offlineConversations(config.allowInPlace),
+    find: (target: { repoId: string; workerId?: string }) => workspaces.offlineConversation(target, config.allowInPlace),
+  };
   const hostReadError = () => console.warn('[host-reads] The private read endpoint or enrollment could not be maintained.');
   const hostReads = await startDaemonHostReads({
     enabled: process.env.LUCIDITY_DAEMON_HOST_READS === '1',
@@ -743,10 +747,7 @@ async function main(): Promise<void> {
         if (!scope.workerId && !config.allowInPlace) throw new OfflineReadDenied();
         return workspaces.readScopedHistory(scope);
       },
-      conversations: {
-        list: () => workspaces.offlineConversations(config.allowInPlace),
-        find: target => workspaces.offlineConversation(target, config.allowInPlace),
-      },
+      conversations,
     },
     signal: managed?.shutdownSignal ?? roomController.signal,
     onError: hostReadError,
@@ -780,6 +781,7 @@ async function main(): Promise<void> {
       version: managedVersion, protocol: COMPUTER_PROTOCOL, installationProof } : undefined,
     sources: { config: speechConfigView, history: scope => workspaces.readScopedHistory(scope) },
     allowInPlace: () => config.allowInPlace,
+    conversations: process.env.LUCIDITY_DAEMON_PAIRED_LAN_ALL_CONVERSATIONS === '1' ? conversations : undefined,
     writes: wifiWrites ? directWrites : undefined,
     signal: managed?.shutdownSignal ?? roomController.signal,
     onError: pairedLanError,

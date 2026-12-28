@@ -26,6 +26,10 @@ export const LanReadPermission = z.strictObject({
   history: z.strictObject({ repoId: z.string().min(1).max(300), revision: z.string().min(1).max(256),
     workerId: z.uuidv7().optional() }).optional(),
 }).refine(value => !!(value.settings || value.history));
+/** What a lease holds. `conversations` stands in place of one repository and revision, and the
+ * computer checks each conversation as it is read. */
+export const LanReadGrant = z.strictObject({ ...LanReadPermission.shape, conversations: z.literal(true).optional() })
+  .refine(value => value.conversations ? !value.history : !!(value.settings || value.history));
 /** The Workers a lease may send to. A read permission never implies one. */
 export const LanWritePermission = z.strictObject({
   worktrees: z.array(HostWriteWorktreeSchema).min(1).max(HOST_WRITE_WORKTREES),
@@ -37,6 +41,9 @@ export const LanOffer = z.strictObject({
   publicKey: bytes(180),
   read: LanReadPermission,
   write: LanWritePermission.optional(),
+  /** Asks for every current conversation instead of the one in `read`, which a computer that does
+   * not allow it still grants. */
+  conversations: z.literal(true).optional(),
 });
 export const LanPair = z.strictObject({
   peer: LanPeer,
@@ -69,7 +76,7 @@ export const LanLease = z.strictObject({
   id,
   issuedAt: instant,
   expiresAt: instant,
-  read: LanReadPermission,
+  read: LanReadGrant,
   write: LanWritePermission.optional(),
 });
 export const LanEnrollment = z.strictObject({
@@ -81,6 +88,7 @@ export const LanEnrollment = z.strictObject({
   client: bytes(8192),
   lease: LanLease,
 });
+export type LanReadGrant = z.infer<typeof LanReadGrant>;
 export type LanPair = z.infer<typeof LanPair>;
 export type LanChallenge = z.infer<typeof LanChallenge>;
 export type LanEnrollment = z.infer<typeof LanEnrollment>;
@@ -94,8 +102,8 @@ export function sameLanPair(a: LanPair, b: LanPair) {
     a.clientRelease === b.clientRelease && a.daemonRelease === b.daemonRelease;
 }
 
-export function sameLanRead(a: LanOffer['read'], b: LanOffer['read']) {
-  return a.settings === b.settings && a.history?.repoId === b.history?.repoId &&
+export function sameLanRead(a: LanReadGrant, b: LanReadGrant) {
+  return a.settings === b.settings && a.conversations === b.conversations && a.history?.repoId === b.history?.repoId &&
     a.history?.revision === b.history?.revision && a.history?.workerId === b.history?.workerId;
 }
 
@@ -104,9 +112,11 @@ export function sameLanWrite(a: LanOffer['write'], b: LanOffer['write']) {
     item.repoId === b!.worktrees[index]!.repoId && item.workerId === b!.worktrees[index]!.workerId);
 }
 
-/** A host may grant less than was asked, but only the Settings part alone. */
-export function grantsLanRead(asked: LanOffer['read'], granted: LanOffer['read']) {
-  return sameLanRead(asked, granted) || (!!asked.settings && sameLanRead({ settings: true }, granted));
+/** A host may grant less than was asked, but only the Settings part alone. It may grant every
+ * conversation only to a device that asked for that. */
+export function grantsLanRead(asked: LanOffer['read'], granted: LanReadGrant, conversations?: true) {
+  return sameLanRead(asked, granted) || (!!asked.settings && sameLanRead({ settings: true }, granted)) ||
+    (!!conversations && !!granted.conversations && !granted.history && granted.settings === asked.settings);
 }
 
 /** Canonical UTF-8 message signed with the private half of the TLS client key. A read offer signs the
@@ -118,7 +128,8 @@ export function lanProofMessage(challenge: LanChallenge) {
     peer.protocol, generation, deviceRecord, clientRelease, daemonRelease, offer.publicKey,
     offer.read.settings ?? false, offer.read.history?.repoId ?? null, offer.read.history?.revision ?? null,
     offer.read.history?.workerId ?? null, issuedAt, deadline,
-    ...(offer.write ? [controllerDeviceId ?? null, offer.write.worktrees.map(item => [item.repoId, item.workerId])] : [])]);
+    ...(offer.write ? [controllerDeviceId ?? null, offer.write.worktrees.map(item => [item.repoId, item.workerId])] : []),
+    ...(offer.conversations ? ['conversations'] : [])]);
 }
 
 const leaseDeadlines = new Map<string, number>();
