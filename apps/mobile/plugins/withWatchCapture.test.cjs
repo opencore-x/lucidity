@@ -29,6 +29,7 @@ test('prebuild embeds the complication in the Watch app and is repeatable', () =
       team: 'TESTTEAM',
       version: '1.2.3',
       buildNumber: '7',
+      displayName: 'Lucidity Build',
     };
     const targetId = configureWatchProject(project, options);
     const once = project.writeSync();
@@ -59,6 +60,7 @@ test('prebuild embeds the complication in the Watch app and is repeatable', () =
       fs.readFileSync(path.join(platformRoot, 'LucidityWatch/Info.plist'), 'utf8')
     );
     assert.equal(info.WKApplication, true);
+    assert.equal(info.CFBundleDisplayName, 'Lucidity Build');
     assert.equal(info.WKCompanionAppBundleIdentifier, 'com.lucidity.test');
     assert.equal(info.WKRunsIndependentlyOfCompanionApp, false);
     assert.deepEqual(info.UIBackgroundModes, ['audio']);
@@ -96,6 +98,7 @@ test('prebuild embeds the complication in the Watch app and is repeatable', () =
     const widgetInfo = plist.parse(fs.readFileSync(
       path.join(platformRoot, 'LucidityWatchComplications/Info.plist'), 'utf8'));
     assert.equal(widgetInfo.NSExtension.NSExtensionPointIdentifier, 'com.apple.widgetkit-extension');
+    assert.equal(widgetInfo.CFBundleDisplayName, 'Lucidity Build');
     assert.equal(widgetInfo.CFBundleVersion, info.CFBundleVersion);
     assert.equal(restored.pbxSourcesBuildPhaseObj(complicationId).files.length, 1);
     const sources = restored.pbxSourcesBuildPhaseObj(targetId).files;
