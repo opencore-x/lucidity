@@ -124,6 +124,8 @@ export class DesktopHostWrites {
   private pair?: Pair;
   private reachable = false;
   private connections = 0;
+  private controlKey?: string;
+  private controlTenure = 0;
   private last?: { key: string; at: number; ok: boolean };
   private offering?: Promise<void>;
   private lifecycle = new AbortController();
@@ -243,16 +245,26 @@ export class DesktopHostWrites {
     this.identity = identity;
     if (identity && pair) this.pair = { ...pair, protocol: pair.protocol ?? this.pair?.protocol,
       version: pair.version ?? this.pair?.version };
-    if (identity && this.options.kept && !this.restored) {
-      this.restored = this.restoring = true;
-      void this.restore(identity).catch(() => {}).finally(() => { this.restoring = false; });
-    }
     const reachable = view.connected && !!view.presence?.daemonConnected;
     if (reachable && !this.reachable) this.connections++;
     this.reachable = reachable;
-    // Another device holds control. Only what the relay said while connected counts.
+    // Keep the last controller observation across a dropped link. A change seen
+    // while connected ends the tenure even if the offer list is still empty.
     const presence = view.connected ? view.presence : null;
-    if (presence?.controllerId && presence.controllerId !== presence.deviceId && this.offers.length) void this.forget();
+    const anotherController = !!presence?.controllerId && presence.controllerId !== presence.deviceId;
+    if (presence) {
+      const key = JSON.stringify([presence.controllerId, presence.deviceId, presence.controlRevision, presence.readOnly]);
+      const changed = key !== this.controlKey;
+      if (changed) {
+        this.controlKey = key;
+        this.controlTenure++;
+      }
+      if (anotherController && (changed || this.offers.length)) void this.forget();
+    }
+    if (identity && !anotherController && this.options.kept && !this.restored) {
+      this.restored = this.restoring = true;
+      void this.restore(identity).catch(() => {}).finally(() => { this.restoring = false; });
+    }
   }
 
   private refresh() {
@@ -394,8 +406,15 @@ export class DesktopHostWrites {
     // A reconnect or a control change starts a new controller tenure, which needs a new grant.
     const key = JSON.stringify([this.identity, this.pair, this.connections, ready.controlRevision, worktrees]);
     if (this.last?.key === key && this.now() - this.last.at < (this.last.ok ? HOST_WRITE_RENEW_MS : retryMs)) return;
+    const { generation, connections, controlTenure } = this;
+    const current = () => {
+      this.observe();
+      return !lifecycle.aborted && generation === this.generation && connections === this.connections && controlTenure === this.controlTenure;
+    };
+    const matchesLink = (link?: HostReadRegistration['link']): link is HostReadRegistration['link'] =>
+      !!link && link.id === registration.link.id && link.proof === registration.link.proof;
     const link = await this.options.localLink();
-    if (lifecycle.aborted || link?.id !== registration.link.id || link.proof !== registration.link.proof) return;
+    if (!current() || !matchesLink(link)) return;
     const token = randomBytes(32).toString('hex');
     const at = this.now(), since = this.uptime();
     const features = this.options.current().view.presence?.runtime?.features;
@@ -408,8 +427,10 @@ export class DesktopHostWrites {
         [DEVICE_INSTALLATION_PROOF_HEADER]: registration.installationProof,
         [DEVICE_LOCAL_COMPUTER_PROOF_HEADER]: registration.link.proof },
     });
-    if (lifecycle.aborted) return;
+    if (!current()) return;
     if (response.status === 202) {
+      const latestLink = await this.options.localLink();
+      if (!current() || !matchesLink(latestLink)) return;
       this.last = { key, at, ok: true };
       this.offers = [{ token, at, age: 0, since, confirmed: false, worktrees }, ...this.offers].slice(0, offerLimit);
       this.link = { id: link.id, proof: sha256Hex(link.proof) };
@@ -417,8 +438,9 @@ export class DesktopHostWrites {
       this.persist();
     } else if (response.status < 500 && response.status !== 429) {
       // The service refused this Desktop. Keep no earlier grant from it.
-      await this.forget();
+      const forgotten = this.forget();
       this.last = { key, at, ok: false };
+      await forgotten;
     }
   }
 
