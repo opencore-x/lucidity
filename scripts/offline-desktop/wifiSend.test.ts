@@ -68,11 +68,13 @@ test('a Mac that cannot be reached or answers slowly does not hold a send up', m
   assert.deepEqual(f.relayed, f.starts);
 });
 
-test('a lost Wi-Fi reply is settled by a receipt, not a second send', macOnly, async t => {
+test('a lost Wi-Fi reply is settled by a relay receipt without sending again', macOnly, async t => {
   const f = await hostWriteFixture(t, 1, { wifi: {} });
+  f.hooks.dropTurnFrames = true;
   f.hooks.send = async run => { await run(); throw new Error('lost'); };
   await f.send(f.workers[0]!);
   await delivered(f);
+  assert.ok(f.relayReceipts.includes(f.starts[0]!));
   assert.deepEqual(f.relayed, []);
 });
 
@@ -84,6 +86,7 @@ test('a judged refusal keeps the message, and Retry sends it once', macOnly, asy
   await pause(200);
   assert.equal(f.starts.length, 0);
   assert.deepEqual(f.relayed, []);
+  assert.deepEqual(f.relayReceipts, []);
   const [kept] = await f.saved();
   assert.match(kept!.error!, /was not sent\. It is saved here\. Retry/);
   await f.workbench.call('retryDelivery', { workspaceId: f.rowFor(f.workers[0]!).id, id: kept!.request.id });
@@ -110,6 +113,14 @@ test('a Wi-Fi lease only covers listed worktrees and loses its write grant when 
   await until(() => !writes.covers(target), 'the desktop to observe the new controller');
   await f.relayDown();
   assert.equal(writes.covers(target), false);
+});
+
+test('with a Wi-Fi write lease, remote Main still sends through the relay', macOnly, async t => {
+  const f = await hostWriteFixture(t, 1, { main: true, wifi: {} });
+  await f.sendMain();
+  await delivered(f);
+  assert.deepEqual(f.relayed, f.starts);
+  assert.equal(f.requests.get(f.starts[0]!)?.mode, 'in-place');
 });
 
 test('a computer that could not judge a send is asked for a new lease', macOnly, async t => {

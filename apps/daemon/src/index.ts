@@ -760,7 +760,7 @@ async function main(): Promise<void> {
   // Sends that skip the relay all pass one door, which follows the relay's controller and so needs
   // its observation switched on too. Every transport that writes adds its switch to this condition.
   const directWrites = codeController && (sameMacWrites || wifiWrites)
-    ? createDirectWriteDoor({ accepting: () => admission.accepting }) : undefined;
+    ? createDirectWriteDoor({ accepting: () => admission.accepting, inPlace: () => config.allowInPlace }) : undefined;
   const hostWrites = directWrites && await startDaemonHostWrites({
     enabled: sameMacWrites,
     door: directWrites,

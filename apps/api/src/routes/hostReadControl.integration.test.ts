@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { serve } from '@hono/node-server';
 import {
   DEVICE_INSTALLATION_PROOF_HEADER, DEVICE_LOCAL_COMPUTER_PROOF_HEADER,
-  HOST_READ_CONTROL_MS, HOST_READ_CONTROL_PATH, HOST_WRITE_CONTROL_PATH, HostReadEvidenceSchema, HostWriteEvidenceSchema,
+  HOST_READ_CONTROL_MS, HOST_READ_CONTROL_PATH, HOST_WRITE_CONTROL_PATH, HostReadEvidenceSchema, HostWriteEvidenceSchema, SAME_HOST_MAIN_FEATURE,
   type ComputerRuntime, type UpdatePublish,
 } from '@lucidity/shared';
 import { LanChallenge, PAIRED_LAN_ENROLLMENT_PATH } from '@lucidity/shared/paired-lan-enrollment';
@@ -109,7 +109,8 @@ test('mounted host-read control checks registered devices, live compatibility an
     daemon.send(JSON.stringify({ type: 'computer_hello', id: computerId, name: 'Fixture computer', runtime: next }));
     for (let i = 0; i < 100; i++) {
       const live = room.hostReadRuntime?.(ALICE.id, computerId);
-      if (live?.appVersion === next.appVersion && live?.protocol === next.protocol) return;
+      if (live?.appVersion === next.appVersion && live?.protocol === next.protocol &&
+          live.features.join() === next.features.join()) return;
       await delay(10);
     }
     assert.fail('Expected the daemon runtime after host registration');
@@ -201,6 +202,17 @@ test('mounted host-read control checks registered devices, live compatibility an
     .where(eq(accountDevices.id, desktopRow));
   assert.deepEqual([write.scope, write.worktrees, write.controllerDeviceId], ['code:write', worktrees, group]);
   assert.equal((await read(hostKey)).id, id, 'a write offer leaves the read offer alone');
+
+  // Main reaches only a computer that says it takes it. An older one would refuse the whole offer.
+  const main = { ...writeOffer, checkouts: ['fixture/repo'] };
+  await empty(await submitWrite({ ...writeOffer, worktrees: [] }), 400);
+  await empty(await submitWrite(main), 503);
+  await hello(daemon, { ...runtime, features: [SAME_HOST_MAIN_FEATURE] });
+  await empty(await submitWrite(main), 202);
+  const covering = HostWriteEvidenceSchema.parse(await (await request('GET', HOST_WRITE_CONTROL_PATH, hostKey)).json());
+  assert.deepEqual([covering.worktrees, covering.checkouts], [worktrees, ['fixture/repo']]);
+  await hello(daemon, runtime);
+  await empty(await request('GET', HOST_WRITE_CONTROL_PATH, hostKey), 503);
 
   await hello(daemon, { ...runtime, appVersion: '1.2.2' });
   await empty(await poll(hostKey), 204);

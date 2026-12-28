@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { uuidv7 } from 'uuidv7';
 import {
-  HOST_WRITE_WORKTREES, type CodeReadRequest, type CodeReadResult, type CodeSendReply, type FrozenCodeSend,
+  HOST_WRITE_WORKTREES, type CodeReadRequest, type CodeReadResult, type CodeSendMessage, type CodeSendReply,
   type HostWriteWorktree, type VerifiedReadSession, type WorkspaceCommand, type WorkspaceSnapshot,
 } from '@lucidity/shared';
 import {
@@ -387,10 +387,10 @@ export function desktopPairedLan(options: {
         refused = held.id;
         session = undefined;
       };
-      const ask = async (kind: 'send' | 'receipt', input: FrozenCodeSend): Promise<CodeSendReply> => {
+      const ask = async (kind: 'send' | 'receipt', input: CodeSendMessage): Promise<CodeSendReply> => {
         if (!currentGrant() || !samePairedLanScope(binding.scope, input.scope) ||
             input.repoId !== target.repoId || input.workerId !== target.workerId) return unsent;
-        const body = pairedLanWriteBody(kind, binding, input);
+        const body = pairedLanWriteBody(kind, binding, { ...input, workerId: target.workerId });
         if (Buffer.byteLength(body) > PAIRED_LAN_WRITE_BYTES) return unsent;
         const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(limits?.answer ?? SEND_BUDGET_MS)]);
         try {

@@ -11,7 +11,7 @@ export const PAIRED_LAN_WRITE_BYTES = 256 * 1024;
 export const PairedLanWriteSchema = z.strictObject({
   kind: z.enum(['paired-lan-send', 'paired-lan-receipt']),
   binding: PairedLanBindingSchema,
-  message: HostWriteSendSchema,
+  message: HostWriteSendSchema.extend({ workerId: z.uuidv7() }),
 });
 
 export function pairedLanWriteBody(kind: 'send' | 'receipt', binding: z.input<typeof PairedLanBindingSchema>,

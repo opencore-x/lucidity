@@ -18,5 +18,6 @@ offline_tests --test-timeout=40000 ../../scripts/offline-desktop/baseline.test.t
   ../../scripts/offline-desktop/hostWrite.test.ts \
   ../../scripts/offline-desktop/directWriteDoor.test.ts \
   ../../scripts/offline-desktop/directFirst.test.ts \
-  ../../scripts/offline-desktop/keptWrites.test.ts
+  ../../scripts/offline-desktop/keptWrites.test.ts \
+  ../../scripts/offline-desktop/mainSameMac.test.ts
 offline_tests --test-timeout=90000 ../../scripts/offline-desktop/wifiSend.test.ts

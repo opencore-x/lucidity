@@ -23,6 +23,20 @@ test('a message that arrives over Wi-Fi and the relay runs once', macOnly, async
   assert.equal(f.accepted(frozen.id), 1);
 });
 
+test('a Wi-Fi write envelope requires a Worktree even when same-Mac sends allow Main', macOnly, async t => {
+  const f = await computer(t);
+  f.takeControl(f.phone);
+  const lease = await f.enroll(f.phone);
+  const worktree = f.message(f.phone);
+  const envelope = JSON.parse(f.envelope(lease, 'paired-lan-send', worktree));
+  delete envelope.message.workerId;
+  for (const kind of ['paired-lan-send', 'paired-lan-receipt']) {
+    envelope.kind = kind;
+    assert.equal((await f.post(lease, PAIRED_LAN_WRITE_PATH, JSON.stringify(envelope))).status, 403);
+  }
+  assert.deepEqual(f.starts, []);
+});
+
 test('after a lost Wi-Fi reply the client asks for a receipt and does not send again', macOnly, async t => {
   const f = await computer(t);
   f.takeControl(f.phone);
