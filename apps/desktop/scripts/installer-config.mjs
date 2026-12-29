@@ -23,8 +23,8 @@ export function installerConfig({ desktop, application, output, electronVersion,
     appId: windowsTester ? 'com.opencore.lucidity.code.tester' : 'com.opencore.lucidity.code',
     productName: platform === 'win32' ? windowsName : 'Lucidity', electronVersion,
     // Mac: written to CFBundleURLTypes. Windows NSIS ignores this; the app
-    // registers the scheme itself at startup. Must match DESKTOP_LINK_SCHEME.
-    protocols: [{ name: 'Lucidity Build', schemes: ['lucidity-build'] }],
+    // registers the schemes itself. GitHub reuses the existing account-link callback.
+    protocols: [{ name: 'Lucidity Build', schemes: ['lucidity-build', 'lucidity'] }],
     executableName: platform === 'win32' ? windowsName : 'Lucidity Code',
     directories: { app: application, output },
     files: ['dist/**/*', 'dist-main/**/*', 'assets/**/*', 'build.json', 'package.json', 'LICENSE', '!**/*.map', '!**/node_modules/**'],
