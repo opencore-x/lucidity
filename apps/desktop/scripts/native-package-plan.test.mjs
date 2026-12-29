@@ -166,6 +166,22 @@ test('Mac distribution signs and checks both architectures in sequence before as
   assert.deepEqual(calls.at(-1).args, ['scripts/release-assets.mjs', '--mac-only', result.assets, ...plan.builds.map(b => b.installer)]);
 });
 
+test('the explicit hosted route adds the hosted gate and preserves Mac release checks', t => {
+  const { file, ops, calls, plan } = fixture(t);
+  const hosted = [file, '--execute', '--hosted'];
+  ops.requireHost = assert.fail;
+  ops.requireHostedSigningHost = () => { throw Error('hosted gate rejected'); };
+  assert.throws(() => nativePackage(hosted, ops), /hosted gate rejected/);
+  assert.deepEqual(calls, []);
+  ops.requireHostedSigningHost = candidate => assert.deepEqual(candidate, source);
+  const result = nativePackage(hosted, ops);
+  assert.deepEqual(result, json(path.join(plan.output, 'checked.json')));
+  assert.deepEqual(calls.filter(step => step.build).map(step => step.build.platform), ['darwin-arm64', 'darwin-x64']);
+  assert.equal(calls.filter(step => step.args[0] === 'stapler').length, 2);
+  const windows = fixture(t, true);
+  assert.throws(() => nativePackage([windows.file, '--execute', '--hosted'], windows.ops), /only packages Mac/);
+});
+
 test('only the Intel Mac release opts into bounded Rosetta timeouts, preserving CI defaults', t => {
   const mini = { platform: 'darwin', arch: 'arm64' };
   const windows = { platform: 'win32', arch: 'x64' };
