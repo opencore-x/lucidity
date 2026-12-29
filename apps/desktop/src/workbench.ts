@@ -352,6 +352,10 @@ export class RemoteWorkbench {
       if (!entry.local || this.coveredHere(entry)) approvals.push(...view.approvals);
       const account = this.exclusive(entry);
       const canQueue = this.canQueue(entry, view);
+      const directSend: Workspace['directSend'] = !this.ready && (entry.local || canQueue)
+        ? this.connection.hostWrites && this.coveredHere(entry) ? 'same-host'
+          : !entry.local && this.connection.pairedLan?.writes && this.coveredByWifi(entry) ? 'lan' : undefined
+        : undefined;
       const allowed = !account || account.state === 'ready';
       const provider = this.selectedProvider(entry);
       const archiveDoctor = this.archiveAttempts.get(entry)?.doctor;
@@ -398,6 +402,7 @@ export class RemoteWorkbench {
         writable: control && entry.workspace.writable && !this.archiving.has(entry),
         canSend: allowed && this.ready && control && entry.workspace.writable && !this.archiving.has(entry) && entry.loaded && !entry.changingMode && !this.sending.has(entry) && !this.sendBlocked(entry),
         canQueue,
+        ...(canQueue && directSend ? { directSend } : {}),
         canArchive: this.ready && control && entry.workspace.isolated && !this.archiving.has(entry) && !hasDelivery,
         hasActiveTurn: !!view.activeId,
         activeTurnId: view.activeId,
@@ -413,13 +418,13 @@ export class RemoteWorkbench {
           view.activeId && !view.queueSteeringBlocked && !view.queueBlocked && !view.reviewRequestId),
         queueSteeringBlocked: view.queueSteeringBlocked,
         composerNotice: reconnectNotice ?? (entry.local && !this.ready
-          ? this.coveredHere(entry)
+          ? directSend === 'same-host'
             ? 'Offline. Messages go straight to this Mac.'
             : 'Offline. Reading from this Mac. A draft waits here until you reconnect.'
           : canQueue && !this.ready
-          ? this.coveredHere(entry)
+          ? directSend === 'same-host'
             ? 'Relay unreachable. Messages go straight to this Mac.'
-            : this.coveredByWifi(entry)
+            : directSend === 'lan'
             ? 'Relay unreachable. Messages go to your computer over Wi-Fi.'
             : 'Your computer is away. Messages send when it is back.'
           : !this.online

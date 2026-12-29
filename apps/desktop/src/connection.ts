@@ -9,7 +9,7 @@ import { uuidv7 } from 'uuidv7';
 import { RoomClient, type RoomClientEvent } from '@lucidity/shared/room-client';
 import { DesktopUpdates, desktopCompatibility } from './updates.js';
 import { DesktopAuth, type CredentialEncryption } from './auth.js';
-import type { ConnectionView, HostEvent } from './protocol.js';
+import type { ConnectionView, HostEvent, Requests } from './protocol.js';
 import type { WorkspaceIOCommand, DoctorRequest } from '@lucidity/shared';
 import { LocalWorkspaceReader } from './localWorkspace.js';
 import { LocalAttachments } from './localAttachments.js';
@@ -141,6 +141,21 @@ export class DesktopConnection {
       message: auth.error ?? compatibility.message ?? this.message,
       newDevices: this.deviceList?.devices.filter(device => this.deviceList?.newDevices.includes(device.id)),
       localComputerId: this.localComputerId, directReadEvidence, device: { id: this.auth.deviceId, ...this.profile } };
+  }
+  async connectionHealth(input: Requests['connectionHealth']['input']): Promise<Requests['connectionHealth']['output']> {
+    if (!input?.accountId || !input.computerId) return null;
+    const client = this.client;
+    const current = () => {
+      const view = this.view;
+      return !!client && client === this.client && view.auth === 'signed-in' && !view.signInRequired &&
+        view.account?.id === input.accountId && view.connected && view.presence?.daemonConnected &&
+        view.presence.computer?.id === input.computerId;
+    };
+    if (!client || !current()) return null;
+    const reply = await client.request({ id: uuidv7(), kind: 'getConfig',
+      connectionHealth: { computerId: input.computerId, history: input.history === true } }, AbortSignal.timeout(5000));
+    return current() && reply.kind === 'config' && reply.connectionHealth?.computerId === input.computerId
+      ? reply.connectionHealth : null;
   }
   async start(): Promise<void> {
     if (this.closed) return;

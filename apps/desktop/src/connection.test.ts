@@ -10,6 +10,31 @@ import { WebSocketServer } from 'ws';
 import { DesktopConnection } from './connection.js';
 import type { HostEvent } from './protocol.js';
 
+test('connection health discards observations when the selected computer changes', async () => {
+  const connection = Object.create(DesktopConnection.prototype) as DesktopConnection;
+  let computerId = 'selected';
+  let finish!: (reply: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let reads = 0;
+  Object.defineProperties(connection, {
+    client: { value: { request: (request: { kind: string; connectionHealth: unknown }) => {
+      reads++;
+      assert.equal(request.kind, 'getConfig');
+      assert.deepEqual(request.connectionHealth, { computerId: 'selected', history: true });
+      return pending;
+    } } },
+    view: { get: () => ({ auth: 'signed-in', account: { id: 'account' }, connected: true,
+      presence: { daemonConnected: true, computer: { id: computerId } } }) },
+  });
+  assert.equal(await connection.connectionHealth({ accountId: 'other', computerId, history: true }), null);
+  assert.equal(reads, 0);
+  const read = connection.connectionHealth({ accountId: 'account', computerId, history: true });
+  computerId = 'replacement';
+  finish({ kind: 'config', connectionHealth: { computerId: 'selected', sampledAt: 1 } });
+  assert.equal(await read, null);
+  assert.equal(reads, 1);
+});
+
 test('closing during cached sign-in decryption leaves no late startup activity', { timeout: 5000 }, async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'lucidity-desktop-closed-startup-'));
   const origin = 'https://offline.invalid';
