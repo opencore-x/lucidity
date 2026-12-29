@@ -175,13 +175,31 @@ export class RoomClient {
     this.computerId = undefined;
   }
 
+  get supportsRetainedControl(): boolean {
+    if (this.options.automaticControl || this.presence?.automaticControl)
+      return !!this.presence?.automaticControl && !!this.presence.guardedCodeSend;
+    return true;
+  }
+
   /** Use for streaming turns, pull, and cancel. A successful send is not a
    * durable receipt. Only the computer's accepted event confirms acceptance. */
-  send(input: HarnessRequestInput): void {
+  send(input: HarnessRequestInput, options?: { retainControl: true }): void {
     const request = HarnessRequestSchema.parse(input);
     if (!this.connected || !this.presence?.daemonConnected)
       throw new Error('Your computer is unavailable. Your request has not been sent.');
-    this.socket!.send(JSON.stringify(interactiveRoomRequest(request, this.presence)));
+    const presence = this.presence;
+    if (options?.retainControl && (!this.supportsRetainedControl || presence.readOnly !== false))
+      throw new Error('This device needs control to send the saved message.');
+    if (options?.retainControl && presence.automaticControl) {
+      if (request.kind !== 'code' || !presence.computer ||
+          !presence.deviceId || presence.controllerId !== presence.deviceId ||
+          presence.controlRevision === undefined)
+        throw new Error('This device needs control to send the saved message.');
+      this.socket!.send(JSON.stringify({ type: 'client_command', computerId: presence.computer.id,
+        revision: presence.controlRevision, claimAttention: false, request }));
+      return;
+    }
+    this.socket!.send(JSON.stringify(interactiveRoomRequest(request, presence)));
   }
 
   /** Buffered queries and controls return the correlated response. Nothing is

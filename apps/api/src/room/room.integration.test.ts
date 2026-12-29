@@ -439,6 +439,17 @@ test('automatic clients share live output and act on the first click without rec
   mac.ws.send(JSON.stringify({ type: 'client_activity', state: 'input' }));
   await waitFor(() => presence(phone)?.controllerId === 'mac');
   const firstRevision = presence(phone).controlRevision;
+  assert.equal(presence(mac).guardedCodeSend, 1);
+  const savedCode = { id: uuidv7(), kind: 'code', mode: 'in-place', repoId: 'repo', prompt: 'Saved message' };
+  const sendSaved = (peer: typeof mac, id: string, revision: number) => peer.ws.send(JSON.stringify({
+    type: 'client_command', computerId: 'computer', revision, claimAttention: false, request: { ...savedCode, id },
+  }));
+  sendSaved(phone, savedCode.id, firstRevision);
+  await waitFor(() => phone.inbox.some(raw => JSON.parse(raw).requestId === savedCode.id && JSON.parse(raw).code === 'interaction_changed'));
+  assert.equal(daemon.inbox.some(raw => JSON.parse(raw).id === savedCode.id), false);
+  const allowedId = uuidv7();
+  sendSaved(mac, allowedId, firstRevision);
+  await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === allowedId));
   phone.ws.send(JSON.stringify({ type: 'client_activity', state: 'foreground' }));
   const list = { id: uuidv7(), kind: 'workspaces', command: { action: 'list' } };
   phone.ws.send(JSON.stringify(list));
@@ -456,6 +467,10 @@ test('automatic clients share live output and act on the first click without rec
   phone.ws.send(JSON.stringify({ type: 'client_command', computerId: 'computer', revision: firstRevision, request: create }));
   await waitFor(() => daemon.inbox.some(raw => JSON.parse(raw).id === create.id));
   await waitFor(() => presence(mac)?.controllerId === 'phone');
+  const staleCode = uuidv7();
+  sendSaved(phone, staleCode, firstRevision);
+  await waitFor(() => phone.inbox.some(raw => JSON.parse(raw).requestId === staleCode && JSON.parse(raw).code === 'interaction_changed'));
+  assert.equal(daemon.inbox.some(raw => JSON.parse(raw).id === staleCode), false);
   assert.equal(daemon.inbox.filter(raw => JSON.parse(raw).id === create.id).length, 1);
   assert.equal(mac.ws.readyState, WebSocket.OPEN); assert.equal(phone.ws.readyState, WebSocket.OPEN);
   const stale = { id: uuidv7(), kind: 'workspace-io', command: { repoId: 'repo', checkout: true,

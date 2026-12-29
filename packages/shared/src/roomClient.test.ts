@@ -48,6 +48,18 @@ test('automatic attention keeps reads, live turns and outstanding requests on th
   const command = JSON.parse(socket.sent.at(-1)!);
   assert.equal(command.type, 'client_command'); assert.equal(command.computerId, 'computer');
   assert.equal(command.revision, 3); assert.equal(command.request.prompt, 'Go');
+  const saved = { id, kind: 'code' as const, repoId: 'repo', prompt: 'Saved message' };
+  assert.throws(() => client.send(saved, { retainControl: true }), /needs control/);
+  socket.onmessage?.({ data: JSON.stringify({ ...presence, automaticControl: undefined }) });
+  assert.throws(() => client.send(saved, { retainControl: true }), /needs control/);
+  socket.onmessage?.({ data: JSON.stringify({ ...presence, guardedCodeSend: 1 }) });
+  assert.throws(() => client.send(saved, { retainControl: true }), /needs control/);
+  socket.onmessage?.({ data: JSON.stringify({ ...presence, guardedCodeSend: 1, controllerId: 'mac', controlRevision: 4 }) });
+  client.send(saved, { retainControl: true });
+  const resumed = JSON.parse(socket.sent.at(-1)!);
+  assert.equal(resumed.claimAttention, false);
+  assert.equal(resumed.revision, 4);
+  assert.equal(resumed.request.prompt, 'Saved message');
   assert.equal(connections, 1); assert.equal(socket.readyState, 1);
 });
 
