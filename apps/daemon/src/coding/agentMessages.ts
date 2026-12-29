@@ -500,7 +500,10 @@ export class AgentMessages {
         agents: agents.slice(command.offset, command.offset + command.limit).map(target => {
           const { revision, lastRequestId, ...agent } = target;
           const activeDelegatedTurnId = this.activeDelegatedTurn(source, target);
-          return { ...agent, ...(activeDelegatedTurnId ? { activeDelegatedTurnId } : {}) };
+          const parent = this.deps.workspaces.orchestration.currentParent(target);
+          return { ...agent, ...(activeDelegatedTurnId ? { activeDelegatedTurnId } : {}),
+            ...(parent ? { parent: { agentId: this.agentId(parent.conversationId, parent.revision),
+              title: parent.title, workerId: parent.workerId } } : {}) };
         }),
         ...(command.offset + command.limit < agents.length ? { nextOffset: command.offset + command.limit } : {}),
         coverage: 'Existing Code conversations and ready worktrees on this computer. Sending to a worktree with started=false starts its first conversation. Archived and unavailable worktrees and cleared main conversations are excluded.' };
@@ -650,8 +653,7 @@ export class AgentMessages {
     if (!assign) return receipt;
     const assigned = !!target.workerId && source.repoId === target.repoId &&
       this.deps.workspaces.orchestration.ownsWorker(source, target.workerId);
-    const stayed = 'The message was delivered, but this agent did not move under you. ' +
-      'Only an idle worker in your repository moves, from another current Orchestrator that has nothing left to receive or review from it.';
+    const stayed = 'This request was already accepted. Check list_agents for the current parent before sending more work.';
     return { ...receipt, assigned, ...(assigned ? {} : { notice: [receipt.notice, stayed].filter(Boolean).join(' ') }) };
   }
 

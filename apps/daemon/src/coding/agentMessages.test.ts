@@ -2147,12 +2147,17 @@ test('an assignment moves an idle Worker to the sending Orchestrator, with its p
   const old = await send(main);
   assert.ok(!('assigned' in old));
   await idle();
-  await send(other.targetId);
-  assert.equal(parent(), undefined, 'a question does not move it');
-  await idle();
-  assert.equal((await send(other.targetId, { assign: true, steer: true })).assigned, false, 'a steer does not move it');
+  const refuse = async (sourceId: string, extra: Record<string, unknown>, reason: RegExp) => {
+    const requestId = uuidv7();
+    await assert.rejects(send(sourceId, { ...extra, requestId }), reason);
+    assert.equal(store.command(requestId), undefined);
+    assert.equal(store.get('queue', requestId), undefined);
+    assert.equal(store.get('agent-exchange-policy', requestId), undefined);
+    assert.equal(f.steered.length, 0);
+  };
+  await refuse(other.targetId, {}, /belongs to Main checkout/);
+  await refuse(other.targetId, { assign: true, steer: true }, /belongs to Main checkout/);
   assert.equal(parent(), undefined);
-  await idle();
 
   const requestId = uuidv7();
   const moved = await send(other.targetId, { assign: true, requestId });
@@ -2190,11 +2195,16 @@ test('an assignment moves an idle Worker to the sending Orchestrator, with its p
   await send(other.targetId, { assign: true, requestId: running });
   await until(() => controllers.has(running));
   const listed = async (sourceId: string) => ((await f.service.command({ action: 'list', sourceId, repoId, query: worker.workerId }))
-    .agents as { activeDelegatedTurnId?: string; titleVersion: string }[])[0]!;
+    .agents as { activeDelegatedTurnId?: string; titleVersion: string; parent: { agentId: string; workerId: string } }[])[0]!;
   assert.equal((await listed(other.targetId)).activeDelegatedTurnId, running);
   assert.equal((await listed(main)).activeDelegatedTurnId, undefined);
-  assert.equal((await send(main, { assign: true })).assigned, false, 'a running Worker does not move');
+  assert.equal((await listed(main)).parent.agentId, other.targetId);
+  assert.equal((await listed(main)).parent.workerId, other.workerId);
+  await refuse(main, { assign: true }, /current and queued turns/);
+  await refuse(main, { steer: true }, /belongs to/);
   assert.equal(parent(), other.workerId);
+  assert.equal((await send(other.targetId, { steer: true })).steeredInto, running);
+  assert.equal(f.steered.length, 1);
   const { titleVersion } = await listed(other.targetId);
   const oldToken = await caller(main), newToken = await caller(other.targetId, other.workerId);
   const rename = (sourceId: string, turnToken: string) => f.service.command({ action: 'rename-worker', sourceId, repoId,
@@ -2208,24 +2218,64 @@ test('an assignment moves an idle Worker to the sending Orchestrator, with its p
   release();
 });
 
+test('competing transfers admit just one assignment and publish just one parent', async t => {
+  const f = fixture(t);
+  const { runtime: store } = f.logs;
+  const repoId = f.repos[0]!.id;
+  const worker = freshTarget(f);
+  const candidates = [freshTarget(f), freshTarget(f)];
+  for (const candidate of candidates) f.registry.orchestration.assign({ repoId, workerId: candidate.workerId }, false);
+  f.registry.orchestration.assign({ repoId, workerId: worker.workerId }, false, { revision: '0' });
+  const parent = () => f.registry.orchestration.view({ repoId, workerId: worker.workerId }).parentWorkerId;
+  const observed: (string | undefined)[] = [];
+  t.after(f.registry.subscribe(() => observed.push(parent())));
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.after(release);
+  f.setExecute(async request => {
+    await held;
+    f.logs.append(request.id, { type: 'done', text: 'Done' });
+  });
+  const jobs = candidates.map(candidate => ({ ...f.send, sourceId: candidate.targetId,
+    targetId: worker.targetId, assign: true, requestId: uuidv7() }));
+  const results = await Promise.allSettled(jobs.map(job => f.service.command(job)));
+  const winner = results.findIndex(result => result.status === 'fulfilled');
+  assert.notEqual(winner, -1);
+  assert.equal(parent(), candidates[winner]!.workerId);
+  assert.equal(observed.filter(id => id !== undefined).length, 1);
+  const loser = results[1 - winner]!;
+  assert.equal(loser.status, 'rejected');
+  assert.match(String(loser.reason), /current and queued turns/);
+  assert.equal(store.command(jobs[1 - winner]!.requestId), undefined);
+  assert.ok(store.command(jobs[winner]!.requestId));
+  release();
+  await until(() => !store.unfinished(worker.conversationId));
+});
+
 test('a follow-up from a linked reply turn cannot take a Worker over', async t => {
   const f = fixture(t);
   const store = f.logs.runtime;
   const repoId = f.repos[0]!.id;
   const worker = freshTarget(f), other = freshTarget(f);
-  f.registry.orchestration.assign({ repoId, workerId: other.workerId }, false);
   store.set('code-orchestration', conversationKey(f.requests[0]!), { mode: 'orchestrator' });
-  f.registry.orchestration.assign({ repoId, workerId: worker.workerId }, false, { revision: '0' });
-  let followed: Record<string, unknown> | undefined;
+  const followUpId = uuidv7();
+  let reviewed = false;
   f.setExecute(async request => {
-    if (request.agentContinuationOf && !followed) followed = await f.service.command({ ...f.send, sourceId: other.targetId,
-      targetId: worker.targetId, requestId: uuidv7(), message: 'Now do this too.', assign: true });
+    if (request.agentContinuationOf) {
+      await assert.rejects(f.service.command({ ...f.send, sourceId: other.targetId,
+        targetId: worker.targetId, requestId: followUpId, message: 'Now do this too.', assign: true }), /belongs to Main checkout/);
+      reviewed = true;
+    } else if (request.workerId === worker.workerId) {
+      // Model a reply from work accepted before the worker acquired its current parent.
+      f.registry.orchestration.assign({ repoId, workerId: worker.workerId }, false, { revision: '0' });
+      f.registry.orchestration.assign({ repoId, workerId: other.workerId }, false);
+    }
     f.logs.append(request.id, { type: 'done', text: 'Done', sessionId: 'claude-session' });
   });
   f.linkCompletions(() => {});
   await f.service.command({ ...f.send, sourceId: other.targetId, targetId: worker.targetId });
-  await until(() => !!followed);
-  assert.equal(followed!.assigned, false);
+  await until(() => reviewed);
+  assert.equal(store.command(followUpId), undefined);
   assert.equal(f.registry.orchestration.view({ repoId, workerId: worker.workerId }).parentWorkerId, undefined);
   await until(() => !store.unfinished(worker.conversationId));
 });

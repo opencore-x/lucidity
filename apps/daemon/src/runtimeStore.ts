@@ -470,6 +470,20 @@ export class RuntimeStore {
     return !!this.db.prepare('SELECT id FROM runs WHERE conversation=? AND terminal IS NULL LIMIT 1').get(conversation);
   }
 
+  hasPendingAgentReview(conversation: string, source: string, revision: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM runs AS work
+      WHERE work.conversation=?
+        AND json_extract(work.command, '$.agentMessage.dispatch.source.conversationId')=?
+        AND json_extract(work.command, '$.agentMessage.dispatch.source.revision')=?
+        AND (
+          EXISTS (SELECT 1 FROM records WHERE bucket='pending-agent-completion' AND id=work.id)
+          OR EXISTS (SELECT 1 FROM records AS reply
+            JOIN runs AS review ON review.id=json_extract(reply.value, '$.continuationId')
+            WHERE reply.bucket='agent-completions:' || json_extract(work.command, '$.agentMessage.sourceId')
+              AND reply.id=work.id AND review.command IS NOT NULL AND review.terminal IS NULL)
+        ) LIMIT 1`).get(conversation, source, revision);
+  }
+
   reconcile(owns: (id: string) => boolean): void {
     for (const row of this.db.prepare('SELECT id FROM runs WHERE terminal IS NULL').all() as { id: string }[]) {
       if (owns(row.id)) continue;

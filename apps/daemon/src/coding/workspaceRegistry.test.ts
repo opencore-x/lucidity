@@ -170,6 +170,13 @@ function finishTitleTurn(f: ReturnType<typeof fixture>, request: ReturnType<type
   f.registry.refreshOverview(request);
 }
 
+/** Seed an old handoff that predates ownership checks to exercise defensive title handling. */
+function acceptLegacyHandoff(store: RuntimeStore, request: ReturnType<typeof CodeRequestSchema.parse>) {
+  const admit = store.onCodeAdmission;
+  store.onCodeAdmission = undefined;
+  try { store.accept(request); } finally { store.onCodeAdmission = admit; }
+}
+
 test('parent rename records the assignment from the trusted root of a tracked or untracked handoff', async () => {
   const f = fixture();
   try {
@@ -184,14 +191,16 @@ test('parent rename records the assignment from the trusted root of a tracked or
       repoId, workerId, title, titleVersion: registry.agentConversations().find(row => row.workerId === workerId)!.titleVersion!,
     });
     const handoff = (id: string, rootId: string, taskId?: string, sourceConversationId = parent.conversationId) => {
-      f.store.accept({ id, kind: 'code', repoId, workerId, senderKind: 'agent', prompt: 'Continue the assignment', agentMessage: {
+      const request: ReturnType<typeof CodeRequestSchema.parse> = { id, kind: 'code', repoId, workerId, senderKind: 'agent', prompt: 'Continue the assignment', agentMessage: {
         sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Continue the assignment',
         context: taskId ? { taskId } : undefined,
         dispatch: { at: '2026-12-23', chain: { id: rootId, round: rootId === id ? 1 : 2 },
           source: { title: 'Orchestrator', conversationId: sourceConversationId,
             revision: '0', scope: { repoId, workerId: parent.workerId, mode: 'worktree' } },
           target: { title: worker.title, conversationId, revision: '0' }, resolved: null },
-      } });
+      } };
+      if (sourceConversationId === parent.conversationId) f.store.accept(request);
+      else acceptLegacyHandoff(f.store, request);
       f.store.set('agent-current-turn', conversationId, id);
     };
     const savedAssignment = () => f.store.get<{ titleAssignment?: string }>('workers', workerId)?.titleAssignment;
@@ -317,7 +326,8 @@ test('reused Workers rename once per assignment after a successful reply', async
               revision: '0', scope: { repoId, workerId: parent.workerId, mode: 'worktree' } },
             target: { title: worker.title, conversationId: worker.conversationId, revision: '0' }, resolved: null },
         } });
-      f.store.accept(request);
+      if (options.from) acceptLegacyHandoff(f.store, request);
+      else f.store.accept(request);
       return request;
     };
     const finish = (request: CodeRequest, title: string, success = true) => {
@@ -1449,7 +1459,8 @@ test('sidebar creation saves the role before the first message and never moves i
     await create(otherLead, { orchestrationMode: 'orchestrator' });
     const handoff = { id: uuidv7(), kind: 'code', repoId, workerId: worker, prompt: 'take this', senderKind: 'agent',
       agentMessage: { dispatch: { source: { revision: '0', scope: { repoId, workerId: otherLead }, conversationId: conversation(otherLead) } } } };
-    assert.equal(f.registry.orchestration.admit(handoff as never), false);
+    assert.throws(() => f.store.accept(handoff as never), /belongs to/);
+    assert.equal(f.store.command(handoff.id), undefined);
     const human = CodeRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId, workerId: worker, prompt: 'start here' });
     f.store.accept(human, { request: human, state: 'queued' });
     assert.equal(f.store.get('code-orchestration-started', repoId), undefined);
