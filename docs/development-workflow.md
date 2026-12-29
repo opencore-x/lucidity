@@ -91,9 +91,10 @@ substitute old feature-PR results. Retarget any pre-existing feature PRs from
 
 ## Mac runner policy
 
-The public repository uses the standard GitHub-hosted ARM64 `macos-15` image
-for PR checks, native prerelease acceptance, npm checks, and manual diagnostic
-jobs. Keep self-hosted runners detached. Native prerelease acceptance runs on
+The public repository uses standard GitHub-hosted ARM64 macOS images for PR
+checks, native prerelease acceptance, npm checks, and manual diagnostics.
+Desktop packaging uses `macos-26` for the current Security SDK.
+Keep self-hosted runners detached. Native prerelease acceptance runs on
 same-repository candidates and has no release credentials. The release gate
 uses receipts for the exact candidate. `.github/runner-policy.test.mjs` checks
 these boundaries.
