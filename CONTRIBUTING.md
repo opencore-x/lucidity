@@ -6,6 +6,8 @@ Start from `dev` and target `dev` when opening a pull request. For a larger feat
 
 Follow the [development setup](README.md#development) and run the relevant package checks and tests for your change. Include the problem, what changed, and how you verified it in the PR description.
 
+Pull requests from forks run scoped package checks on Linux and desktop checks on macOS and Windows.
+
 Include a standalone `Fallback cleanup: none` line for changes with no temporary compatibility fallback. If your change adds or extends a fallback, link its cleanup task on that line. See the [development workflow](docs/development-workflow.md#compatibility-fallbacks) for details.
 
 ## Issues are welcome
