@@ -22,8 +22,9 @@ concurrency:
 jobs:
   release:
     name: Submit beta workflow to EAS
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'opencore-x/lucidity' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: mobile-beta
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +49,7 @@ jobs:
           EXPO_PUBLIC_API_URL: https://api.lucidity.build
         run: |
           if [ -z "$EXPO_TOKEN" ]; then
-            echo 'EXPO_TOKEN must be configured for the mobile release CI identity.' >&2
+            echo 'Configure EXPO_TOKEN in the mobile-beta environment for the mobile release CI identity.' >&2
             exit 1
           fi
           node scripts/release-beta-ci.mjs "$RELEASE_PLATFORM"
