@@ -67,6 +67,8 @@ export class AccountRoutes {
   private generation = 0;
   private routes?: Map<string, Reading>;
   private paused?: 'checking' | 'reconnecting' | 'unavailable' | 'retrying';
+  private reconnecting = false;
+  private verifiedWithoutLocks = false;
   /** Read since the connection or rules last changed, while the full read is still going. */
   private early = new Map<string, Reading>();
   private link = 0;
@@ -111,11 +113,11 @@ export class AccountRoutes {
     return { id: account.id, label: `${account.label} (${status})` };
   }
 
-  // Previously ordinary conversations may still save locally. Dispatch always
-  // uses get(), including when a rule or the repository changed while away.
+  // Reconnect can use the last completed read to save a draft. Dispatch uses
+  // get(), and an explicit account reset needs fresh verification for both.
   canSaveOrdinary(target: RouteTarget) {
-    if (this.paused === 'checking' || this.paused === 'unavailable') return false;
-    if (!this.routes) return this.revision >= 0;
+    if (!this.reconnecting && (this.paused === 'checking' || this.paused === 'unavailable')) return false;
+    if (!this.routes) return this.verifiedWithoutLocks;
     const reading = this.routes.get(target.id);
     return !!reading && (!reading.account || reading.wasOrdinary === true) && matches(reading.target, target);
   }
@@ -128,7 +130,8 @@ export class AccountRoutes {
   disconnect(unsupported = false) {
     this.generation++;
     this.forget();
-    if (unsupported && (this.routes || this.paused)) this.paused = 'unavailable';
+    this.reconnecting = false;
+    if (unsupported && (this.revision >= 0 || this.paused)) this.paused = 'unavailable';
   }
 
   get accountRevision() { return this.revision; }
@@ -169,6 +172,8 @@ export class AccountRoutes {
   private settle(revision: number | undefined, routes?: Map<string, Reading>) {
     this.revision = revision!;
     this.routes = routes;
+    this.verifiedWithoutLocks = !routes;
+    this.reconnecting = false;
     this.paused = undefined;
     this.early.clear();
   }
@@ -181,8 +186,8 @@ export class AccountRoutes {
     const keepOrdinary = mode !== 'reset' && this.paused !== 'checking' && this.paused !== 'unavailable';
     if (partial && !todo.length) return;
     const generation = ++this.generation;
-    if (mode === 'reset') { this.paused = 'checking'; this.forget(); }
-    if (mode === 'reconnect' && !this.paused) this.paused = 'reconnecting';
+    if (mode === 'reset') { this.paused = 'checking'; this.reconnecting = false; this.forget(); }
+    if (mode === 'reconnect') { this.paused ??= 'reconnecting'; this.reconnecting = true; }
     try {
       const next = new Map<string, Reading>();
       let revision: number | undefined;

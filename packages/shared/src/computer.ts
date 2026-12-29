@@ -97,6 +97,8 @@ export const ComputerPresenceSchema = z.object({
   type: z.literal('presence'),
   readOnly: z.boolean().optional(),
   automaticControl: z.literal(1).optional(),
+  guardedCodeSend: z.literal(1).optional(),
+  guardedFileUpload: z.literal(1).optional(),
   controlRevision: z.number().int().nonnegative().optional(),
   daemonConnected: z.boolean(),
   machine: z.string().nullable().optional(),

@@ -60,7 +60,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
-  let accountRoutes: ((finish: (conflict?: boolean | 'unknown' | 'unlocked') => void, fail: () => void) => void) | undefined;
+  let accountRoutes: ((finish: (conflict?: boolean | 'unknown' | 'unlocked', revision?: number) => void, fail: () => void) => void) | undefined;
+  let handleFileUpload: ((envelope: RoomFrame, reply: (frame: RoomFrame) => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -120,6 +121,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
       if (request.kind === 'getConfig') reply({ kind: 'config', config: settings });
       if (request.kind === 'file-upload') {
+        if (handleFileUpload) { handleFileUpload(envelope, reply); return; }
         const command = request.command as any;
         if (command.action === 'start') {
           uploadedSizes.set(command.fileId, command.size);
@@ -130,8 +132,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         return;
       }
       if (request.kind === 'provider-accounts') {
-        accountRoutes?.((conflict = false) => reply({ kind: 'provider-accounts', accounts: {
-          revision: 1, exclusiveSupported: true, logins: [],
+        accountRoutes?.((conflict = false, revision = 1) => reply({ kind: 'provider-accounts', accounts: {
+          revision, exclusiveSupported: true, logins: [],
           accounts: [{ id: 'current', provider: 'codex', label: 'Work', source: 'current', status: 'signed-in' }],
           routing: { defaults: { codex: 'current', claude: 'current' },
             rules: conflict === 'unlocked' ? [] : [{ scope: 'organization', target: 'github.com/example', provider: 'codex', accountId: 'current', exclusive: true }] },
@@ -330,7 +332,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     turnFrame: (frame: RoomFrame) => broadcast(frame),
     setRoles(value: WorkspaceSnapshot['orchestration']) { orchestration = value; },
     setGitBranch: (branch: string) => { gitBranch = branch; },
-    automaticControl: () => broadcast({ ...presence(false), automaticControl: 1, controlRevision: 1, deviceId: 'desktop', controllerId: 'phone' }),
+    automaticControl: (controllerId = 'phone', guarded = true) => broadcast({ ...presence(false), automaticControl: 1,
+      ...(guarded ? { guardedCodeSend: 1, guardedFileUpload: 1 } : {}), controlRevision: 1, deviceId: 'desktop', controllerId }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
     advertiseReorder() {
       const frame = presence(false);
@@ -352,6 +355,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
     onAccountUsage: (check: typeof accountUsageCheck) => { accountUsageCheck = check; broadcast(presence()); },
     onAccountRoutes: (check: typeof accountRoutes) => { accountRoutes = check; },
+    onFileUpload: (handle: typeof handleFileUpload) => { handleFileUpload = handle; },
     onUsageCheck: (check: typeof usageCheck) => { usageCheck = check; broadcast(presence()); },
     holdModelPreferences: (hold: typeof holdModelPreferences) => { holdModelPreferences = hold; },
     yieldControl: () => broadcast(presence(true)),
@@ -904,6 +908,7 @@ test('a failed route read keeps ordinary drafts local until automatic recovery',
     await until(() => !d.workbench.snapshot.workReady);
     f.daemonOnline();
     await until(() => restricted().exclusiveAccount?.state === 'unavailable');
+    assert.equal(restricted().composerNotice, 'Retrying connection to your computer…');
     assert.equal(restricted().canQueue, false);
     assert.match(restricted().exclusiveAccountDisplay?.label ?? '', /\(unverified\)$/);
     assert.equal(d.current().exclusiveAccountDisplay, undefined);
@@ -919,6 +924,78 @@ test('a failed route read keeps ordinary drafts local until automatic recovery',
     assert.equal(restricted().exclusiveAccountDisplay, undefined);
   } finally { await f.close(); }
 });
+
+for (const outcome of ['controller', 'lock', 'account'] as const) {
+  test(`Send while retry footer is visible saves locally and respects ${outcome} changes`, async () => {
+    const f = await fixture(true, false, undefined, false, true);
+    const store = new MemoryDeliveryStore();
+    const identity = JSON.stringify(['owner', 'host-one']);
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    try {
+      f.onAccountRoutes(finish => finish());
+      const d = f.desktop('owner', undefined, undefined, store);
+      await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+      f.automaticControl('desktop'); await until(() => !!d.current().canSend);
+      const workspaceId = d.current().id;
+      const other = () => d.workbench.snapshot.workspaces.find(workspace => workspace.repoId === 'unused')!;
+      await d.workbench.call('activate', { workspaceId: other().id });
+      await until(() => other().exclusiveAccount?.state === 'ready');
+
+      // The active repository sees a newer account revision. The full read then
+      // fails, leaving the previously verified ordinary conversation unavailable.
+      let failFull: (() => void) | undefined;
+      const reads: Array<(conflict?: boolean, revision?: number) => void> = [];
+      f.onAccountRoutes((finish, fail) => {
+        const { workspaces } = f.requests.at(-1)!.command as { workspaces: Array<{ repoId: string }> };
+        if (workspaces.length > 1 && !failFull) failFull = fail;
+        else if (workspaces.length === 1 && workspaces[0].repoId === 'unused') finish(false, 2);
+        else reads.push(finish);
+      });
+      f.daemonOffline(); await until(() => d.workbench.snapshot.workReady === false);
+      f.automaticControl('desktop');
+      await until(() => !!failFull && other().exclusiveAccount?.state === 'ready');
+      failFull!();
+      await until(() => d.current().composerNotice === 'Retrying connection to your computer…');
+      await d.workbench.call('activate', { workspaceId });
+      assert.equal(d.workbench.snapshot.workReady, true);
+      assert.equal(d.current().composerNotice, 'Retrying connection to your computer…');
+      assert.equal(d.current().canSend, false);
+      assert.equal(d.current().canQueue, true);
+
+      await d.workbench.call('send', { workspaceId, text: 'Keep this on the original computer' });
+      const [saved] = await store.list(identity);
+      assert.ok(saved && !isShellDelivery(saved) && saved.waitForReconnect && saved.unsent);
+      assert.equal(d.current().composerNotice, 'Queued on this device · waiting to reconnect');
+      await until(() => reads.length > 0);
+      assert.equal(sent().length, 0);
+      if (outcome === 'account') {
+        f.onAccountRoutes(finish => finish(false, 2));
+        d.setAccount('another');
+        reads.splice(0).forEach(finish => finish(false, 2));
+        await until(() => !!d.current()?.canSend && d.current().id !== workspaceId);
+        assert.deepEqual(await store.list(identity), [saved]);
+        assert.equal(sent().length, 0);
+      } else {
+        f.automaticControl('phone');
+        await until(() => d.client.presence?.controllerId === 'phone');
+        f.onAccountRoutes(finish => finish(outcome === 'lock', 2));
+        reads.splice(0).forEach(finish => finish(outcome === 'lock', 2));
+        if (outcome === 'lock') {
+          await until(() => d.current().exclusiveAccount?.state === 'conflict');
+          f.automaticControl('desktop');
+          await until(() => d.current().queue.some(prompt => prompt.delivery?.retryable));
+          assert.equal(sent().length, 0);
+        } else {
+          await until(() => d.current().composerNotice === 'Queued on this device · use this device to send');
+          assert.equal(sent().length, 0);
+          f.automaticControl('desktop');
+          await until(() => sent().length === 1);
+          assert.equal(sent()[0].id, saved.request.id);
+        }
+      }
+    } finally { await f.close(); }
+  });
+}
 
 test('ordinary drafts survive repeated reconnect checks and only dispatch after verification', async () => {
   for (const conflict of [false, true]) {
@@ -938,15 +1015,16 @@ test('ordinary drafts survive repeated reconnect checks and only dispatch after 
         assert.equal(d.current().exclusiveAccount, undefined);
         assert.equal(d.current().canQueue, true);
         assert.equal(d.current().canSend, false);
-        assert.equal(d.current().composerNotice, undefined);
         const replies = held.splice(0);
         return (conflicting?: boolean) => replies.forEach(reply => reply(conflicting));
       };
       const stale = await reconnect();
+      assert.equal(d.current().composerNotice, undefined);
       const text = 'Check both screenshots';
       const images = ['first.png', 'second.png'].map(name => ({ name, mediaType: 'image/png', dataBase64: 'aGVsbG8=' }));
       await d.workbench.call('send', { workspaceId: d.current().id, text, images });
       const latest = await reconnect();
+      assert.equal(d.current().composerNotice, 'Queued on this device · waiting to reconnect');
       stale();
       await new Promise(resolve => setTimeout(resolve, 100));
       const sent = () => f.requests.filter(request => request.kind === 'code');
@@ -967,6 +1045,123 @@ test('ordinary drafts survive repeated reconnect checks and only dispatch after 
     } finally { await f.close(); }
   }
 });
+
+test('reconnect footer follows a durable save and waits for the matching live controller', async () => {
+  const f = await fixture(true, false, undefined, false, true);
+  const directory = await mkdtemp(join(tmpdir(), 'desktop-reconnect-outbox-'));
+  const store = new FileDeliveryStore(directory, {
+    available: async () => true, encrypt: async value => Buffer.from(value), decrypt: async value => value.toString(),
+  });
+  const identity = JSON.stringify(['owner', 'host-one']);
+  let finishSaving: ((saved: boolean) => void) | undefined;
+  const put = store.put.bind(store);
+  store.put = async item => {
+    if (!isShellDelivery(item) && item.unsent && !(await new Promise<boolean>(resolve => { finishSaving = resolve; })))
+      throw new Error('Test save failed');
+    await put(item);
+  };
+  const notice = 'Queued on this device · waiting to reconnect';
+  const routes: (() => void)[] = [];
+  const sent = () => f.requests.filter(request => request.kind === 'code');
+  try {
+    f.onAccountRoutes(finish => finish());
+    let d = f.desktop('owner', undefined, undefined, store);
+    await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+    f.automaticControl('desktop'); await until(() => !!d.current().canSend);
+    f.onAccountRoutes(finish => routes.push(finish));
+    f.daemonOffline(); await until(() => d.current().canQueue === true);
+    const input = { workspaceId: d.current().id, text: 'Continue after reconnect' };
+
+    const failed = assert.rejects(d.workbench.call('send', input), /Your draft is kept/);
+    await until(() => !!finishSaving);
+    assert.notEqual(d.current().composerNotice, notice);
+    finishSaving!(false); finishSaving = undefined;
+    await failed;
+    assert.deepEqual(await store.list(identity), []);
+    assert.notEqual(d.current().composerNotice, notice);
+
+    const saved = d.workbench.call('send', input);
+    await until(() => !!finishSaving);
+    assert.notEqual(d.current().composerNotice, notice);
+    finishSaving!(true);
+    await saved;
+    assert.equal(d.current().composerNotice, notice);
+    const [pending] = await store.list(identity);
+    assert.ok(pending && !isShellDelivery(pending) && pending.unsent && pending.waitForReconnect);
+
+    d.workbench.close(); d.client.close();
+    d = f.desktop('owner', undefined, undefined, store);
+    await until(() => d.current()?.queue.some(prompt => prompt.id === pending.request.id) === true);
+    f.automaticControl('desktop', false);
+    await until(() => d.workbench.snapshot.workReady === true && routes.length >= 2);
+    f.onAccountRoutes(finish => finish());
+    routes.splice(0).forEach(finish => finish());
+    await until(() => d.current().composerNotice?.includes('connection update') === true);
+    assert.equal(sent().length, 0);
+    f.automaticControl('phone');
+    await until(() => d.current().composerNotice?.includes('use this device to send') === true);
+    assert.equal(sent().length, 0);
+    f.automaticControl('desktop');
+    await until(() => sent().length === 1 && d.current().queue.every(prompt => !prompt.delivery));
+    assert.equal(sent()[0].id, pending.request.id);
+    assert.notEqual(d.current().composerNotice, notice);
+    assert.deepEqual(await store.list(identity), []);
+  } finally { await f.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+for (const legacy of [false, true]) {
+  test(`saved image transfer waits through a control handoff (${legacy ? 'older outbox' : 'reconnect outbox'})`, async () => {
+    const f = await fixture(true, false, undefined, false, true);
+    const store = new MemoryDeliveryStore();
+    const identity = JSON.stringify(['owner', 'host-one']);
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    try {
+      const original = f.desktop('owner', undefined, undefined, store);
+      await until(() => !!original.current()?.messages.length);
+      f.setImageUploadsAvailable();
+      f.automaticControl('desktop'); await until(() => original.current().canSend === true);
+      f.daemonOffline(); await until(() => original.current().canQueue === true);
+      await original.workbench.call('send', { workspaceId: original.current().id, text: 'Keep the screenshot',
+        images: [{ name: 'saved.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }] });
+      const [record] = await store.list(identity);
+      assert.ok(record && !isShellDelivery(record) && record.unsent && record.waitForReconnect);
+      original.workbench.close(); original.client.close();
+      if (legacy) await store.put({ ...record, waitForReconnect: undefined });
+
+      let acknowledgeStart: (() => void) | undefined;
+      let fileId: string | undefined;
+      const actions: string[] = [];
+      f.onFileUpload((envelope, reply) => {
+        const { command } = envelope.request as { command: { action: string; fileId: string } };
+        assert.equal(envelope.claimAttention, false);
+        assert.equal(envelope.revision, 1);
+        assert.equal(envelope.computerId, 'host-one');
+        actions.push(command.action);
+        const acknowledge = () => reply({ kind: 'file-upload', receipt: { fileId: command.fileId,
+          offset: command.action === 'start' ? 0 : 5, ready: command.action === 'finish' } });
+        if (!fileId) { fileId = command.fileId; acknowledgeStart = acknowledge; return; }
+        assert.equal(command.fileId, fileId, 'resume the same upload');
+        acknowledge();
+      });
+      const d = f.desktop('owner', undefined, undefined, store);
+      d.connection.uploadLocalAttachment = async () => assert.fail('a saved attachment must use the guarded relay');
+      await until(() => d.current()?.queue.some(prompt => prompt.id === record.request.id) === true);
+      f.automaticControl('desktop'); await until(() => !!acknowledgeStart);
+      f.automaticControl('phone'); await until(() => d.client.presence?.controllerId === 'phone');
+      acknowledgeStart!();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.deepEqual(actions, ['start']);
+      assert.equal(sent().length, 0);
+      assert.equal((await store.list(identity))[0]?.request.id, record.request.id);
+      f.automaticControl('desktop');
+      await until(() => sent().length === 1 && !d.current().queue.some(prompt => prompt.delivery));
+      assert.deepEqual(actions, ['start', 'start', 'chunk', 'finish']);
+      assert.equal(sent()[0].id, record.request.id);
+      assert.deepEqual(sent()[0].uploadedImages, [fileId]);
+      assert.deepEqual(await store.list(identity), []);
+    } finally { await f.close(); }
+  });
+}
 
 test('a stream of changes is pushed a few times a second, not once per change', async () => {
   const f = await fixture();
@@ -1052,7 +1247,7 @@ test('an unknown ordinary route keeps saved messages and linked continuations qu
     try { await until(() => !d.current().queue.some(prompt => prompt.delivery?.label === unidentified), 600); }
     finally { clearInterval(answering); }
     assert.equal(sent().length, 0);
-    f.automaticControl();
+    f.automaticControl('desktop');
     await until(() => sent().length === 2 && d.current().queue.every(prompt => !prompt.delivery));
     assert.deepEqual(sent().map(row => [row.id, row.prompt, row.afterRequestId]), [
       [first, 'Saved while offline', linkedId], [second, 'Saved while checking', first],
@@ -1073,10 +1268,12 @@ for (const receipt of ['missing', 'accepted'] as const) test(`retrying a legacy 
     const workspaceId = first.current().id;
     f.daemonOffline(); await until(() => !first.workbench.snapshot.workReady);
     await first.workbench.call('send', { workspaceId, text: 'Saved message from the earlier build' });
-    const [saved] = await store.list(identity);
-    const id = saved!.request.id;
+    const [record] = await store.list(identity);
+    assert.ok(record && !isShellDelivery(record));
+    const { waitForReconnect: _guard, ...saved } = record;
+    const id = saved.request.id;
     first.workbench.close(); first.client.close();
-    await store.put({ ...saved!, error: 'Check the required Codex account before sending. Your message is saved here.' });
+    await store.put({ ...saved, error: 'Check the required Codex account before sending. Your message is saved here.' });
     f.onAccountRoutes(finish => finish(true));
     const d = f.desktop('owner', undefined, undefined, store);
     const delivery = () => d.current()?.queue.find(prompt => prompt.delivery?.id === id)?.delivery;
@@ -1100,7 +1297,7 @@ for (const receipt of ['missing', 'accepted'] as const) test(`retrying a legacy 
     assert.equal(sent().length, 0);
     assert.equal(delivery()?.retryable, true);
     assert.equal(delivery()?.label, 'Review this saved message before trying again.');
-    assert.deepEqual(await store.list(identity), [{ ...saved!, error: 'Check the required Codex account before sending. Your message is saved here.' }]);
+    assert.deepEqual(await store.list(identity), [{ ...saved, error: 'Check the required Codex account before sending. Your message is saved here.' }]);
 
     let release: (() => void) | undefined;
     f.onDeliveryCheck(finish => { release = () => finish(receipt); });
@@ -1112,7 +1309,7 @@ for (const receipt of ['missing', 'accepted'] as const) test(`retrying a legacy 
     await retry;
     await until(() => !delivery());
     assert.deepEqual(sent().map(request => [request.id, request.prompt]), receipt === 'missing'
-      ? [[id, saved!.request.kind === 'code' && saved!.request.prompt]] : []);
+      ? [[id, saved.request.prompt]] : []);
     assert.deepEqual(await store.list(identity), []);
   } finally { await f.close(); }
 });

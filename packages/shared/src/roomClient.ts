@@ -175,18 +175,44 @@ export class RoomClient {
     this.computerId = undefined;
   }
 
+  get supportsRetainedControl(): boolean {
+    return this.supportsControlGuard('guardedCodeSend');
+  }
+  get supportsRetainedUpload(): boolean {
+    return this.supportsControlGuard('guardedFileUpload');
+  }
+  private supportsControlGuard(capability: 'guardedCodeSend' | 'guardedFileUpload'): boolean {
+    return !(this.options.automaticControl || this.presence?.automaticControl) ||
+      (!!this.presence?.automaticControl && !!this.presence[capability]);
+  }
+
   /** Use for streaming turns, pull, and cancel. A successful send is not a
    * durable receipt. Only the computer's accepted event confirms acceptance. */
-  send(input: HarnessRequestInput): void {
+  send(input: HarnessRequestInput, options?: { retainControl: true }): void {
     const request = HarnessRequestSchema.parse(input);
     if (!this.connected || !this.presence?.daemonConnected)
       throw new Error('Your computer is unavailable. Your request has not been sent.');
-    this.socket!.send(JSON.stringify(interactiveRoomRequest(request, this.presence)));
+    const presence = this.presence;
+    if (options?.retainControl) {
+      const supported = request.kind === 'code' ? this.supportsRetainedControl
+        : request.kind === 'file-upload' && this.supportsRetainedUpload;
+      if (!supported || presence.readOnly !== false)
+        throw new RoomRequestError('This device needs control to send the saved message.', 'interaction_changed');
+      if (presence.automaticControl) {
+        if (!presence.computer || !presence.deviceId || presence.controllerId !== presence.deviceId ||
+            presence.controlRevision === undefined)
+          throw new RoomRequestError('This device needs control to send the saved message.', 'interaction_changed');
+        this.socket!.send(JSON.stringify({ type: 'client_command', computerId: presence.computer.id,
+          revision: presence.controlRevision, claimAttention: false, request }));
+        return;
+      }
+    }
+    this.socket!.send(JSON.stringify(interactiveRoomRequest(request, presence)));
   }
 
   /** Buffered queries and controls return the correlated response. Nothing is
    * automatically retried. Aborting only stops waiting for the reply. */
-  request(input: HarnessRequestInput, signal?: AbortSignal): Promise<HarnessResponse> {
+  request(input: HarnessRequestInput, signal?: AbortSignal, options?: { retainControl: true }): Promise<HarnessResponse> {
     if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.pending.has(input.id)) return Promise.reject(new Error('Request is already pending.'));
     return new Promise((resolve, reject) => {
@@ -196,7 +222,7 @@ export class RoomClient {
         : input.kind === 'clone-repository' && !input.plan ? 600_000 : 30_000));
       this.pending.set(input.id, { resolve, reject, timer, stopListening: signal && (() => signal.removeEventListener('abort', abort)) });
       signal?.addEventListener('abort', abort, { once: true });
-      try { this.send(input); }
+      try { this.send(input, options); }
       catch (error) { this.finish(input.id, error instanceof Error ? error : new Error(String(error))); }
     });
   }

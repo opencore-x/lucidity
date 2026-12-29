@@ -48,6 +48,31 @@ test('automatic attention keeps reads, live turns and outstanding requests on th
   const command = JSON.parse(socket.sent.at(-1)!);
   assert.equal(command.type, 'client_command'); assert.equal(command.computerId, 'computer');
   assert.equal(command.revision, 3); assert.equal(command.request.prompt, 'Go');
+  const saved = { id, kind: 'code' as const, repoId: 'repo', prompt: 'Saved message' };
+  assert.throws(() => client.send(saved, { retainControl: true }), /needs control/);
+  socket.onmessage?.({ data: JSON.stringify({ ...presence, automaticControl: undefined }) });
+  assert.throws(() => client.send(saved, { retainControl: true }), /needs control/);
+  socket.onmessage?.({ data: JSON.stringify({ ...presence, guardedCodeSend: 1 }) });
+  assert.throws(() => client.send(saved, { retainControl: true }), /needs control/);
+  socket.onmessage?.({ data: JSON.stringify({ ...presence, guardedCodeSend: 1, controllerId: 'mac', controlRevision: 4 }) });
+  client.send(saved, { retainControl: true });
+  const resumed = JSON.parse(socket.sent.at(-1)!);
+  assert.equal(resumed.claimAttention, false);
+  assert.equal(resumed.revision, 4);
+  assert.equal(resumed.request.prompt, 'Saved message');
+  const upload = { id, kind: 'file-upload' as const, command: { action: 'finish' as const, fileId: id } };
+  const beforeUpload = socket.sent.length;
+  await assert.rejects(client.request(upload, undefined, { retainControl: true }), /needs control/);
+  assert.equal(socket.sent.length, beforeUpload, 'Code capability alone cannot guard a file upload');
+  socket.onmessage?.({ data: JSON.stringify({ ...presence, guardedCodeSend: 1, guardedFileUpload: 1,
+    controllerId: 'mac', controlRevision: 5 }) });
+  const uploaded = client.request(upload, undefined, { retainControl: true });
+  const guardedUpload = JSON.parse(socket.sent.at(-1)!);
+  socket.onmessage?.({ data: JSON.stringify({ kind: 'file-upload', requestId: id, receipt: { fileId: id, offset: 0, ready: true } }) });
+  assert.equal((await uploaded).kind, 'file-upload');
+  assert.deepEqual(guardedUpload, {
+    type: 'client_command', computerId: 'computer', revision: 5, claimAttention: false, request: { ...upload, senderKind: 'human' },
+  });
   assert.equal(connections, 1); assert.equal(socket.readyState, 1);
 });
 

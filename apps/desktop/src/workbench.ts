@@ -131,15 +131,21 @@ export class RemoteWorkbench {
     command => this.uploadAttachment(command));
   private imageUploads = new ImageUploads(() => this.attachmentIdentity,
     command => this.uploadAttachment(command));
-  private async uploadAttachment(command: FileUploadCommand): Promise<FileUploadReceipt> {
+  // Keep outbox work separate from an interactive composer upload that can claim attention.
+  private savedImageUploads = new ImageUploads(() => this.attachmentIdentity,
+    command => this.uploadAttachment(command, true));
+  private foregroundImageSaves = new WeakMap<Delivery, number>();
+  private async uploadAttachment(command: FileUploadCommand, retainControl?: true): Promise<FileUploadReceipt> {
     const identity = this.attachmentIdentity, epoch = this.epoch;
     const assertIdentity = () => {
-      if (!identity || epoch !== this.epoch || this.attachmentIdentity !== identity)
+      if (!identity || epoch !== this.epoch || this.attachmentIdentity !== identity ||
+          (retainControl && !this.matchesDeliveryIdentity(identity, true)))
         throw new Error('The account or computer changed. Your message was not sent. Attach the file again on the current computer.');
     };
     const assertAvailable = () => {
       assertIdentity();
       if (!this.online) throw new AttachmentConnectionError();
+      if (retainControl && !this.controlsQueuedDelivery) throw new AttachmentConnectionError();
       if (!this.ready) throw new Error('Wait for your computer to finish updating, then try Send again.');
       if (this.connection.view.presence?.readOnly !== false)
         throw new Error('Use your computer on this device, then try Send again. Your message was not sent.');
@@ -148,19 +154,20 @@ export class RemoteWorkbench {
     const presence = this.connection.view.presence;
     const computerId = presence?.computer?.id;
     try {
-      if (computerId && presence?.runtime?.features.includes('chat-attachments')) {
+      if (!retainControl && computerId && presence?.runtime?.features.includes('chat-attachments')) {
         const local = await this.connection.uploadLocalAttachment?.(computerId, command);
         assertIdentity();
         if (local) return local;
         assertAvailable();
       }
-      const response = await this.request({ id: uuidv7(), kind: 'file-upload', command });
+      const response = await this.request({ id: uuidv7(), kind: 'file-upload', command }, undefined, retainControl);
       assertIdentity();
       if (response.kind !== 'file-upload') throw new Error('Unexpected attachment upload response.');
       return response.receipt;
     } catch (error) {
       assertIdentity();
       if (!this.online || error instanceof RoomRequestTimeoutError ||
+        (retainControl && error instanceof RoomRequestError && error.code === 'interaction_changed') ||
         (error instanceof Error && ['Connection interrupted.', 'Connection timed out.'].includes(error.message)))
         throw new AttachmentConnectionError(error, error instanceof RoomRequestTimeoutError && this.online);
       throw error;
@@ -351,6 +358,17 @@ export class RemoteWorkbench {
       const failedMessage = view.messages.some(message => message.role === 'user' && message.delivery?.retryable);
       const failedFollowUp = view.queue.some(prompt => prompt.delivery?.retryable);
       const hasDelivery = this.hasDelivery(entry);
+      const queuedForReconnect = [...this.deliveries.values()].find((item): item is Delivery => !isShellDelivery(item) &&
+        item.workspaceId === entry.workspace.id && (item.waitForReconnect || item.retainControl || this.guardsSavedUpload(item)) && !item.error &&
+        !this.savingDeliveries.has(item.request.id) &&
+        (item.unsent || !this.controlsQueuedDelivery || checkingAccountRoute(account)));
+      const reconnectNotice = queuedForReconnect
+        ? this.ready && (this.connection.client?.supportsRetainedControl === false || this.waitsForUploadGuard(queuedForReconnect))
+          ? 'Queued on this device · waiting for a connection update'
+          : this.ready && allowed && !this.controlsQueuedDelivery
+            ? 'Queued on this device · use this device to send'
+            : 'Queued on this device · waiting to reconnect'
+        : this.ready && account?.state === 'unavailable' ? 'Retrying connection to your computer…' : undefined;
       const role = entry.orchestration;
       return { ...entry.workspace, ...presentation, messages, provider, exclusiveAccount: this.recheckingOrdinary(entry, account) ? undefined : account,
         exclusiveAccountDisplay: this.accountRoutes.displayWhileChecking(this.routeTarget(entry), this.ready),
@@ -394,7 +412,7 @@ export class RemoteWorkbench {
         canSteerQueued: !!(allowed && ((this.ready && control) || this.actsHere(entry)) && this.changeable(entry) && this.steeringAvailable &&
           view.activeId && !view.queueSteeringBlocked && !view.queueBlocked && !view.reviewRequestId),
         queueSteeringBlocked: view.queueSteeringBlocked,
-        composerNotice: entry.local && !this.ready
+        composerNotice: reconnectNotice ?? (entry.local && !this.ready
           ? this.coveredHere(entry)
             ? 'Offline. Messages go straight to this Mac.'
             : 'Offline. Reading from this Mac. A draft waits here until you reconnect.'
@@ -419,7 +437,7 @@ export class RemoteWorkbench {
           : view.activeId && this.stops.has(view.activeId) ? 'Stopping…'
           : this.sending.has(entry) ? 'Sending…'
           : failedFollowUp ? 'Retry or remove the saved message in the queue.'
-          : failedMessage ? 'Retry or remove the saved message above.' : undefined,
+          : failedMessage ? 'Retry or remove the saved message above.' : undefined),
         historyLoading: (!!entry.loading || this.historyRecovery.has(entry)) && !entry.loaded };
     });
     return { version: 1, revision: this.revision, workReady: this.ready, attachmentReconnect: this.attachmentReconnect,
@@ -570,7 +588,9 @@ export class RemoteWorkbench {
     const regained = ready && view.presence?.readOnly === false && !this.controlled;
     this.controlled = ready && view.presence?.readOnly === false;
     for (const delivery of this.deliveries.values()) this.scheduleDelivery(delivery,
-      !isShellDelivery(delivery) && (cameOnline || (regained && this.held.delete(delivery.request.id))) ? 0 : undefined);
+      !isShellDelivery(delivery) && (cameOnline ||
+        (((delivery.waitForReconnect || delivery.retainControl || this.guardsSavedUpload(delivery)) ? this.controlsQueuedDelivery : regained) &&
+          this.held.delete(delivery.request.id))) ? 0 : undefined);
     this.publish();
     this.followHere();
     if (cameOnline) {
@@ -1029,19 +1049,41 @@ export class RemoteWorkbench {
     const presence = this.connection.view.presence;
     return presence?.readOnly === false && !!presence.controllerId && presence.controllerId === presence.deviceId;
   }
+  private get controlsQueuedDelivery(): boolean {
+    const presence = this.connection.view.presence;
+    return this.ready && this.connection.client?.supportsRetainedControl !== false &&
+      (presence?.automaticControl ? this.holdsControl && presence.controlRevision !== undefined : presence?.readOnly === false);
+  }
+  private guardsSavedUpload(item: Delivery): boolean {
+    return !!item.unsent && !!item.request.images?.length && this.foregroundImageSaves.get(item) !== this.attachmentReconnect;
+  }
+  private waitsForUploadGuard(item: Delivery): boolean {
+    const images = item.request.images;
+    return !!images?.length && this.guardsSavedUpload(item) && !!this.features?.includes('image-uploads') &&
+      this.connection.client?.supportsRetainedUpload === false && !this.imageUploads.ready(images);
+  }
+  private matchesDeliveryIdentity(identity: string, requireComputer: boolean): boolean {
+    const { auth, signInRequired, account, presence } = this.connection.view;
+    const [accountId, computerId] = JSON.parse(identity) as string[];
+    return auth === 'signed-in' && !signInRequired && account?.id === accountId &&
+      ((!requireComputer && presence?.computer === undefined) || presence?.computer?.id === computerId);
+  }
   private async deliver(item: StoredDelivery): Promise<void> {
     if (isShellDelivery(item)) return this.deliverShell(item);
     const id = item.request.id, entry = this.entries.get(item.workspaceId), epoch = this.epoch;
     if (item.error || !entry || this.closed || this.savingDeliveries.has(id) || this.deliveries.get(id) !== item || item.identity !== this.identity) return;
     if (this.deliveryBusy.has(id)) { this.scheduleDelivery(item); return; }
     if (this.earlierDelivery(item)) { this.scheduleDelivery(item); return; }
-    if (!this.ready) return this.deliverDirect(item, entry);
+    const retainedControl = item.waitForReconnect || item.retainControl;
+    if (!this.ready) return retainedControl ? this.scheduleDelivery(item) : this.deliverDirect(item, entry);
     // Still the row read from this Mac. The computer's own list replaces it shortly.
     if (entry.local) { this.scheduleDelivery(item); return; }
+    if (retainedControl && !this.matchesDeliveryIdentity(item.identity, true)) return;
+    if (retainedControl && !entry.loaded) return this.scheduleDelivery(item);
     const account = this.exclusive(entry);
     // Do not upload or spend delivery retries while waiting for a fresh route.
     if (checkingAccountRoute(account)) return this.awaitRoute(id);
-    if (item.unsent && account && (account.state !== 'ready' || item.request.provider !== 'codex')) {
+    if (item.unsent && account && (item.waitForReconnect || account.state !== 'ready' || item.request.provider !== 'codex')) {
       this.failDelivery(item, accountDeliveryError(account));
       return;
     }
@@ -1066,8 +1108,9 @@ export class RemoteWorkbench {
     if (item.frozen) return this.deliverVerifiedCode(item, entry);
     // A message that never left goes straight to the agent on this Mac. Sending from a device without
     // control stays on the relay, because that send is what takes control back.
-    if ((item.unsent || this.firstSends.has(id)) && !this.relayOnly.has(id) && this.holdsControl &&
+    if (!retainedControl && (item.unsent || this.firstSends.has(id)) && !this.relayOnly.has(id) && this.holdsControl &&
         this.directRoute(item, entry)) return this.deliverDirect(item, entry);
+    const guardedUpload = this.guardsSavedUpload(item);
     this.deliveryBusy.add(id);
     let latest = item;
     let uploading = false, retryDelay: number | undefined;
@@ -1110,7 +1153,8 @@ export class RemoteWorkbench {
         if (decision === 'changed') { this.failDelivery(item, CONVERSATION_CHANGED); return; }
       }
       if (!this.ready) return;
-      if (this.connection.view.presence?.readOnly !== false) {
+      if (this.waitsForUploadGuard(item) ||
+          ((retainedControl || guardedUpload) ? !this.controlsQueuedDelivery : this.connection.view.presence?.readOnly !== false)) {
         this.deliveryChecks.set(id, checks - 1);
         this.held.add(id);
         return;
@@ -1127,7 +1171,7 @@ export class RemoteWorkbench {
       if (lastCheck && !item.unsent) { this.failDelivery(item, unconfirmed); return; }
       if (item.unsent) {
         uploading = true;
-        const ready = await this.prepareSaved(item);
+        const ready = await this.prepareSaved(item, guardedUpload);
         uploading = false;
         if (!current() || !this.ready || connection !== this.attachmentReconnect || !supported(item)) return;
         // Once the wire payload is being committed, removal must wait for a receipt.
@@ -1139,21 +1183,35 @@ export class RemoteWorkbench {
         if (!this.ready || connection !== this.attachmentReconnect) return;
         // Receipt checks count from this first dispatch.
         this.deliveryChecks.set(id, 1);
-        this.requireControl(entry);
+        if (!latest.waitForReconnect && !latest.retainControl) this.requireControl(entry);
       }
       if (!supported(latest) || !tagAvailable(latest)) {
         if (current()) this.deliveryChecks.set(id, checks - 1);
         return;
       }
       const lock = this.exclusive(entry);
-      if (lock && (lock.state !== 'ready' || latest.request.provider !== 'codex')) {
+      if (lock && (latest.waitForReconnect || lock.state !== 'ready' || latest.request.provider !== 'codex')) {
         if (checkingAccountRoute(lock)) { this.deliveryChecks.set(id, checks - 1); this.awaitRoute(id); }
         else this.failDelivery(latest, accountDeliveryError(lock));
         return;
       }
+      if (latest.waitForReconnect || latest.retainControl) {
+        if (!this.matchesDeliveryIdentity(latest.identity, true)) return;
+        if (!this.controlsQueuedDelivery) {
+          this.deliveryChecks.set(id, checks - 1);
+          this.held.add(id);
+          return;
+        }
+        if ((entry.revision ?? '0') !== latest.revision || entry.workspace.repoId !== latest.request.repoId ||
+            entry.workspace.workerId !== latest.request.workerId) {
+          this.failDelivery(latest, CONVERSATION_CHANGED);
+          return;
+        }
+        if (!entry.workspace.writable || this.archiving.has(entry)) return;
+      }
       this.firstSends.delete(id);
       this.connection.client!.watchTurn(id, 0, false); this.watches.add(id);
-      this.sendCodeRequest(latest.request);
+      this.sendCodeRequest(latest.request, latest.waitForReconnect || latest.retainControl);
     } catch (error) {
       if (!current() || !this.ready || connection !== this.attachmentReconnect || this.connection.view.presence?.readOnly !== false) return;
       if (checkingAccountRoute(this.exclusive(entry))) {
@@ -1367,11 +1425,11 @@ export class RemoteWorkbench {
       if (kept()) this.scheduleDelivery(item);
     }
   }
-  private sendCodeRequest(request: HarnessRequestInput) {
+  private sendCodeRequest(request: HarnessRequestInput, retainControl?: true) {
     const attempt = this.codeTrace.enabled && isOrdinaryCodeTraceRequest(request)
       ? this.codeTrace.next(request.id, 'transport_attempt') : undefined;
     try {
-      this.connection.client!.send(request);
+      this.connection.client!.send(request, retainControl ? { retainControl } : undefined);
       if (attempt !== undefined) this.codeTrace.emit(request.id, 'socket_write', undefined, attempt);
     } catch (error) {
       if (attempt !== undefined) this.codeTrace.emit(request.id, 'transport_error', undefined, attempt);
@@ -1394,15 +1452,21 @@ export class RemoteWorkbench {
       this.scheduleDelivery(next);
     }
   }
-  /** Join any upload started in the composer. Keep the originals until acceptance. */
-  private async prepareSaved(item: Delivery): Promise<Delivery> {
+  /** Reuse prepared images when possible and keep the originals until acceptance. */
+  private async prepareSaved(item: Delivery, guardedUpload: boolean): Promise<Delivery> {
     const { images } = item.request;
     const features = this.connection.view.presence?.runtime?.features ?? [];
-    if (!images?.length || !features.includes('image-uploads')) return { ...item, unsent: undefined };
-    await this.imageUploads.prepare(images);
-    const uploadedImages = this.imageUploads.ready(images);
+    const prepared: Delivery = { ...item, unsent: undefined };
+    if (guardedUpload && !item.waitForReconnect) prepared.retainControl = true;
+    if (!images?.length || !features.includes('image-uploads')) return prepared;
+    const uploads = guardedUpload ? this.savedImageUploads : this.imageUploads;
+    let uploadedImages = this.imageUploads.ready(images);
+    if (!uploadedImages) {
+      await uploads.prepare(images);
+      uploadedImages = uploads.ready(images);
+    }
     if (!uploadedImages) throw new Error('The images did not finish uploading.');
-    return { ...item, unsent: undefined, needsImageUpload: undefined, previewImages: images,
+    return { ...prepared, needsImageUpload: undefined, previewImages: images,
       request: CodeRequestSchema.parse({ ...item.request, images: undefined, uploadedImages }) };
   }
   private catalogContext(entry: Conversation, provider: Provider) {
@@ -1469,18 +1533,19 @@ export class RemoteWorkbench {
     return { repoId: entry.workspace.repoId!, ...(entry.workspace.workerId
       ? { mode: 'worktree' as const, workerId: entry.workspace.workerId } : { mode: 'in-place' as const }) };
   }
-  private async request(input: HarnessRequestInput, signal?: AbortSignal): Promise<HarnessResponse> {
+  private async request(input: HarnessRequestInput, signal?: AbortSignal, retainControl?: true): Promise<HarnessResponse> {
     const client = this.connection.client, epoch = this.epoch;
     if (this.closed) throw new Error('The editor closed.');
     if (!client || !this.online) throw new Error('Your paired computer is offline. Your work has not been sent.');
+    const options = retainControl ? { retainControl } : undefined;
     let response: HarnessResponse;
-    try { response = await client.request(input, signal); }
+    try { response = await client.request(input, signal, options); }
     catch (error) {
       // A read can be repeated after a lost response. Never replay a mutation or
       // carry a retry across an account/computer change, disconnect, or app close.
       if (!(error instanceof RoomRequestTimeoutError) || !error.readOnly ||
         signal?.aborted || this.closed || epoch !== this.epoch || client !== this.connection.client || !this.online || !this.ready) throw error;
-      response = await client.request({ ...input, id: uuidv7() }, signal);
+      response = await client.request({ ...input, id: uuidv7() }, signal, options);
     }
     if (epoch !== this.epoch || client !== this.connection.client) throw new Error('The connection changed. Reopen the conversation.');
     return response;
@@ -1610,7 +1675,7 @@ export class RemoteWorkbench {
     const account = this.exclusive(entry);
     if (this.ready && (!account || this.connection.view.presence?.readOnly !== false)) return false;
     if (account && !this.recheckingOrdinary(entry, account)) return false;
-    return !this.closed && !!this.identity && this.connection.view.auth === 'signed-in' &&
+    return !this.closed && !!this.identity && this.matchesDeliveryIdentity(this.identity, this.ready) &&
       !!this.remembered?.includes('durable-delivery') && entry.loaded && this.changeable(entry) &&
       !entry.workspace.preparing && !this.archiving.has(entry) && !this.sending.has(entry) &&
       !entry.providerChoice && !view.reviewRequestId;
@@ -2339,7 +2404,8 @@ export class RemoteWorkbench {
       else if (frame.type === 'error') {
         if (!isShellDelivery(delivery) && delivery.frozen) return;
         // A pull can race initial delivery. Missing output is not a rejection of the saved message.
-        if (frame.message === 'This turn is no longer available to resume.' ||
+        if ((!isShellDelivery(delivery) && (delivery.waitForReconnect || delivery.retainControl) && frame.code === 'interaction_changed') ||
+            frame.message === 'This turn is no longer available to resume.' ||
             unconfirmedCodeError(typeof frame.code === 'string' ? frame.code : undefined) === 'waiting' ||
             frame.message === 'This device is observing. Choose Use here before controlling AI work.') { this.scheduleDelivery(this.deliveries.get(id)!); return; }
         this.failDelivery(this.deliveries.get(id)!, String(frame.message ?? 'Could not send this message.'));
@@ -2559,7 +2625,7 @@ export class RemoteWorkbench {
     const wire = supports('durable-delivery') ? CodeRequestSchema.parse(request) : undefined;
     const providerForWrites = this.connection.verifiedCodeWrites;
     let frozen: ReturnType<typeof freezeCodeSend> | undefined;
-    if (wire && providerForWrites && !lock && isVerifiedWorktreeText(wire)) {
+    if (wire && !queue && providerForWrites && !lock && isVerifiedWorktreeText(wire)) {
       const scope = this.verifiedWriteScope(providerForWrites);
       if (!scope) throw new Error('The verified connection changed. Your draft is kept.');
       frozen = freezeCodeSend(scope, wire, codeDigest);
@@ -2572,6 +2638,8 @@ export class RemoteWorkbench {
       const delivery: Delivery = { identity: this.identity!, workspaceId: entry.workspace.id, revision: entry.revision ?? '0',
         request: wire, frozen, submittedWhileIdle, uploadedDocuments, ...(uploadedImages ? { previewImages: images } : {}),
         ...(!frozen && (queue || (durableImages && !uploadedImages)) ? { unsent: true, needsImageUpload: durableImages } : {}) };
+      if (queue && (this.ready || !this.directRoute(delivery, entry))) delivery.waitForReconnect = true;
+      if (!queue && delivery.needsImageUpload) this.foregroundImageSaves.set(delivery, this.attachmentReconnect);
       this.savingDeliveries.add(id); this.deliveries.set(id, delivery); if (!recovery) this.firstSends.add(id); this.publish();
       try {
         if (trace) this.codeTrace.first(id, 'outbox_save_start');
@@ -2783,9 +2851,13 @@ export class RemoteWorkbench {
         throw new Error('This saved message is no longer waiting for attention.');
       const retry = method === 'retryDelivery' ? { ...delivery, error: undefined } : undefined;
       // A retry needs the relay, unless the agent on this Mac can take it now.
-      const direct = !!retry && !isShellDelivery(retry) && !this.ready && !!this.directRoute(retry, entry);
+      const direct = !!retry && !isShellDelivery(retry) && !retry.waitForReconnect && !retry.retainControl &&
+        !this.ready && !!this.directRoute(retry, entry);
       if (retry && !direct) this.requireControl(entry);
-      if (retry && !direct && !isShellDelivery(delivery)) this.requireAccount(entry);
+      if (retry && !direct && !isShellDelivery(retry)) {
+        const account = this.requireAccount(entry);
+        if (retry.waitForReconnect && account) throw new Error(accountDeliveryError(account));
+      }
       // Invalidate an in-flight upload before waiting on disk. It cannot dispatch a removed message.
       this.savingDeliveries.add(id);
       try {
