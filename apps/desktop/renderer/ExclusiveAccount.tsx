@@ -19,16 +19,13 @@ export function AccountRecovery({ account, computerId, offline, onAccounts, crea
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState(false);
   const { state, label, id } = account;
-  if (state === 'ready' || state === 'checking') return null;
+  if (state === 'ready' || state === 'checking' || state === 'unavailable') return null;
   if (state === 'conflict') return <div className="exclusive-warning" role="status">
     <div>
       <strong>{label ? 'This conversation is pinned to a different account' : 'The pinned account can’t run here'}</strong>
       <span>Start a new conversation in a new worktree. Your draft stays here.</span>
     </div>
     <button type="button" disabled={offline || creating} onClick={onNew}>New worktree</button>
-  </div>;
-  if (state === 'unavailable') return <div className="route-retry" role="status">
-    {offline ? 'Waiting for your computer…' : 'Retrying connection to your computer…'}
   </div>;
   const signedOut = state === 'signed-out';
   const repository = state === 'repository-unknown';

@@ -840,6 +840,7 @@ try {
     await evaluate(`document.querySelector('.send-button').click()`);
     const remove = `document.querySelector('[aria-label="Remove saved message"]')`;
     await until(() => evaluate(`!!${remove}`));
+    await until(() => evaluate(`document.querySelector('.composer-footnote').textContent === 'Queued on this device · waiting to reconnect'`));
     assert.equal(await evaluate(`document.querySelector('.queue-heading-status').textContent`), 'Up next · 3');
     assert.equal(await evaluate(`document.querySelector('.queue').textContent.includes('reconnect') || !!document.querySelector('.queue .message-delivery')`), false);
     await replaceDraft('Next draft');
