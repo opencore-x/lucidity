@@ -7,10 +7,10 @@ Before merging a temporary compatibility fallback, verify its cleanup ticket and
 removal condition. Review open tickets at every release. Follow the
 [compatibility policy](docs/development-workflow.md#compatibility-fallbacks).
 
-Do not use GitHub-hosted macOS runners. Mac builds run locally on the Mac mini;
-Actions jobs target only `[self-hosted, macOS, ARM64, lucidity-mac-mini]`, with no
-hosted fallback. Keep required native checks intact. See the runner policy in
-[docs/development-workflow.md](docs/development-workflow.md).
+Public pull request checks use standard GitHub-hosted Linux, Windows, and
+macOS runners. The Mac mini is limited to trusted jobs while the repository
+is private. Keep required native release checks intact. See the runner policy
+in [docs/development-workflow.md](docs/development-workflow.md).
 
 Read [docs/development-workflow.md](docs/development-workflow.md) before PRs,
 merges, CI changes or releases. Feature branches start from `origin/dev` and PRs
