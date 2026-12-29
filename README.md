@@ -18,7 +18,7 @@ Lucidity Build brings tasks, projects, and AI coding chat into one workspace. Gi
 
 ## Team collaboration
 
-Share projects with collaborators and discuss the work in task comments. The team experience is expanding with shared chat and coordination around agent assignments, so people can see what’s in progress, hand off work, and review the results together. The broader team chat experience is in development.
+Share projects with collaborators, assign tasks, and discuss the work in task comments.
 
 ## Get started
 
