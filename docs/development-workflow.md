@@ -141,11 +141,13 @@ using public CI for promotion. The private-repository job conditions provide
 an additional check for current workflows. The repository's runner access
 settings enforce the boundary across older refs and workflow changes.
 
-The mobile beta workflow uses `EXPO_TOKEN` from the `mobile-beta` GitHub
-environment, restricted to the `main` branch. Store the validated mobile CI
-credential there and remove the old repository-level secret once `main` uses
-the environment. Keep the API deployment credentials in `production-api`,
-which also restricts deployment to `main`.
+The mobile beta workflow reads `MOBILE_BETA_EXPO_TOKEN` from the `mobile-beta`
+GitHub environment restricted to `main`. Once `main` has this workflow, run
+`gh workflow run mobile-beta.yml --ref main -f verify_credentials_only=true`
+and confirm it can read the Expo project. After it passes, remove the legacy
+`EXPO_TOKEN` copies from the repository and the `mobile-beta` environment.
+Keep the API deployment credentials in `production-api`, which also restricts
+deployment to `main`.
 
 ## Promotion commands for humans and AI agents
 
