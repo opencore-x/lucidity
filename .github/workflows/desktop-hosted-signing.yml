@@ -1,0 +1,149 @@
+name: Desktop hosted signing
+
+on:
+  workflow_dispatch:
+    inputs:
+      runtime_run_id:
+        description: Successful Desktop runtime inputs run for the current approved main commit
+        required: true
+        type: string
+      catalog_keys_sha256:
+        description: Reviewed SHA-256 of the sorted compact catalog public key JSON
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: desktop-hosted-signing
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify runtime input matrix
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      plan: ${{ steps.inputs.outputs.plan }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_RUN_ID: ${{ inputs.runtime_run_id }}
+        run: |
+          plan=$(node scripts/desktop-release/runtime-artifacts.mjs "$RUNTIME_RUN_ID" "$RUNNER_TEMP")
+          printf 'plan=%s\n' "$plan" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Pack verified Windows runtime
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/desktop...
+      - run: pnpm --filter '@lucidity/desktop^...' build
+      - name: Pack the verified native Windows runtime
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_RUNTIME_PLAN: ${{ needs.verify.outputs.plan }}
+          DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+          DESKTOP_CATALOG_KEYS_SHA256: ${{ inputs.catalog_keys_sha256 }}
+        run: node --import tsx scripts/hosted-signing.ts windows "$RUNNER_TEMP/desktop-signing"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
+        with:
+          name: desktop-windows-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/desktop-signing/windows-output/runtime.tgz
+            ${{ runner.temp }}/desktop-signing/windows-output/runtime.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  sign:
+    name: Sign Mac installers
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [verify, windows]
+    environment: desktop-release
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - run: pnpm install --frozen-lockfile --filter @lucidity/desktop...
+      - run: pnpm --filter '@lucidity/desktop^...' build
+      - run: corepack pnpm --version
+      - name: Enable Intel verification on the hosted VM
+        run: |
+          if ! /usr/bin/arch -x86_64 /usr/bin/true; then
+            sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
+          fi
+          /usr/bin/arch -x86_64 /usr/bin/true
+      - name: Verify and assemble unsigned setup payloads
+        working-directory: apps/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_RUNTIME_PLAN: ${{ needs.verify.outputs.plan }}
+          DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+          DESKTOP_CATALOG_KEYS_SHA256: ${{ inputs.catalog_keys_sha256 }}
+          WINDOWS_ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id }}
+        run: node --import tsx scripts/hosted-signing.ts prepare-mac "$RUNNER_TEMP/desktop-signing"
+      - name: Sign the payloads and notarize both installers
+        working-directory: apps/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_DEVELOPER_ID_P12_BASE64: ${{ secrets.DESKTOP_DEVELOPER_ID_P12_BASE64 }}
+          DESKTOP_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DESKTOP_DEVELOPER_ID_P12_PASSWORD }}
+          DESKTOP_NOTARY_P8_BASE64: ${{ secrets.DESKTOP_NOTARY_P8_BASE64 }}
+          DESKTOP_APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM_ID }}
+          DESKTOP_NOTARY_KEY_ID: ${{ vars.DESKTOP_NOTARY_KEY_ID }}
+          DESKTOP_NOTARY_ISSUER_ID: ${{ vars.DESKTOP_NOTARY_ISSUER_ID }}
+        run: python3 ../../.github/scripts/with-desktop-signing.py node --import tsx scripts/hosted-signing.ts sign-mac "$RUNNER_TEMP/desktop-signing"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-signed-installers-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            apps/desktop/release/native-mac-only-${{ github.sha }}/assets/
+            apps/desktop/release/native-mac-only-${{ github.sha }}/checked.json
+            apps/desktop/release/native-mac-only-${{ github.sha }}/receipts/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-runtime-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/desktop-signing/runtime-release/lucidity-*.tgz
+            ${{ runner.temp }}/desktop-signing/runtime-release/release.json
+            ${{ runner.temp }}/desktop-signing/runtime-release/artifacts.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
