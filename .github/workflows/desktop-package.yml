@@ -9,22 +9,22 @@ concurrency:
   cancel-in-progress: true
 jobs:
   package:
-    # Never execute fork PR code on the local build machine.
-    if: github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     strategy:
       fail-fast: false
       matrix:
-        os: [mac-mini, windows-latest]
-    runs-on: ${{ matrix.os == 'mac-mini' && fromJSON('["self-hosted","macOS","ARM64","lucidity-mac-mini"]') || matrix.os }}
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          # Remote restores duplicate the persistent store on the Mac mini.
-          cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
+          cache: pnpm
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
       # Setup tooling imports the compiled daemon installer on clean runners.
       - run: pnpm --filter '@lucidity/desktop^...' build
