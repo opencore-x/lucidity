@@ -290,8 +290,9 @@ short-lived Actions artifact. The run summary gives the run and artifact IDs.
 
 From the same clean main checkout on a target build machine, build shared and
 daemon, then fetch with a GitHub CLI session that can read Actions artifacts.
-The fetch uses `tar` and `unzip`. Use absolute paths and the Node and npm
-distribution intended for that target.
+The fetch uses `tar` and `unzip` on Mac and Linux, and the system `tar.exe` on
+Windows. Use absolute paths and the Node and npm distribution intended for
+that target.
 
 ```sh
 node scripts/desktop-release/managed-input.mjs fetch "$RUN_ID" "$ARTIFACT_ID" "$NPM_CLI" "$NEW_INPUT_DIR"
@@ -303,6 +304,24 @@ The fetch checks the exact workflow run and attempt, both archive digests, and
 the Desktop Prerelease receipt again. The workflow and download do not use Apple
 credentials. Continue with payload assembly and runtime verification before
 signing the catalog or publishing downloads.
+
+The **Desktop runtime inputs** workflow accepts that managed run and artifact
+ID on the same approved `main` commit. It prepares Apple Silicon and Intel
+inputs on `macos-26` and Windows x64 inputs on `windows-latest`. Each job
+checks the pinned official Node archive against the committed SHA-256 and
+checks the executing Node version and architecture before locked npm
+preparation. Intel preparation uses Rosetta on the hosted Apple Silicon VM.
+
+Each artifact contains `inputs.tgz` and `runtime-input.json` for the matching
+target. Before use, verify that the three artifacts come from the same
+successful workflow attempt on the approved source. Check each GitHub
+artifact digest and the input tarball SHA-256 in its receipt. Use the
+extracted `lucidity/`, `npm/`, `node` (or `node.exe`), and
+`node-LICENSE` as the four file inputs to
+[setup assembly](daemon-updates.md#assemble-the-desktop-setup-payload).
+Supply the reviewed bootstrap metadata with the same managed release
+declaration. Mac signing, runtime archive assembly and finalization follow
+that step.
 
 Runtime archives are not GitHub release assets. Publish them to R2, pass the full
 SHA-512 check and activate the signed catalog first, as described in

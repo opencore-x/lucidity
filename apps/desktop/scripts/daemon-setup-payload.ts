@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
+import type { DaemonRelease } from '@lucidity/shared';
 import { DesktopDaemonSetup, DaemonSetupManifestSchema } from '../src/daemonSetup.js';
 import { validateRuntimePackage } from '../../daemon/dist/updates/installer.js';
 
@@ -17,11 +18,12 @@ const inside = (root: string, file: string) => {
   return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
 };
 
-/** Assemble reviewed local inputs only. No downloads, service changes or publication. */
-export async function prepareDaemonSetup(input: unknown, destination: string) {
-  const config = configSchema.parse(input);
+type SetupFiles = Omit<z.infer<typeof configSchema>, 'metadata'>;
+
+/** Copy a prepared runtime and toolchain into the layout consumed by setup assembly. */
+export async function copyDaemonSetupInputs(config: SetupFiles, release: DaemonRelease,
+  platform: string, destination: string) {
   const runtime = await realpath(config.runtimeDirectory), npm = await realpath(config.npmDirectory);
-  const release = config.metadata.bootstrap.release;
   await validateRuntimePackage(runtime, release);
   const receipt = JSON.parse(await readFile(path.join(runtime, '.lucidity-release.json'), 'utf8'));
   if (!isDeepStrictEqual(receipt, release)) throw Error('Use a prepared runtime matching the bootstrap release.');
@@ -87,12 +89,24 @@ export async function prepareDaemonSetup(input: unknown, destination: string) {
     if (failure?.status === 'rejected') throw failure.reason;
   };
   try {
-    const node = config.metadata.platform.startsWith('win32-') ? 'node.exe' : 'node';
+    const node = platform.startsWith('win32-') ? 'node.exe' : 'node';
     await copy(await realpath(config.nodeBinary), node, true);
     await copy(await realpath(config.nodeLicense), 'node-LICENSE');
     await trees();
-    const manifest = DaemonSetupManifestSchema.parse({ ...config.metadata,
-      files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) });
+    return { directory: output, bytes, files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) };
+  } catch (error) {
+    await rm(output, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Assemble reviewed local inputs only. No downloads, service changes or publication. */
+export async function prepareDaemonSetup(input: unknown, destination: string) {
+  const config = configSchema.parse(input);
+  const { directory: output, files, bytes } = await copyDaemonSetupInputs(config,
+    config.metadata.bootstrap.release, config.metadata.platform, destination);
+  try {
+    const manifest = DaemonSetupManifestSchema.parse({ ...config.metadata, files });
     // A crashed assembly has no manifest and cannot be consumed by the installer.
     await writeFile(path.join(output, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' });
     const verified = await new DesktopDaemonSetup({ payload: output, retained: '', managed: '',

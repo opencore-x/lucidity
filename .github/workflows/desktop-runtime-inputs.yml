@@ -1,0 +1,70 @@
+name: Desktop runtime inputs
+
+on:
+  workflow_dispatch:
+    inputs:
+      managed_run_id:
+        description: Successful Desktop managed daemon input workflow run
+        required: true
+        type: string
+      managed_artifact_id:
+        description: Immutable managed archive artifact from that run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare:
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            os: macos-26
+          - platform: darwin-x64
+            os: macos-26
+          - platform: win32-x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: node --test scripts/desktop-release/managed-input.test.mjs scripts/desktop-release/hosted-runtime-inputs.test.mjs
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/desktop...
+      - run: pnpm --filter '@lucidity/desktop^...' build
+      - name: Enable Intel execution on this hosted VM
+        if: matrix.platform == 'darwin-x64'
+        shell: bash
+        run: |
+          if ! /usr/bin/arch -x86_64 /usr/bin/true; then
+            sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
+          fi
+          /usr/bin/arch -x86_64 /usr/bin/true
+      - name: Prepare verified runtime and toolchain files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+          MANAGED_RUN_ID: ${{ inputs.managed_run_id }}
+          MANAGED_ARTIFACT_ID: ${{ inputs.managed_artifact_id }}
+        run: node scripts/desktop-release/hosted-runtime-inputs.mjs "$PLATFORM" "$MANAGED_RUN_ID" "$MANAGED_ARTIFACT_ID" "$RUNNER_TEMP/desktop-runtime-inputs"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-runtime-inputs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/desktop-runtime-inputs/artifact/inputs.tgz
+            ${{ runner.temp }}/desktop-runtime-inputs/artifact/runtime-input.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
