@@ -53,6 +53,7 @@ import { LocalWorkspaceReader } from './localWorkspace.js';
 import { ComputerSetup } from './computerSetup.js';
 import { LocalPairing } from './localPairing.js';
 import { DesktopDaemonSetup } from './daemonSetup.js';
+import { GITHUB_CALLBACK_SCHEME, GitHubContributionsService } from './githubContributions.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
 const packageName = app.isPackaged
@@ -89,6 +90,7 @@ let repositoryFolders: RepositoryFolders;
 let tasks: TaskService;
 let people: PeopleService;
 let chat: ChatService;
+let github: GitHubContributionsService;
 let repositoryRequests: RepositoryRequestService;
 let notes: NotesService;
 let computerSettings: ComputerSettingsService;
@@ -123,11 +125,16 @@ function bringToFront(steal = false) {
 // A lucidity-build:// link (the setup page's Open Lucidity Build button) only
 // brings the app forward. On Windows it arrives as a second instance.
 if (app.isPackaged) app.setAsDefaultProtocolClient(DESKTOP_LINK_SCHEME);
-app.on('open-url', (event) => {
+app.on('open-url', (event, url) => {
   event.preventDefault();
+  void github?.finishCallback(url);
   bringToFront(true);
 });
-app.on('second-instance', () => bringToFront());
+app.on('second-instance', (_event, argv) => {
+  const callback = argv.find(arg => arg.startsWith(`${GITHUB_CALLBACK_SCHEME}://github-connect?`));
+  if (callback) void github?.finishCallback(callback);
+  bringToFront();
+});
 const rendererMethods = new Set([
   'windowState',
   'commit',
@@ -587,6 +594,13 @@ app.whenReady().then(async () => {
       }
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
+      if (method === 'githubConnection' || method === 'githubContributions' || method === 'githubConnect') {
+        const { accountId, refresh } = (input ?? {}) as { accountId?: unknown; refresh?: unknown };
+        if (typeof accountId !== 'string') throw Error('Sign in to use Contributions.');
+        if (method === 'githubConnection') return github.connection(accountId);
+        if (method === 'githubContributions') return github.contributions(accountId, refresh === true);
+        return github.connect(accountId);
+      }
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
       if (method === 'webhookAutomations') return readWebhookRows(
         API_URL, () => {
@@ -697,6 +711,20 @@ app.whenReady().then(async () => {
         const accountId = connection.view.account?.id, credential = connection.auth.credential;
         return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
       },
+    });
+    github = new GitHubContributionsService({
+      apiUrl: API_URL,
+      session: () => {
+        const accountId = connection.view.account?.id, credential = connection.auth.credential;
+        return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
+      },
+      openBrowser: async url => {
+        if (app.isPackaged && !app.isDefaultProtocolClient(GITHUB_CALLBACK_SCHEME) &&
+            !app.setAsDefaultProtocolClient(GITHUB_CALLBACK_SCHEME))
+          throw Error('Lucidity could not register the GitHub browser return.');
+        await openExternal(url);
+      },
+      changed: (accountId, error) => broadcast({ type: 'githubConnectionChanged', accountId, error }),
     });
     await connection.start();
     repositoryRequests = new RepositoryRequestService({

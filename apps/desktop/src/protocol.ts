@@ -9,6 +9,7 @@ import type { ComputerSettingsRequests } from './computerSettings.js';
 import type { ChatRequests, ChatEvent } from './chatService.js';
 import type { PeopleRequests } from './peopleService.js';
 import type { RepositoryRequestMethods } from './repositoryRequestService.js';
+import type { GitHubContributionsService } from './githubContributions.js';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string; avatarUrl?: string | null };
@@ -259,6 +260,9 @@ export type RepositoryFolderScan = {
   folders: { name: string; path: string }[];
 } & ({ status: 'scanning' } | { status: 'complete'; count: number } | { status: 'failed'; message: string });
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  githubConnection: { input: { accountId: string }; output: Awaited<ReturnType<GitHubContributionsService['connection']>> };
+  githubContributions: { input: { accountId: string; refresh?: boolean }; output: Awaited<ReturnType<GitHubContributionsService['contributions']>> };
+  githubConnect: { input: { accountId: string }; output: void };
   publishDesktopNavigation: { input: NonNullable<Snapshot['desktopNavigation']> & { openRepos: string[] }; output: void };
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
   automationPlan: { input: { jobId: string }; output: import('./automations.js').AutomationPlanView };
@@ -473,6 +477,7 @@ export type HostEvent =
   | { type: 'appUpdateCheckRequested'; state: import('./appUpdates.js').AppUpdateState }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
+  | { type: 'githubConnectionChanged'; accountId: string; error?: string }
   | { type: 'repositoryFolderScan'; scan: RepositoryFolderScan }
   | { type: 'prepareClose' }
   | { type: 'snapshot'; snapshot: Snapshot; sequence?: number }
