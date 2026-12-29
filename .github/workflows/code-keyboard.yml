@@ -22,7 +22,7 @@ env:
 jobs:
   ios:
     if: github.event.repository.private == false
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       LANG: en_US.UTF-8
