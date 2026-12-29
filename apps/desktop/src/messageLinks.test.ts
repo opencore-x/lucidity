@@ -4,7 +4,7 @@ import { browserLink, resolveMessageLink } from './messageLinks.js';
 import { errorText } from './errorText.js';
 
 test('chat file citations resolve within the paired checkout and retain line positions', () => {
-  const root = '/Users/ankit/project';
+  const root = '/Users/developer/project';
   for (const link of ['src/main.ts:12:3', './src/main.ts#L12C3', `${root}/src/main.ts:12:3`, `file://${root}/src/main.ts#L12C3`])
     assert.deepEqual(resolveMessageLink(link, root), { kind: 'file', path: 'src/main.ts', line: 12, column: 3 });
   assert.equal(resolveMessageLink('docs/My%20Report.md', root).kind, 'file');
