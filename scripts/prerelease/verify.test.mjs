@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertRelease, repository, validateReceipt } from './verify.mjs';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { assertRelease, findApproval, repository, validateReceipt } from './verify.mjs';
 
 const sha = 'a'.repeat(40);
 const run = { id: 123, run_attempt: 1, status: 'completed', conclusion: 'success', path: '.github/workflows/prerelease.yml', event: 'pull_request', repository: { full_name: repository }, head_repository: { full_name: repository }, head_sha: sha };
@@ -34,4 +36,24 @@ test('desktop publication needs approval with desktop packaging for the exact tr
     get: () => ({ object: { sha } }),
     approve: candidate => validateReceipt(desktop, run, candidate),
   }), desktop);
+});
+
+test('an explicit prerelease run verifies its own receipt without searching newer runs', () => {
+  const desktop = { ...receipt, scope: { desktop: true } };
+  const endpoints = [];
+  assert.deepEqual(findApproval({ kind: 'desktop', tree: sha }, {
+    runId: '123',
+    get: endpoint => {
+      endpoints.push(endpoint);
+      if (endpoint === 'actions/runs/123') return run;
+      assert.equal(endpoint, 'actions/runs/123/artifacts?per_page=100');
+      return { artifacts: [{ name: 'prerelease-receipt', expired: false }] };
+    },
+    runCommand: (tool, args) => {
+      assert.equal(tool, 'gh');
+      assert.deepEqual(args.slice(0, -1), ['run', 'download', '123', '--repo', repository, '--name', 'prerelease-receipt', '--dir']);
+      writeFileSync(join(args.at(-1), 'prerelease-receipt.json'), JSON.stringify(desktop));
+    },
+  }), desktop);
+  assert.deepEqual(endpoints, ['actions/runs/123', 'actions/runs/123/artifacts?per_page=100']);
 });

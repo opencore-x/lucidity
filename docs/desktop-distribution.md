@@ -283,6 +283,27 @@ build record, not an authenticated signature or Store certification.
 
 ## Publish verified desktop downloads
 
+The **Desktop managed daemon input** workflow starts the hosted build from the
+exact approved main source. Dispatch it on `main` with the matching Desktop
+Prerelease run ID. It builds the managed npm archive on Linux and records a
+short-lived Actions artifact. The run summary gives the run and artifact IDs.
+
+From the same clean main checkout on a target build machine, build shared and
+daemon, then fetch with a GitHub CLI session that can read Actions artifacts.
+The fetch uses `tar` and `unzip`. Use absolute paths and the Node and npm
+distribution intended for that target.
+
+```sh
+node scripts/desktop-release/managed-input.mjs fetch "$RUN_ID" "$ARTIFACT_ID" "$NPM_CLI" "$NEW_INPUT_DIR"
+"$TARGET_NODE" apps/daemon/scripts/prepare-release-build.mjs \
+  "$NEW_INPUT_DIR/prepare-release-build.json" "$BUILD_DIR/installations"
+```
+
+The fetch checks the exact workflow run and attempt, both archive digests, and
+the Desktop Prerelease receipt again. The workflow and download do not use Apple
+credentials. Continue with payload assembly and runtime verification before
+signing the catalog or publishing downloads.
+
 Runtime archives are not GitHub release assets. Publish them to R2, pass the full
 SHA-512 check and activate the signed catalog first, as described in
 [runtime archives on R2](../infra/daemon-updates/README.md#runtime-archives-on-r2).

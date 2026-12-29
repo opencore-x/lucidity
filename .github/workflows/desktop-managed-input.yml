@@ -1,0 +1,54 @@
+name: Desktop managed daemon input
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease_run_id:
+        description: Passing Desktop Prerelease run for the exact current main commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  managed-input:
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Check exact Desktop approval before building
+        run: node scripts/desktop-release/managed-input.mjs preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE_RUN_ID: ${{ inputs.prerelease_run_id }}
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/daemon...
+      - run: npm run pack:npm -- --managed
+      - name: Stage the verified input and source receipt
+        run: node scripts/desktop-release/managed-input.mjs stage "$RUNNER_TEMP/desktop-managed-input"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE_RUN_ID: ${{ inputs.prerelease_run_id }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
+        with:
+          name: desktop-managed-input-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/desktop-managed-input/managed.tgz
+            ${{ runner.temp }}/desktop-managed-input/source.json
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - name: Record the immutable input ID
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        run: printf 'Managed daemon input run `%s`, attempt `%s`, artifact `%s`.\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ARTIFACT_ID" >> "$GITHUB_STEP_SUMMARY"
