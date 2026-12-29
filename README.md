@@ -77,3 +77,7 @@ For API development, copy `.env.example` to `.env` and configure PostgreSQL and 
 Lucidity-owned code is available under the MIT License. Third-party code, assets, and dependencies retain their own terms and notices. Previously published versions retain their original licenses. [MIT license](LICENSE) · [License audit](docs/license-audit.md)
 
 Bug reports, feature ideas, and code contributions are welcome. For general enquiries, email [dev@opencore.in](mailto:dev@opencore.in).
+
+## Security
+
+Report vulnerabilities privately through the [security policy](SECURITY.md).
