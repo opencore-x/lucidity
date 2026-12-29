@@ -18,8 +18,10 @@ const CodeDeliverySchema = z.object({
   unsent: z.boolean().optional(),
   /** Saved without a usable route. Dispatch needs fresh relay control and account routing. */
   waitForReconnect: z.literal(true).optional(),
+  /** An older outbox record prepared its images under the live controller. */
+  retainControl: z.literal(true).optional(),
   needsImageUpload: z.boolean().optional(),
-}).refine(item => !item.frozen || (!item.unsent && !item.waitForReconnect && item.revision === item.frozen.revision &&
+}).refine(item => !item.frozen || (!item.unsent && !item.waitForReconnect && !item.retainControl && item.revision === item.frozen.revision &&
   item.identity === JSON.stringify([item.frozen.scope.accountId, item.frozen.scope.computerId]) &&
   !!restoreFrozenCodeSend(item.frozen, item.request, body => createHash('sha256').update(body).digest('hex'))),
 'The saved Code write scope or body changed.');
