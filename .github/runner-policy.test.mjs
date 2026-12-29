@@ -2,30 +2,32 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 
-const hostedMacLabel = /\b(?:macos-(?:latest|\d+)[\w.-]*|xcode-\d+[\w.-]*)\b/i;
+const hostedMacLabel = /\b(?:macos-(?:latest|\d+)[\w.-]*|xcode-\d+[\w.-]*)\b/gi;
 
-test('Mac jobs use the private dedicated runner outside the public PR workflow', () => {
+test('Mac jobs use the standard hosted runner for the public repository', () => {
   for (const file of readdirSync(new URL('./workflows/', import.meta.url))) {
     if (!/\.ya?ml$/.test(file)) continue;
     const workflow = readFileSync(new URL(`./workflows/${file}`, import.meta.url), 'utf8');
     const configuration = workflow.split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
-    // Cover direct runs-on, matrix values, expressions and manual runner choices.
-    if (file !== 'public-checks.yml') assert.doesNotMatch(configuration, hostedMacLabel, file);
-    for (const line of configuration.split('\n').filter((line) => /^\s+runs-on:/.test(line))) {
-      if (/macOS|mac-mini|self-hosted/.test(line)) {
-        for (const label of ['self-hosted', 'macOS', 'ARM64', 'lucidity-mac-mini']) {
-          assert.ok(line.includes(label), `${file}: local Mac routing must require ${label}`);
-        }
-      }
-    }
-    // Job conditions evaluate before GitHub assigns the runner.
+    assert.doesNotMatch(configuration, /\b(?:self-hosted|mac-mini)\b/i, file);
     const jobs = configuration.split('\njobs:\n')[1] ?? '';
     for (const job of jobs.split(/\n(?= {2}[\w-]+:\s*\n)/)) {
-      if (/^ {4}runs-on:.*\bself-hosted\b/m.test(job)) {
-        assert.match(job, /^ {4}if:.*\bgithub\.event\.repository\.private == true\b/m,
-          `${file}: self-hosted jobs must require a private repository`);
-      }
+      const labels = job.match(hostedMacLabel) ?? [];
+      if (!labels.length) continue;
+      assert.ok(labels.every(label => label === 'macos-15'), `${file}: use the standard ARM64 macOS image`);
+      assert.match(job, /^ {4}if:.*\bgithub\.event\.repository\.private == false\b/m,
+        `${file}: hosted Mac jobs must require a public repository`);
     }
+  }
+});
+
+test('native prerelease checks use no release secrets and keep fork PRs outside the gate', () => {
+  const gate = readFileSync(new URL('./workflows/prerelease.yml', import.meta.url), 'utf8');
+  assert.match(gate, /github\.event\.pull_request\.head\.repo\.full_name != github\.repository\n\s+run: \|\n[^\n]+\n\s+exit 1\n[^\n]+\n\s+- uses: actions\/checkout@v4/);
+  for (const file of ['desktop-package.yml', 'mobile-sync-pilot.yml', 'watch-capture.yml']) {
+    const workflow = readFileSync(new URL(`./workflows/${file}`, import.meta.url), 'utf8');
+    assert.match(workflow, /^ {4}if:.*github\.event\.pull_request\.head\.repo\.full_name == github\.repository/m, file);
+    assert.doesNotMatch(workflow, /\b(?:secrets\s*:|secrets\.|environment\s*:|id-token\s*:)/, file);
   }
 });
 

@@ -17,9 +17,9 @@ build. Update release tickets from the checklist after the owner confirms releas
 For heavy local work such as dependency installs, native builds, packaging and
 cross-package tests, check the owner's MacBook Pro first with a short SSH probe
 (`ssh -o ConnectTimeout=5 <host> true`). Use the connection details in the private
-handoff. Run compatible jobs there when reachable. Reserve Apple Silicon,
-simulator and release packaging work for the Mac mini. Run one heavy job at a
-time on the mini and stop below 10 GB free.
+handoff. Run compatible jobs there when reachable. Use the hosted workflows
+below for release checks. For local simulator diagnostics, check free disk
+space before starting a build.
 
 Run long remote jobs detached with a log. Poll over short SSH connections,
 retry for about five minutes after a network drop and use rsync to resume copies.
@@ -91,21 +91,14 @@ substitute old feature-PR results. Retarget any pre-existing feature PRs from
 
 ## Mac runner policy
 
-`public-checks.yml` uses standard GitHub-hosted macOS for credential-free PR
-checks once the repository is public. Existing Mac packaging and native
-acceptance jobs target `[self-hosted, macOS, ARM64, lucidity-mac-mini]` and
-require a private repository. A public PR check cannot satisfy a required
-native release gate. `.github/runner-policy.test.mjs` checks these boundaries.
+The public repository uses the standard GitHub-hosted ARM64 `macos-15` image
+for PR checks, native prerelease acceptance, npm checks, and manual diagnostic
+jobs. Keep self-hosted runners detached. Native prerelease acceptance runs on
+same-repository candidates and has no release credentials. The release gate
+uses receipts for the exact candidate. `.github/runner-policy.test.mjs` checks
+these boundaries.
 
-The self-hosted labels identify the required local runner.
-Registering a runner is a separate setup operation. Until a matching runner is
-online, Mac jobs wait and cannot satisfy the release gate. Use a dedicated build
-account and checkout on the Mac mini; do not attach an unattended runner to the
-interactive development account with its personal credentials. Reusable Mac
-jobs reject fork PRs. Review same-repository code before sending it to the runner.
-GitHub documents [self-hosted runner routing and queueing](https://docs.github.com/en/actions/reference/runners/self-hosted-runners).
-
-For local diagnostics, run the existing recipes on the Mac mini:
+For local diagnostics on a suitable Mac, use these recipes:
 
 - Desktop: `pnpm --filter @lucidity/shared build`, then
   `pnpm --filter @lucidity/desktop check-types`, `test` and `package`.
@@ -134,17 +127,11 @@ tests still check functionality, but do not establish interactive frame pacing.
 
 Keep required checks and receipts intact; offline runners or exhausted Actions
 credits must block promotion rather than turn required Mac checks into skips.
-Existing remote branches keep their old workflows until this change reaches
-those refs. Do not dispatch or rerun an older revision with hosted Mac labels.
-
-Before making the repository public, disable Actions while applying the cutover,
-remove the Mac mini's repository registration, and verify that no repository or
-organization self-hosted runners are available to this repository. Move signing,
-publishing and deploy credentials to trusted release jobs. Check that a public
-fork PR runs only on hosted infrastructure with read-only permissions before
-using public CI for promotion. The private-repository job conditions provide
-an additional check for current workflows. The repository's runner access
-settings enforce the boundary across older refs and workflow changes.
+Older refs can still contain the retired runner labels. Dispatch native jobs
+only on refs with the hosted workflow. Keep repository and organization
+self-hosted runner access disabled for this repository. Keep signing, publishing
+and deployment credentials in trusted release jobs. Public fork PR checks use
+hosted runners with read-only permissions.
 
 The mobile beta workflow reads `MOBILE_BETA_EXPO_TOKEN` from the `mobile-beta`
 GitHub environment restricted to `main`. Once `main` has this workflow, run

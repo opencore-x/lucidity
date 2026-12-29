@@ -28,6 +28,11 @@ jobs:
       watch: ${{ steps.plan.outputs.watch }}
       desktop: ${{ steps.plan.outputs.desktop }}
     steps:
+      - name: Require a same-repository release candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "Open release candidates from a reviewed branch in this repository." >&2
+          exit 1
       # The default PR checkout is the candidate merged with its current base.
       - uses: actions/checkout@v4
         with:
