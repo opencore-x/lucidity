@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { approval, checkout, json, requireMain } from '../../apps/desktop/scripts/native-package-plan.mjs';
 import { PLATFORMS } from '../daemon-archives/plan.mjs';
 import { api, findApproval, repository, root } from '../prerelease/verify.mjs';
+import { archiveTar } from './archive-tools.mjs';
 
 const workflow = '.github/workflows/desktop-managed-input.yml';
 const ref = 'refs/heads/main';
@@ -39,7 +40,7 @@ function archiveIdentity(file) {
 }
 
 function releaseFor(archive, source) {
-  const pkg = JSON.parse(execFileSync('tar', ['-xOf', archive, 'package/package.json'], {
+  const pkg = JSON.parse(execFileSync(archiveTar, ['-xOf', archive, 'package/package.json'], {
     encoding: 'utf8', maxBuffer: maxReceipt, timeout: 30_000,
   }));
   assert.equal(pkg.name, packageName, 'Unexpected managed package name');
@@ -115,6 +116,14 @@ const artifactZip = (id, byteLimit) => execFileSync('gh',
   ['api', `repos/${repository}/actions/artifacts/${id}/zip`],
   { maxBuffer: byteLimit, timeout: 120_000, stdio: ['ignore', 'pipe', 'inherit'] });
 
+function zipEntry(zip, name, maxBuffer) {
+  const windows = process.platform === 'win32';
+  const list = windows ? '-tf' : '-Z1';
+  const extract = windows ? '-xOf' : '-p';
+  return execFileSync(windows ? archiveTar : 'unzip', name ? [extract, zip, name] : [list, zip],
+    { maxBuffer, timeout: 120_000 });
+}
+
 export function fetchManagedInput({ runId, artifactId, npmCli, directory }, {
   get = api, download = artifactZip, readCheckout = checkout, checkMain = requireMain, checkApproval = approval,
 } = {}) {
@@ -134,16 +143,15 @@ export function fetchManagedInput({ runId, artifactId, npmCli, directory }, {
   try {
     const zip = join(staging, 'input.zip');
     writeFileSync(zip, bundle, { flag: 'wx' });
-    const listing = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8', maxBuffer: maxReceipt, timeout: 30_000 });
-    assert.deepEqual(listing.trimEnd().split('\n').sort(), [archiveName, receiptName].sort(), 'Unexpected files in the input artifact');
-    const entry = (name, maxBuffer) => execFileSync('unzip', ['-p', zip, name], { maxBuffer, timeout: 120_000 });
-    const receipt = JSON.parse(entry(receiptName, maxReceipt).toString());
+    const listing = zipEntry(zip, undefined, maxReceipt).toString();
+    assert.deepEqual(listing.trimEnd().split(/\r?\n/).sort(), [archiveName, receiptName].sort(), 'Unexpected files in the input artifact');
+    const receipt = JSON.parse(zipEntry(zip, receiptName, maxReceipt).toString());
     const prereleaseRunId = positiveId(receipt.prereleaseRunId);
     assert.equal(checkApproval(source, expected => lookupApproval(expected, prereleaseRunId)), prereleaseRunId, 'Desktop approval differs from the staged input');
     const archive = join(staging, archiveName);
     const limit = receipt.release?.bytes;
     assert(Number.isSafeInteger(limit) && limit > 0 && limit <= maxArchive, 'Invalid archive size in receipt');
-    writeFileSync(archive, entry(archiveName, limit), { flag: 'wx' });
+    writeFileSync(archive, zipEntry(zip, archiveName, limit), { flag: 'wx' });
     const release = releaseFor(archive, source);
     assert.deepEqual(receipt, receiptFor(source, run, prereleaseRunId, release), 'Staged receipt differs from the verified archive or source');
     assert.deepEqual(readCheckout(), source, 'Source changed while fetching the managed input');
