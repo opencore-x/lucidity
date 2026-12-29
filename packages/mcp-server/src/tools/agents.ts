@@ -60,7 +60,7 @@ export function registerAgentTools(server: McpServer) {
     'Find Lucidity Build conversations and ready worktrees on this computer by repository, checkout path, title and provider. A worktree with started=false can receive its first message. ' +
     'Returns currentAgentId, nextRequestId and currentOwner (verified account name/handle when available) for sending. Select the exact id; ask if multiple agents match. ' +
     'Omit repo_id to include all accessible repositories. Each worktree agent has title, shortName (as get_worktrees reports it, such as "Worktree 83") and workerId. ' +
-    'A running assignment on your own direct Worker includes its activeDelegatedTurnId. ' +
+    'A Worker lists its current parent Orchestrator. A running assignment on your own Worker includes its activeDelegatedTurnId. ' +
     'query finds an agent by name: case-insensitive, matched against title, shortName or workerId, exact matches first. Short names repeat across repositories, so check every returned repoId before choosing. ' +
     'Limit: integer 1-20 (default 10); offset: integer 0-10000 (default 0). Follow nextOffset. Does not start agents.',
     { repo_id: z.string().min(1).max(300).optional(),
@@ -109,6 +109,7 @@ export function registerAgentTools(server: McpServer) {
       ? 'You may automatically delegate authorized independent work or long-running jobs in the same repository. Respect owner overrides and normal safeguards. Other contact requires an explicit request. Queue'
       : 'Only when the user asks to contact or delegate to another agent, queue') +
     ' an attributed request in the selected Code conversation or start the first conversation in a ready worktree. ' +
+    'Only the current parent may send work, follow-ups or steering to an owned Worker. Use list_agents for status. ' +
     'Name the recipient with exactly one of target_id (from list_agents) or worker_id (the worktree UUID from get_worktrees); an unknown or ambiguous worker_id is an error. Use nextRequestId from list_agents. Reuse request_id and identical message, context, images and initial_settings after timeout; never retry with a new ID. ' +
     'For screenshot-dependent work, use list_agent_images and include selected images with captions. The daemon forwards original image bytes to the receiving agent; a text description or local path alone is not an image transfer. ' +
     'Optional initial_settings selects provider/model/effort only for a new worktree conversation (started=false); read list_agent_models first. ' +
@@ -126,7 +127,7 @@ export function registerAgentTools(server: McpServer) {
       request_id: requestId, message: z.string().trim().min(1).max(6000).describe('Requested work, 1-6000 characters. Name the human requester using verified identity (currentOwner from list_agents) instead of "the user" when known; keep agent authorship and exact quotes. Put references and constraints in context instead of copying history.'), context: handoffContext.optional(), initial_settings: initialSettings.optional(),
       images: z.array(z.object({ requestId: sourceRequestId, steeringId: requestId.describe('Exact steeringId returned by list_agent_images; omit for original turn attachments.').optional(), imageIndex: z.number().int().min(0).max(5),
         caption: z.string().trim().max(500).optional() }).strict()).min(1).max(6).optional(),
-      assign: z.boolean().optional().describe('Give this idle worker a new job and take it over from its current Orchestrator. Leave out for questions and follow-ups. A busy or unassigned agent still receives the message but does not move.'),
+      assign: z.boolean().optional().describe('Take over an idle Worker in this repository and queue its first assignment together. Wait for the previous reply and review to finish. A refused transfer queues nothing. Omit for follow-ups to your own Worker.'),
       steer: z.boolean().optional().describe('Inject into the recipient\'s running turn instead of queueing behind it. Queues as usual when nothing is running.'),
       batch: z.boolean().optional().describe('Turn on batch mode in the recipient conversation for the messages you are about to queue. It ends by itself when its queue empties.') },
     { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },

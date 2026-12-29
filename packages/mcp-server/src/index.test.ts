@@ -206,7 +206,8 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
     res.end(JSON.stringify(body.action === 'models'
       ? { provider: body.provider, models: [{ id: 'fixture-model', label: 'Fixture', efforts: ['high'], isDefault: true }], notice: 'No agent started.' }
       : body.action === 'list'
-      ? { currentAgentId: sourceId, nextRequestId: requestId, agents: [{ id: targetId, repoId: 'repo', title: 'Main checkout', provider: 'claude' }], coverage: 'Existing Code conversations', nextOffset: 10 }
+      ? { currentAgentId: sourceId, nextRequestId: requestId, agents: [{ id: targetId, repoId: 'repo', title: 'Worker', provider: 'claude',
+          parent: { agentId: sourceId, title: 'Main checkout' } }], coverage: 'Existing Code conversations', nextOffset: 10 }
       : { requestId: body.requestId, sourceId, targetId, status: body.action === 'send' ? 'queued' : 'done',
           ...(['read', 'await'].includes(body.action) ? { reply: 'Review result', nextOffset: 12000 } : {}), notice: 'Agent statement, not verified truth.' }));
   });
@@ -225,6 +226,7 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal((send.inputSchema.properties!.message as any).maxLength, 6000);
   assert.match(send.description!, /Only when the user asks/);
   assert.match(send.description!, /nextRequestId/);
+  assert.match(send.description!, /Only the current parent/);
   assert.match(send.description!, /active execution budget/);
   assert.doesNotMatch(send.description!, /3 rounds, the first message/);
   const finish = tools.find(tool => tool.name === 'finish_agent_exchange')!;
@@ -242,6 +244,7 @@ test('agent tools expose bounded inputs and one payload through real MCP stdio',
   assert.equal(listed.structuredContent, undefined); assert.equal((listed.content as any[]).length, 1);
   const data = JSON.parse((listed.content as any)[0].text);
   assert.equal(data.agents[0].id, targetId); assert.equal(data.coverage, 'Existing Code conversations'); assert.equal(data.nextOffset, 10);
+  assert.deepEqual(data.agents[0].parent, { agentId: sourceId, title: 'Main checkout' });
   const input = { target_id: targetId, request_id: data.nextRequestId, message: 'Review this change.',
     images: [{ requestId, imageIndex: 0, caption: 'Settings screenshot' }],
     context: { taskId: requestId, commentIds: [requestId], baseRevision: '1234567', constraints: ['Read only'], outcome: 'Findings',
