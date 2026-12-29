@@ -60,7 +60,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let fastSupported: boolean | undefined;
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
-  let accountRoutes: ((finish: (conflict?: boolean | 'unknown' | 'unlocked') => void, fail: () => void) => void) | undefined;
+  let accountRoutes: ((finish: (conflict?: boolean | 'unknown' | 'unlocked', revision?: number) => void, fail: () => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -130,8 +130,8 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
         return;
       }
       if (request.kind === 'provider-accounts') {
-        accountRoutes?.((conflict = false) => reply({ kind: 'provider-accounts', accounts: {
-          revision: 1, exclusiveSupported: true, logins: [],
+        accountRoutes?.((conflict = false, revision = 1) => reply({ kind: 'provider-accounts', accounts: {
+          revision, exclusiveSupported: true, logins: [],
           accounts: [{ id: 'current', provider: 'codex', label: 'Work', source: 'current', status: 'signed-in' }],
           routing: { defaults: { codex: 'current', claude: 'current' },
             rules: conflict === 'unlocked' ? [] : [{ scope: 'organization', target: 'github.com/example', provider: 'codex', accountId: 'current', exclusive: true }] },
@@ -921,6 +921,78 @@ test('a failed route read keeps ordinary drafts local until automatic recovery',
     assert.equal(restricted().exclusiveAccountDisplay, undefined);
   } finally { await f.close(); }
 });
+
+for (const outcome of ['controller', 'lock', 'account'] as const) {
+  test(`Send while retry footer is visible saves locally and respects ${outcome} changes`, async () => {
+    const f = await fixture(true, false, undefined, false, true);
+    const store = new MemoryDeliveryStore();
+    const identity = JSON.stringify(['owner', 'host-one']);
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    try {
+      f.onAccountRoutes(finish => finish());
+      const d = f.desktop('owner', undefined, undefined, store);
+      await until(() => !!d.current()?.messages.length && !d.current().exclusiveAccount);
+      f.automaticControl('desktop'); await until(() => !!d.current().canSend);
+      const workspaceId = d.current().id;
+      const other = () => d.workbench.snapshot.workspaces.find(workspace => workspace.repoId === 'unused')!;
+      await d.workbench.call('activate', { workspaceId: other().id });
+      await until(() => other().exclusiveAccount?.state === 'ready');
+
+      // The active repository sees a newer account revision. The full read then
+      // fails, leaving the previously verified ordinary conversation unavailable.
+      let failFull: (() => void) | undefined;
+      const reads: Array<(conflict?: boolean, revision?: number) => void> = [];
+      f.onAccountRoutes((finish, fail) => {
+        const { workspaces } = f.requests.at(-1)!.command as { workspaces: Array<{ repoId: string }> };
+        if (workspaces.length > 1 && !failFull) failFull = fail;
+        else if (workspaces.length === 1 && workspaces[0].repoId === 'unused') finish(false, 2);
+        else reads.push(finish);
+      });
+      f.daemonOffline(); await until(() => d.workbench.snapshot.workReady === false);
+      f.automaticControl('desktop');
+      await until(() => !!failFull && other().exclusiveAccount?.state === 'ready');
+      failFull!();
+      await until(() => d.current().composerNotice === 'Retrying connection to your computer…');
+      await d.workbench.call('activate', { workspaceId });
+      assert.equal(d.workbench.snapshot.workReady, true);
+      assert.equal(d.current().composerNotice, 'Retrying connection to your computer…');
+      assert.equal(d.current().canSend, false);
+      assert.equal(d.current().canQueue, true);
+
+      await d.workbench.call('send', { workspaceId, text: 'Keep this on the original computer' });
+      const [saved] = await store.list(identity);
+      assert.ok(saved && !isShellDelivery(saved) && saved.waitForReconnect && saved.unsent);
+      assert.equal(d.current().composerNotice, 'Queued on this device · waiting to reconnect');
+      await until(() => reads.length > 0);
+      assert.equal(sent().length, 0);
+      if (outcome === 'account') {
+        f.onAccountRoutes(finish => finish(false, 2));
+        d.setAccount('another');
+        reads.splice(0).forEach(finish => finish(false, 2));
+        await until(() => !!d.current()?.canSend && d.current().id !== workspaceId);
+        assert.deepEqual(await store.list(identity), [saved]);
+        assert.equal(sent().length, 0);
+      } else {
+        f.automaticControl('phone');
+        await until(() => d.client.presence?.controllerId === 'phone');
+        f.onAccountRoutes(finish => finish(outcome === 'lock', 2));
+        reads.splice(0).forEach(finish => finish(outcome === 'lock', 2));
+        if (outcome === 'lock') {
+          await until(() => d.current().exclusiveAccount?.state === 'conflict');
+          f.automaticControl('desktop');
+          await until(() => d.current().queue.some(prompt => prompt.delivery?.retryable));
+          assert.equal(sent().length, 0);
+        } else {
+          await until(() => d.current().composerNotice === 'Queued on this device · use this device to send');
+          assert.equal(sent().length, 0);
+          f.automaticControl('desktop');
+          await until(() => sent().length === 1);
+          assert.equal(sent()[0].id, saved.request.id);
+        }
+      }
+    } finally { await f.close(); }
+  });
+}
 
 test('ordinary drafts survive repeated reconnect checks and only dispatch after verification', async () => {
   for (const conflict of [false, true]) {
