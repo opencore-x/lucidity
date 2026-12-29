@@ -3,7 +3,7 @@
  * `summarizeConnection` turns it into outages and says why each one happened, or that it
  * cannot tell. It is pure, so anything else that reports connection health can use it.
  */
-import type { AutomationRunData } from '@lucidity/shared';
+import { CONNECTION_HISTORY_DAYS, CONNECTION_HOUR_MS, type AutomationRunData, type ConnectionHealth } from '@lucidity/shared';
 import type { RuntimeStore } from './runtimeStore.js';
 
 export type ConnectionEvent = { at: number } & (
@@ -26,6 +26,7 @@ export class ConnectionHistory {
   private timer?: ReturnType<typeof setInterval>;
   private connected = false;
   private lastBeat?: number;
+  private lastConnectedSample = 0;
   private sequence = 0;
   constructor(
     private readonly store: Store,
@@ -52,7 +53,12 @@ export class ConnectionHistory {
   up(): void {
     if (this.connected) return;
     this.connected = true;
-    this.append({ kind: 'up', at: this.now() });
+    this.sampleConnected(this.now());
+  }
+
+  relayObserved(): void {
+    const at = this.now();
+    if (this.connected && at - this.lastConnectedSample >= CONNECTION_HOUR_MS) this.sampleConnected(at);
   }
 
   /** Failed redials are not new outages, so only losing a working connection is recorded. */
@@ -74,6 +80,15 @@ export class ConnectionHistory {
     return this.store.list<{ id: string; event: ConnectionEvent }>(BUCKET)
       .map((row) => row.event)
       .sort((a, b) => a.at - b.at);
+  }
+
+  health(computerId: string, includeHistory: boolean): ConnectionHealth {
+    return connectionHealth(this.events(), computerId, this.now(), includeHistory);
+  }
+
+  private sampleConnected(at: number) {
+    this.lastConnectedSample = at;
+    this.append({ kind: 'up', at });
   }
 
   private append(event: ConnectionEvent) {
@@ -157,6 +172,39 @@ export function connectionOutages(events: ConnectionEvent[], to: number): Outage
   }
   close(to);
   return outages;
+}
+
+const UNSTABLE_MS = 10 * 60_000;
+
+export function connectionHealth(events: ConnectionEvent[], computerId: string, sampledAt: number, includeHistory: boolean): ConnectionHealth {
+  const observed = events.filter(event => event.at <= sampledAt);
+  const outages = connectionOutages(observed, sampledAt);
+  const closes = new Set(observed.filter(event => event.kind === 'down').map(event => event.at));
+  let previousDrop = -Infinity;
+  let unstableUntil: number | undefined;
+  for (const outage of outages) {
+    if (!closes.has(outage.start) || outage.cause === 'sleep') continue;
+    const recoveryAt = outage.start + UNSTABLE_MS;
+    if (outage.start - previousDrop <= UNSTABLE_MS && recoveryAt > sampledAt) unstableUntil = recoveryAt;
+    previousDrop = outage.start;
+  }
+  const result: ConnectionHealth = { computerId, sampledAt, unstableUntil };
+  const firstUp = observed.find(event => event.kind === 'up')?.at;
+  if (!includeHistory || firstUp === undefined) return result;
+  // Leave one extra day for the Desktop's local day boundary.
+  const from = sampledAt - (CONNECTION_HISTORY_DAYS + 1) * 24 * CONNECTION_HOUR_MS;
+  const observedFrom = Math.max(firstUp, from);
+  const entries: NonNullable<ConnectionHealth['history']>['outages'] = outages
+    .filter(outage => outage.end > observedFrom && outage.end > outage.start)
+    .map(outage => ({ ...outage, drop: closes.has(outage.start) && outage.cause !== 'sleep',
+      cause: outage.cause === 'drop' ? 'unknown' : outage.cause }));
+  // A suspended machine can resume its existing socket without seeing a close event.
+  for (const event of observed) {
+    if (event.kind === 'sleep' && event.at > observedFrom)
+      entries.push({ start: event.from, end: event.at, drop: false, cause: 'sleep' });
+  }
+  result.history = { observedFrom, outages: entries };
+  return result;
 }
 
 export function summarizeConnection(events: ConnectionEvent[], from: number, to: number): ConnectionSummary {

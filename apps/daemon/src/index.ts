@@ -799,6 +799,7 @@ async function main(): Promise<void> {
     recall: query => recallContext(recall, query),
     admission,
     updateReadiness: { managed: !!managed,
+      observed: () => connectionHistory.relayObserved(),
       status: state => {
         relayStatus = state;
         if (state === 'authentication' || state === 'compatibility') {
@@ -1000,6 +1001,8 @@ async function main(): Promise<void> {
     // job closures read it per run — and swap the executor's model/effort defaults), and
     // reports whether boot-wired fields changed so the phone can offer a restart.
     getConfig: speechConfigView,
+    connectionHealth: ({ computerId, history }) => computerId === pairedComputerId
+      ? connectionHistory.health(pairedComputerId, history) : undefined,
     setConfig: (patch, restart) => {
       if (patch.sttModel !== undefined) speech.validateModel(patch.sttModel);
       patch = normalizeProviderPatch(config, patch);

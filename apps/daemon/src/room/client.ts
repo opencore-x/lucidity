@@ -237,6 +237,7 @@ export interface DispatchDeps {
   logger?: (msg: string) => void;
   /** Read the daemon's redacted config (`getConfig`, Daemon Settings). Absent → editing disabled. */
   getConfig?: () => DaemonConfigView;
+  connectionHealth?: (request: NonNullable<Extract<HarnessRequest, { kind: 'getConfig' }>['connectionHealth']>) => import('@lucidity/shared').ConnectionHealth | undefined;
   automations?: AutomationService;
   /** Persist + live-apply a config patch (`setConfig`). Returns the new redacted config plus
    *  whether the change needs a restart and whether one was triggered. Absent → editing disabled. */
@@ -1121,7 +1122,8 @@ async function dispatchParsedRequest(req: HarnessRequest, deps: DispatchDeps): P
     } else if (req.kind === 'getConfig') {
       // Daemon Settings read: reply with the redacted config (secrets stripped).
       if (deps.getConfig)
-        send({ requestId: req.id, kind: 'config', config: deps.getConfig() });
+        send({ requestId: req.id, kind: 'config', config: deps.getConfig(),
+          ...(req.connectionHealth ? { connectionHealth: deps.connectionHealth?.(req.connectionHealth) } : {}) });
       else
         send({
           type: 'error',
@@ -1238,6 +1240,7 @@ export interface RoomClientOptions {
   recall?: (query: string) => Promise<string | undefined>;
   updateReadiness?: {
     status?: (state: RelayStatus) => void;
+    observed?: () => void;
     /** Development refreshes probe readiness without managed client admission. */
     managed: boolean;
     version: string;
@@ -1285,6 +1288,7 @@ export interface RoomClientOptions {
   cloneRepository?: CloneRepositoryHandler;
   /** Read the daemon's redacted config for the phone's Daemon Settings screen. */
   getConfig?: () => DaemonConfigView;
+  connectionHealth?: DispatchDeps['connectionHealth'];
   automations?: AutomationService;
   /** Persist + live-apply a config patch from Daemon Settings; reports restart intent. */
   setConfig?: (
@@ -1645,6 +1649,7 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       listRepos,
       listPrs: (repoId, mode) => resolvePrs(repoId, mode, config),
       getConfig,
+      connectionHealth: opts.connectionHealth,
       speech: opts.speech,
       videos: opts.videos,
       attachments: opts.attachments,
@@ -1847,7 +1852,10 @@ export function startRoomClient(opts: RoomClientOptions): RoomClientHandle {
       }, HEARTBEAT_MS);
       heartbeatTimer.unref?.();
     });
-    ws.on('pong', () => heartbeat.markAlive());
+    ws.on('pong', () => {
+      heartbeat.markAlive();
+      if (socket === ws && !stopped) opts.updateReadiness?.observed?.();
+    });
     ws.on('message', (data: Buffer | ArrayBuffer | Buffer[]) => {
       if (stopped || socket !== ws) return;
       heartbeat.markAlive();
