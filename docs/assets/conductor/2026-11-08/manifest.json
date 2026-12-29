@@ -169,10 +169,10 @@
       "title": "Repository configuration",
       "category": "Settings",
       "entrySteps": "Repository context menu > Configuration.",
-      "observation": "Repository settings reuse the settings layout and reveal repository-specific subnavigation. Local filesystem paths are visible.",
+      "observation": "Repository settings reuse the settings layout and reveal repository-specific subnavigation. The two local paths are redacted.",
       "capturedAt": "2026-11-08T15:24:42.244807+05:30",
-      "sha256": "89ee1240d28db581edd67009c1a0f9ddd0b2e03f73f1c6b05664f27fc7e2e70a",
-      "bytes": 216435,
+      "sha256": "c3c4ba6eb2b3185e54277ff417b11d35133202817895970e1b273ab8ffbc04d2",
+      "bytes": 169577,
       "width": 1871,
       "height": 1050
     },
