@@ -96,9 +96,9 @@ export class WorkspaceRegistry {
   private agentCompletions?: AgentMessages['completions'];
   private plans: WorktreePlans;
   private lanes = new LaneQueue();
+  private archiveHooks = new LaneQueue();
   private setups = new Map<string, Promise<void>>();
   private listeners = new Set<() => void>();
-  private processing = false;
   private archiving = new Set<string>();
   /** Parent conversations of sidebar Workers still being created. In memory: a restart ends the creation too. */
   private parentClaims = new Map<object, string>();
@@ -407,32 +407,30 @@ export class WorkspaceRegistry {
   }
   /** Called by the daemon, independently of the agent's HTTP request or the phone connection. */
   async processLifecycle(): Promise<void> {
-    if (this.processing) return;
-    this.processing = true;
+    const operations = this.store.list<SavedOperation>('worktree-operations').filter(op => op.state === 'waiting');
+    await Promise.all(operations.map(operation => this.processOperation(operation)));
+  }
+
+  private async processOperation(operation: SavedOperation): Promise<void> {
+    const worker = this.store.get<SavedWorker>('workers', operation.workerId);
+    if (worker && (this.archiving.has(worker.workerId) || worker.state === 'creating' || this.parentClaimed(worker.repoId, worker.workerId) || this.setups.has(worker.workerId) || this.store.unfinished(worker.conversationId) || this.editorActive(worker))) return;
+    this.saveOperation({ ...operation, state: 'running',
+      message: operation.action === 'delete' ? 'Deleting worktree…' : 'Archiving worktree…' });
     try {
-      for (const operation of this.store.list<SavedOperation>('worktree-operations')) {
-        if (operation.state !== 'waiting') continue;
-        const worker = this.store.get<SavedWorker>('workers', operation.workerId);
-        if (worker && (this.archiving.has(worker.workerId) || worker.state === 'creating' || this.parentClaimed(worker.repoId, worker.workerId) || this.setups.has(worker.workerId) || this.store.unfinished(worker.conversationId) || this.editorActive(worker))) continue;
-        this.saveOperation({ ...operation, state: 'running',
-          message: operation.action === 'delete' ? 'Deleting worktree…' : 'Archiving worktree…' });
-        try {
-          if (worker && worker.state !== 'archived') await this.archive(worker);
-          if (operation.action === 'delete') {
-            const unmerged = await this.delete(operation.repoId, operation.workerId, operation.force);
-            if (unmerged) {
-              this.saveOperation({ ...operation, state: 'blocked', message:
-                `Worktree archived, but not deleted: ${unmerged.commits} unmerged commits${unmerged.uncommitted ? ' and uncommitted files' : ''}. Review its saved work before confirming deletion.` });
-              continue;
-            }
-          } else if (!worker) throw new Error('This worktree no longer exists.');
-          this.saveOperation({ ...operation, state: 'done',
-            message: operation.action === 'delete' ? 'Worktree deleted' : 'Worktree archived' });
-        } catch (error) {
-          this.saveOperation({ ...operation, state: 'failed', message: error instanceof Error ? error.message : String(error) });
+      if (worker && worker.state !== 'archived') await this.archive(worker);
+      if (operation.action === 'delete') {
+        const unmerged = await this.delete(operation.repoId, operation.workerId, operation.force);
+        if (unmerged) {
+          this.saveOperation({ ...operation, state: 'blocked', message:
+            `Worktree archived, but not deleted: ${unmerged.commits} unmerged commits${unmerged.uncommitted ? ' and uncommitted files' : ''}. Review its saved work before confirming deletion.` });
+          return;
         }
-      }
-    } finally { this.processing = false; }
+      } else if (!worker) throw new Error('This worktree no longer exists.');
+      this.saveOperation({ ...operation, state: 'done',
+        message: operation.action === 'delete' ? 'Worktree deleted' : 'Worktree archived' });
+    } catch (error) {
+      this.saveOperation({ ...operation, state: 'failed', message: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   private repo(id: string, allowlist = this.repos()) {
@@ -445,7 +443,10 @@ export class WorkspaceRegistry {
     : this.agentTitle(worker)): WorkerWorkspace {
     const { path: _, legacyMessages: __, sessionCheckout: ___, legacy: ____, setupDeferred: _____,
       titleSuggestion: _suggestion, pendingTitleSuggestion: _pendingSuggestion, externalDesktop: _external, importContext: _context, titleSource: _titleSource, titleAssignment: _assignment, titleRequestId: _titleRequestId, titleDeferredThrough: _titleDeferredThrough, titleRevision: _titleRevision, ...row } = worker;
-    return { ...row, title, resume: this.store.latestSession(worker.conversationId) ?? row.resume,
+    const resume = this.store.latestSession(worker.conversationId) ?? row.resume;
+    const historyEmpty = row.state === 'ready' && !resume && !worker.legacy && !worker.importContext &&
+      !worker.externalDesktop && !worker.sessionCheckout && !worker.legacyMessages?.length && !this.store.lastCommand(worker.conversationId);
+    return { ...row, title, resume, ...(historyEmpty ? { historyEmpty: true as const } : {}),
       overview: this.overviews?.peek(worker.conversationId),
       ...(this.setups.has(worker.workerId) ? { setup: 'running' as const } : {}) };
   }
@@ -854,25 +855,29 @@ export class WorkspaceRegistry {
     this.refuseParentChange(repoId, workerId);
     this.archiving.add(workerId);
     try {
-      await this.lanes.run(this.repo(repoId).root, async () => {
-      if (worker.state === 'creating' || this.setups.has(workerId)) throw new Error('Wait for workspace setup to finish before archiving.');
-      if (this.editorActive(worker)) throw new Error('Exit this worktree’s terminal and stop its Run command before archiving.');
-      if (this.store.unfinished(worker.conversationId))
-        throw new Error('Stop this worker and its queued messages before archiving it.');
-      // The session checkout is shared with the classic single session, so its folder stays.
-      if (!worker.sessionCheckout && !worker.externalDesktop) {
-        const root = this.repo(repoId).root;
-        const settings = this.settings(repoId);
-        const path = sessionWorktreePath(repoId, this.baseDir, workerId);
-        if (settings.archiveScript && existsSync(path))
-          await runSetupScript(root, path, worker.title, settings.archiveScript, worker.port).catch((error) => {
-            const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
-            throw new Error(`The archive command failed, so this worktree was kept. ${detail}`);
-          });
-        await archiveWorktree(root, { path, branch: worker.branch ?? sessionBranch(repoId, workerId), mode: 'worktree' },
-          workerId, { deleteBranch: settings.deleteBranchOnArchive });
+      const root = this.repo(repoId).root;
+      const path = sessionWorktreePath(repoId, this.baseDir, workerId);
+      const branch = worker.branch ?? sessionBranch(repoId, workerId);
+      const settings = await this.lanes.run(root, async () => {
+        if (worker.state === 'creating' || this.setups.has(workerId)) throw new Error('Wait for workspace setup to finish before archiving.');
+        if (this.editorActive(worker)) throw new Error('Exit this worktree’s terminal and stop its Run command before archiving.');
+        if (this.store.unfinished(worker.conversationId))
+          throw new Error('Stop this worker and its queued messages before archiving it.');
+        // Shared and imported checkouts stay on disk.
+        if (!worker.sessionCheckout && !worker.externalDesktop) return this.settings(repoId);
+      });
+      const script = settings?.archiveScript;
+      if (script && existsSync(path)) {
+        // The worker stays reserved while its hook runs. Other worktrees can use the Git lane.
+        await this.archiveHooks.run(root, () => runSetupScript(root, path, worker.title, script, worker.port)).catch(error => {
+          const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
+          throw new Error(`The archive command failed, so this worktree was kept. ${detail}`);
+        });
       }
-      this.save({ ...worker, state: 'archived' });
+      await this.lanes.run(root, async () => {
+        if (settings) await archiveWorktree(root, { path, branch, mode: 'worktree' },
+          workerId, { deleteBranch: settings.deleteBranchOnArchive });
+        this.save({ ...worker, state: 'archived' });
       });
     } finally { this.archiving.delete(workerId); }
   }
@@ -955,10 +960,10 @@ export class WorkspaceRegistry {
     return { ...result, changed: true, titleVersion: workerTitleVersion(saved) };
   }
 
-  private save(worker: SavedWorker): SavedWorker {
+  private save(worker: SavedWorker, publish = true): SavedWorker {
     const saved = { ...worker, updatedAt: new Date().toISOString() };
     this.store.set('workers', saved.workerId, saved);
-    this.changed();
+    if (publish) this.changed();
     return saved;
   }
 
@@ -1078,8 +1083,8 @@ export class WorkspaceRegistry {
         const ready: SavedWorker = { ...worker, state: 'ready', error: undefined, path: await realpath(workspace.path),
           port: this.portOf(worker), branch: workspace.branch, ...(base ? { baseRef: base.ref, baseSha: base.sha } : {}) };
         ready.setupDeferred = Boolean((fresh && gitWorkerId || worker.setupDeferred) && options.deferSetup);
-        this.save(ready);
-        if ((fresh && gitWorkerId || worker.setupDeferred) && !options.deferSetup) this.setUp(repo.root, ready, options.signal);
+        const startSetup = (fresh && gitWorkerId || worker.setupDeferred) && !options.deferSetup;
+        if (!startSetup || !this.setUp(repo.root, ready, options.signal)) this.save(ready);
         return this.public(ready);
       } catch (error) {
         const reserved = this.store.get<SavedWorker>('workers', workerId) ?? worker;
@@ -1097,15 +1102,15 @@ export class WorkspaceRegistry {
   /** Fill in a worktree: the repository's listed files, then its setup command. This runs after the
    *  worktree is reported ready so the phone is not kept waiting; a turn waits for it in prepare().
    *  A failure is noted on the worker and never fails the worktree. */
-  private setUp(repoRoot: string, worker: SavedWorker, signal?: AbortSignal): void {
+  private setUp(repoRoot: string, worker: SavedWorker, signal?: AbortSignal): boolean {
     const settings = this.settings(worker.repoId);
-    if (!settings.copy.length && !settings.setup) return;
-    this.save({ ...worker, setup: undefined, error: undefined });
-    const run = (async () => {
+    if (!settings.copy.length && !settings.setup) return false;
+    this.save({ ...worker, setup: undefined, error: undefined }, false);
+    const run = Promise.resolve().then(async () => {
       signal?.throwIfAborted();
       copyIncludedFiles(repoRoot, worker.path!, settings.copy);
       if (settings.setup) await runSetupScript(repoRoot, worker.path!, worker.title, settings.setup, worker.port, signal);
-    })().catch((error) => {
+    }).catch((error) => {
       const detail = String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(-600);
       console.error(`[workspaces] setup failed for ${worker.workerId}: ${detail}`);
       const current = this.store.get<SavedWorker>('workers', worker.workerId);
@@ -1113,6 +1118,7 @@ export class WorkspaceRegistry {
     }).finally(() => { this.setups.delete(worker.workerId); this.changed(); });
     this.setups.set(worker.workerId, run);
     this.changed();
+    return true;
   }
 
   async prepare(request: CodeTurnRequest, options: { deferSetup?: boolean; signal?: AbortSignal } = {}): Promise<Workspace> {

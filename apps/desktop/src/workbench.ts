@@ -176,8 +176,8 @@ export class RemoteWorkbench {
   private ready = false;
   private closed = false;
   private activeId?: string;
-  /** `confirm` creations are selected only once their role is confirmed, never by a list along the way. */
-  private creatingWorker?: { workerId: string; from?: string; confirm?: boolean };
+  /** Role creation selects the worktree after its ready state and assigned role are confirmed. */
+  private creatingWorker?: { workerId: string; from?: string; observe?: (snapshot: SavedWorkspace) => void };
   /** Sidebar creations whose reply never arrived, by repository, role, parent and parent revision.
    *  Repeating one reuses its ID, so it cannot land twice. Cleared with the account or computer. */
   private uncertainRoles = new Map<string, string>();
@@ -1507,11 +1507,38 @@ export class RemoteWorkbench {
     const command: WorkspaceCommand = { action: 'create-role', repoId, workerId,
       ...(orchestrationParent ? { orchestrationParent } : { orchestrationMode: 'orchestrator' }) };
     const from = this.activeId;
-    this.creatingWorker = { workerId, from, confirm: true };
+    const matchesRole = (saved: SavedWorkspace) => saved.orchestration?.some(mode =>
+      mode.repoId === repoId && mode.workerId === workerId && !mode.pending &&
+      (role === 'worker' ? mode.mode === 'worker' && mode.parentWorkerId === orchestrationParent?.workerId
+        : mode.mode === 'orchestrator'));
+    let observe!: (snapshot: SavedWorkspace) => void;
+    const observed = new Promise<SavedWorkspace>(resolve => {
+      observe = saved => {
+        if (matchesRole(saved) && saved.workers.some(item => item.workerId === workerId && item.repoId === repoId && item.state === 'ready'))
+          resolve(saved);
+      };
+    });
+    this.creatingWorker = { workerId, from, observe };
+    const waiting = new AbortController();
+    let reading = false;
+    // A lost reply and a lost push can leave the sidebar waiting for the full
+    // mutation timeout. Read the durable row while the one create is pending.
+    const check = setInterval(() => {
+      if (reading || this.closed || !this.ready || epoch !== this.epoch || this.creatingWorker?.workerId !== workerId) return;
+      reading = true;
+      const signal = AbortSignal.any([waiting.signal, AbortSignal.timeout(ASK_AGAIN_MS)]);
+      void this.command({ action: 'list', repoId }, signal).then(saved => {
+        if (!signal.aborted && saved.workers.some(item => item.workerId === workerId)) this.applyList(saved);
+      }).catch(() => {}).finally(() => { reading = false; });
+    }, ASK_AGAIN_MS);
     try {
       let saved: SavedWorkspace;
-      try { saved = await this.command(command); }
-      catch (error) {
+      try {
+        saved = await Promise.race([this.command(command, waiting.signal), observed]).finally(() => {
+          clearInterval(check);
+          waiting.abort();
+        });
+      } catch (error) {
         // A reply from a replaced account or computer must not be checked against the new one.
         if (epoch !== this.epoch || this.closed) throw error;
         // Until the computer answers, the same click must not become a second worktree.
@@ -1520,7 +1547,7 @@ export class RemoteWorkbench {
         let found: SavedWorkspace | undefined;
         await this.settle(error, async () => {
           found = await this.command({ action: 'list', repoId });
-          return found.workers.some(item => item.workerId === workerId);
+          return found.workers.some(item => item.workerId === workerId && item.state !== 'creating');
         }, role === 'worker' ? 'The Worker wasn’t created. Try again.' : 'The Orchestrator wasn’t created. Try again.');
         saved = found!;
       }
@@ -1531,11 +1558,21 @@ export class RemoteWorkbench {
       const confirmed = created?.orchestration && (role === 'worker'
         ? created.orchestration.mode === 'worker' && this.workspaceId(repoId, created.orchestration.parentWorkerId) === parentId
         : created.orchestration.mode === 'orchestrator' && !created.orchestration.pending);
-      if (!created || !confirmed) throw new Error('The computer did not confirm this worktree’s role. Refresh repositories before trying again.');
+      if (!worker || !created || !confirmed) throw new Error('The computer did not confirm this worktree’s role. Refresh repositories before trying again.');
       if (this.activeId !== from) return;
       this.activeId = created.workspace.id; created.workspace.opened = true;
-      await this.history(created);
+      await this.openCreatedConversation(created, worker);
     } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
+  }
+  private async openCreatedConversation(entry: Conversation, worker: WorkerWorkspace): Promise<void> {
+    if (!worker.historyEmpty || entry.resume || entry.runs.size || entry.legacy?.length) {
+      await this.history(entry);
+      return;
+    }
+    // The create result already established the empty transcript. Hydrate any
+    // newer activity and the standard conversation settings in the background.
+    entry.loaded = true;
+    this.background(this.refreshHistory(entry), entry);
   }
   /** Read a change back after its reply was lost; see settleLostReply. */
   private settle(error: unknown, landed: () => Promise<boolean>, failure: string): Promise<void> {
@@ -1902,7 +1939,7 @@ export class RemoteWorkbench {
       else this.entries.set(id, { workspace, runs: new Map(), legacy: [], loaded: false, resume: worker?.resume,
         ...(this.connection.hostReads && !worker ? { revision: checkoutRevisions.get(repo.id) } : {}) });
       if (saved.scope?.repoIds.includes(repo.id) || roles.has(id)) this.entry(id).orchestration = roles.get(id);
-      if (worker && this.creatingWorker?.workerId === worker.workerId && !this.creatingWorker.confirm && this.activeId === this.creatingWorker.from) this.activeId = id;
+      if (worker && this.creatingWorker?.workerId === worker.workerId && !this.creatingWorker.observe && this.activeId === this.creatingWorker.from) this.activeId = id;
       const revision = !worker && checkoutRevisions.get(repo.id);
       if (revision && old && revision !== old.revision) {
         this.resetHistory(old, revision);
@@ -1950,6 +1987,7 @@ export class RemoteWorkbench {
     this.scheduleRoutes();
     if (generation !== undefined) this.navigationGeneration = generation;
     this.publish();
+    this.creatingWorker?.observe?.(saved);
   }
   private clearRecovery(): void {
     for (const read of this.historyRecovery.values()) read.close();
@@ -2974,7 +3012,7 @@ export class RemoteWorkbench {
             throw new Error('Worktree created. Check its model and role before handing over. The original conversation is still available.');
           }
         }
-        if (this.activeId === id) await this.history(this.entry(id));
+        if (this.activeId === id) await this.openCreatedConversation(this.entry(id), worker);
       } finally { if (this.creatingWorker?.workerId === workerId) this.creatingWorker = undefined; }
     } else if (method === 'providerMcpStatus') {
       const provider = this.exclusive(entry)?.id ? 'codex' : this.provider(entry);
