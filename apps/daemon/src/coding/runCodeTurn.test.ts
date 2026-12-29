@@ -1362,7 +1362,7 @@ test('delegation advice goes only to conversations with agent tools, once per se
           prepareWorkspace: async () => ({ path: repo, branch: 'main', mode: 'worktree' as const }) });
       return executor.calls[0]!.userPrompt;
     };
-    const hasAdvice = (prompt: string) => /Working with other Lucidity agents/.test(prompt);
+    const hasAdvice = (prompt: string) => /Working with other agents/.test(prompt);
     const hasBlock = (prompt: string) => /Lucidity coding workflow for this checkout/.test(prompt);
 
     const first = await turn(undefined);
@@ -1414,7 +1414,7 @@ test('a repository with its own orchestration file gets a pointer instead of the
     mkdirSync(join(repo, '.lucidity'));
     writeFileSync(join(repo, '.lucidity', 'README.md'), 'Shared conventions');
     const initial = await turn();
-    assert.match(initial, /Working with other Lucidity agents/, 'a README alone keeps the default');
+    assert.match(initial, /Working with other agents/, 'a README alone keeps the default');
     assert.doesNotMatch(initial, /direct owner feedback/);
     assert.match(initial, /attach screenshots/);
     assert.match(initial, /active worktrees, open PRs, pending decisions/);
@@ -1422,15 +1422,15 @@ test('a repository with its own orchestration file gets a pointer instead of the
     writeFileSync(join(repo, '.lucidity', 'orchestration.md'), '# Ours\n');
     const pointed = await turn(sid);
     assert.match(pointed, /\.lucidity\/orchestration\.md/);
-    assert.doesNotMatch(pointed, /Working with other Lucidity agents/, 'the pointer replaces the default');
+    assert.doesNotMatch(pointed, /Working with other agents/, 'the pointer replaces the default');
     assert.match(pointed, /Lucidity coding workflow for this checkout/, 'the changed block is sent again');
     assert.doesNotMatch(await turn(sid), /\.lucidity\/orchestration\.md|Lucidity coding workflow for this checkout/, 'then only the standing note');
 
     rmSync(join(repo, '.lucidity', 'orchestration.md'));
     const restored = await turn(sid);
-    assert.match(restored, /Working with other Lucidity agents/, 'removing the override restores defaults on resume');
+    assert.match(restored, /Working with other agents/, 'removing the override restores defaults on resume');
     assert.doesNotMatch(restored, /\.lucidity\/orchestration\.md/);
-    assert.doesNotMatch(await turn(sid), /Working with other Lucidity agents/, 'defaults are sent once');
+    assert.doesNotMatch(await turn(sid), /Working with other agents/, 'defaults are sent once');
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
 
@@ -1474,6 +1474,10 @@ test('the active role follows a resumed session without adding a turn ID to its 
     const first = await turn('orchestrator');
     assert.match(first.prompt, /"do it here" overrides delegation/);
     assert.match(first.prompt, /Automatically delegate multi-step debugging or implementation/);
+    assert.match(first.prompt, /Delegate design, prototypes and revisions.*before the first edit, unless the person asks you to work here/);
+    assert.match(first.prompt, /Name the tool to use, the artifact to deliver and how to verify it/);
+    assert.match(first.prompt, /Send feedback to the same worker while it remains under your ownership/);
+    assert.doesNotMatch(first.prompt, /second round of feedback/);
     assert.match(first.prompt, /Reassess scope after each investigation step and follow-up/);
     assert.match(first.prompt, /Automatically delegate long-running jobs even when there is only one task/);
     assert.match(first.prompt, /exact revision, target, existing runner, limits and approvals/);
@@ -1486,14 +1490,14 @@ test('the active role follows a resumed session without adding a turn ID to its 
     assert.match(first.prompt, /taskId and projectId in send_agent_message\.context/);
     const direct = await turn('direct');
     assert.match(direct.prompt, /Agent mode/);
-    assert.doesNotMatch(direct.prompt, /Delegate UI|checkpoint_worker|long-running jobs|multi-step debugging/);
+    assert.doesNotMatch(direct.prompt, /Delegate design|checkpoint_worker|long-running jobs|multi-step debugging/);
     const again = await turn('direct');
     assert.equal(again.config, direct.config);
     assert.doesNotMatch(again.prompt, /Agent mode/);
     const worker = await turn('worker');
     assert.match(worker.prompt, /Report material decisions, blockers/);
     assert.match(worker.prompt, /new direct feedback by name or @handle when known.*Skip standing instructions/);
-    assert.doesNotMatch(worker.prompt, /Delegate UI|checkpoint_worker|long-running jobs|multi-step debugging/);
+    assert.doesNotMatch(worker.prompt, /Delegate design|checkpoint_worker|long-running jobs|multi-step debugging/);
     const incoming = await turn('orchestrator', true);
     assert.match(incoming.prompt, /Orchestrator mode.*incoming handoff/);
     assert.match(incoming.prompt, /Do not delegate further/);
@@ -1505,7 +1509,7 @@ test('the active role follows a resumed session without adding a turn ID to its 
     assert.match(restored.prompt, /long-running jobs/);
     assert.match(restored.prompt, /multi-step debugging/);
     assert.match(restored.prompt, /\.lucidity\/orchestration\.md/);
-    assert.doesNotMatch(restored.prompt, /Working with other Lucidity agents/);
+    assert.doesNotMatch(restored.prompt, /Working with other agents/);
   } finally { rmSync(repo, { recursive: true, force: true }); rmSync(baseDir, { recursive: true, force: true }); }
 });
 
