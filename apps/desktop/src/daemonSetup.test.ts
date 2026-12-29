@@ -112,16 +112,24 @@ test('Windows and Mac setup reach the packaged CLI with an empty profile and spa
         }`,
     });
     const home = path.join(f.retained, 'New Profile');
+    let closed: Promise<void> | undefined;
     const setup = new DesktopDaemonSetup({ payload: f.installed, target, retained: home, managed: f.managed,
       apiUrl: f.manifest.apiUrl, view: () => f.view, handoffMs: 10_000,
       launch(executable, args) {
         assert.equal(path.basename(executable), target === 'win32-x64' ? 'node.exe' : 'node');
-        return spawn(process.execPath, args, { cwd: home, windowsHide: true, env: {
+        const child = spawn(process.execPath, args, { cwd: home, windowsHide: true, env: {
           HOME: home, USERPROFILE: home, SystemRoot: process.env.SystemRoot,
           EXPECTED_SEED: path.join(path.dirname(executable), 'bootstrap.json'), EXPECTED_MANAGED: f.managed,
         } });
+        closed = new Promise(resolve => child.once('close', () => resolve()));
+        return child;
       } });
-    assert.equal(await setup.withSession(async () => 'ready'), 'ready');
+    try {
+      assert.equal(await setup.withSession(async () => 'ready'), 'ready');
+    } finally {
+      // Windows keeps the working directory locked until the child exits.
+      await closed;
+    }
   }
 });
 

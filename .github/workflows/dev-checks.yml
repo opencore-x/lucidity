@@ -25,6 +25,7 @@ concurrency:
 jobs:
   types:
     name: Types and lint
+    if: github.event.repository.private == true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

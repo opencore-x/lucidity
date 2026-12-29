@@ -28,11 +28,16 @@ jobs:
       watch: ${{ steps.plan.outputs.watch }}
       desktop: ${{ steps.plan.outputs.desktop }}
     steps:
+      - name: Require a same-repository release candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: |
+          echo "Open release candidates from a reviewed branch in this repository." >&2
+          exit 1
       # The default PR checkout is the candidate merged with its current base.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Enforce local-only Mac runners before scheduling native checks
+      - name: Verify runner isolation before scheduling native checks
         run: node --test .github/runner-policy.test.mjs
       # Read the live description, so editing it and re-running the job takes effect.
       - name: Check fallback review and API release declarations

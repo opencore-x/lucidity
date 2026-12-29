@@ -1,6 +1,6 @@
 name: Local-first full app builds
 
-# Manual only. iOS builds run on the local Mac mini; Android uses Linux.
+# Manual only. iOS uses hosted macOS and Android uses Linux.
 on:
   workflow_dispatch:
     inputs:
@@ -41,8 +41,8 @@ env:
 jobs:
   ios:
     name: Compile full Lucidity Dev / iOS simulator
-    if: github.event.repository.private == true && (github.event_name != 'workflow_dispatch' || inputs.platform != 'android')
-    runs-on: [self-hosted, macOS, ARM64, lucidity-mac-mini]
+    if: github.event.repository.private == false && inputs.platform != 'android'
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       LANG: en_US.UTF-8
@@ -50,7 +50,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-      # The self-hosted Mac retains its pnpm store between jobs.
       - uses: actions/setup-node@v4
         with:
           node-version: 22

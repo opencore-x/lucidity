@@ -33,7 +33,7 @@ These are observations from the captured build. The owner approved minimal UI an
 | [Keyboard shortcuts](../assets/conductor/2026-11-08/10-keyboard-shortcuts.png) | A searchable list makes shortcuts discoverable with aligned shortcut badges and edit affordances. |
 | [Default models](../assets/conductor/2026-11-08/11-settings-models.png) | A small chosen-model loadout sits above the provider catalog. This configuration surface is separate from daily chat. |
 | [Repository context menu](../assets/conductor/2026-11-08/12-repository-menu.png) | Creation, configuration and repository maintenance stay in a contextual menu. |
-| [Repository configuration](../assets/conductor/2026-11-08/13-repository-configuration.png) | Repository settings reuse the settings layout and reveal repository-specific subnavigation. Local filesystem paths are visible. |
+| [Repository configuration](../assets/conductor/2026-11-08/13-repository-configuration.png) | Repository settings reuse the settings layout and reveal repository-specific subnavigation. The two local paths are redacted. |
 | [Worktree context menu](../assets/conductor/2026-11-08/14-workspace-menu.png) | Unread, pin, status, section, rename and archive actions are hidden until needed; archive is visually separated. |
 | [Composer model menu](../assets/conductor/2026-11-08/15-composer-model-menu.png) | The composer shows one short model label; a popover contains the selected loadout and secondary controls. |
 | [Composer effort submenu](../assets/conductor/2026-11-08/16-composer-effort-menu.png) | Effort options are a nested submenu, keeping the composer quiet. The checked value remained Extra high. |
