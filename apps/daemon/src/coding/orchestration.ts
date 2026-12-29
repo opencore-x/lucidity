@@ -42,6 +42,18 @@ export class CodeOrchestration {
       this.parentAvailable(parent.repoId, parentKey, parent.revision, parent.workerId);
   }
 
+  currentParent(scope: Scope) {
+    const role = this.store.get<Role>(roles, key(scope));
+    if (role?.mode !== 'worker' ||
+        !this.parentAvailable(scope.repoId, role.parent, role.parentRevision, role.parentWorkerId)) return;
+    return { conversationId: role.parent, revision: role.parentRevision, workerId: role.parentWorkerId,
+      title: this.parentTitle(role.parentWorkerId) };
+  }
+
+  private parentTitle(workerId?: string): string {
+    return workerId ? this.store.get<WorkerWorkspace>('workers', workerId)?.title ?? workerId : 'Main checkout';
+  }
+
   select(scope: Scope, mode: 'direct' | 'orchestrator') {
     // The human-only mode command may promote a successor before its parent retires.
     if (this.view(scope).mode === 'worker' && mode !== 'orchestrator')
@@ -89,42 +101,49 @@ export class CodeOrchestration {
 
   /** A worker leaves its parent only when that parent is still current and nothing is left between
    * them: no unfinished turn here, no reply on its way and no review of one waiting. */
-  private movable(repoId: string, conversation: string, role: Role, next: string): boolean {
-    if (role.mode !== 'worker' || role.parent === next || this.store.unfinished(conversation) ||
-        !this.parentAvailable(repoId, role.parent, role.parentRevision, role.parentWorkerId)) return false;
-    return !this.store.commands(conversation, { limit: 20 }).some(({ request }) => {
-      const handoff = request?.kind === 'code' ? request.agentMessage : undefined;
-      if (!request || handoff?.dispatch?.source.conversationId !== role.parent) return false;
-      if (this.store.get('pending-agent-completion', request.id)) return true;
-      const review = this.store.get<{ continuationId?: string }>(`agent-completions:${handoff.sourceId}`, request.id)?.continuationId;
-      return !!review && !!this.store.command(review) && !this.store.status(review).terminated;
-    });
+  private transferBlocker(repoId: string, conversation: string, role: Extract<Role, { mode: 'worker' }>) {
+    if (!this.parentAvailable(repoId, role.parent, role.parentRevision, role.parentWorkerId))
+      return 'Its previous Orchestrator is unavailable. Ask the person to select the worktree role.';
+    if (this.store.unfinished(conversation)) return "Wait for the Worker's current and queued turns to finish.";
+    if (this.store.hasPendingAgentReview(conversation, role.parent, role.parentRevision))
+      return 'Wait for its current Orchestrator to receive and review the previous reply.';
   }
 
   /** Called once for new receipts, before inserting the run, including offline queue deliveries. */
   admit(request: CodeRequest): boolean {
     const { workerId, repoId, agentMessage } = request;
-    if ((!workerId && request.mode !== 'in-place') || request.scheduledTaskId || request.agentContinuationOf ||
-        request.teamRequest || this.store.get('queue-markers', request.id)) return false;
     const id = key(request);
     const role = this.store.get<Role>(roles, id);
     if (agentMessage) {
       const source = agentMessage.dispatch?.source;
-      // Only a locally dispatched first handoff can establish a parent, and only an explicit
-      // assignment can change it. A question to an existing manual conversation must never
-      // adopt it or move its sidebar row.
-      if (!workerId || request.senderKind !== 'agent' || source?.revision === undefined ||
-          source.scope?.repoId !== repoId || source.conversationId === id || source.conversationId !== key(source.scope) ||
-          !this.parentAvailable(repoId, source.conversationId, source.revision, source.scope.workerId)) return false;
-      const worker = this.store.get<WorkerWorkspace & Pick<WorkspaceSnapshot, 'legacyMessages'>>('workers', workerId);
-      if (worker?.repoId !== repoId || worker.state !== 'ready') return false;
-      if (role) {
-        if (!agentMessage.dispatch?.takeover || !this.movable(repoId, id, role, source.conversationId)) return false;
-      } else if (worker.resume || worker.legacyMessages?.length || this.store.lastCommand(id)) return false;
+      if (this.isParentHandoff(request)) return false;
+      const currentOrchestrator = workerId && request.senderKind === 'agent' && source?.revision !== undefined &&
+        source.scope?.repoId === repoId && source.conversationId !== id && source.conversationId === key(source.scope) &&
+        this.parentAvailable(repoId, source.conversationId, source.revision, source.scope.workerId);
+      const worker = workerId ? this.store.get<WorkerWorkspace & Pick<WorkspaceSnapshot, 'legacyMessages'>>('workers', workerId) : undefined;
+      const ready = worker?.repoId === repoId && worker.state === 'ready';
+      if (role?.mode === 'worker') {
+        const parent = this.parentTitle(role.parentWorkerId);
+        if (!currentOrchestrator || !ready || !agentMessage.assign || !agentMessage.dispatch?.takeover)
+          throw new Error(`This Worker belongs to ${parent}. Ask that Orchestrator to send the work. To transfer an idle Worker, use assign: true from a person-started turn in a current Orchestrator in this repository, without steering. Nothing was queued.`);
+        const blocker = this.transferBlocker(repoId, id, role);
+        if (blocker) throw new Error(`Could not transfer the Worker from ${parent}. ${blocker} Nothing was queued.`);
+      } else {
+        // A first local handoff can adopt a fresh worktree. Ordinary messages to
+        // existing independent conversations still leave their role alone.
+        const fresh = ready && !role && !worker.resume && !worker.legacyMessages?.length && !this.store.lastCommand(id);
+        if (!currentOrchestrator || !fresh) {
+          if (agentMessage.assign)
+            throw new Error('Only a current Orchestrator in this repository can assign a fresh or transferable Worker. Nothing was queued.');
+          return false;
+        }
+      }
       this.store.set(roles, id, { mode: 'worker', parent: source.conversationId,
-        parentRevision: source.revision, parentWorkerId: source.scope.workerId });
+        parentRevision: source.revision, parentWorkerId: source.scope?.workerId });
       return true;
     }
+    if (request.mode !== 'in-place' || request.scheduledTaskId || request.agentContinuationOf ||
+        request.teamRequest || this.store.get('queue-markers', request.id)) return false;
     if (workerId || request.senderKind === 'agent' || this.store.get(started, repoId)) return false;
     this.store.set(started, repoId, true);
     if (role) return false;

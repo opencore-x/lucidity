@@ -51,16 +51,20 @@ function setup(t: TestContext) {
   };
   const delivered = (request: CodeRequest) => { store.delete('pending-agent-completion', request.id); };
   const send = (request: CodeRequest) => { store.accept(request); return request; };
+  const refuse = (request: CodeRequest, reason: RegExp) => {
+    assert.throws(() => send(request), reason);
+    assert.equal(store.command(request.id), undefined);
+    assert.equal(store.get('pending-agent-completion', request.id), undefined);
+  };
   const parent = (to = worker) => orchestration.view({ repoId, workerId: to }).parentWorkerId;
-  return { first, second, worker, workspace, orchestrator, job, send, finish, delivered, parent, published,
+  return { first, second, worker, workspace, orchestrator, job, send, refuse, finish, delivered, parent, published,
     store: () => store, orchestration: () => orchestration, restart: () => { store.close(); open(); } };
 }
 
 test('an assignment moves an idle worker, and only an assignment does', t => {
   const f = setup(t);
-  const question = f.send(f.job(f.second, f.worker, { takeover: false }));
+  f.refuse(f.job(f.second, f.worker, { takeover: false }), /belongs to/);
   assert.equal(f.parent(), f.first);
-  f.finish(question); f.delivered(question);
   const job = f.send(f.job(f.second));
   assert.equal(f.parent(), f.second);
   assert.deepEqual(f.published, [job.id]);
@@ -73,21 +77,22 @@ test('an assignment moves an idle worker, and only an assignment does', t => {
 test('a worker with a turn, a reply or a review left for its parent stays', t => {
   const f = setup(t);
   const owed = f.send(f.job(f.first));
-  const early = f.send(f.job(f.second));
+  f.refuse(f.job(f.second), /current and queued turns/);
   assert.equal(f.parent(), f.first, 'running for its parent');
-  f.finish(early); f.delivered(early);
   f.finish(owed);
-  const unread = f.send(f.job(f.second));
+  for (let index = 0; index < 21; index++) {
+    f.finish(f.send({ id: uuidv7(), kind: 'code', repoId, workerId: f.worker, mode: 'worktree',
+      senderKind: 'human', prompt: 'Human follow-up' }));
+  }
+  f.refuse(f.job(f.second), /receive and review/);
   assert.equal(f.parent(), f.first, 'the reply has not reached the parent');
-  f.finish(unread); f.delivered(unread);
   const review = { id: uuidv7(), kind: 'code', repoId, workerId: f.first, mode: 'worktree', senderKind: 'agent',
     agentContinuationOf: owed.id, prompt: 'Reply', stream: true } as CodeRequest;
   f.store().set(`agent-completions:${'a'.repeat(64)}`, owed.id, { id: uuidv7(), handoffId: owed.id, continuationId: review.id });
   f.send(review);
   f.delivered(owed);
-  const during = f.send(f.job(f.second));
+  f.refuse(f.job(f.second), /receive and review/);
   assert.equal(f.parent(), f.first, 'the parent is still reviewing');
-  f.finish(during); f.delivered(during);
   f.finish(review);
   f.send(f.job(f.second));
   assert.equal(f.parent(), f.second);
@@ -112,6 +117,30 @@ test('a retry or replay after a restart neither moves a worker twice nor moves i
   assert.equal(f.parent(), f.first, 'an old request ID cannot take the worker again');
 });
 
+test('a failure after changing the parent rolls back the transfer and its queue entry', t => {
+  const f = setup(t);
+  const store = f.store();
+  const admit = store.onCodeAdmission!;
+  const job = f.job(f.second);
+  store.onCodeAdmission = request => {
+    admit(request);
+    assert.equal(f.parent(), f.second);
+    throw new Error('Simulated failure while saving admission');
+  };
+  const entry = { request: job, state: 'queued' };
+  assert.throws(() => store.accept(job, entry), /Simulated failure/);
+  assert.equal(f.parent(), f.first);
+  assert.equal(store.command(job.id), undefined);
+  assert.equal(store.get('queue', job.id), undefined);
+  assert.deepEqual(f.published, []);
+
+  store.onCodeAdmission = admit;
+  assert.equal(store.accept(job, entry).duplicate, false);
+  assert.equal(f.parent(), f.second);
+  assert.ok(store.get('queue', job.id));
+  assert.deepEqual(f.published, [job.id]);
+});
+
 test('only a current Orchestrator of the same repository can take a worker over', t => {
   const f = setup(t);
   const role = (workerId: string) => f.store().get('code-orchestration', key(workerId));
@@ -129,9 +158,8 @@ test('only a current Orchestrator of the same repository can take a worker over'
     ['a worker', f.job(sibling)], ['a direct conversation', f.job(direct)], ['an archived Orchestrator', f.job(archived)],
     ['a cleared Main', f.job(undefined)], ['another repository', f.job(elsewhere, f.worker, { repo: 'two/app' })],
   ] as const) {
-    f.send(request);
+    f.refuse(request, /Nothing was queued/);
     assert.deepEqual(role(f.worker), before, name);
-    f.finish(request); f.delivered(request);
   }
   f.send(f.job(undefined, f.worker, { revision: '1' }));
   assert.equal(f.orchestration().view({ repoId, workerId: f.worker }).mode, 'worker');
@@ -151,7 +179,7 @@ test('Orchestrators and conversations without a parent are never adopted', t => 
   for (const [name, target] of [['an Orchestrator', f.first], ['a direct conversation', direct],
     ['a manual conversation', manual], ['a worker whose parent is gone', orphan]] as const) {
     const before = mode(target);
-    f.send(f.job(f.second, target));
+    f.refuse(f.job(f.second, target), /Nothing was queued/);
     assert.deepEqual(mode(target), before, name);
   }
 });
