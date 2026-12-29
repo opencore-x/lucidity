@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { archiveTar } from './archive-tools.mjs';
 import { fetchManagedInput, producerIdentity, stageManagedInput } from './managed-input.mjs';
 
 const repository = 'opencore-x/lucidity';
@@ -29,7 +30,7 @@ function fixture(t) {
     name, version: source.daemon, engines: { node: '>=22.13.0' }, lucidityUpdate: { protocol: 1, stateEpoch: 1 },
   }));
   const archive = join(packed, archiveFilename);
-  execFileSync('tar', ['-czf', archive, '-C', root, 'package']);
+  execFileSync(archiveTar, ['-czf', archive, '-C', root, 'package']);
   const bytes = readFileSync(archive);
   const report = { name, version: source.daemon, filename: archiveFilename, size: bytes.length,
     integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64'),
@@ -50,7 +51,8 @@ function fetchFixture(t) {
   const zip = join(f.root, 'artifact.zip');
   const zipped = (...files) => {
     rmSync(zip, { force: true });
-    execFileSync('zip', ['-q', zip, ...files], { cwd: f.stage });
+    if (process.platform === 'win32') execFileSync(archiveTar, ['-acf', zip, ...files], { cwd: f.stage });
+    else execFileSync('zip', ['-q', zip, ...files], { cwd: f.stage });
     return readFileSync(zip);
   };
   const bytes = zipped('managed.tgz', 'source.json');
