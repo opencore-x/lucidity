@@ -330,6 +330,7 @@ export function createRoomHandler(
             runtime: expanded.has(phone) ? runtime ?? null : legacy,
             relay: relayCapabilities,
             guardedCodeSend: 1,
+            guardedFileUpload: 1,
           }),
         );
       } catch {
@@ -543,6 +544,7 @@ export function createRoomHandler(
               ...registry.controlPresence(userId, ws),
               relay: relayCapabilities,
               guardedCodeSend: 1,
+              guardedFileUpload: 1,
             }),
           );
           registry.replayTo(userId, ws);
@@ -602,11 +604,10 @@ export function createRoomHandler(
               if (!canRoute(userId, envelope.computerId)) {
                 reject('The connected computer changed or is offline. Your action was not sent.'); return;
               }
-              // A saved Code turn cannot take control. Fence it against the pairing and the
-              // controller tenure advertised to the device that is dispatching it.
-              if (request.data.kind === 'code' && envelope.claimAttention === false &&
+              // Outbox delivery and its attachment chunks need the same live controller tenure.
+              if ((request.data.kind === 'code' || request.data.kind === 'file-upload') && envelope.claimAttention === false &&
                   (registry.peer(userId, 'phone') !== ws || envelope.revision !== registry.controlPresence(userId, ws).controlRevision)) {
-                reject('Code control changed. Your saved message was not sent.'); return;
+                reject('Code control changed. Your saved action was not sent.'); return;
               }
               // Terminal bytes from a former input session must never reach the shell.
               if (request.data.kind === 'workspace-io' &&

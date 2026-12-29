@@ -61,6 +61,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
   let modelCheck: ((provider: 'claude' | 'codex', finish: (error?: string, publish?: boolean, responseProvider?: 'claude' | 'codex') => void) => void) | undefined;
   let accountUsageCheck: ((query: unknown, finish: (result: unknown) => void) => void) | undefined;
   let accountRoutes: ((finish: (conflict?: boolean | 'unknown' | 'unlocked', revision?: number) => void, fail: () => void) => void) | undefined;
+  let handleFileUpload: ((envelope: RoomFrame, reply: (frame: RoomFrame) => void) => void) | undefined;
   let usageCheck: ((provider: AiUsage['provider'], finish: (usage: AiUsage) => void) => void) | undefined;
   let computer = 'host-one', holdAcceptance = false;
   let fileText = 'Shared source', runCommand = '', gitBranch = 'main';
@@ -120,6 +121,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
       if (request.kind === 'repos') reply({ kind: 'repos', repos: [{ id: 'repo', branch: 'main', allowInPlace: true }, { id: 'unused', branch: 'main', allowInPlace: true }] });
       if (request.kind === 'getConfig') reply({ kind: 'config', config: settings });
       if (request.kind === 'file-upload') {
+        if (handleFileUpload) { handleFileUpload(envelope, reply); return; }
         const command = request.command as any;
         if (command.action === 'start') {
           uploadedSizes.set(command.fileId, command.size);
@@ -331,7 +333,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     setRoles(value: WorkspaceSnapshot['orchestration']) { orchestration = value; },
     setGitBranch: (branch: string) => { gitBranch = branch; },
     automaticControl: (controllerId = 'phone', guarded = true) => broadcast({ ...presence(false), automaticControl: 1,
-      ...(guarded ? { guardedCodeSend: 1 } : {}), controlRevision: 1, deviceId: 'desktop', controllerId }),
+      ...(guarded ? { guardedCodeSend: 1, guardedFileUpload: 1 } : {}), controlRevision: 1, deviceId: 'desktop', controllerId }),
     onCancel: (handler: typeof cancelHandler) => { cancelHandler = handler; },
     advertiseReorder() {
       const frame = presence(false);
@@ -353,6 +355,7 @@ async function fixture(navigation = false, imagePreviews = false, resume = 'cano
     onModelCheck: (check: typeof modelCheck) => { modelCheck = check; },
     onAccountUsage: (check: typeof accountUsageCheck) => { accountUsageCheck = check; broadcast(presence()); },
     onAccountRoutes: (check: typeof accountRoutes) => { accountRoutes = check; },
+    onFileUpload: (handle: typeof handleFileUpload) => { handleFileUpload = handle; },
     onUsageCheck: (check: typeof usageCheck) => { usageCheck = check; broadcast(presence()); },
     holdModelPreferences: (hold: typeof holdModelPreferences) => { holdModelPreferences = hold; },
     yieldControl: () => broadcast(presence(true)),
@@ -1105,6 +1108,60 @@ test('reconnect footer follows a durable save and waits for the matching live co
     assert.deepEqual(await store.list(identity), []);
   } finally { await f.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+for (const legacy of [false, true]) {
+  test(`saved image transfer waits through a control handoff (${legacy ? 'older outbox' : 'reconnect outbox'})`, async () => {
+    const f = await fixture(true, false, undefined, false, true);
+    const store = new MemoryDeliveryStore();
+    const identity = JSON.stringify(['owner', 'host-one']);
+    const sent = () => f.requests.filter(request => request.kind === 'code');
+    try {
+      const original = f.desktop('owner', undefined, undefined, store);
+      await until(() => !!original.current()?.messages.length);
+      f.setImageUploadsAvailable();
+      f.automaticControl('desktop'); await until(() => original.current().canSend === true);
+      f.daemonOffline(); await until(() => original.current().canQueue === true);
+      await original.workbench.call('send', { workspaceId: original.current().id, text: 'Keep the screenshot',
+        images: [{ name: 'saved.png', mediaType: 'image/png', dataBase64: 'aGVsbG8=' }] });
+      const [record] = await store.list(identity);
+      assert.ok(record && !isShellDelivery(record) && record.unsent && record.waitForReconnect);
+      original.workbench.close(); original.client.close();
+      if (legacy) await store.put({ ...record, waitForReconnect: undefined });
+
+      let acknowledgeStart: (() => void) | undefined;
+      let fileId: string | undefined;
+      const actions: string[] = [];
+      f.onFileUpload((envelope, reply) => {
+        const { command } = envelope.request as { command: { action: string; fileId: string } };
+        assert.equal(envelope.claimAttention, false);
+        assert.equal(envelope.revision, 1);
+        assert.equal(envelope.computerId, 'host-one');
+        actions.push(command.action);
+        const acknowledge = () => reply({ kind: 'file-upload', receipt: { fileId: command.fileId,
+          offset: command.action === 'start' ? 0 : 5, ready: command.action === 'finish' } });
+        if (!fileId) { fileId = command.fileId; acknowledgeStart = acknowledge; return; }
+        assert.equal(command.fileId, fileId, 'resume the same upload');
+        acknowledge();
+      });
+      const d = f.desktop('owner', undefined, undefined, store);
+      d.connection.uploadLocalAttachment = async () => assert.fail('a saved attachment must use the guarded relay');
+      await until(() => d.current()?.queue.some(prompt => prompt.id === record.request.id) === true);
+      f.automaticControl('desktop'); await until(() => !!acknowledgeStart);
+      f.automaticControl('phone'); await until(() => d.client.presence?.controllerId === 'phone');
+      acknowledgeStart!();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.deepEqual(actions, ['start']);
+      assert.equal(sent().length, 0);
+      assert.equal((await store.list(identity))[0]?.request.id, record.request.id);
+      f.automaticControl('desktop');
+      await until(() => sent().length === 1 && !d.current().queue.some(prompt => prompt.delivery));
+      assert.deepEqual(actions, ['start', 'start', 'chunk', 'finish']);
+      assert.equal(sent()[0].id, record.request.id);
+      assert.deepEqual(sent()[0].uploadedImages, [fileId]);
+      assert.deepEqual(await store.list(identity), []);
+    } finally { await f.close(); }
+  });
+}
 
 test('a stream of changes is pushed a few times a second, not once per change', async () => {
   const f = await fixture();
