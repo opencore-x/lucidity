@@ -132,6 +132,15 @@ credits must block promotion rather than turn required Mac checks into skips.
 Existing remote branches keep their old workflows until this change reaches
 those refs. Do not dispatch or rerun an older revision with hosted Mac labels.
 
+Before making the repository public, disable Actions while applying the cutover,
+remove the Mac mini's repository registration, and verify that no repository or
+organization self-hosted runners are available to this repository. Move signing,
+publishing and deploy credentials to trusted release jobs. Check that a public
+fork PR runs only on hosted infrastructure with read-only permissions before
+using public CI for promotion. The private-repository job conditions provide
+an additional check for current workflows. The repository's runner access
+settings enforce the boundary across older refs and workflow changes.
+
 ## Promotion commands for humans and AI agents
 
 After permission to publish/merge, first merge the reviewed feature PRs into

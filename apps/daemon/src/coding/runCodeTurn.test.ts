@@ -437,8 +437,8 @@ test('claudeSessionExists: keys the session file by cwd the way Claude Code does
   try {
     // The encoding is verified against a real ~/.claude/projects dir: every `/` and `.` in the
     // ABSOLUTE cwd becomes `-`, so `.lucidity` yields the telltale double dash.
-    const cwd = '/Users/ankit/.lucidity/worktrees/osm';
-    const key = '-Users-ankit--lucidity-worktrees-osm';
+    const cwd = '/Users/developer/.lucidity/worktrees/osm';
+    const key = '-Users-developer--lucidity-worktrees-osm';
     const sid = '00000000-0000-7000-8000-000000000000';
     mkdirSync(join(home, '.claude', 'projects', key), { recursive: true });
 
@@ -447,7 +447,7 @@ test('claudeSessionExists: keys the session file by cwd the way Claude Code does
     assert.equal(claudeSessionExists(cwd, sid, home), true, 'session file present → live handle');
     assert.equal(claudeSessionExists(cwd, 'some-other-id', home), false, 'a different session id is not this one');
     assert.equal(
-      claudeSessionExists('/Users/ankit/Projects/osm', sid, home),
+      claudeSessionExists('/Users/developer/Projects/osm', sid, home),
       false,
       'the same id under a different cwd is not resumable here (mode switch)',
     );

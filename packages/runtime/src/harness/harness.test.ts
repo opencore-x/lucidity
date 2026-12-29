@@ -179,7 +179,7 @@ test('ask + askStream forward the Puny God shell wiring; the system prompt says 
   const exec = fakeExecutor();
   const agent = {
     permissionMode: 'auto' as const,
-    cwd: '/Users/ankit/Projects',
+    cwd: '/Users/developer/Projects',
   };
   const harness = createLucidHarness({
     executor: exec,
@@ -189,7 +189,7 @@ test('ask + askStream forward the Puny God shell wiring; the system prompt says 
 
   await harness.ask({ user: { name: 'Ankit' }, prompt: 'run the tests' });
   assert.equal(exec.last?.permissionMode, 'auto', 'ask passes permissionMode');
-  assert.equal(exec.last?.cwd, '/Users/ankit/Projects', 'ask passes cwd');
+  assert.equal(exec.last?.cwd, agent.cwd, 'ask passes cwd');
   assert.match(exec.last?.systemPrompt ?? '', /run shell commands/i);
 
   for await (const _ of harness.askStream({
@@ -202,7 +202,7 @@ test('ask + askStream forward the Puny God shell wiring; the system prompt says 
     'auto',
     'askStream passes permissionMode',
   );
-  assert.equal(exec.last?.cwd, '/Users/ankit/Projects', 'askStream passes cwd');
+  assert.equal(exec.last?.cwd, agent.cwd, 'askStream passes cwd');
 });
 
 test('briefing never gets the shell wiring — cron stays tool-less even with Puny God on', async () => {
