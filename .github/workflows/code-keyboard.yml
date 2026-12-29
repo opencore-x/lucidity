@@ -22,7 +22,7 @@ env:
 jobs:
   ios:
     # Never execute fork PR code on the local build machine.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event.repository.private == true && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, macOS, ARM64, lucidity-mac-mini]
     timeout-minutes: 90
     env:

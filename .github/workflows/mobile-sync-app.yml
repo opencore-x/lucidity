@@ -41,7 +41,7 @@ env:
 jobs:
   ios:
     name: Compile full Lucidity Dev / iOS simulator
-    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'android'
+    if: github.event.repository.private == true && (github.event_name != 'workflow_dispatch' || inputs.platform != 'android')
     runs-on: [self-hosted, macOS, ARM64, lucidity-mac-mini]
     timeout-minutes: 90
     env:

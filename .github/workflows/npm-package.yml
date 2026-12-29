@@ -56,7 +56,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   pack:
-    if: inputs.docs_base_version == ''
+    if: inputs.docs_base_version == '' && (!inputs.publish || github.event.repository.private == true)
     runs-on: ${{ inputs.publish && fromJSON('["self-hosted","macOS","ARM64","lucidity-mac-mini"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -96,6 +96,7 @@ jobs:
           if-no-files-found: error
   install:
     needs: pack
+    if: github.event.repository.private == true
     strategy:
       fail-fast: false
       matrix:
@@ -116,7 +117,7 @@ jobs:
 
   managed-runtime:
     needs: pack
-    if: inputs.managed
+    if: github.event.repository.private == true && inputs.managed
     strategy:
       fail-fast: false
       matrix:
