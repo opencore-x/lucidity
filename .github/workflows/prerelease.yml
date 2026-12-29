@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Enforce local-only Mac runners before scheduling native checks
+      - name: Verify runner isolation before scheduling native checks
         run: node --test .github/runner-policy.test.mjs
       # Read the live description, so editing it and re-running the job takes effect.
       - name: Check fallback review and API release declarations

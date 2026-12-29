@@ -49,7 +49,8 @@ failed plan after editing it. Promotion checks the declaration again.
 
 ## Local feature checks and release batches
 
-- PRs into `dev` run one advisory Linux job, **Dev type checks**, which runs
+- While the repository is private, PRs into `dev` run the advisory Linux job
+  **Dev type checks**, which runs
   `turbo run check-types lint` for the shared, daemon and desktop packages (none
   of the three defines `lint` yet, so today that is type checks). It skips PRs
   that only touch mobile, the API, the database, docs or infra, restores turbo's
@@ -60,6 +61,10 @@ failed plan after editing it. Promotion checks the declaration again.
   feedback until promotion, so `dev` can contain regressions that block a release
   batch. CI cannot guarantee that every issue is caught; review and native UI
   checks still matter.
+- Once the repository is public, **Public PR checks** runs the scoped Linux
+  package checks and desktop type checks and tests on standard hosted Windows
+  and macOS runners. Configure branch protection after verifying a fork PR.
+  Signing, publishing and deployment use their trusted release workflows.
 - The `Prerelease` workflow runs on PRs targeting `main`. It has no path filter
   that could leave a required aggregate waiting forever. Draft candidates cannot
   receive approval. Mark a small, frozen batch ready to run the expensive checks.
@@ -84,15 +89,15 @@ base or a release-version/config change require a new candidate run. Never
 substitute old feature-PR results. Retarget any pre-existing feature PRs from
 `main` to `dev` and confirm their diff before merging.
 
-## Mac builds: local Mac mini only
+## Mac runner policy
 
-GitHub-hosted macOS runners are prohibited. All Mac jobs (desktop packaging,
-watch, sync pilots/full app, npm speech packaging and install checks)
-target `[self-hosted, macOS, ARM64, lucidity-mac-mini]`. Linux and Windows jobs
-retain their existing runners. There is no hosted Mac fallback or runner-choice
-input. `.github/runner-policy.test.mjs` checks for hosted Mac labels in workflows.
+`public-checks.yml` uses standard GitHub-hosted macOS for credential-free PR
+checks once the repository is public. Existing Mac packaging and native
+acceptance jobs target `[self-hosted, macOS, ARM64, lucidity-mac-mini]` and
+require a private repository. A public PR check cannot satisfy a required
+native release gate. `.github/runner-policy.test.mjs` checks these boundaries.
 
-The labels describe the required local runner, not proof it has been installed.
+The self-hosted labels identify the required local runner.
 Registering a runner is a separate setup operation. Until a matching runner is
 online, Mac jobs wait and cannot satisfy the release gate. Use a dedicated build
 account and checkout on the Mac mini; do not attach an unattended runner to the
