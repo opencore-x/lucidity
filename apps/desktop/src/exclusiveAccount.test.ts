@@ -290,10 +290,19 @@ test('a changed rule drops early answers, and no locks at all settles every conv
   await routes.check([main], async () => ({ ...view(exclusive), revision: 2 }));
   assert.equal(routes.get(main)?.state, 'ready');
   assert.equal(routes.get(worker)?.state, 'checking');
-  assert.equal(routes.canSaveOrdinary(worker), false);
+  assert.equal(routes.canSaveOrdinary(worker), true, 'the prior ordinary route permits a local save during reconnect');
+  assert.equal(routes.isVerifiedOrdinary(worker), false);
   await assert.rejects(routes.check([worker], async () => view(ordinary)), /changed/);
   await assert.rejects(routes.check([worker], async () => ({ ...view(ordinary), revision: 2, exclusiveSupported: undefined })), /Unsupported/);
   assert.equal(await routes.check([worker], async () => ({ ...view(), revision: 3, routing: { ...view().routing, rules: [] } })), true);
   assert.equal(routes.get(worker), undefined);
   assert.equal(routes.get(main), undefined);
+});
+
+test('a rule revision from an early reply is not a prior ordinary verification', async () => {
+  const routes = new AccountRoutes();
+  void routes.refresh([main, worker], () => new Promise<View>(() => {}), 'reconnect');
+  await routes.check([main], async () => view(exclusive));
+  assert.equal(routes.get(worker)?.state, 'checking');
+  assert.equal(routes.canSaveOrdinary(worker), false);
 });
