@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { LoaderCircle, Monitor, Smartphone, Tablet, Pencil, LogIn, Settings, ChevronsUpDown, LogOut } from 'lucide-react';
+import { LoaderCircle, Monitor, Smartphone, Tablet, Pencil, LogIn, Settings, ChevronsUpDown, LogOut, X } from 'lucide-react';
 import type { ConnectionView } from '../src/protocol';
 import { api, errorText } from './api';
 import { Popover } from './Popover';
 import { CodeConnectionDetails, type CodeConnectionContext } from './CodeConnectionDetails';
+import { ConnectionHistory } from './ConnectionHistory';
+import { useConnectionHealth } from './useConnectionHealth';
 
 const initial: ConnectionView = { auth: 'signed-out', connected: false, presence: null };
 export function ConnectionBar({ compact = false, profile, reconnecting, onSettings, codeContext }: {
@@ -22,6 +24,7 @@ export function ConnectionBar({ compact = false, profile, reconnecting, onSettin
   const [moved, setMoved] = useState(false);
   const [deviceOpen, setDeviceOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
+  const health = useConnectionHealth(view, codeContext, deviceOpen);
   const eventVersion = useRef(0);
   const deviceMenu = useRef<HTMLDivElement>(null);
   const previousControl = useRef<{ identity: string; readOnly: boolean } | undefined>(undefined);
@@ -145,13 +148,16 @@ export function ConnectionBar({ compact = false, profile, reconnecting, onSettin
     catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   };
-  return <Popover label={codeContext ? 'Computer connection' : 'Connected computer'} onOpenChange={setDeviceOpen} className={`computer-badge${attention ? ' connection-attention' : ''}${moved ? ' control-moved' : ''}`}
-    trigger={<><span className="computer-badge-icon">{reconnecting ? <LoaderCircle className="computer-reconnecting-icon" size={15} aria-hidden="true" /> : <ActiveIcon size={15} aria-hidden="true" />}</span><span className="computer-badge-name">{activeName ?? computer}</span>
+  return <div className="connection-health-anchor"><Popover label={codeContext ? 'Computer connection' : 'Connected computer'} onOpenChange={setDeviceOpen} className={`computer-badge${codeContext ? ' has-connection-health' : ''}${attention && !codeContext ? ' connection-attention' : ''}${moved ? ' control-moved' : ''}`}
+    trigger={<><span className="computer-badge-icon">{codeContext ? <Monitor className={`connection-health-${health.status}`} size={15} aria-hidden="true" />
+      : reconnecting ? <LoaderCircle className="computer-reconnecting-icon" size={15} aria-hidden="true" /> : <ActiveIcon size={15} aria-hidden="true" />}</span><span className="computer-badge-name">{activeName ?? computer}</span>
       <span className="computer-reconnecting" role="status">{reconnecting ? 'Reconnecting…' : ''}</span>
       <span className="sr-only" role="status">{moved ? 'Control moved here' : remoteControl ? `${view.presence?.automaticControl ? 'Active on' : 'Controlled from'} ${controller?.name ?? 'another device'}` : ''}</span></>}>
     {close => <div className="computer-devices" aria-label={codeContext ? 'Devices and Code connection' : title} ref={deviceMenu}>
-      <div className="device-menu-heading"><span>Devices</span>
+      <div className="device-menu-heading"><span>Devices</span><div className="device-menu-actions">
         {onSettings && <button className="icon-button" aria-label="Device settings" title="Manage or remove devices" onClick={() => { close(); onSettings(); }}><Settings size={15} /></button>}
+        {codeContext && <button className="icon-button" aria-label="Close Devices" onClick={close}><X size={15} /></button>}
+      </div>
       </div>
       <div className="coding-computer-card"><Monitor size={18} aria-hidden="true" /><div>
         <div className="device-title"><strong>{hostDevice ? view.device?.name ?? hostDevice.name : computer}</strong>
@@ -159,10 +165,12 @@ export function ConnectionBar({ compact = false, profile, reconnecting, onSettin
           {!codeContext && <span className={`device-connection${view.connected && view.presence?.daemonConnected ? ' connected' : ''}`}>{view.connected && view.presence?.daemonConnected ? 'Connected' : 'Offline'}</span>}
           {hostDevice && view.connected && hostDevice.connected && <button className="icon-button device-edit" aria-label="Rename this device" onClick={editName}><Pencil size={13} /></button>}</div>
         <span className="computer-description">Runs your agents and holds your repositories.</span>
+        {codeContext && <CodeConnectionDetails view={view} context={codeContext} now={now} status={health.status} />}
       </div></div>
-      {codeContext && <CodeConnectionDetails view={view} context={codeContext} now={now} />}
+      {codeContext && <ConnectionHistory report={health.history} now={now} />}
       {!codeContext && !roster.length && <span role="status">{title}</span>}
       {message && <span className="connection-error" role="alert">{message}</span>}
+      {codeContext && !!otherDevices.length && <span className="connection-other-devices">Other devices</span>}
       {!!otherDevices.length && <ul className="control-devices" aria-label="Other devices">{otherDevices.map(device => {
         const Icon = device.kind === 'phone' ? Smartphone : device.kind === 'tablet' ? Tablet : Monitor;
         const own = device.id === ownId;
@@ -177,5 +185,5 @@ export function ConnectionBar({ compact = false, profile, reconnecting, onSettin
       </form>}
       {view.connected && view.workReady !== false && view.presence?.daemonConnected && !view.presence.automaticControl && view.presence.readOnly && <button className="primary-button" disabled={busy} onClick={() => void act('takeControl')}>Use here</button>}
     </div>}
-  </Popover>;
+  </Popover>{!deviceOpen && health.warning && <span className="connection-health-warning" role="status">{health.warning}</span>}</div>;
 }

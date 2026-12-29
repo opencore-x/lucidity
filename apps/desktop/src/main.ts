@@ -401,6 +401,7 @@ app.whenReady().then(async () => {
         return connection.view;
       }
       if (method === 'signIn') return connection.signIn();
+      if (method === 'connectionHealth') return connection.connectionHealth(input as import('./protocol.js').Requests['connectionHealth']['input']);
       if (method === 'signOut') return connection.signOut();
       if (method === 'takeControl') return connection.takeControl();
       if (method === 'daemonSetupState') { await connection.refreshLocalComputer(); return daemonSetup.state(); }

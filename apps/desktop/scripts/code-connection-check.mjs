@@ -29,17 +29,38 @@ const account = { id:scope.accountId, name:'Fixture account', email:'fixture@exa
 const device = { id:scope.deviceId, name:'Fixture Desktop', kind:'desktop' };
 const observers = new Set();
 let current = { auth:'signed-in', account, device, connected:true, workReady:true, presence:{ type:'presence', daemonConnected:true, computer, runtime, readOnly:false } };
+let healthState;
+const hour = 60 * 60 * 1000;
 window.lucidityCode = { platform:'darwin', subscribe: fn => { observers.add(fn); return () => observers.delete(fn); },
-  request: async method => { if (method === 'connection') return current; throw Error(method); } };
+  request: async (method, args) => {
+    if (method === 'connection') return current;
+    if (method === 'connectionHealth') {
+      if (args.accountId !== scope.accountId || args.computerId !== scope.computerId) throw Error('Wrong health scope');
+      if (!['health-healthy','health-unstable'].includes(healthState)) return null;
+      const now = Date.now();
+      return { computerId:scope.computerId, sampledAt:now,
+        unstableUntil:healthState === 'health-unstable' ? now + hour : undefined,
+        ...(args.history ? {history:{observedFrom:now - 12 * 24 * hour, outages:[
+          {start:now - 28 * hour, end:now - 27.4 * hour, cause:'sleep', drop:false},
+          {start:now - 2.2 * hour, end:now - 2 * hour, cause:'unknown', drop:true},
+          {start:now - .7 * hour, end:now - .45 * hour, cause:'unknown', drop:true},
+        ]}} : {}) };
+    }
+    throw Error(method);
+  } };
 window.reportError = error => { throw error; };
 const { ConnectionBar } = await import('./renderer/ConnectionBar');
 const routes = new CodeReadRoutes();
 let input;
 async function setState(state) {
-  const online = ['relay','offline-presence','awaiting-presence','unknown-provider','observer','recovered'].includes(state);
+  healthState = state;
+  const online = ['relay','offline-presence','awaiting-presence','unknown-provider','observer','recovered',
+    'health-healthy','health-unstable','health-no-data'].includes(state);
   const signedIn = state !== 'changed';
   const daemonConnected = (online && state !== 'offline-presence') || state === 'lan-relay-drop';
-  const live = { type:'presence', daemonConnected, computer, runtime:daemonConnected ? runtime : null, readOnly:state === 'observer' };
+  const reported = state.startsWith('health-') ? {...runtime, providers:{...runtime.providers,
+    codex:{auth:'authenticated', allowance:'available', accountScoped:true}}} : runtime;
+  const live = { type:'presence', daemonConnected, computer, runtime:daemonConnected ? reported : null, readOnly:state === 'observer' };
   const presence = signedIn ? live : null;
   routes.bind();
   routes.bind(scope);
@@ -74,14 +95,16 @@ function Fixture() {
   const code = codeConnectionSummary(input, snap);
   const relayNote = codeRelayNote(input, snap, false, false);
   const colors = scheme === 'dark' ? { color:'#ededed', background:'#151515' } : { color:'#202020', background:'#f8f8f8' };
-  return <main style={{...colors, minHeight:'100vh', padding:16}}>
+  return <main data-fixture-state={state} style={{...colors, minHeight:'100vh', padding:16}}>
     <header style={{display:'flex', justifyContent:'space-between', alignItems:'center', minHeight:44, gap:12}}>
       {mobile ? <button aria-label="Connection diagnostics" onClick={() => open(!opened)}
         style={{width:44,height:44,borderRadius:22,border:'1px solid #8886',color:'inherit',background:'transparent'}}>●</button> : null}
       <strong>Lucidity Code</strong>
-      {!mobile && <ConnectionBar compact reconnecting={state === 'reconnecting'}
+      {!mobile && <ConnectionBar key={state === 'health-unreachable' ? 'health-unstable' : state.startsWith('health-') ? state : 'existing'} compact reconnecting={state === 'reconnecting'}
+        onSettings={() => {}}
         codeContext={{ accountId:scope.accountId,computerId:scope.computerId,reconnecting:state === 'reconnecting',
-          workspace:{provider:state === 'unknown-provider' ? 'codex' : 'claude',canSend:current.workReady} }} />}
+          workspace:{provider:state === 'unknown-provider' || state.startsWith('health-') ? 'codex' : 'claude',canSend:current.workReady,
+            ...(state === 'local' ? {canQueue:true,directSend:'same-host'} : {})} }} />}
     </header>
     <p style={{ marginTop:30 }}>Main · Release notes</p>
     <textarea aria-label="Draft" defaultValue="Check the changelog before publishing." style={{width:'min(100%,460px)',padding:10,marginTop:14}} />
@@ -175,6 +198,7 @@ try {
   await includes('Connected through relay');
   await capture('desktop-relay-dark');
   await show('local', 'desktop', 'dark'); await includes('Verified on this computer');
+  await includes('Can try sending on this Mac');
   assert.equal(await fits(), true);
   await capture('desktop-local-dark-narrow');
   for (let i = 0; i < 20; i++) {
@@ -187,6 +211,44 @@ try {
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape' });
   await until(() => evaluate('!document.querySelector("[role=dialog]")'));
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'), 'Computer connection');
+
+  await setViewport(960, 844);
+  for (const [state, label, className] of [
+    ['health-no-data', 'Not yet observed', 'unknown'],
+    ['health-healthy', 'Stable', 'healthy'],
+    ['health-unstable', 'Unstable', 'unstable'],
+  ]) {
+    await show(state, 'desktop', 'dark');
+    await until(() => evaluate(`!!document.querySelector('[data-fixture-state="${state}"] .computer-badge-icon .connection-health-${className}')`));
+    if (state === 'health-unstable')
+      assert.equal(await evaluate('document.querySelector(".connection-health-warning")?.textContent.includes("may take longer")'), true);
+    await click('[aria-label="Computer connection"]');
+    await includes(label);
+    assert.equal(await evaluate('document.querySelectorAll("[role=gridcell]").length'), 360);
+    assert.equal(await fits(), true);
+    if (state === 'health-no-data')
+      await until(() => evaluate('document.querySelectorAll(".connection-history-chart .missing").length === 360'));
+    if (state === 'health-unstable') {
+      await until(() => evaluate('!!document.querySelector(\'.connection-history-chart [aria-label*="Unknown cause"]\')'));
+      const point = await evaluate(`(() => {const r=document.querySelector('.connection-history-chart [aria-label*="Unknown cause"]').getBoundingClientRect();
+        return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+      await until(() => evaluate('document.querySelector("[role=tooltip]")?.textContent.includes("Unknown cause")'));
+      await capture('desktop-health-tooltip-hover');
+      await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+      await evaluate('document.querySelector(\'.connection-history-chart [aria-label*="Unknown cause"]\').focus(); void 0');
+      await until(() => evaluate('document.querySelector("[role=tooltip]")?.textContent.includes("Longest drop")'));
+      await capture('desktop-health-tooltip-focus');
+      const before = await evaluate('document.activeElement.dataset.hour');
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft' });
+      assert.equal(Number(await evaluate('document.activeElement.dataset.hour')), Number(before) - 1);
+    }
+    await capture(`desktop-${state}`);
+  }
+  await show('health-unreachable', 'desktop', 'dark');
+  await until(() => evaluate('!!document.querySelector(".computer-badge-icon .connection-health-unreachable")'));
+  await includes('Unreachable');
+  await capture('desktop-health-unreachable');
 
   await setViewport(320, 568);
   await show('lan-relay-drop', 'ios', 'light');
@@ -216,7 +278,7 @@ try {
   await show('unknown-provider', 'android', 'dark'); await includes('Readiness unknown');
   await capture('mobile-provider-dark-narrow');
   assert.equal(await evaluate('document.querySelector("textarea").value'), 'Check the changelog before publishing.');
-  console.log('Connection fixture passed. Desktop 360px dark, mobile 320px light and dark, 20 reconnect cycles.');
+  console.log('Connection fixture passed. Desktop health and tooltips at 960px, 20 reconnects at 360px, and existing mobile checks at 320px.');
 } finally {
   socket?.close();
   if (chrome && chrome.exitCode === null) { const exited = once(chrome, 'exit'); chrome.kill(); await exited; }

@@ -539,6 +539,7 @@ export {
   type DirectReadEvidence, type DirectReadRoute, type RelayCodeReadRequest, type VerifiedReadSession,
 } from './codeReadRoutes.js';
 export { codeConnectionDetails, type CodeConnectionInput, type CodeConnectionDetail } from './codeConnectionDetails.js';
+export { ConnectionHealthSchema, CONNECTION_HISTORY_DAYS, CONNECTION_HOUR_MS, type ConnectionHealth } from './connectionHealth.js';
 export {
   DiscoveredWorkspaceSchema, WORKSPACE_DISCOVERY_PAGE, WorkspaceDiscoveryPageSchema, WorkspaceDiscoveryReplySchema,
   discoveryCursor, matchesDiscoveryPage, pageDiscovery, parseDiscoveryReply,

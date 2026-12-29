@@ -170,6 +170,7 @@ export interface Workspace {
   canSend?: boolean;
   /** The computer is away, and this saved conversation can hold a message for it. */
   canQueue?: boolean;
+  directSend?: 'same-host' | 'lan';
   canArchive?: boolean;
   hasActiveTurn?: boolean;
   activeTurnId?: string;
@@ -308,6 +309,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   restartForAppUpdate: { input: void; output: void };
   applicationMenu: { input: { id: 'file' | 'edit' | 'view' | 'window'; x: number; y: number }; output: void };
   connection: { input: void; output: ConnectionView };
+  connectionHealth: { input: { accountId: string; computerId: string; history: boolean }; output: import('@lucidity/shared').ConnectionHealth | null };
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
