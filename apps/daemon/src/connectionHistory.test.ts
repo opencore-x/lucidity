@@ -8,6 +8,7 @@ import {
   MAX_AGE_MS,
   MAX_EVENTS,
   connectionOutages,
+  connectionHealth,
   summarizeConnection,
   type ConnectionEvent,
 } from './connectionHistory.js';
@@ -19,6 +20,34 @@ const causes = (events: ConnectionEvent[], to = at(200)) =>
   connectionOutages(events, to).map((outage) => outage.cause);
 const up = (minutes: number): ConnectionEvent => ({ kind: 'up', at: at(minutes) });
 const down = (minutes: number, code = 1006): ConnectionEvent => ({ kind: 'down', at: at(minutes), code });
+
+test('Desktop health reports actual repeated drops, recovery and inactive observation', () => {
+  const events: ConnectionEvent[] = [up(1), down(10), up(11), down(15), up(16),
+    { kind: 'sleep', from: at(18), at: at(20) }];
+  const health = connectionHealth(events, 'selected', at(20), true);
+  assert.equal(health.unstableUntil, at(25));
+  assert.equal(connectionHealth(events, 'selected', at(24), false).unstableUntil, at(25));
+  assert.equal(health.history?.observedFrom, at(1));
+  assert.deepEqual(health.history?.outages.map(item => [item.cause, item.drop]),
+    [['unknown', true], ['unknown', true], ['sleep', false]]);
+  assert.equal(connectionHealth(events, 'selected', at(26), false).unstableUntil, undefined);
+  assert.equal(connectionHealth([], 'selected', at(20), true).history, undefined);
+});
+
+test('only an observed relay frame adds a connected checkpoint during long sessions', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'lucid-history-pong-'));
+  const store = new RuntimeStore(join(directory, 'runtime.sqlite'));
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  let now = at(1);
+  const history = new ConnectionHistory(store, () => now);
+  history.up();
+  now = at(62);
+  history.beat();
+  assert.equal(history.events().filter(event => event.kind === 'up').length, 1);
+  history.relayObserved();
+  history.relayObserved();
+  assert.equal(history.events().filter(event => event.kind === 'up').length, 2);
+});
 
 test('restarts, server restarts and sleep are told apart from real drops', () => {
   assert.deepEqual(causes([up(1), down(10), up(12)]), ['drop']);

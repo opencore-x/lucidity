@@ -1,4 +1,5 @@
 import { SeparateTurnReasonSchema } from '../queued-turn.js';
+import { ConnectionHealthSchema } from '../connectionHealth.js';
 import { ModelLoadoutsSchema } from '../modelLoadouts.js';
 import { ProviderAccountCommandSchema, ProviderAccountsViewSchema } from '../providerAccounts.js';
 import { FileUploadIdSchema, FileUploadCommandSchema, FileUploadReceiptSchema, FileUploadMetadataSchema } from '../fileUploads.js';
@@ -593,6 +594,7 @@ export type AgentMcpServer = z.infer<typeof AgentMcpServerSchema>;
 // Read the daemon's current config for the Daemon Settings screen.
 export const GetConfigRequestSchema = HarnessRequestBase.extend({
   kind: z.literal('getConfig'),
+  connectionHealth: z.strictObject({ computerId: z.string().min(1).max(300), history: z.boolean() }).optional(),
 });
 
 // Write a config patch. `restart` asks the daemon to relaunch after persisting, so that
@@ -842,6 +844,7 @@ export const PrListResponseSchema = HarnessResponseBase.extend({
 export const ConfigResponseSchema = HarnessResponseBase.extend({
   kind: z.literal('config'),
   config: DaemonConfigViewSchema,
+  connectionHealth: ConnectionHealthSchema.optional(),
   needsRestart: z.boolean().optional(),
   restarting: z.boolean().optional(),
   error: z.string().optional(),
