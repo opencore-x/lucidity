@@ -9,6 +9,10 @@ on:
         options: [all, android, ios]
         default: all
         required: true
+      verify_credentials_only:
+        description: Verify Expo project access without starting a build
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,8 +26,9 @@ concurrency:
 jobs:
   release:
     name: Submit beta workflow to EAS
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'opencore-x/lucidity' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: mobile-beta
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -37,18 +42,31 @@ jobs:
           cache: pnpm
       - name: Install release tooling
         run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
+      - name: Verify the protected Expo credential
+        if: inputs.verify_credentials_only
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.MOBILE_BETA_EXPO_TOKEN }}
+          EXPO_PUBLIC_API_URL: https://api.lucidity.build
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo 'Configure MOBILE_BETA_EXPO_TOKEN in the mobile-beta environment.' >&2
+            exit 1
+          fi
+          pnpm exec eas project:info
       - name: Submit selected commit without waiting for the build
+        if: ${{ !inputs.verify_credentials_only }}
         working-directory: apps/mobile
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_TOKEN: ${{ secrets.MOBILE_BETA_EXPO_TOKEN }}
           RELEASE_PLATFORM: ${{ inputs.platform }}
           # EAS evaluates app.config.ts here to find the project, and the config rejects a
           # missing API URL. The builds take their own values from the EAS production environment.
           EXPO_PUBLIC_API_URL: https://api.lucidity.build
         run: |
           if [ -z "$EXPO_TOKEN" ]; then
-            echo 'EXPO_TOKEN must be configured for the mobile release CI identity.' >&2
+            echo 'Configure MOBILE_BETA_EXPO_TOKEN in the mobile-beta environment.' >&2
             exit 1
           fi
           node scripts/release-beta-ci.mjs "$RELEASE_PLATFORM"
