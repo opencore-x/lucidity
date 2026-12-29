@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { approval, checkout, json, requireMain } from '../../apps/desktop/scripts/native-package-plan.mjs';
 import { PLATFORMS } from '../daemon-archives/plan.mjs';
 import { api, findApproval, repository, root } from '../prerelease/verify.mjs';
-import { archiveTar } from './archive-tools.mjs';
+import { archiveTar, zipCommand } from './archive-tools.mjs';
 
-const workflow = '.github/workflows/desktop-managed-input.yml';
+export const managedWorkflow = '.github/workflows/desktop-managed-input.yml';
 const ref = 'refs/heads/main';
 const packageName = '@opencorelabs/lucidity';
 const archiveName = 'managed.tgz';
@@ -21,10 +21,10 @@ const maxZip = maxArchive + 2 * 1024 ** 2;
 const version = '(?:0|[1-9]\\d{0,8})';
 const stableVersion = new RegExp(`^${version}\\.${version}\\.${version}$`);
 const hash = (algorithm, bytes, encoding) => createHash(algorithm).update(bytes).digest(encoding);
-const artifactName = (runId, attempt) => `desktop-managed-input-${runId}-${attempt}`;
+export const managedArtifactName = (runId, attempt) => `desktop-managed-input-${runId}-${attempt}`;
 const lookupApproval = (expected, runId) => findApproval({ ...expected, kind: 'desktop' }, { runId: String(runId) });
 
-function positiveId(value) {
+export function positiveId(value) {
   assert.match(String(value), /^[1-9]\d*$/, 'Expected a numeric GitHub ID or attempt');
   const id = Number(value);
   assert(Number.isSafeInteger(id), 'GitHub ID is out of range');
@@ -58,12 +58,12 @@ function releaseFor(archive, source) {
 export function producerIdentity(source, env) {
   assert(env.GITHUB_REPOSITORY === repository && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
     env.GITHUB_REF === ref && env.GITHUB_SHA === source.commit && env.GITHUB_WORKFLOW_SHA === source.commit &&
-    env.GITHUB_WORKFLOW_REF === `${repository}/${workflow}@${ref}`, 'Stage inputs in the repository Desktop managed-input workflow on main');
+    env.GITHUB_WORKFLOW_REF === `${repository}/${managedWorkflow}@${ref}`, 'Stage inputs in the repository Desktop managed-input workflow on main');
   return { runId: positiveId(env.GITHUB_RUN_ID), attempt: positiveId(env.GITHUB_RUN_ATTEMPT) };
 }
 
 function receiptFor(source, run, prereleaseRunId, release) {
-  return { schema: 1, repository, workflow, commit: source.commit, tree: source.tree,
+  return { schema: 1, repository, workflow: managedWorkflow, commit: source.commit, tree: source.tree,
     runId: run.runId, attempt: run.attempt, prereleaseRunId, release };
 }
 
@@ -93,23 +93,28 @@ export function stageManagedInput({ source, run, prereleaseRunId, packed, direct
   return receipt;
 }
 
-function verifyRun(run, runId, source) {
+export function verifyInputRun(run, runId, source, workflow = managedWorkflow) {
   assert(run.id === runId && run.path === workflow && run.event === 'workflow_dispatch' &&
     run.status === 'completed' && run.conclusion === 'success' && run.head_branch === 'main' &&
     run.head_sha === source.commit && run.repository?.full_name === repository &&
     run.head_repository?.full_name === repository && run.repository.id === run.head_repository.id,
-  'Expected a successful managed-input workflow on this exact main commit');
+  'Expected a successful managed-input workflow or runtime-input workflow on this exact main commit');
   return { runId, attempt: positiveId(run.run_attempt), repositoryId: positiveId(run.repository.id) };
 }
 
-function verifyArtifact(artifact, artifactId, run, source) {
+export function verifyInputArtifact(artifact, artifactId, run, source, name = managedArtifactName(run.runId, run.attempt), maxBytes = maxZip) {
   const owner = artifact.workflow_run;
-  assert(artifact.id === artifactId && artifact.name === artifactName(run.runId, run.attempt) &&
+  assert(artifact.id === artifactId && artifact.name === name &&
     artifact.expired === false && owner?.id === run.runId && owner?.head_sha === source.commit &&
     owner?.head_branch === 'main' && owner?.repository_id === run.repositoryId && owner?.head_repository_id === run.repositoryId,
   'Artifact belongs to another workflow run, attempt or source');
   assert.match(artifact.digest ?? '', /^sha256:[a-f0-9]{64}$/, 'Missing immutable artifact digest');
-  assert(Number.isSafeInteger(artifact.size_in_bytes) && artifact.size_in_bytes > 0 && artifact.size_in_bytes <= maxZip, 'Invalid artifact ZIP size');
+  assert(Number.isSafeInteger(artifact.size_in_bytes) && artifact.size_in_bytes > 0 && artifact.size_in_bytes <= maxBytes, 'Invalid artifact ZIP size');
+}
+
+export function verifyDesktopApproval(source, prereleaseRunId, checkApproval = approval) {
+  assert.equal(checkApproval(source, expected => lookupApproval(expected, prereleaseRunId)), prereleaseRunId,
+    'Desktop approval differs from the staged input');
 }
 
 const artifactZip = (id, byteLimit) => execFileSync('gh',
@@ -117,11 +122,8 @@ const artifactZip = (id, byteLimit) => execFileSync('gh',
   { maxBuffer: byteLimit, timeout: 120_000, stdio: ['ignore', 'pipe', 'inherit'] });
 
 function zipEntry(zip, name, maxBuffer) {
-  const windows = process.platform === 'win32';
-  const list = windows ? '-tf' : '-Z1';
-  const extract = windows ? '-xOf' : '-p';
-  return execFileSync(windows ? archiveTar : 'unzip', name ? [extract, zip, name] : [list, zip],
-    { maxBuffer, timeout: 120_000 });
+  const [exe, args] = zipCommand(zip, name);
+  return execFileSync(exe, args, { maxBuffer, timeout: 120_000 });
 }
 
 export function fetchManagedInput({ runId, artifactId, npmCli, directory }, {
@@ -133,9 +135,9 @@ export function fetchManagedInput({ runId, artifactId, npmCli, directory }, {
   assert(isAbsolute(directory), 'Supply an absolute output directory');
   const source = readCheckout();
   checkMain(source);
-  const run = verifyRun(get(`actions/runs/${runId}`), runId, source);
+  const run = verifyInputRun(get(`actions/runs/${runId}`), runId, source);
   const artifact = get(`actions/artifacts/${artifactId}`);
-  verifyArtifact(artifact, artifactId, run, source);
+  verifyInputArtifact(artifact, artifactId, run, source);
   const bundle = download(artifactId, artifact.size_in_bytes);
   assert(bundle.length === artifact.size_in_bytes && `sha256:${hash('sha256', bundle, 'hex')}` === artifact.digest,
     'Artifact ZIP differs from GitHub metadata');
@@ -147,7 +149,7 @@ export function fetchManagedInput({ runId, artifactId, npmCli, directory }, {
     assert.deepEqual(listing.trimEnd().split(/\r?\n/).sort(), [archiveName, receiptName].sort(), 'Unexpected files in the input artifact');
     const receipt = JSON.parse(zipEntry(zip, receiptName, maxReceipt).toString());
     const prereleaseRunId = positiveId(receipt.prereleaseRunId);
-    assert.equal(checkApproval(source, expected => lookupApproval(expected, prereleaseRunId)), prereleaseRunId, 'Desktop approval differs from the staged input');
+    verifyDesktopApproval(source, prereleaseRunId, checkApproval);
     const archive = join(staging, archiveName);
     const limit = receipt.release?.bytes;
     assert(Number.isSafeInteger(limit) && limit > 0 && limit <= maxArchive, 'Invalid archive size in receipt');
@@ -174,7 +176,7 @@ function main([mode, ...args]) {
     const run = producerIdentity(source, process.env);
     const prereleaseRunId = positiveId(process.env.PRERELEASE_RUN_ID);
     requireMain(source);
-    assert.equal(approval(source, expected => lookupApproval(expected, prereleaseRunId)), prereleaseRunId);
+    verifyDesktopApproval(source, prereleaseRunId);
     if (mode === 'preflight') return { source, ...run, prereleaseRunId };
     return stageManagedInput({ source, run, prereleaseRunId, packed: join(root, 'dist/npm-managed'), directory: args[0] });
   }
