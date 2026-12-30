@@ -23,7 +23,7 @@ Share projects with collaborators, assign tasks, and discuss the work in task co
 ## Get started
 
 1. [Download Lucidity Build](https://lucidity.build/#desktop-downloads). Mac builds are available for Apple Silicon and Intel. Windows x64 is currently an unsigned preview.
-2. Sign in and connect the computer where you want agents to run. In a desktop build with bundled setup, choose **Set up this computer**. [Computer setup guide](docs/guided-computer-setup.md) · [Windows preview instructions](https://github.com/opencore-x/lucidity-releases/releases/tag/windows-tester)
+2. Sign in and connect the computer where you want agents to run. In a desktop build with bundled setup, choose **Set up this computer**. [Computer setup guide](docs/guided-computer-setup.md) · [Windows preview instructions](docs/desktop-distribution.md#opt-in-unsigned-windows-tester-channel)
 3. Choose Claude or Codex, open a repository, and start a conversation or create an orchestrator and assign its first worker.
 
 The paired computer runs the agents and holds the working copies and provider sessions. Lucidity Build uses the provider account you connect. If you want to follow work away from your desk, iPhone, iPad, Android, and Apple Watch access is starting with previews. [Join the mobile preview](https://lucidity.build/early-access)

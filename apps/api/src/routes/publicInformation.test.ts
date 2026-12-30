@@ -67,15 +67,17 @@ test('changelog shows exact installer versions before, during and after a stagge
     resetInstallersForTest();
   });
   process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED = '1';
-  const releases = 'https://github.com/opencore-x/lucidity-releases/releases';
-  const macUrl = (version: string, arch: string) => `${releases}/download/desktop-v${version}/Lucidity-Code-${version}-darwin-${arch}.dmg`;
+  const releases = 'https://github.com/opencore-x/lucidity/releases';
+  const releaseBase = (version: string) => version === '0.7.0'
+    ? 'https://github.com/opencore-x/lucidity-releases/releases' : releases;
+  const macUrl = (version: string, arch: string) => `${releaseBase(version)}/download/desktop-v${version}/Lucidity-Code-${version}-darwin-${arch}.dmg`;
   const windowsName = (version: string) => `Lucidity-Build-${version}-windows-x64.exe`;
   const refresh = (macVersion: string, windowsVersion?: string) => refreshLatestInstallers(async url => {
     if (url === `${releases}/latest/download/downloads.json`) {
-      return Response.json({ downloads: ['arm64', 'x64'].map(arch => ({ platform: 'macos', arch, url: macUrl(macVersion, arch) })) });
+      return Response.json({ tag: `desktop-v${macVersion}`, version: macVersion, downloads: ['arm64', 'x64'].map(arch => ({ platform: 'macos', arch, url: macUrl(macVersion, arch) })) });
     }
     assert.equal(url, `${releases}/download/windows-tester/tester-win32-x64.yml`);
-    return windowsVersion ? new Response(`path: ${windowsName(windowsVersion)}\n`) : new Response(null, { status: 404 });
+    return windowsVersion ? new Response(`version: ${windowsVersion}\npath: ${windowsName(windowsVersion)}\n`) : new Response(null, { status: 404 });
   });
   const page = async () => (await router.request('/changelog')).text();
   const assertInstallers = (html: string, mac: string, windows: string) => {
@@ -83,24 +85,24 @@ test('changelog shows exact installer versions before, during and after a stagge
     assert.ok(html.includes(`href="${macUrl(mac, 'arm64')}">Mac (Apple silicon)`));
     assert.ok(html.includes(`href="${macUrl(mac, 'x64')}">Mac (Intel)`));
     assert.ok(html.includes(`<strong>Windows tester</strong> <span>${windows}</span>`));
-    assert.ok(html.includes(`href="${releases}/download/windows-tester/${windowsName(windows)}" aria-describedby="changelog-windows-warning"`));
+    assert.ok(html.includes(`href="${releaseBase(windows)}/download/windows-tester/${windowsName(windows)}" aria-describedby="changelog-windows-warning"`));
     assert.match(html, /id="changelog-windows-warning">Unsigned preview/);
   };
 
-  assertInstallers(await page(), '0.5.1', '0.5.1');
-  await refresh('0.5.6', '0.5.6');
+  assertInstallers(await page(), '0.7.0', '0.7.0');
+  await refresh('0.8.0', '0.8.0');
   const before = await page();
-  assertInstallers(before, '0.5.6', '0.5.6');
-  assert.doesNotMatch(before, /href="[^"]*0\.6\.0/);
-  await refresh('0.6.0');
-  assertInstallers(await page(), '0.6.0', '0.5.6');
-  await refresh('0.6.0', '0.6.0');
-  assertInstallers(await page(), '0.6.0', '0.6.0');
+  assertInstallers(before, '0.8.0', '0.8.0');
+  assert.doesNotMatch(before, /href="[^"]*0\.9\.0/);
+  await refresh('0.9.0');
+  assertInstallers(await page(), '0.9.0', '0.8.0');
+  await refresh('0.9.0', '0.9.0');
+  assertInstallers(await page(), '0.9.0', '0.9.0');
 
   delete process.env.LUCIDITY_MAC_DOWNLOADS_ENABLED;
   const gated = await page();
   assert.doesNotMatch(gated, /\.dmg|Mac \(Intel\)/);
-  assert.ok(gated.includes(windowsName('0.6.0')));
+  assert.ok(gated.includes(windowsName('0.9.0')));
 });
 
 test('early access is public, shares durable signup, and keeps volunteering optional', async () => {
@@ -148,7 +150,7 @@ test('shows the Windows preview and keeps draft Mac downloads off the product pa
   const preview = await router.request('https://lucidity.build/about');
   const html = await preview.text();
   assert.match(html, /id="desktop-downloads"/);
-  assert.match(html, /windows-tester\/Lucidity-Build-0\.5\.1-windows-x64\.exe/);
+  assert.match(html, /windows-tester\/Lucidity-Build-0\.7\.0-windows-x64\.exe/);
   assert.match(html, /The Windows preview is unsigned/);
   assert.doesNotMatch(html, /\.dmg/);
   assert.doesNotMatch(html, /<dialog|data-mac-download aria-haspopup/);
@@ -157,7 +159,7 @@ test('shows the Windows preview and keeps draft Mac downloads off the product pa
   const published = await router.request('https://lucidity.build/about');
   const publishedHtml = await published.text();
   for (const arch of ['arm64', 'x64']) {
-    assert.ok(publishedHtml.includes(`/desktop-v0.5.1/Lucidity-Code-0.5.1-darwin-${arch}.dmg`));
+    assert.ok(publishedHtml.includes(`/desktop-v0.7.0/Lucidity-Code-0.7.0-darwin-${arch}.dmg`));
   }
   assert.equal(publishedHtml.match(/<dialog id="mac-download-dialog"/g)?.length, 1);
   const nonce = published.headers.get('Content-Security-Policy')!.match(/'nonce-([^']+)'/)![1];

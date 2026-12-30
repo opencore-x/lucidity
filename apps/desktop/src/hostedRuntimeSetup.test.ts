@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { create } from 'tar';
 import { assembleHostedSetup, catalogTrust, inspectRuntimeArchive } from '../scripts/hosted-runtime-setup.js';
 
@@ -12,6 +14,15 @@ const release = { version: '0.19.0', archiveUrl: 'https://registry.npmjs.org/@op
   integrity: `sha512-${Buffer.alloc(64).toString('base64')}`, bytes: 1, platforms: ['darwin-arm64', 'darwin-x64', 'win32-x64'] as const,
   nodeMinimum: '22.13.0', updateProtocol: 1, stateEpoch: 1 };
 const publicKey = () => generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();
+
+test('the hosted signing entry loads the runtime verifier under tsx', () => {
+  const child = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/hosted-signing.mts', 'windows'], {
+    cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8', timeout: 30_000,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 1, child.stderr);
+  assert.match(child.stderr, /^Usage: hosted-signing\.mts windows\|prepare-mac\|sign-mac ABS_WORK_DIRECTORY$/m);
+});
 
 test('catalog trust accepts the reviewed map independently of whitespace and rejects changes', () => {
   const keys = { a: publicKey(), z: publicKey() };
