@@ -1,8 +1,9 @@
 import path from 'node:path';
 
-export const RELEASE_DOWNLOADS = 'https://github.com/opencore-x/lucidity-releases/releases/latest/download/';
+export const DESKTOP_RELEASE_REPO = 'opencore-x/lucidity';
+export const RELEASE_DOWNLOADS = `https://github.com/${DESKTOP_RELEASE_REPO}/releases/latest/download/`;
 
-export const WINDOWS_TESTER_DOWNLOADS = 'https://github.com/opencore-x/lucidity-releases/releases/download/windows-tester/';
+export const WINDOWS_TESTER_DOWNLOADS = `https://github.com/${DESKTOP_RELEASE_REPO}/releases/download/windows-tester/`;
 
 export const windowsProduct = 'Lucidity Build';
 export const windowsTesterProduct = 'Lucidity Build (Tester)';
