@@ -1,22 +1,23 @@
 import { readFileSync } from 'node:fs';
 
-const releases = 'https://github.com/opencore-x/lucidity-releases/releases/download';
+const releases = 'https://github.com/opencore-x/lucidity/releases';
+const historical = 'https://github.com/opencore-x/lucidity-releases/releases/download';
 const appleIcon = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M17.05 12.54c.03 3.03 2.66 4.04 2.69 4.05-.02.07-.42 1.44-1.38 2.86-.83 1.23-1.7 2.45-3.06 2.48-1.34.02-1.77-.79-3.3-.79s-2.01.76-3.28.82c-1.31.05-2.3-1.33-3.14-2.55-1.71-2.5-3.02-7.06-1.26-10.14.88-1.53 2.44-2.5 4.14-2.53 1.29-.02 2.51.87 3.3.87.79 0 2.27-1.07 3.83-.91.65.03 2.48.27 3.66 2-.1.06-2.23 1.3-2.2 3.84ZM14.57 5.05c.7-.85 1.17-2.03 1.04-3.2-1.01.04-2.23.67-2.95 1.52-.65.76-1.22 1.98-1.07 3.13 1.12.09 2.27-.58 2.98-1.45Z"/></svg>';
 const windowsIcon = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/></svg>';
 
-const fallbackVersion = '0.5.1';
+const fallbackVersion = '0.7.0';
 const fallbackInstallers = {
-  macSilicon: `${releases}/desktop-v${fallbackVersion}/Lucidity-Code-${fallbackVersion}-darwin-arm64.dmg`,
-  macIntel: `${releases}/desktop-v${fallbackVersion}/Lucidity-Code-${fallbackVersion}-darwin-x64.dmg`,
+  macSilicon: `${historical}/desktop-v${fallbackVersion}/Lucidity-Code-${fallbackVersion}-darwin-arm64.dmg`,
+  macIntel: `${historical}/desktop-v${fallbackVersion}/Lucidity-Code-${fallbackVersion}-darwin-x64.dmg`,
   macVersion: fallbackVersion,
-  windows: `${releases}/windows-tester/Lucidity-Build-${fallbackVersion}-windows-x64.exe`,
+  windows: `${historical}/windows-tester/Lucidity-Build-${fallbackVersion}-windows-x64.exe`,
   windowsVersion: fallbackVersion,
 };
 
 type Installers = typeof fallbackInstallers;
-// The shipped links are the fallback until the release feeds answer, and whenever they fail.
+// Keep a known historical link on startup and the last verified links on feed errors.
 let installers = { ...fallbackInstallers };
-const macDmg = new RegExp(`^${releases.replaceAll('.', '\\.')}/desktop-v(\\d+\\.\\d+\\.\\d+)/Lucidity-Code-\\1-darwin-(arm64|x64)\\.dmg$`);
+const versionPattern = /^\d+\.\d+\.\d+$/;
 const windowsExe = /^path: (Lucidity-Build-(\d+\.\d+\.\d+)-windows-x64\.exe)$/m;
 
 async function feed(fetchImpl: typeof fetch, url: string): Promise<string> {
@@ -29,18 +30,25 @@ async function feed(fetchImpl: typeof fetch, url: string): Promise<string> {
 // website offers the same installers the apps update to.
 export async function refreshLatestInstallers(fetchImpl: typeof fetch = fetch): Promise<Installers> {
   const [mac, windows] = await Promise.allSettled([
-    feed(fetchImpl, `${releases.replace(/\/download$/, '')}/latest/download/downloads.json`).then(text => {
-      const downloads = (JSON.parse(text) as { downloads?: { platform?: string; arch?: string; url?: string }[] }).downloads ?? [];
-      const url = (arch: string) => downloads.find(d => d.platform === 'macos' && d.arch === arch)?.url ?? '';
-      const [silicon, intel] = [url('arm64'), url('x64')];
-      const [a, b] = [macDmg.exec(silicon), macDmg.exec(intel)];
-      if (!a?.[1] || !b || a[2] !== 'arm64' || b[2] !== 'x64' || a[1] !== b[1]) throw new Error('downloads.json has no matching Mac installers');
-      return { macSilicon: silicon, macIntel: intel, macVersion: a[1] };
+    feed(fetchImpl, `${releases}/latest/download/downloads.json`).then(text => {
+      const { tag, version, downloads } = JSON.parse(text) as {
+        tag?: string; version?: string; downloads?: { platform?: string; arch?: string; url?: string }[];
+      };
+      if (typeof version !== 'string' || !versionPattern.test(version) || tag !== `desktop-v${version}`)
+        throw new Error('downloads.json does not identify a stable Desktop release');
+      function installer(arch: 'arm64' | 'x64'): string {
+        const url = `${releases}/download/${tag}/Lucidity-Code-${version}-darwin-${arch}.dmg`;
+        if (!downloads?.some(item => item.platform === 'macos' && item.arch === arch && item.url === url))
+          throw new Error('downloads.json has no matching Mac installer');
+        return url;
+      }
+      return { macSilicon: installer('arm64'), macIntel: installer('x64'), macVersion: version };
     }),
-    feed(fetchImpl, `${releases}/windows-tester/tester-win32-x64.yml`).then(text => {
+    feed(fetchImpl, `${releases}/download/windows-tester/tester-win32-x64.yml`).then(text => {
       const [, file, version] = windowsExe.exec(text) ?? [];
-      if (!file || !version) throw new Error('tester-win32-x64.yml names no Windows installer');
-      return { windows: `${releases}/windows-tester/${file}`, windowsVersion: version };
+      if (!file || !version || /^version: (\d+\.\d+\.\d+)\r?$/m.exec(text)?.[1] !== version)
+        throw new Error('tester-win32-x64.yml names no matching Windows installer');
+      return { windows: `${releases}/download/windows-tester/${file}`, windowsVersion: version };
     }),
   ]);
   for (const result of [mac, windows]) {
