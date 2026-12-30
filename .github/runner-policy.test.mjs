@@ -46,3 +46,28 @@ test('public PR checks use read-only hosted runners without release credentials'
   assert.match(workflow, /^ {8}os: \[macos-15, windows-latest\]$/m);
   assert.match(workflow, /^ {10}persist-credentials: false$/m);
 });
+
+test('Desktop runtime publication isolates upload credentials and dispatches the catalog verifier from approved main', () => {
+  const workflow = readFileSync(new URL('./workflows/publish-desktop-runtime.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n    inputs:/m);
+  assert.match(workflow, /^permissions: \{\}$/m);
+  assert.match(workflow, /cancel-in-progress: false/);
+  const [publish, dispatch] = workflow.split('\njobs:\n')[1].split('\n  dispatch-verification:\n');
+  const mainGuard = /^    if: github\.repository == 'opencore-x\/lucidity' && github\.event\.repository\.private == false && github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && github\.sha == inputs\.main_sha$/m;
+  for (const job of [publish, dispatch]) {
+    assert.match(job, mainGuard);
+    assert.match(job, /^    runs-on: ubuntu-latest$/m);
+  }
+  assert.match(publish, /^    environment: desktop-runtime-publication\n    permissions:\n      contents: read\n      actions: read$/m);
+  const [stage, upload] = publish.split('      - name: Publish immutable archives to the existing R2 bucket\n');
+  assert.match(stage, /persist-credentials: false/);
+  assert.match(stage, /stage-hosted\.mjs[\s\S]*git\/ref\/heads\/main/);
+  assert.doesNotMatch(stage, /secrets\./);
+  assert.match(upload, /R2_BUCKET: lucidity-downloads/);
+  assert.deepEqual([...upload.matchAll(/secrets\.(\w+)/g)].map(([, name]) => name), ['R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']);
+  assert.match(upload, /publish\.mjs "\$RELEASE_DIRECTORY" --publish/);
+  assert.match(dispatch, /^    needs: publish$/m);
+  assert.match(dispatch, /^    permissions:\n      actions: write$/m);
+  assert.doesNotMatch(dispatch, /secrets\.|environment:|actions\/checkout/);
+  assert.match(dispatch, /gh workflow run verify-daemon-archives\.yml --repo "\$GITHUB_REPOSITORY" --ref dev --json/);
+});
