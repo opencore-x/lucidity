@@ -199,7 +199,7 @@ From a clean, committed checkout:
 corepack pnpm --filter @lucidity/desktop package darwin arm64
 corepack pnpm --filter @lucidity/desktop package win32 x64
 node apps/desktop/scripts/smoke.mjs /absolute/path/to/app/binary .context/desktop-acceptance
-corepack pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+node apps/desktop/scripts/run-encryption-smoke.cjs
 ```
 
 macOS packaging requires a Mac; Windows artifacts may be assembled on a Mac, but
