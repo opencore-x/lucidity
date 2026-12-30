@@ -28,12 +28,11 @@ The upstream set no longer includes `expo-tailwind-setup`; its old cached copy
 was removed along with the other retired names.
 
 `skills-lock.json` tracks each source path and complete skill-folder hash.
-The fetched `.agents/skills` files remain ignored by Git; `.claude/skills`
-links to the same copies. New Conductor workspaces copy both from the main
-checkout (`scripts/conductor-setup.sh`). Anywhere else, `npx skills
-experimental_install` restores them from the lockfile; it downloads every skill
-(over a minute) and fills only `.agents/skills`, so recreate the `.claude/skills`
-links afterwards. The project-specific `lucidity-automations` skill is unchanged.
+The fetched `.agents/skills` files remain ignored by Git, and `.claude/skills`
+links to the same copies. An optional Lucidity worktree setup command can copy
+these caches from the main checkout. To restore them from the lockfile, run
+`npx skills experimental_install` and recreate the corresponding
+`.claude/skills` links. The project-specific skills are tracked separately.
 
 All 117 installed files were verified against the pinned upstream Git blob
 hashes, and all 24 Claude links resolve. The previous installation matched its

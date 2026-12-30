@@ -73,8 +73,8 @@ test('a failing setup command is noted on the worktree and can be run again', as
 test('a repository with no settings runs nothing, whatever files it carries', async () => {
   const f = fixture();
   try {
-    mkdirSync(join(f.repo, '.conductor'));
-    writeFileSync(join(f.repo, '.conductor', 'settings.toml'), '[scripts]\nsetup = "touch ran"\n');
+    mkdirSync(join(f.repo, '.other-tool'));
+    writeFileSync(join(f.repo, '.other-tool', 'settings.toml'), '[scripts]\nsetup = "touch ran"\n');
     mkdirSync(join(f.repo, '.lucidity'));
     writeFileSync(join(f.repo, '.lucidity', 'worktree.json'), JSON.stringify({ setup: 'touch ran' }));
     const id = uuidv7();
