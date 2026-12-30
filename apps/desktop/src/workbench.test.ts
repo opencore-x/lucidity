@@ -2887,7 +2887,7 @@ test('a newer running state clears a linked reply steering block even after hist
     await until(() => d.current().queueSteeringBlocked === 'linked-reply');
     assert.equal(d.current().canSteerQueued, false);
     f.turnFrame({ ...presence, type: 'presence' });
-    await until(() => d.current().canSteerQueued);
+    await until(() => d.current().canSteerQueued === true);
 
     await d.workbench.call('send', { workspaceId, text: 'Use this new instruction' });
     await until(() => d.current().queue.length === 1);
