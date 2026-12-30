@@ -37,10 +37,10 @@ jobs:
       POWERSYNC_TEST_STORAGE_URL: postgresql://postgres:local-test-only@127.0.0.1:5432/lucidity_sync_download_storage
       POWERSYNC_TEST_IMAGE: lucidity-powersync:test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with: { node-version: 24 }
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
         with: { version: 10.28.1 }
       - run: pnpm install --filter @lucidity/api... --frozen-lockfile --ignore-scripts
       - run: pnpm --filter @lucidity/api... build
@@ -63,7 +63,7 @@ jobs:
           docker exec "$POSTGRES_CONTAINER" createdb -U postgres lucidity_sync_download_storage
       - name: Verify real application authorization through PowerSync
         run: pnpm --filter @lucidity/api exec tsx --test --test-force-exit ../../infra/powersync/test/replication.mts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
           name: powersync-application-replication

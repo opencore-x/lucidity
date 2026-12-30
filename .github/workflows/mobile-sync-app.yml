@@ -48,9 +48,9 @@ jobs:
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
       - name: Install mobile dependencies
@@ -79,14 +79,14 @@ jobs:
       - name: Verify the embedded sync configuration and package the app
         run: node spikes/mobile-sync/full-app/verify.mjs ios
       - name: Keep a recovery copy of the packaged iOS build
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
         continue-on-error: true
         with:
           path: |
             .context/full-sync/ios/*.json
             .context/full-sync/ios/*.tar.gz
           key: local-sync-ios-${{ github.run_id }}-${{ github.run_attempt }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: upload
         if: always()
         continue-on-error: true
@@ -101,7 +101,7 @@ jobs:
           retention-days: 7
       # Preserve the compiled app when the artifact service has a brief outage.
       - name: Retry iOS artifact upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always() && steps.upload.outcome == 'failure'
         with:
           name: lucidity-dev-local-sync-ios
@@ -126,22 +126,23 @@ jobs:
         -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8"
         -Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false -Dorg.gradle.daemon=false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
       - name: Reserve space for full native dependencies
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h .
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v5.0.0
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
+          cmdline-tools-version: '12266719'
           packages: platform-tools
       - name: Install mobile dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/mobile...
@@ -162,14 +163,14 @@ jobs:
       - name: Verify the embedded sync configuration and package the app
         run: node spikes/mobile-sync/full-app/verify.mjs android
       - name: Keep a recovery copy of the packaged Android build
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
         continue-on-error: true
         with:
           path: |
             .context/full-sync/android/*.json
             .context/full-sync/android/*.apk
           key: local-sync-android-${{ github.run_id }}-${{ github.run_attempt }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: upload
         if: always()
         continue-on-error: true
@@ -183,7 +184,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Retry Android artifact upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always() && steps.upload.outcome == 'failure'
         with:
           name: lucidity-dev-local-sync-android
