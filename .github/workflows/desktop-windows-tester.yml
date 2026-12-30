@@ -1,0 +1,80 @@
+name: Desktop Windows tester staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      signing_run_id:
+        description: Successful Desktop hosted signing run on the current approved main commit
+        required: true
+        type: string
+      runtime_run_id:
+        description: Successful Desktop runtime inputs run used by that signing run
+        required: true
+        type: string
+      catalog_keys_sha256:
+        description: Reviewed SHA-256 of the sorted compact catalog public key JSON
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: desktop-windows-tester
+  cancel-in-progress: false
+
+jobs:
+  tester:
+    name: Stage Windows tester installer
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - run: pnpm install --frozen-lockfile --filter @lucidity/desktop...
+      - run: pnpm --filter '@lucidity/desktop^...' build
+      - run: corepack pnpm --version
+      - name: Verify runtime input matrix
+        id: inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_RUN_ID: ${{ inputs.runtime_run_id }}
+        run: |
+          plan=$(node scripts/desktop-release/runtime-artifacts.mjs "$RUNTIME_RUN_ID" "$RUNNER_TEMP")
+          printf 'plan=%s\n' "$plan" >> "$GITHUB_OUTPUT"
+      - name: Verify final runtime archives, package and launch the Windows tester
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_RUNTIME_PLAN: ${{ steps.inputs.outputs.plan }}
+          DESKTOP_SIGNING_RUN_ID: ${{ inputs.signing_run_id }}
+          DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+          DESKTOP_CATALOG_KEYS_SHA256: ${{ inputs.catalog_keys_sha256 }}
+        run: node --import tsx scripts/hosted-signing.mts windows-tester "$RUNNER_TEMP/desktop-tester"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-windows-tester-assets-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/desktop/release/native-windows-tester-${{ github.sha }}/assets/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-windows-tester-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            apps/desktop/release/native-windows-tester-${{ github.sha }}/checked.json
+            apps/desktop/release/native-windows-tester-${{ github.sha }}/evidence/artifact.json
+            apps/desktop/release/native-windows-tester-${{ github.sha }}/evidence/staging.json
+            apps/desktop/release/native-windows-tester-${{ github.sha }}/evidence/smoke/result.json
+          retention-days: 7
+          if-no-files-found: error

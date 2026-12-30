@@ -186,8 +186,8 @@ starts from 0.3.0 and is required before releasing its successor.
 
 ## Opt-in unsigned Windows tester channel
 
-For the user-authorized Windows trial, `package:installer win32 x64 --windows-tester`
-builds **Lucidity Build (Tester)**. It has its own NSIS identity, shortcuts, profile and
+The **Desktop Windows tester staging** workflow builds **Lucidity Build (Tester)**
+on standard GitHub-hosted Windows x64. It has its own NSIS identity, shortcuts, profile and
 updater cache. It installs alongside Lucidity Build. Sign in once in the
 tester app. It uses the `windows-tester` prerelease tag in `opencore-x/lucidity`
 and `tester-win32-x64.yml`. Keep this
@@ -202,14 +202,19 @@ audit and native installation/launch against the committed candidate. Verify an
 installed N-to-N+1 download and normal-quit upgrade, including preserved profile
 data, before calling automatic updates working or inviting another tester.
 
-Assemble an explicit public allowlist (the directory must not already exist):
+Run the workflow on approved current `main` with `signing_run_id`,
+`runtime_run_id` and the reviewed `catalog_keys_sha256` used for signing. The
+successful hosted signing run must match that commit and runtime matrix. The
+job verifies the archive bytes, finalizes the bundled Windows daemon payload,
+builds the tester, then installs and launches it with an isolated signed-out
+profile on the disposable VM. The smoke test checks the installed payload and
+sign-in screen. Paired setup, profile retention and an actual upgrade still
+require separate acceptance before publication.
 
-```sh
-corepack pnpm --filter @lucidity/desktop release:assemble --windows-tester OUTPUT INSTALLER
-```
-
-The result contains the EXE, blockmap, tester YAML, versioned checksums and a
-versioned manifest. Upload binaries and versioned receipts first, verify GitHub's
+The assets artifact contains the EXE, blockmap, tester YAML, versioned checksums
+and a versioned manifest. Keep its matching evidence artifact, which contains
+`checked.json`, the installer receipt and the hosted smoke result. Upload
+binaries and versioned receipts first, verify GitHub's
 asset digests, then replace `tester-win32-x64.yml` last. Retain older versioned
 assets for clients with downloads in progress. The assembly command rejects
 ordinary unsigned builds, other platforms and stable artifacts. It does not upload.
