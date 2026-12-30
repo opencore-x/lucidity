@@ -24,7 +24,7 @@ test('Mac jobs use the standard hosted runner for the public repository', () => 
 
 test('native prerelease checks use no release secrets and keep fork PRs outside the gate', () => {
   const gate = readFileSync(new URL('./workflows/prerelease.yml', import.meta.url), 'utf8');
-  assert.match(gate, /github\.event\.pull_request\.head\.repo\.full_name != github\.repository\n\s+run: \|\n[^\n]+\n\s+exit 1\n[^\n]+\n\s+- uses: actions\/checkout@v4/);
+  assert.match(gate, /github\.event\.pull_request\.head\.repo\.full_name != github\.repository\n\s+run: \|\n[^\n]+\n\s+exit 1\n[^\n]+\n\s+- uses: actions\/checkout@[a-f0-9]{40}\b/);
   for (const file of ['desktop-package.yml', 'mobile-sync-pilot.yml', 'watch-capture.yml']) {
     const workflow = readFileSync(new URL(`./workflows/${file}`, import.meta.url), 'utf8');
     assert.match(workflow, /^ {4}if:.*github\.event\.pull_request\.head\.repo\.full_name == github\.repository/m, file);

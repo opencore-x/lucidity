@@ -34,7 +34,7 @@ jobs:
           echo "Open release candidates from a reviewed branch in this repository." >&2
           exit 1
       # The default PR checkout is the candidate merged with its current base.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           fetch-depth: 0
       - name: Verify runner isolation before scheduling native checks
@@ -86,14 +86,14 @@ jobs:
     needs: [plan, verify, api, sync, pilot, watch, desktop]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
       - name: Require every applicable result and record the tested tree
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           SCOPE_JSON: ${{ needs.plan.outputs.scope }}
           SOURCE_TREE: ${{ needs.plan.outputs.tree }}
         run: node scripts/prerelease/receipt.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: prerelease-receipt
           path: prerelease-receipt.json
