@@ -101,10 +101,11 @@ test('release input pins reviewed bytes and exact main workflow identity', () =>
 
 test('each protected stage requires the named owner and exact environment record', () => {
   const environment = 'desktop-publication', owner = 'release-owner';
+  const ownerAccount = { login: owner, id: 731 };
   const policy = { id: 61, deployment_branch_policy: { custom_branch_policies: true },
-    protection_rules: [{ type: 'required_reviewers', prevent_self_review: true,
-      reviewers: [{ type: 'User', reviewer: { login: owner } }] }] };
-  const approvals = [{ state: 'approved', user: { login: owner }, environments: [{ id: 61, name: environment }] }];
+    protection_rules: [{ type: 'required_reviewers', prevent_self_review: false,
+      reviewers: [{ type: 'User', reviewer: ownerAccount }] }] };
+  const approvals = [{ state: 'approved', user: ownerAccount, environments: [{ id: 61, name: environment }] }];
   const map = {
     [`environments/${environment}`]: policy,
     [`environments/${environment}/deployment-branch-policies`]: { total_count: 1, branch_policies: [{ name: 'main', type: 'branch' }] },
@@ -113,8 +114,20 @@ test('each protected stage requires the named owner and exact environment record
   const get = route => map[route];
   requireOwnerApproval(get, undefined, environment, owner);
   requireOwnerApproval(get, 66, environment, owner);
+  policy.protection_rules[0].prevent_self_review = true;
+  requireOwnerApproval(get, 66, environment, owner);
   assert.throws(() => requireOwnerApproval(get, 66, environment, 'other'), /sole reviewer/);
+  approvals[0].user = { login: 'other-admin', id: 17 };
+  assert.throws(() => requireOwnerApproval(get, 66, environment, owner), /must approve/);
+  approvals[0].user = { login: owner, id: 17 };
+  assert.throws(() => requireOwnerApproval(get, 66, environment, owner), /must approve/);
+  approvals[0].user = ownerAccount;
+  approvals[0].state = 'rejected';
+  assert.throws(() => requireOwnerApproval(get, 66, environment, owner), /must approve/);
+  approvals[0].state = 'approved';
   approvals[0].environments[0].name = 'desktop-catalog';
+  assert.throws(() => requireOwnerApproval(get, 66, environment, owner), /must approve/);
+  approvals.length = 0;
   assert.throws(() => requireOwnerApproval(get, 66, environment, owner), /must approve/);
   policy.protection_rules = [];
   assert.throws(() => requireOwnerApproval(get, 66, environment, owner), /sole reviewer/);

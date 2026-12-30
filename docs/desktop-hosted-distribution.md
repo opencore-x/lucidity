@@ -9,11 +9,18 @@ have passed the complete public SHA-512 check. The workflow uses the current
 
 Create two GitHub environments, `desktop-catalog` and `desktop-publication`.
 For both, allow deployments from the `main` branch only. Set the release owner
-as the sole required reviewer, prevent self-review, and disable administrator
-bypass. Use a separate dispatcher so the owner can review. Set repository
-variable `DESKTOP_RELEASE_OWNER` to the reviewer's exact GitHub login. The
-workflow checks the environment rules and the approval record before writes.
-[GitHub environment setup](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+as the sole required reviewer and clear **Allow administrators to bypass
+configured protection rules**. The owner can dispatch and approve each stage
+with **Prevent self-review** off. If an environment enables **Prevent
+self-review**, have another person dispatch so the owner can still approve.
+Set repository variable `DESKTOP_RELEASE_OWNER` to the reviewer's exact
+GitHub login. The workflow checks the branch policy, reviewer account and its
+approval record for the exact environment before writes. Verify the bypass
+setting in GitHub's environment settings. The environment REST response omits
+that setting.
+[GitHub environment setup](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) ·
+[Environment metadata](https://docs.github.com/en/rest/deployments/environments#get-an-environment) ·
+[Approval records](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run)
 
 Use the existing repository variable `DESKTOP_CATALOG_PUBLIC_KEYS` from hosted
 signing. Configure these values only on `desktop-catalog`.

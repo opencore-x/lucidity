@@ -72,17 +72,20 @@ export function requireDistributionRun(source, env) {
 export function requireOwnerApproval(get, run, environment, owner) {
   assert(audiences.includes(environment) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''), 'Set the release owner and protected environments');
   const policy = get(`environments/${environment}`);
-  assert(policy.deployment_branch_policy?.custom_branch_policies &&
-    policy.protection_rules?.some(rule => rule.type === 'required_reviewers' && rule.prevent_self_review === true &&
-      rule.reviewers?.length === 1 && rule.reviewers[0].type === 'User' && rule.reviewers[0].reviewer?.login === owner),
-  `Configure ${environment} with the release owner as sole reviewer and prevent self-review`);
+  const reviewers = policy.protection_rules?.find(rule => rule.type === 'required_reviewers')?.reviewers;
+  const reviewer = reviewers?.[0];
+  assert(reviewers?.length === 1 && reviewer?.type === 'User' && reviewer.reviewer?.login === owner &&
+    Number.isSafeInteger(reviewer.reviewer.id) && reviewer.reviewer.id > 0,
+  `Configure ${environment} with the release owner as sole reviewer`);
   const branches = get(`environments/${environment}/deployment-branch-policies`);
-  assert(branches.total_count === 1 && branches.branch_policies[0]?.name === 'main' &&
+  assert(policy.deployment_branch_policy?.custom_branch_policies && branches.total_count === 1 && branches.branch_policies[0]?.name === 'main' &&
     branches.branch_policies[0]?.type === 'branch', `Restrict ${environment} to main only`);
   if (run === undefined) return;
+  // GitHub exposes the review record here. Disabling admin bypass is a separate environment setting.
   const latest = get(`actions/runs/${positiveId(run)}/approvals`)
     .find(review => review.environments?.some(item => item.id === policy.id && item.name === environment));
-  assert(latest?.state === 'approved' && latest.user?.login === owner, `The release owner must approve ${environment}`);
+  assert(latest?.state === 'approved' && latest.user?.login === owner && latest.user.id === reviewer.reviewer.id,
+    `The release owner must approve ${environment}`);
 }
 
 export function locateInputs(get, source, plan) {
