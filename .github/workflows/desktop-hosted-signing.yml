@@ -70,7 +70,7 @@ jobs:
           DESKTOP_RUNTIME_PLAN: ${{ needs.verify.outputs.plan }}
           DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
           DESKTOP_CATALOG_KEYS_SHA256: ${{ inputs.catalog_keys_sha256 }}
-        run: node --import tsx scripts/hosted-signing.ts windows "$RUNNER_TEMP/desktop-signing"
+        run: node --import tsx scripts/hosted-signing.mts windows "$RUNNER_TEMP/desktop-signing"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: upload
         with:
@@ -115,7 +115,7 @@ jobs:
           DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
           DESKTOP_CATALOG_KEYS_SHA256: ${{ inputs.catalog_keys_sha256 }}
           WINDOWS_ARTIFACT_ID: ${{ needs.windows.outputs.artifact_id }}
-        run: node --import tsx scripts/hosted-signing.ts prepare-mac "$RUNNER_TEMP/desktop-signing"
+        run: node --import tsx scripts/hosted-signing.mts prepare-mac "$RUNNER_TEMP/desktop-signing"
       - name: Sign the payloads and notarize both installers
         working-directory: apps/desktop
         env:
@@ -126,7 +126,7 @@ jobs:
           DESKTOP_APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM_ID }}
           DESKTOP_NOTARY_KEY_ID: ${{ vars.DESKTOP_NOTARY_KEY_ID }}
           DESKTOP_NOTARY_ISSUER_ID: ${{ vars.DESKTOP_NOTARY_ISSUER_ID }}
-        run: python3 ../../.github/scripts/with-desktop-signing.py node --import tsx scripts/hosted-signing.ts sign-mac "$RUNNER_TEMP/desktop-signing"
+        run: python3 ../../.github/scripts/with-desktop-signing.py node --import tsx scripts/hosted-signing.mts sign-mac "$RUNNER_TEMP/desktop-signing"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-signed-installers-${{ github.run_id }}-${{ github.run_attempt }}
