@@ -10,7 +10,7 @@ import { approval } from '../apps/desktop/scripts/native-package-plan.mjs';
 import { activate, sha256 } from '../infra/daemon-updates/activate-internal-catalog.mjs';
 import { runTitle } from '../scripts/daemon-archives/verify.mjs';
 import { distributionWorkflow, extendCatalog, locateInputs, readCatalogs, readPlan, requireDistributionRun,
-  requireOwnerApproval, verifyPublicEvidence, verifyWindowsEvidence } from '../scripts/desktop-release/hosted-distribution.mjs';
+  requireOwnerApproval, verifyPublicEvidence, verifyWindowsEvidence, waitForCatalogOrigin } from '../scripts/desktop-release/hosted-distribution.mjs';
 import { repository } from '../scripts/prerelease/verify.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), version: '0.8.0', daemon: '0.20.0' };
@@ -231,4 +231,27 @@ test('both public API hosts must serve identical direct bounded bytes', async ()
   await assert.rejects(readCatalogs(async url => new Response(url)), /disagree/);
   await assert.rejects(readCatalogs(async () => new Response('x', { status: 302 })), /unavailable/);
   await assert.rejects(readCatalogs(async () => new Response('x'.repeat(129 * 1024))), /size limit/);
+});
+
+test('the catalog job names only its runner IPv4 and waits for narrow origin access', async () => {
+  const logs = [], delays = [], hosts = [];
+  const deps = {
+    get: async url => {
+      assert.equal(url, 'https://api.ipify.org');
+      return new Response('192.0.2.31\n');
+    },
+    probe: async host => hosts.push(host) === 2,
+    wait: async ms => { delays.push(ms); },
+    log: message => { logs.push(message); },
+  };
+  await waitForCatalogOrigin('lucidity-catalog@origin.example', deps);
+  assert.deepEqual(hosts, ['origin.example', 'origin.example']);
+  assert.deepEqual(delays, [8000]);
+  assert.match(logs[0], /192\.0\.2\.31\/32 on TCP 22/);
+  const offline = { ...deps, probe: async () => false };
+  await assert.rejects(waitForCatalogOrigin('lucidity-catalog@origin.example', offline), /temporary runner firewall rule/);
+  assert.equal(delays.length, 30);
+  await assert.rejects(waitForCatalogOrigin('lucidity-catalog@origin.example', {
+    ...deps, get: async () => new Response('2001:db8::1'), probe: assert.fail,
+  }), /Expected the runner IPv4 address/);
 });
