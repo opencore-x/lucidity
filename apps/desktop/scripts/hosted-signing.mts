@@ -168,7 +168,7 @@ async function signMac(work: string) {
 async function main() {
   const [mode, output, ...extra] = process.argv.slice(2);
   assert(output && isAbsolute(output) && !extra.length && ['windows', 'prepare-mac', 'sign-mac'].includes(mode),
-    'Usage: hosted-signing.ts windows|prepare-mac|sign-mac ABS_WORK_DIRECTORY');
+    'Usage: hosted-signing.mts windows|prepare-mac|sign-mac ABS_WORK_DIRECTORY');
   if (mode === 'sign-mac') return signMac(await realpath(output));
   const plan = JSON.parse(required('DESKTOP_RUNTIME_PLAN')) as RuntimePlan;
   const source = checkout();
