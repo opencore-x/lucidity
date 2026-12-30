@@ -20,7 +20,7 @@ Plan the work. Build with context. Lucidity brings tasks, projects, notes and AI
 
 Lucidity Build is meant to carry the daemon and its runtime, so you can set up a computer without Node.js or this package: open the app, sign in and choose **Set up this computer**. Mac 0.4.0 and 0.5.0 shipped without it. If the app says "This build does not include computer setup yet", install this package and run `lucidity setup` instead.
 
-[Download for Mac](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop#desktop-downloads) · [Windows preview](https://github.com/opencore-x/lucidity-releases/releases/tag/windows-tester)
+[Download for Mac or Windows](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop#desktop-downloads)
 
 Windows is currently an unsigned preview with separate local daemon setup. Follow its release notes for installation details; the Mac bundled-setup instructions above do not apply to that preview.
 
