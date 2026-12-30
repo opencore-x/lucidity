@@ -95,9 +95,9 @@ export function locateInputs(get, source, plan) {
   const id = positiveId(plan.signingRun);
   const run = verifyInputRun(get(`actions/runs/${id}`), id, source, signingWorkflow);
   const suffix = `-${id}-${run.attempt}`;
-  const [mac, runtime] = findArtifacts(get, run, source, [
-    'desktop-signed-installers' + suffix, 'desktop-runtime-release' + suffix,
-  ], maxZip);
+  const [mac] = findArtifacts(get, run, source, ['desktop-signed-installers' + suffix], maxZip);
+  // The R2 staging bundle can carry four archives, including the source tarball.
+  const [runtime] = findArtifacts(get, run, source, ['desktop-runtime-release' + suffix], 4 * maxFile);
   const windowsId = positiveId(plan.windowsRun);
   const windowsRun = verifyInputRun(get(`actions/runs/${windowsId}`), windowsId, source, windowsWorkflow);
   const windowsSuffix = `-${windowsId}-${windowsRun.attempt}`;

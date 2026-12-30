@@ -113,6 +113,7 @@ test('installer handoffs require exact completed attempts and the reviewed ZIPs'
     workflow_run: { id: run.id, head_branch: 'main', head_sha: source.commit, repository_id: repo.id, head_repository_id: repo.id } });
   const mac = artifact(111, 'desktop-signed-installers', signing);
   const runtime = artifact(112, 'desktop-runtime-release', signing);
+  runtime.size_in_bytes = 3.5 * 1024 ** 3;
   const app = artifact(113, 'desktop-windows-tester-assets', windows);
   const evidence = artifact(114, 'desktop-windows-tester-evidence', windows);
   const routes = {
@@ -122,6 +123,7 @@ test('installer handoffs require exact completed attempts and the reviewed ZIPs'
   };
   const get = path => routes[path];
   const artifacts = locateInputs(get, source, plan);
+  assert.equal(artifacts.runtime.size, runtime.size_in_bytes);
   const receipt = { daemonSetupSha256: hash };
   const smoke = { platform: 'win32', arch: 'x64', signInGate: true, connection: { auth: 'signed-out' } };
   const staging = { source, signingRun: artifacts.run, prereleaseRunId: 400, catalogTrustSha256: hash,
@@ -129,6 +131,9 @@ test('installer handoffs require exact completed attempts and the reviewed ZIPs'
   verifyWindowsEvidence(staging, receipt, smoke, source, plan, artifacts);
   assert.throws(() => verifyWindowsEvidence({ ...staging, runtimeReleaseArtifact: artifacts.mac }, receipt, smoke, source, plan, artifacts), /different runtime/);
   assert.throws(() => verifyWindowsEvidence(staging, receipt, { ...smoke, signInGate: false }, source, plan, artifacts), /native Windows/);
+  runtime.size_in_bytes = 4 * 1024 ** 3 + 1;
+  assert.throws(() => locateInputs(get, source, plan), /Invalid artifact ZIP size/);
+  runtime.size_in_bytes = artifacts.runtime.size;
   app.digest = 'sha256:' + 'b'.repeat(64);
   assert.throws(() => locateInputs(get, source, plan), /reviewed native acceptance/);
   windows.status = 'in_progress';
