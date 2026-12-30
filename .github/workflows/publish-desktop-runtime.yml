@@ -1,0 +1,89 @@
+name: Publish Desktop runtime archives
+
+on:
+  workflow_dispatch:
+    inputs:
+      main_sha:
+        description: Full current main SHA approved for Desktop release
+        required: true
+        type: string
+      prerelease_run_id:
+        description: Successful Desktop Prerelease approval run ID
+        required: true
+        type: string
+      signing_run_id:
+        description: Successful Desktop hosted signing run ID on that SHA
+        required: true
+        type: string
+      runtime_artifact_id:
+        description: Exact desktop-runtime-release artifact ID from that signing attempt
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: desktop-runtime-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.main_sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: desktop-runtime-publication
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.stage.outputs.version }}
+      digest: ${{ steps.stage.outputs.digest }}
+      archives: ${{ steps.stage.outputs.archives }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Stage the verified runtime archives from the signing attempt
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_SHA: ${{ inputs.main_sha }}
+          PRERELEASE_RUN_ID: ${{ inputs.prerelease_run_id }}
+          SIGNING_RUN_ID: ${{ inputs.signing_run_id }}
+          RUNTIME_ARTIFACT_ID: ${{ inputs.runtime_artifact_id }}
+        run: node scripts/daemon-archives/stage-hosted.mjs
+      - name: Confirm the approved revision is still main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+      - name: Publish immutable archives to the existing R2 bucket
+        env:
+          RELEASE_DIRECTORY: ${{ steps.stage.outputs.directory }}
+          R2_BUCKET: lucidity-downloads
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: node scripts/daemon-archives/publish.mjs "$RELEASE_DIRECTORY" --publish
+
+  dispatch-verification:
+    needs: publish
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.main_sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the existing catalog-gating verifier on dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.publish.outputs.version }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          ARCHIVES: ${{ needs.publish.outputs.archives }}
+        run: |
+          jq -n --arg version "$VERSION" --arg digest "$DIGEST" --arg archives "$ARCHIVES" \
+            '{version: $version, digest: $digest, archives: $archives}' |
+            gh workflow run verify-daemon-archives.yml --repo "$GITHUB_REPOSITORY" --ref dev --json
