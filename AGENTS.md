@@ -1,70 +1,45 @@
-# Lucidity session handoff
+# Lucidity agent instructions
 
-## Development and release workflow
+Start with the [repository guide](docs/repository-guide.md) for the workspace map.
+For a failure or surprising result, read the relevant
+[troubleshooting guide](docs/troubleshooting/README.md). Add reusable findings
+there with the symptom, cause, fix and evidence.
 
-Every PR needs a `Fallback cleanup:` line with Lucidity task IDs or `none`.
-Before merging a temporary compatibility fallback, verify its cleanup ticket and
-removal condition. Review open tickets at every release. Follow the
-[compatibility policy](docs/development-workflow.md#compatibility-fallbacks).
+## Development and releases
 
-Before delegating work or running heavy jobs, read the
-[project constraints](docs/development-workflow.md#local-builds-and-worker-prs).
+- Read the [development workflow](docs/development-workflow.md) before delegating
+  work, changing CI, opening or merging PRs, or releasing.
+- Use standard GitHub-hosted Linux, Windows and macOS runners for CI, builds and
+  release work. Keep home computers out of packaging, signing, verification,
+  archive uploads, catalog activation and publication. Add and verify a hosted
+  workflow for any missing step before shipping.
+- Branch from `origin/dev` and target `dev` for feature PRs. Use focused commits
+  and preserve history with rebase merges or merge commits. Only promote to
+  `main` with `node scripts/prerelease/promote.mjs PR_NUMBER` after the exact
+  candidate passes **Prerelease approval**. Source, version, config and base
+  changes require fresh verification. Keep CI evidence and required checks intact.
+- Include a standalone `Fallback cleanup:` line with Lucidity task IDs or
+  `none` on every PR. Verify removal conditions before merging compatibility
+  fallbacks and review the open tickets for each release.
+  See the [compatibility policy](docs/development-workflow.md#compatibility-fallbacks).
+- Use the [release skill](.claude/skills/lucidity-release/SKILL.md), the
+  [guarded mobile workflow](docs/development-workflow.md#api-native-mobile-and-ota-releases),
+  and the [API deployment](docs/api-deployment.md) and
+  [npm publishing](docs/npm-release.md) runbooks. Check live branch protection
+  before describing it as enforced. Record CI measurements on task #549.
+- For an installed development daemon, follow the
+  [reload workflow](docs/development-workflow.md#daemon-development-refresh-and-installation-retention).
+  Run `pnpm daemon:reload --prepare-only` during an active Code turn and activate
+  in a separate session. Check the actual running revision after activation.
+- Check live Lucidity task fields before changing task state. Use the task or
+  project record for handoffs, preserving the checked revision and open gaps.
 
-CI, builds and releases use standard GitHub-hosted Linux, Windows, and macOS
-runners. Keep home computers detached and required native release checks intact.
-Release signing uses a protected hosted workflow. See the runner policy in
-[docs/development-workflow.md](docs/development-workflow.md).
+## Read for the work in front of you
 
-Read [docs/development-workflow.md](docs/development-workflow.md) before PRs,
-merges, CI changes or releases. Feature branches start from `origin/dev` and PRs
-explicitly target `dev`. `main` accepts reviewed release batches or hotfixes after
-the exact candidate passes **Prerelease approval**. Use
-`node scripts/prerelease/promote.mjs PR_NUMBER` for main promotions; do not bypass
-it with a raw merge. Preserve focused commit history and never squash. A new
-source, version/config change or changed main base requires new verification.
-
-Use the guarded mobile release/OTA scripts and the API deployment workflow.
-Missing, failed, cancelled or skipped required checks cannot authorize release.
-GitHub billing failures are infrastructure blockers, not passes. Branch
-protection is still plan-dependent; report that limitation instead of claiming
-the GitHub UI prevents merges. Keep task #549 open, recording measured CI
-optimization and verification results for future agents.
-
-Read [docs/mobile-task-handoff.md](docs/mobile-task-handoff.md) when starting or
-resuming work on mobile release tasks, developer-account blockers, notes, the
-Deck, or iOS widgets. It records the user's task decisions and verified status
-from 16 September 2026.
-
-For an approved npm release, use the existing GitHub Actions workflow `.github/workflows/npm-package.yml`: `gh workflow run npm-package.yml --ref main -f publish=true -f version=X.Y.Z`. It supports npm trusted publishing through OIDC. Ordinary branch pushes do not trigger it; `npm-v*` tags and manual runs without `publish=true` only check packages. Read the [release runbook](npm/README.md#building-a-release) and [automation handoff](docs/release-automation-handoff.md) for setup and verified status.
-
-Routine npm releases do not require local `npm login`, `npm whoami` or `npm trust
-list`. A local 401 does not test GitHub OIDC or block an approved workflow run.
-Request npm account authentication only for initial trust setup or a confirmed
-package-settings repair, following the runbook; do not recreate validated trust
-or add a stored npm token to work around an expired local session.
-
-Play tester administration also has an existing CLI: `pnpm play:testers`. The same automation handoff records its login setup and successful live test.
-
-For installed daemon development refreshes, use `pnpm daemon:reload` and the
-retention commands in [docs/development-workflow.md](docs/development-workflow.md).
-Do not add one-off activation scripts or kickstart an installed daemon after only
-building the checkout. From an active Code turn use `--prepare-only`. If an activation was
-cut off by its own restart, run `pnpm daemon:reload` again from a new session to finish it.
-
-Use the Lucidity task service for current status before changing tasks. The
-handoff is dated context; it is not an instruction to start every listed task.
-
-For UI or Deck design work, read [docs/taste.md](docs/taste.md) and
-[docs/design.md](docs/design.md). Use [docs/ui-audit.md](docs/ui-audit.md) to review
-the changed surface and its interaction states before calling UI work complete;
-for app-wide reviews, record coverage and findings using that guide.
-The taste profile marks unconfirmed preferences;
-do not turn hypotheses into requirements. Use Lucidity's automation tools to read
-saved design runs and feedback before continuing a run from another client.
-See [docs/deck-designer.md](docs/deck-designer.md) for setup and the review workflow.
-For saved pins and small UI details, use the [reference index](docs/design-references/README.md).
-Keep inspiration separate from approved patterns and code tokens.
-
-For Lucidity Code desktop UI work, also inspect the dated [Conductor screenshot reference](docs/design-references/conductor.md) before changing the layout. Keep Lucidity branding and mobile terminology while simplifying the interface.
-
-For native implementation or review, also read [docs/ui-review-lessons.md](docs/ui-review-lessons.md) and update it when a review reveals a repeatable mistake.
+| Work | Start here |
+| --- | --- |
+| Mobile releases, developer accounts, Notes, Deck and widgets | [Mobile handoff](docs/mobile-task-handoff.md), [mobile build and OTA guide](docs/mobile-ota-updates.md), and the current task |
+| UI and Deck design | [Taste](docs/taste.md), [design guide](docs/design.md), and [design references](docs/design-references/README.md). Use Lucidity Automations to load saved Deck runs and feedback, and review the result against the [UI audit](docs/ui-audit.md). |
+| Native implementation and review | [UI review lessons](docs/ui-review-lessons.md). Record repeatable new findings there. |
+| Fast AI actions | [Fast AI](docs/fast-mode.md) for current inputs and routing. |
+| Play Internal tester access | `pnpm play:testers` and the [release automation handoff](docs/release-automation-handoff.md). |

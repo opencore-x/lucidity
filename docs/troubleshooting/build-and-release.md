@@ -1,0 +1,123 @@
+# Build and release gotchas
+
+Use the [hosted release workflow](../development-workflow.md) and the component runbooks for current release steps. The cases below are diagnostics for hosted jobs and their artifacts.
+
+## CI and npm
+
+### Brand PNGs can differ slightly when regenerated on macOS and Linux.
+
+The first
+automatic 0.2.1 beta run failed the byte-for-byte image check even though the
+artwork was correct. Decoding found one-level color rounding in 27 of 3,145,728
+icon channels and 3 of 12,288 favicon channels. `brand:check` now compares decoded
+pixels, allowing a one-level difference in at most 0.1% of channels while requiring
+exact dimensions, channel counts, and alpha. Cloud validation also verifies that
+visible pixel changes, palette shifts, resizing, and added alpha fail the check.
+
+### A passing local npm install does not prove the global CLI installs.
+
+Our first
+portable 0.2.0 archive passed local installation on all three desktop platforms,
+but `npm install -g` left empty external dependency directories and the daemon
+could not load. Moving external dependency declarations to the public manifest
+fixed imports, but npm's global bundle loader then lost optional flags and fetched
+foreign-OS provider binaries too. Private libraries now ship under `vendor/` as
+local file dependencies, avoiding that loader. The public manifest owns external
+dependencies; MCP's separate Zod 3 uses a private package-import mapping. Source
+workspace manifests keep their normal dependencies. Package CI must exercise both
+local and global installs, including absence of foreign-OS provider binaries.
+
+### `pnpm install` can rewrite hundreds of lockfile lines when you only added one workspace dependency.
+
+On 2026-09-25 adding `@lucidity/shared` to `packages/decisions` came back as 935
+changed lines in `pnpm-lock.yaml`, all peer-resolution hashes, with the same package versions
+on both sides, after a warning that `pnpm.overrides` and `pnpm.onlyBuiltDependencies` in
+`package.json` are no longer read. The Homebrew `pnpm` here is 11.x and hands off to the pinned
+10.28.1, and something in that handoff re-resolves without the overrides. It went into a commit
+before anyone noticed. Check `git diff --stat pnpm-lock.yaml` before committing any install;
+for a new workspace link, keep the old lockfile and add the three-line importer entry
+(`specifier: workspace:*`, `version: link:../shared`) by hand.
+
+### The daemon's npm archive can ship modules that were deleted from source.
+
+`tsc` never removes output for a file that no longer exists, and `pack:npm` copies `apps/daemon/dist` as it finds it. The first 0.9.0 archive on 11 October 2026 carried `dist/coding/conduct.js` and 17 other files from modules deleted that day; nothing imported them, so both `verify:npm` runs passed. After deleting or renaming daemon or shared source, remove `apps/daemon/dist` and `packages/shared/dist` before packing, rebuild the speech helper (its binary lives under that `dist`), and list the archive for the old names.
+
+### Every GitHub Actions job failing in three seconds is the account's billing, not the change.
+
+The annotation reads "recent account payments have failed or your spending limit needs to be increased". Seen on 10 October 2026 on #450 and on #449 the day before. Run `pnpm exec turbo run check-types lint`, then each package's tests on its own. Running every package's tests together timed out six daemon and three MCP test files that pass alone, so a combined failure there is load, and `workflowCrash.test.ts` does it even within the daemon suite.
+
+## Expo builds and submission
+
+### A successful `expo export:embed --config` can still use the default Metro config.
+
+Expo CLI 57.0.23 accepts the argument but drops it before creating and loading Metro. A native acceptance bundle therefore compiled with its development sign-in hook removed even though the wrapper recorded the intended override. Verify the selected module in the source map and emitted bundle, not just the wrapper configuration or successful export. The context-only acceptance builder loads the override through the actual Metro config module instead.
+
+### EAS can produce a signed app after Expo Doctor fails.
+
+The first 0.2.0 pilot
+builds compiled with Expo 57.0.8 / React Native 0.86.0 while Doctor reported the
+Hermes V1 memory regression affecting Reanimated/Worklets. We only inspected that
+phase after submitting the builds. Run Doctor before requesting release builds
+and inspect its failures separately from build success. Expo 57.0.9 / RN 0.86.2
+or newer includes the memory fix; the pilot now uses Expo 57.0.21 / RN 0.86.3.
+Runtime changes require new native builds; an OTA update cannot replace Hermes.
+
+### An EAS build number can differ from the signed binary's number.
+
+With local version
+management, the CLI recorded 1178 from Git while the cloud archive contained
+`CFBundleVersion=1`: uploaded sources had no Git history, and app config fell back to
+1 on reevaluation. EAS now owns cloud build counters and increments production/pilot
+builds remotely. Local Xcode/Gradle scripts retain their Git-derived numbers. Check
+Info.plist or APK metadata in the artifact; dashboard metadata alone is insufficient.
+
+### A successful iOS archive can still fail at signing or export.
+
+Read the exact signing error in the hosted build. Confirm the EAS profile, signing identity and
+provisioning profile for the target app ID. Use the [guarded mobile release workflow](../development-workflow.md#api-native-mobile-and-ota-releases)
+for distribution and follow the protected credential setup in the workflow.
+
+### A release archive dies in `[CP] Copy XCFrameworks` for RNAudioAPI with `rsync ... ffmpeg_ios/ libavcodec.xcframework/ios-arm64/*: No such file or directory`.
+
+react-native-audio-api downloads
+its prebuilt ffmpeg in its podspec's `prepare_command`, and CocoaPods skips that for autolinked
+`:path` pods, so any fresh `node_modules` lacks the frameworks. The same log shows clang "Failed
+frontend command" for RNGestureHandler; those are compiles cancelled by the failure, not errors.
+Fix: run `scripts/download-prebuilt-binaries.sh ios` in the package directory the app's symlink
+points to (or copy `common/cpp/audioapi/external/` from a checkout that has it), then `pod install`.
+
+### Deleting `apps/mobile/ios/build` to free space breaks the next archive with `Build input file cannot be found: .../ios/build/generated/ios/ReactCodegen/...`.
+
+That directory holds React
+Native's codegen output, written by `pod install`, not only build products. Re-run `pod install`,
+or delete just `ios/build/Lucidity.xcarchive` and `ios/build/export` next time.
+
+### An Android build can fail with `Skia prebuilt binaries not found` even though Skia is installed.
+
+Skia 2.6.2 stores the binaries in separate platform packages; its postinstall copies them into
+`@shopify/react-native-skia/libs`. A fresh release checkout on 27 September had the Android
+package but lacked that copy. Run Skia's `scripts/install-libs.js`, or for an Android-only build
+copy the installed `react-native-skia-android/libs` into Skia's `libs/android`. The latter avoids
+copying Apple frameworks on a nearly full disk. Do not change dependency versions to fix this.
+
+### An EAS production build can still contain a Clerk development key.
+
+Store distribution and
+authentication environments are independent. Both `lucidity.my/connect-computer` (served by
+the API) and the mobile bundle must select the same live Clerk instance. `app.config.ts` now
+rejects `APP_ENV=production` without `pk_live_`; remember its root `.env.production` override
+when running EAS locally. Clerk imports get new IDs, so preserve Lucidity UUIDs with the
+explicit `legacy_clerk_id` mapping, never automatic email linking. See
+`docs/clerk-production-cutover.md` for the temporary verifier and deployment order.
+
+### EAS Android speech builds can fail looking for `android-37`.
+
+The Parakeet module hard-coded compile SDK 37 although the Expo app and cloud image use SDK 36. Let `expo-module-gradle-plugin` inherit the app's SDK version. The pinned speech AAR contributes only JNI binaries, so it does not require the upstream Kotlin facade's compile SDK.
+
+### EAS manual signing rejects Xcode-managed Watch profiles.
+
+Uploading an existing Xcode App Store profile can pass EAS local validation and still fail the cloud archive with “signing settings require a manually managed profile.” Run `eas credentials:configure-build --platform ios --profile testflight` with the Apple ID session to create manual App Store profiles for the Watch app and complications, reusing the existing distribution certificate. The saved App Store Connect API key could not create these profiles; the Apple ID password already in Keychain renewed the expired session without another user login. Verify `IsXcodeManaged` is false before rebuilding.
+
+### EAS Submit does not inherit the build profile's environment.
+
+A verified production build ID still caused credential lookup for `com.lucidity.app.dev` when Submit evaluated `app.config.ts` without `APP_ENV=production`. Set the production environment explicitly for submission and confirm the credential lookup names `com.lucidity.app`; use the exact verified build ID. On 6 October 2026, EAS also rejected the optional `--what-to-test` / changelog field because that submission feature required an Enterprise plan. Omitting that optional field allowed the normal submission; no plan upgrade or new build was needed.
