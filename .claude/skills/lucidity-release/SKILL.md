@@ -11,10 +11,10 @@ that release. Mobile EAS builds only run when asked for in that message.
 
 ## Ground rules
 
-- Mac builds run on the Mac mini only. Stop heavy work below 10 GB free disk. The
-  iOS pilot and watch checks run there when mobile or shared source changed, so keep
-  other builds off it until Prerelease is green. The keyboard regression is not part
-  of the gate; Ankit runs `code-keyboard.yml` by hand about once a month.
+- Run native Prerelease checks on standard GitHub-hosted runners and keep the
+  Mac mini detached. Use the current
+  [runner policy](../../../docs/development-workflow.md#mac-runner-policy)
+  for local diagnostics and the manual keyboard regression.
 - Never squash. Feature PRs rebase-merge into `dev`; `main` only moves through
   `node scripts/prerelease/promote.mjs PR_NUMBER` after **Prerelease approval**
   passes for that exact candidate. A changed source, version or base needs a new run.
@@ -31,9 +31,9 @@ that release. Mobile EAS builds only run when asked for in that message.
    from `dev`, add the `chore: prepare ...` version commits, open the PR into
    `main` and wait for Prerelease. A hotfix branches from `main` and targets it.
    See [development workflow](../../../docs/development-workflow.md).
-2. **Promote** with `promote.mjs`. Then sync `main` back into `dev` with a PR.
-   The repo deletes merged head branches, so check `git ls-remote --heads origin main`
-   after the sync and recreate `main` at the sync PR's head SHA if it is gone.
+2. **Promote** with `promote.mjs`. Then sync `main` back into `dev` with a
+   reviewed PR or a fast-forward when possible, following the
+   [promotion workflow](../../../docs/development-workflow.md#promotion-commands-for-humans-and-ai-agents).
 3. **API** deploys itself from `main` (`api-deploy.yml`). Watch the run to green
    before step 4: the new daemon calls API routes the old API lacks.
    See [API deployment](../../../docs/api-deployment.md).
@@ -44,17 +44,20 @@ that release. Mobile EAS builds only run when asked for in that message.
 5. **Desktop installers.** The order is daemon archive, payload, installers,
    upload the archives, catalog, then publish. Details in [desktop distribution](../../../docs/desktop-distribution.md)
    and [daemon updates](../../../docs/daemon-updates.md#assemble-the-desktop-setup-payload).
-   - Build the managed daemon archive from the promoted commit (`npm run pack:npm -- --managed`),
-     then prepare the runtime on each target OS and build the setup payload with the
-     Node that will ship. Take each runtime `archiveUrl` from
-     `node scripts/daemon-archives/plan.mjs VERSION`. The Mac payload is signed on the Mac. Follow the
+   - Use the hosted workflows on the approved `main` commit in this order.
+     Run **Desktop managed daemon input**, then **Desktop runtime inputs**,
+     then **Desktop hosted signing** with approval in the `desktop-release`
+     environment. Use the
+     [hosted signing guide](../../../docs/desktop-distribution.md#hosted-mac-signing)
+     for workflow inputs, credentials and output receipts. Follow the
      [fresh Mac setup checks](../../../docs/desktop-distribution.md#test-a-fresh-mac-setup-before-publishing)
      for each architecture before packing and again on the packaged app.
      The managed archive is
      not the npm tarball and is never published to npm; the catalog's runtime archives
      are what clients download.
-   - Package each installer with `LUCIDITY_DAEMON_SETUP_PAYLOAD` set (the packager
-     refuses without it). Check the release ID ends in `-setup-<digest>`. The payload's
+   - For the unsigned Windows installer, follow the separate
+     [Windows tester runbook](../../../docs/desktop-distribution.md#opt-in-unsigned-windows-tester-channel).
+     Check that every installer release ID ends in `-setup-<digest>`. The payload's
      `apiUrl` must equal the desktop default (`https://api.lucidity.build` from
      0.5.2) or the app rejects it. Keep the bootstrap `feedUrl` on `api.lucidity.my`;
      new archive URLs are on `downloads.lucidity.build`, the payload and catalog must
