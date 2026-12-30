@@ -10,9 +10,9 @@ removal condition. Review open tickets at every release. Follow the
 Before delegating work or running heavy jobs, read the
 [project constraints](docs/development-workflow.md#local-builds-and-worker-prs).
 
-CI uses standard GitHub-hosted Linux, Windows, and macOS runners. Keep the Mac
-mini detached and required native release checks intact. Release signing uses
-a separate trusted path. See the runner policy in
+CI, builds and releases use standard GitHub-hosted Linux, Windows, and macOS
+runners. Keep home computers detached and required native release checks intact.
+Release signing uses a protected hosted workflow. See the runner policy in
 [docs/development-workflow.md](docs/development-workflow.md).
 
 Read [docs/development-workflow.md](docs/development-workflow.md) before PRs,

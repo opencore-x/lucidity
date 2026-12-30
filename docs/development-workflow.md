@@ -14,15 +14,10 @@ PRs and keep any branch that another PR depends on. Get owner approval before
 promoting to `main`, deploying the API, reloading the daemon or starting a mobile
 build. Update release tickets from the checklist after the owner confirms release.
 
-For heavy local work such as dependency installs, native builds, packaging and
-cross-package tests, check the owner's MacBook Pro first with a short SSH probe
-(`ssh -o ConnectTimeout=5 <host> true`). Use the connection details in the private
-handoff. Run compatible jobs there when reachable. Use the hosted workflows
-below for release checks. For local simulator diagnostics, check free disk
-space before starting a build.
-
-Run long remote jobs detached with a log. Poll over short SSH connections,
-retry for about five minutes after a network drop and use rsync to resume copies.
+Use standard GitHub-hosted runners for CI, builds and releases. Keep home
+computers out of the release path, including packaging, signing, archive uploads,
+catalog updates and publication. If a release step has no hosted workflow,
+add one and verify it before shipping.
 
 ## Compatibility fallbacks
 
