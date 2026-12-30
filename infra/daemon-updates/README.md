@@ -81,15 +81,15 @@ API route. Validate the complete resulting configuration before an approved
 reload. Installing the route alone does not publish files, create keys, enroll
 computers or authorize a production catalog.
 
-The public `opencore-x/lucidity-releases` repository holds desktop installers,
-updater metadata and release notes. It does not mirror the private source
-repository or its Git history. Daemon catalogs and complete runtime downloads
-use this direct HTTPS route because managed downloads reject redirects.
+New Desktop installers, updater metadata and release notes live in
+`opencore-x/lucidity`. The separate `opencore-x/lucidity-releases` repository
+retains the historical Desktop feeds and downloads. Daemon catalogs and complete
+runtime downloads use this direct HTTPS route because managed downloads reject
+redirects.
 Neither hosting arrangement conceals shipped JavaScript: Electron archives and
-the daemon runtime can be inspected by anyone who downloads them. Lucidity-owned
-code now uses the commercial license; the [license audit](../../docs/license-audit.md)
-records preserved third-party terms and the old AGPL artifacts. New packages
-must exclude original Lucidity source and maps without removing upstream
+the daemon runtime can be inspected by anyone who downloads them. The
+[license audit](../../docs/license-audit.md) records third-party terms and
+earlier artifact licensing. Stage compiled output and preserve upstream
 notices. Keep unrelated repository files, credentials and signing keys out of
 public artifacts. Packaging does not encrypt executable code.
 
