@@ -29,8 +29,8 @@ export function validateReceipt(receipt, run, expected) {
   return receipt;
 }
 
-export function findApproval(expected, { get = api, runCommand = command } = {}) {
-  const pinned = process.env.PRERELEASE_RUN_ID;
+export function findApproval(expected, { get = api, runCommand = command, runId = process.env.PRERELEASE_RUN_ID } = {}) {
+  const pinned = runId;
   if (pinned && !/^\d+$/.test(pinned)) throw new Error('PRERELEASE_RUN_ID must be numeric.');
   const runs = pinned ? [get(`actions/runs/${pinned}`)] :
     get('actions/workflows/prerelease.yml/runs?status=success&per_page=30').workflow_runs;

@@ -283,6 +283,104 @@ build record, not an authenticated signature or Store certification.
 
 ## Publish verified desktop downloads
 
+The **Desktop managed daemon input** workflow starts the hosted build from the
+exact approved main source. Dispatch it on `main` with the matching Desktop
+Prerelease run ID. It builds the managed npm archive on Linux and records a
+short-lived Actions artifact. The run summary gives the run and artifact IDs.
+
+From the same clean main checkout on a target build machine, build shared and
+daemon, then fetch with a GitHub CLI session that can read Actions artifacts.
+The fetch uses `tar` and `unzip` on Mac and Linux, and the system `tar.exe` on
+Windows. Use absolute paths and the Node and npm distribution intended for
+that target.
+
+```sh
+node scripts/desktop-release/managed-input.mjs fetch "$RUN_ID" "$ARTIFACT_ID" "$NPM_CLI" "$NEW_INPUT_DIR"
+"$TARGET_NODE" apps/daemon/scripts/prepare-release-build.mjs \
+  "$NEW_INPUT_DIR/prepare-release-build.json" "$BUILD_DIR/installations"
+```
+
+The fetch checks the exact workflow run and attempt, both archive digests, and
+the Desktop Prerelease receipt again. The workflow and download do not use Apple
+credentials. Continue with payload assembly and runtime verification before
+signing the catalog or publishing downloads.
+
+The **Desktop runtime inputs** workflow accepts that managed run and artifact
+ID on the same approved `main` commit. It prepares Apple Silicon and Intel
+inputs on `macos-26` and Windows x64 inputs on `windows-latest`. Each job
+checks the pinned official Node archive against the committed SHA-256 and
+checks the executing Node version and architecture before locked npm
+preparation. Intel preparation uses Rosetta on the hosted Apple Silicon VM.
+
+Each artifact contains `inputs.tgz` and `runtime-input.json` for the matching
+target. Before use, verify that the three artifacts come from the same
+successful workflow attempt on the approved source. Check each GitHub
+artifact digest and the input tarball SHA-256 in its receipt. Use the
+extracted `lucidity/`, `npm/`, `node` (or `node.exe`), and
+`node-LICENSE` as the four file inputs to
+[setup assembly](daemon-updates.md#assemble-the-desktop-setup-payload).
+Supply the reviewed bootstrap metadata with the same managed release
+declaration. Mac signing, runtime archive assembly and finalization follow
+that step.
+
+### Hosted Mac signing
+
+The **Desktop hosted signing** workflow prepares signed and notarized Mac
+installers on `macos-26`. This is a manual workflow on current `main` with
+Desktop Prerelease approval. It verifies all three immutable runtime inputs
+from the same successful workflow attempt, packs the Windows archive on native
+Windows, and uses the `desktop-release` approval environment for the Mac job.
+It stages artifacts for release verification. Catalog enrollment and
+publication use their existing separate gates.
+
+After reviewing this workflow, configure these secrets **only** in the
+`desktop-release` GitHub environment.
+
+| Environment secret | Value |
+| --- | --- |
+| `DESKTOP_DEVELOPER_ID_P12_BASE64` | Single-line base64 of the exported Developer ID Application `.p12`, including its private key |
+| `DESKTOP_DEVELOPER_ID_P12_PASSWORD` | The exact export password for that `.p12` |
+| `DESKTOP_NOTARY_P8_BASE64` | Single-line base64 of the original App Store Connect team API `.p8` |
+
+Set these **variables** in the same environment.
+
+| Environment variable | Value |
+| --- | --- |
+| `DESKTOP_APPLE_TEAM_ID` | Ten-character Apple Developer Team ID in the Developer ID certificate |
+| `DESKTOP_NOTARY_KEY_ID` | Ten-character key ID for the App Store Connect team API key |
+| `DESKTOP_NOTARY_ISSUER_ID` | App Store Connect team issuer UUID |
+
+On macOS, `base64 -i /path/to/file | tr -d '\n' | pbcopy` copies the
+expected single-line value from a local file. The signing command imports
+the certificate into a temporary Keychain and removes the exported
+certificate and notarization key files from the runner after use.
+
+Set the **repository variable** `DESKTOP_CATALOG_PUBLIC_KEYS` to the
+reviewed JSON map of the existing internal catalog key IDs to Ed25519
+**public** PEMs. The Windows job and Mac job use this same map with the fixed
+internal channel, bootstrap feed, and Desktop API. Keep catalog signing
+private keys out of the repository and this workflow. The committed Node
+entitlements preserve the Intel-only executable-memory allowance.
+
+When both prerequisite workflows have completed on the exact approved
+`main` commit, supply the successful **Desktop runtime inputs** run ID as
+`runtime_run_id`. Supply `catalog_keys_sha256` from the reviewed public
+key JSON file. This prints the digest without printing the key map.
+
+```sh
+node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; const keys=JSON.parse(readFileSync(process.argv[1],"utf8")); const sorted=Object.fromEntries(Object.keys(keys).sort().map(id=>[id,keys[id]])); console.log(createHash("sha256").update(JSON.stringify(sorted)).digest("hex"));' PATH_TO_REVIEWED_PUBLIC_KEYS.json
+```
+
+The run stages `desktop-signed-installers-<run>-<attempt>` with the public
+installer assets, per-architecture installer receipts and `checked.json`.
+It also stages `desktop-runtime-release-<run>-<attempt>` with all three
+runtime archives, the managed source archive and the release declaration.
+Resolve the artifact paths in `artifacts.json` to the downloaded files before
+using the existing catalog tooling. Complete native install and upgrade
+acceptance before distributing the installers.
+
+### Publish staged release artifacts
+
 Runtime archives are not GitHub release assets. Publish them to R2, pass the full
 SHA-512 check and activate the signed catalog first, as described in
 [runtime archives on R2](../infra/daemon-updates/README.md#runtime-archives-on-r2).

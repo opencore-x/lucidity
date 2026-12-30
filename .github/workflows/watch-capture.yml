@@ -13,12 +13,13 @@ concurrency:
 
 jobs:
   native:
-    # Never execute fork PR code on the local build machine.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64, lucidity-mac-mini]
+    if: github.event.repository.private == false && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: swift test --package-path apps/mobile/watch
       - run: python3 .github/scripts/with-test-keychain.py swift test --package-path apps/mobile/modules/quick-capture
       # The SDK check does not need a simulator runtime or a signing identity.

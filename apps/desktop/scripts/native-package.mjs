@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { requireNotarizationCredentials, windowsTesterProduct } from './installer-config.mjs';
+import { requireHostedSigningHost } from '../../../scripts/desktop-release/hosted-signing-host.mjs';
 import { approval, checkout, desktop, json, planPackaging, requireHost, requireMain,
   requireSpace, verifySetup, withPackagingLock } from './native-package-plan.mjs';
 
@@ -125,16 +126,21 @@ function execute(plan, steps, ops) {
   return result;
 }
 
-const local = { checkout, requireMain, approval, requireSpace, requireHost, withPackagingLock, run, desktop, env: process.env };
+const local = { checkout, requireMain, approval, requireSpace, requireHost, requireHostedSigningHost, withPackagingLock, run, desktop, env: process.env };
 
 export function nativePackage(args, ops = local) {
-  const [file, flag] = args;
-  if (!file || file.startsWith('-') || args.length > 2 || (flag !== undefined && flag !== '--execute'))
-    throw Error('Usage: node apps/desktop/scripts/native-package.mjs CONFIG.json [--execute]');
+  const [file, flag, route] = args;
+  const hosted = route === '--hosted';
+  if (!file || file.startsWith('-') || args.length > 3 || (flag !== undefined && flag !== '--execute') ||
+      (route !== undefined && (!hosted || flag !== '--execute')))
+    throw Error('Usage: node apps/desktop/scripts/native-package.mjs CONFIG.json [--execute [--hosted]]');
   const config = json(file);
   const prepare = () => {
     const plan = planPackaging(config, ops.checkout(), ops.desktop);
-    ops.requireHost(plan.target);
+    if (hosted) {
+      if (plan.target !== 'mac-only') throw Error('Hosted signing only packages Mac distribution installers');
+      ops.requireHostedSigningHost(plan.source);
+    } else ops.requireHost(plan.target);
     ops.requireSpace();
     const team = ops.env.LUCIDITY_MAC_TEAM_ID ?? ops.env.APPLE_TEAM_ID;
     const steps = commands(plan, flag ? team : '<Apple team>');
