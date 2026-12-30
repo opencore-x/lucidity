@@ -153,13 +153,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // DocumentPicker adds native file selection for chat attachments on Android.
-  runtimeVersion: `8-android-chat-artifacts${runtimeDomainSuffix}`,
+  // The paired Wi-Fi enrollment and HTTPS transport change the native Code path.
+  runtimeVersion: `9-android-paired-lan${runtimeDomainSuffix}`,
   ios: {
     // App-owned collection declarations survive clean prebuilds. SDK reason APIs still merge in.
     privacyManifests,
-    // Code task taps use the transcript's native openURL modifier.
-    runtimeVersion: `${iCloudVaultEnabled ? '15-icloud-code-task-links' : '15-code-task-links'}${runtimeDomainSuffix}`,
+    runtimeVersion: `${iCloudVaultEnabled ? '16-icloud-paired-lan' : '16-paired-lan'}${runtimeDomainSuffix}`,
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,
