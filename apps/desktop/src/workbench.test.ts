@@ -2859,19 +2859,35 @@ test('linked reply state disables queued steering and a stale click leaves the m
   } finally { await f.close(); }
 });
 
-test('a running agent reply without a steering block accepts the queued prompt', async () => {
+test('a newer running state clears a linked reply steering block even after history refresh', async () => {
   const f = await fixture();
   try {
-    const d = f.desktop(); await until(() => !!d.current() && !d.current().historyLoading);
-    d.client.takeControl(); await until(() => !!d.current().canSend);
-    const workspaceId = d.current().id;
     const linked = uuidv7(), continuationOf = uuidv7();
     const prompt = `Another agent replied: "Reviewer", request ${continuationOf}.`;
     f.accept({ id: linked, prompt }, 'queued');
     f.runs.get(linked)!.agentHandoff = { sender: 'Lucidity', message: prompt, continuationOf };
+    f.append(linked, { type: 'delta', text: 'Checking' });
+
+    const d = f.desktop(); await until(() => d.current()?.activeTurnId === linked && !d.current().historyLoading);
+    d.client.takeControl(); await until(() => !!d.current().canSend);
+    const workspaceId = d.current().id;
+    assert.equal(d.current().queueSteeringBlocked, 'linked-reply');
+    assert.equal(d.current().canSteerQueued, false);
+
+    f.append(linked, { type: 'queue_state', state: 'running', steeringBlocked: 'linked-reply' });
     f.append(linked, { type: 'queue_state', state: 'running' });
-    await until(() => d.current().activeTurnId === linked && !!d.current().canSteerQueued);
+    await d.workbench.call('activate', { workspaceId });
     assert.equal(d.current().queueSteeringBlocked, undefined);
+    assert.equal(d.current().canSteerQueued, true);
+
+    const presence = d.client.presence!;
+    const runtime = presence.runtime!;
+    f.turnFrame({ ...presence, type: 'presence', runtime: { ...runtime,
+      features: runtime.features.filter(feature => feature !== 'steer-unavailable-receipt') } });
+    await until(() => d.current().queueSteeringBlocked === 'linked-reply');
+    assert.equal(d.current().canSteerQueued, false);
+    f.turnFrame({ ...presence, type: 'presence' });
+    await until(() => d.current().canSteerQueued === true);
 
     await d.workbench.call('send', { workspaceId, text: 'Use this new instruction' });
     await until(() => d.current().queue.length === 1);
