@@ -221,9 +221,9 @@ async function stageWindowsTester(plan: RuntimePlan, trust: Trust, work: string)
   delete env.GITHUB_TOKEN;
   execFileSync(installer, ['/S', `/D=${installed}`], { timeout: 120_000, stdio: 'inherit', env });
   const binary = join(installed, `${windowsTesterProduct}.exe`);
-  const setup = new DesktopDaemonSetup({ payload: join(installed, 'resources', 'daemon-setup'), target: windowsTarget,
+  const installedSetup = new DesktopDaemonSetup({ payload: join(installed, 'resources', 'daemon-setup'), target: windowsTarget,
     apiUrl: 'https://api.lucidity.build', retained: '', managed: '', view: () => ({ auth: 'signed-out', connected: false, presence: null }) });
-  const installedPayload = await setup.verifyPayload('archive');
+  const installedPayload = await installedSetup.verifyPayload('archive');
   assert.equal(installedPayload.id, payload.manifestSha256, 'The installed setup manifest differs from the staged payload');
   execFileSync(process.execPath, ['scripts/smoke.mjs', binary, join(evidence, 'smoke')], { timeout: 180_000, stdio: 'inherit', env });
   const [build] = packaging.builds;
