@@ -41,14 +41,6 @@ export function approval(source, lookup = findApproval) {
   return receipt.runId;
 }
 
-export function requireHost(target, { platform = process.platform, arch = process.arch,
-  hardware = () => JSON.parse(command('/usr/sbin/system_profiler', ['SPHardwareDataType', '-json'])).SPHardwareDataType[0].machine_name,
-} = {}) {
-  if (target === 'mac-only' && platform === 'darwin' && arch === 'arm64' && hardware() === 'Mac mini') return;
-  if (target === 'windows-tester' && platform === 'win32' && arch === 'x64') return;
-  throw Error('Use the Apple Silicon Mac mini for Mac or native Windows x64 for the tester.');
-}
-
 export function requireSpace(directories = [desktop, tmpdir()], stats = statfsSync) {
   for (const dir of directories) {
     const { bavail, bsize } = stats(dir);

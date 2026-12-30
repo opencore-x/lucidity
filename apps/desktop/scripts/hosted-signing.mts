@@ -161,7 +161,7 @@ async function signMac(work: string) {
   const packaging = planPackaging(config, source);
   // Keep the existing source, installer receipts, disk and native smoke guards.
   process.env.PRERELEASE_RUN_ID = String(plan.managed.prereleaseRunId);
-  nativePackage([configPath, '--execute', '--hosted']);
+  nativePackage([configPath, '--execute']);
   const receipts = join(packaging.output, 'receipts');
   await mkdir(receipts);
   for (const build of packaging.builds)
