@@ -55,34 +55,40 @@ that release. Mobile EAS builds only run when asked for in that message.
      The managed archive is
      not the npm tarball and is never published to npm; the catalog's runtime archives
      are what clients download.
-   - For the unsigned Windows installer, follow the separate
+   - Run **Desktop Windows tester staging** on the same approved `main` commit
+     with the successful signing run, runtime run and reviewed catalog key-map
+     digest. Keep the installer and its matching evidence artifact. The hosted
+     signed-out install and launch check is one part of acceptance. Record paired
+     setup, profile retention and an in-place upgrade for the exact installers
+     on hosted infrastructure. See the
      [Windows tester runbook](../../../docs/desktop-distribution.md#opt-in-unsigned-windows-tester-channel).
-     Check that every installer release ID ends in `-setup-<digest>`. The payload's
-     `apiUrl` must equal the desktop default (`https://api.lucidity.build` from
-     0.5.2) or the app rejects it. Keep the bootstrap `feedUrl` on `api.lucidity.my`;
-     new archive URLs are on `downloads.lucidity.build`, the payload and catalog must
-     carry the same ones, and older catalog entries keep theirs. Mac installers are signed and notarized; Windows is the unsigned tester.
-   - Upload the runtime archives with `scripts/daemon-archives/publish.mjs DIR --publish`,
-     then run the `verify-daemon-archives.yml` command it prints and wait for green.
-     Don't download the full files to the Mac. Never activate a catalog before that run passes.
-   - Run `scripts/daemon-archives/retire.mjs CANDIDATE.json` on the next catalog
-     sequence. Retiring a Desktop build blocks its new work until it is updated, so
-     name the listed builds to Ankit before `--write`. Then sign with
-     `scripts/sign-update-catalog.mjs` (previous catalog, keys, artifact map), keeping
-     existing entries and adding the daemon and every new release ID, and replace
-     `catalogs/internal.json` last.
-   - Once it is live, run `scripts/daemon-archives/cleanup.mjs PUBLIC_KEYS`, check the
-     list, then add `--delete`. It keeps the newest four agent versions. Stop if the
-     bucket is over 8 GB. See [direct downloads](../../../infra/daemon-updates/README.md#runtime-archives-on-r2).
-   - Only then publish in `opencore-x/lucidity`. Create the GitHub release as a draft, upload the big files one
-     at a time (a 500 MB asset can time out with a 408, retry it alone), verify size and
-     digest, publish as Latest. Windows: versioned installer first, then replace
-     `tester-win32-x64.yml` last, release stays a prerelease. The website and
-     auto-update both follow those, so publishing earlier hands out installers whose
-     setup the catalog rejects. The first source-repository release needs a
-     manual in-place install for clients on the historical feed. Keep unrelated
-     GitHub releases from taking the Mac Desktop Latest feed.
-6. **Mobile** uses the guarded scripts in the development workflow, never raw EAS.
+   - Check that every installer release ID ends in `-setup-<digest>`. The payload
+     `apiUrl` must match the app default, `https://api.lucidity.build`. Keep the
+     bootstrap feed on `api.lucidity.my`. New runtime archive URLs on
+     `downloads.lucidity.build` must match in the payload and catalog. Preserve
+     existing catalog URLs. Mac installers are signed and notarized. Windows
+     uses the unsigned tester channel.
+   - Run **Publish Desktop runtime archives** on the approved `main` commit in
+     the protected `desktop-runtime-publication` environment. Use the exact
+     signing attempt's runtime artifact. Wait for the separate hosted **Verify
+     daemon archives** run on `dev` to pass the full public SHA-512 check for
+     the matching declaration digest before catalog signing. See the
+     [R2 runtime archive runbook](../../../infra/daemon-updates/README.md#runtime-archives-on-r2).
+   - Follow the [hosted distribution runbook](../../../docs/desktop-hosted-distribution.md#review-and-run)
+     with the exact signing and staging receipts, runtime verification, reviewed
+     native acceptance and public notes. The `desktop-catalog` approval gates
+     signing and activation. Verify both API hosts serve the same authenticated
+     envelope and complete the packaged fresh setup check before approving
+     `desktop-publication`. The publisher verifies asset sizes and digests, marks
+     the complete Mac release Latest, and switches the Windows tester feed last.
+     Confirm the website links to the expected installers. Existing clients on
+     the historical feed need a one-time manual in-place install.
+   - Keep client retirement and archive cleanup as separately approved
+     maintenance on hosted infrastructure. Before retiring a build, tell Ankit
+     which clients would lose the ability to start new work. Follow the 8 GB
+     bucket cap and retention rules in the
+     [R2 runtime archive runbook](../../../infra/daemon-updates/README.md#runtime-archives-on-r2).
+6. **Mobile** uses the [guarded hosted release workflows](../../../docs/development-workflow.md#api-native-mobile-and-ota-releases).
 
 ## Done means checked
 
@@ -108,7 +114,8 @@ link as a failure. Also hit one route or page that only the new API serves.
   install script prunes old releases; if it still fails, someone with host access
   checks `df -h` and `du -sh /opt/apps/lucidity-api/releases/*`.
 - **Every Actions job fails in seconds:** GitHub billing. It is a blocker, not a pass.
-- **Uploads to GitHub return 408:** the uplink is slow. One file at a time, retry
-  with backoff, and never publish a partial release.
+- **Hosted installer upload stops partway through:** read back the live catalog
+  and both releases before another dispatch. Follow the recovery steps in the
+  [hosted distribution runbook](../../../docs/desktop-hosted-distribution.md#review-and-run).
 - **A failed deploy after promotion:** re-run it on `main` once the cause is fixed.
   Do not report the release as done in the meantime.
