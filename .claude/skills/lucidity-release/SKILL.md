@@ -11,10 +11,10 @@ that release. Mobile EAS builds only run when asked for in that message.
 
 ## Ground rules
 
-- Run native Prerelease checks on standard GitHub-hosted runners and keep the
-  Mac mini detached. Use the current
-  [runner policy](../../../docs/development-workflow.md#mac-runner-policy)
-  for local diagnostics and the manual keyboard regression.
+- Run CI, builds and all release steps on standard GitHub-hosted runners.
+  Keep home computers out of the release path. If a step lacks a hosted
+  workflow, add and verify that workflow before shipping. See the
+  [runner policy](../../../docs/development-workflow.md#mac-runner-policy).
 - Never squash. Feature PRs rebase-merge into `dev`; `main` only moves through
   `node scripts/prerelease/promote.mjs PR_NUMBER` after **Prerelease approval**
   passes for that exact candidate. A changed source, version or base needs a new run.
