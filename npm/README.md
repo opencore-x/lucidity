@@ -1,12 +1,12 @@
 <a href="https://lucidity.build/?utm_source=npm&amp;utm_medium=readme&amp;utm_campaign=desktop">
-  <img src="https://github.com/opencore-x/lucidity-releases/releases/download/npm-assets/lucidity-mark.png" alt="Lucidity" width="72" height="72">
+  <img src="https://raw.githubusercontent.com/opencore-x/lucidity/main/docs/images/npm/lucidity-mark.png" alt="Lucidity" width="72" height="72">
 </a>
 
 # Lucidity
 
 Plan the work. Build with context. Lucidity brings tasks, projects, notes and AI coding into one workspace, with Claude and Codex working alongside your plans and repositories.
 
-**[Download Lucidity Build](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop)** for the desktop experience. This npm package provides the standalone daemon, command-line tools and MCP server.
+**[Download Lucidity Build](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop#desktop-downloads)** for the desktop experience. This npm package provides the standalone daemon, command-line tools and MCP server.
 
 [![Lucidity Build showing a project, Git worktrees and an AI coding conversation](https://lucidity.build/assets/website/desktop-app.png)](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop#desktop-downloads)
 
@@ -18,17 +18,17 @@ Plan the work. Build with context. Lucidity brings tasks, projects, notes and AI
 
 ## Start with the desktop app
 
-Lucidity Build is meant to carry the daemon and its runtime, so you can set up a computer without Node.js or this package: open the app, sign in and choose **Set up this computer**. Mac 0.4.0 and 0.5.0 shipped without it. If the app says "This build does not include computer setup yet", install this package and run `lucidity setup` instead.
+In a desktop build with bundled setup, open the app, sign in and choose **Set up this computer**. The app includes the daemon and its runtime, so you can set up that computer without installing Node.js or this npm package. If your build says "This build does not include computer setup yet", follow the standalone instructions below.
 
 [Download for Mac or Windows](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=desktop#desktop-downloads)
 
-Windows is currently an unsigned preview with separate local daemon setup. Follow its release notes for installation details; the Mac bundled-setup instructions above do not apply to that preview.
+Windows x64 is available as an [unsigned tester preview](https://github.com/opencore-x/lucidity/blob/main/docs/desktop-distribution.md#opt-in-unsigned-windows-tester-channel).
 
 The daemon is the part of Lucidity that runs on your computer. It connects Claude and Codex to your repositories, runs scheduled work and makes local tools available to your connected devices. Once background startup is enabled, it can keep running when you close the desktop window. Your computer must stay awake and online for that work.
 
 AI features use your authenticated Claude or ChatGPT account and its subscription allowance. You choose the provider; Lucidity does not silently switch providers or fall back to API billing.
 
-If you already use the bundled Mac daemon, you do not need a second npm daemon. Use the app's setup flow for that computer. The npm package is useful for standalone CLI use, Linux computers and MCP clients.
+Use the npm package for standalone CLI use, Linux computers and MCP clients.
 
 iPhone, iPad, Android and Apple Watch are coming soon. [Join the early preview](https://lucidity.build/?utm_source=npm&utm_medium=readme&utm_campaign=mobile-preview#preview) with your email and device choices for TestFlight or Android testing invitations as places become available.
 
@@ -106,8 +106,8 @@ Tasks, projects, notes and AI coding, together on your desktop.
 
 ## Source and license
 
-This checkout licenses the daemon and bundled Lucidity libraries under the [MIT License](LICENSE). Release archives contain compiled JavaScript alongside the required license and notice files. Published versions retain their original terms, including the AGPL license and bundled source in npm 0.9.6.
+The daemon and other Lucidity-owned code are available in the [public source repository](https://github.com/opencore-x/lucidity) under the [MIT License](https://github.com/opencore-x/lucidity/blob/main/npm/LICENSE). The npm archive includes compiled JavaScript, its `LICENSE` file and notices for bundled third-party material. Third-party code, assets and dependencies retain their own terms. Previously published versions retain their original terms, including the AGPL license and bundled source in npm 0.9.6.
 
 ## Building a release
 
-Maintainers with repository access can find packaging, verification and trusted publishing instructions in the [npm release runbook](https://github.com/opencore-x/lucidity/blob/main/docs/npm-release.md).
+See the [npm release runbook](https://github.com/opencore-x/lucidity/blob/main/docs/npm-release.md) for packaging, verification and maintainer publishing instructions.
