@@ -48,9 +48,9 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
-            python3 .github/scripts/with-test-keychain.py pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+            python3 .github/scripts/with-test-keychain.py node apps/desktop/scripts/run-encryption-smoke.cjs
           else
-            pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+            node apps/desktop/scripts/run-encryption-smoke.cjs
           fi
       - name: Check the Windows Store package verifier
         if: runner.os == 'Windows'

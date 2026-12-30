@@ -23,8 +23,8 @@ function commands({ builds, target, output, source }, team) {
   pnpm('test');
   pnpm('test:installer');
   node('scripts/installer-security-check.mjs', path.join(output, 'security'));
-  if (tester) pnpm('exec', 'electron', 'scripts/encryption-smoke.cjs');
-  else steps.push({ exe: 'python3', args: ['../../.github/scripts/with-test-keychain.py', 'corepack', 'pnpm', 'exec', 'electron', 'scripts/encryption-smoke.cjs'] });
+  if (tester) node('scripts/run-encryption-smoke.cjs');
+  else steps.push({ exe: 'python3', args: ['../../.github/scripts/with-test-keychain.py', process.execPath, 'scripts/run-encryption-smoke.cjs'] });
   for (const build of builds) {
     const { arch, installer, platform } = build;
     if (tester) pnpm('package:installer', 'win32', 'x64', '--windows-tester');

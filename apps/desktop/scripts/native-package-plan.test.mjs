@@ -195,7 +195,9 @@ test('Mac distribution signs and checks both architectures in sequence before as
   assert.deepEqual(result, json(path.join(plan.output, 'checked.json')));
   assert.deepEqual(result.releaseIds, plan.builds.map(b => b.releaseId));
   assert.deepEqual(calls.filter(c => c.build).map(c => c.build), plan.builds);
-  assert.ok(calls.some(c => c.exe === 'python3' && c.args.includes('scripts/encryption-smoke.cjs')));
+  assert.deepEqual(calls.find(c => c.exe === 'python3')?.args, [
+    '../../.github/scripts/with-test-keychain.py', process.execPath, 'scripts/run-encryption-smoke.cjs',
+  ]);
   for (const build of plan.builds) {
     const start = calls.findIndex(c => c.build?.arch === build.arch);
     assert.deepEqual(calls[start].args, ['pnpm', 'package:installer', 'darwin', build.arch]);
@@ -236,6 +238,7 @@ test('only the Intel Mac release opts into bounded Rosetta timeouts, preserving 
 test('Windows only builds the x64 tester and hands off the prerelease assets', t => {
   const { plan, execute, calls } = fixture(t, true);
   const result = execute();
+  assert.ok(calls.some(c => c.exe === process.execPath && c.args[0] === 'scripts/run-encryption-smoke.cjs'));
   const build = calls.find(c => c.build);
   assert.equal(build.exe, 'cmd.exe');
   assert.equal(build.args.at(-1), 'corepack pnpm package:installer win32 x64 --windows-tester');
