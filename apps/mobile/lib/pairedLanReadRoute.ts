@@ -1,15 +1,31 @@
 import type { CodeReadResult, CodeReadRoutes, VerifiedReadSession } from '@lucidity/shared';
 import {
-  pairedLanReadClient, throwIfLanReadAborted, type PairedLanReadIo, type PairedLanTarget,
+  pairedLanReadClient, PairedLanReadError, throwIfLanReadAborted, type PairedLanReadIo, type PairedLanTarget,
 } from '@lucidity/shared/paired-lan-reads';
 
 /** The handle refers to native-held, enrolled mTLS credentials. */
 export type MobileLanEnrollment = PairedLanTarget & { identityHandle: string };
 
+export class MobileLanPermissionDenied extends PairedLanReadError {
+  constructor() { super('denied'); }
+}
+
+export class MobileLanKeyUnavailable extends PairedLanReadError {
+  constructor() { super('denied'); }
+}
+
+export class MobileLanSelectionChanged extends PairedLanReadError {
+  constructor() { super('denied'); }
+}
+
+export const localNetworkDenied = { state: 'denied', reason: 'Local network access is off.' } as const;
+export const localKeyUnavailable = { state: 'denied', reason: 'This phone cannot use its paired Wi-Fi key.' } as const;
+
 export type MobileLanTransport = {
   resolveLocal: PairedLanReadIo['resolveLocal'];
   /** The native transport verifies both peers using the credentials for this handle. */
   post(identityHandle: string, ...args: Parameters<PairedLanReadIo['post']>): ReturnType<PairedLanReadIo['post']>;
+  postWrite?: MobileLanTransport['post'];
 };
 
 type RouteProbe = Pick<CodeReadRoutes, 'probe'>;
@@ -64,21 +80,36 @@ async function probeEnrollment(routes: RouteProbe, state: LanEnrollmentState, si
   const task = routes.probe('lan', async scope => {
     if (lifetime.aborted || !enrollment || !transport) return withdrawn;
     const { identityHandle, hostname, port } = enrollment;
+    const localFailure = new WeakMap<AbortSignal, typeof localNetworkDenied | typeof localKeyUnavailable>();
+    const observe = async <T>(signal: AbortSignal, operation: () => Promise<T>) => {
+      try { return await operation(); }
+      catch (error) {
+        if (error instanceof MobileLanPermissionDenied) localFailure.set(signal, localNetworkDenied);
+        if (error instanceof MobileLanKeyUnavailable) localFailure.set(signal, localKeyUnavailable);
+        throw error;
+      }
+    };
+    const read = <T>(abort: AbortSignal | undefined, operation: (signal: AbortSignal) => Promise<CodeReadResult<T>>) =>
+      whileEnrolled(lifetime, abort, async current => {
+        const result = await operation(current);
+        return localFailure.get(current) ?? result;
+      });
     let client: ReturnType<typeof pairedLanReadClient>;
     try {
       client = pairedLanReadClient({ hostname, port }, {
-        resolveLocal: (hostname, abort) => transport.resolveLocal(hostname, abort),
-        post: (...args) => transport.post(identityHandle, ...args),
+        resolveLocal: (hostname, abort) => observe(abort, () => transport.resolveLocal(hostname, abort)),
+        post: (endpoint, body, abort, budget) => observe(abort, () =>
+          transport.post(identityHandle, endpoint, body, abort, budget)),
       });
     } catch {
       return { state: 'denied', reason: 'The paired LAN enrollment is invalid.' };
     }
-    const result = await whileEnrolled(lifetime, signal, abort => client.probe(scope, abort));
+    const result = await read(signal, abort => client.probe(scope, abort));
     if (result.state !== 'ready') return result;
     const verified = result.value;
     return { state: 'ready', value: {
       ...verified,
-      read: (request, abort) => whileEnrolled(lifetime, abort, current => verified.read(request, current)),
+      read: (request, abort) => read(abort, current => verified.read(request, current)),
     } };
   });
   state.probe = task;

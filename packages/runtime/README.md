@@ -2,7 +2,7 @@
 
 Stateless, shared core for **Lucid** (Lucidity's personal agent): prompt assembly + the model-executor seam.
 Pure and side-effect-light, so it can be driven by the local daemon today and by the API / a desktop app
-later. Lucidity Commercial License (see `LICENSE`).
+later. MIT licensed. See [LICENSE](LICENSE).
 
 Prompt builders are pure; adapters own local model processes. Scheduling belongs to the host ([`@lucidity/daemon`](../../apps/daemon)).
 The runtime just turns data into prompts and runs them through an executor.

@@ -36,7 +36,7 @@ export function checkSource(version, directory = root) {
     repository,
     'Unexpected source repository.',
   );
-  assert.equal(source.license, 'SEE LICENSE IN LICENSE', 'Expected commercial package license.');
+  assert.equal(source.license, 'MIT', 'Expected MIT package license.');
   checkDaemonWorkspaceVersion(source.version, directory);
   return source;
 }

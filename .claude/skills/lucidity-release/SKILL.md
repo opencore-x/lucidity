@@ -11,10 +11,10 @@ that release. Mobile EAS builds only run when asked for in that message.
 
 ## Ground rules
 
-- Mac builds run on the Mac mini only. Stop heavy work below 10 GB free disk. The
-  iOS pilot and watch checks run there when mobile or shared source changed, so keep
-  other builds off it until Prerelease is green. The keyboard regression is not part
-  of the gate; Ankit runs `code-keyboard.yml` by hand about once a month.
+- Run native Prerelease checks on standard GitHub-hosted runners and keep the
+  Mac mini detached. Use the current
+  [runner policy](../../../docs/development-workflow.md#mac-runner-policy)
+  for local diagnostics and the manual keyboard regression.
 - Never squash. Feature PRs rebase-merge into `dev`; `main` only moves through
   `node scripts/prerelease/promote.mjs PR_NUMBER` after **Prerelease approval**
   passes for that exact candidate. A changed source, version or base needs a new run.
@@ -31,9 +31,9 @@ that release. Mobile EAS builds only run when asked for in that message.
    from `dev`, add the `chore: prepare ...` version commits, open the PR into
    `main` and wait for Prerelease. A hotfix branches from `main` and targets it.
    See [development workflow](../../../docs/development-workflow.md).
-2. **Promote** with `promote.mjs`. Then sync `main` back into `dev` with a PR.
-   The repo deletes merged head branches, so check `git ls-remote --heads origin main`
-   after the sync and recreate `main` at the sync PR's head SHA if it is gone.
+2. **Promote** with `promote.mjs`. Then sync `main` back into `dev` with a
+   reviewed PR or a fast-forward when possible, following the
+   [promotion workflow](../../../docs/development-workflow.md#promotion-commands-for-humans-and-ai-agents).
 3. **API** deploys itself from `main` (`api-deploy.yml`). Watch the run to green
    before step 4: the new daemon calls API routes the old API lacks.
    See [API deployment](../../../docs/api-deployment.md).
@@ -44,17 +44,20 @@ that release. Mobile EAS builds only run when asked for in that message.
 5. **Desktop installers.** The order is daemon archive, payload, installers,
    upload the archives, catalog, then publish. Details in [desktop distribution](../../../docs/desktop-distribution.md)
    and [daemon updates](../../../docs/daemon-updates.md#assemble-the-desktop-setup-payload).
-   - Build the managed daemon archive from the promoted commit (`npm run pack:npm -- --managed`),
-     then prepare the runtime on each target OS and build the setup payload with the
-     Node that will ship. Take each runtime `archiveUrl` from
-     `node scripts/daemon-archives/plan.mjs VERSION`. The Mac payload is signed on the Mac. Follow the
+   - Use the hosted workflows on the approved `main` commit in this order.
+     Run **Desktop managed daemon input**, then **Desktop runtime inputs**,
+     then **Desktop hosted signing** with approval in the `desktop-release`
+     environment. Use the
+     [hosted signing guide](../../../docs/desktop-distribution.md#hosted-mac-signing)
+     for workflow inputs, credentials and output receipts. Follow the
      [fresh Mac setup checks](../../../docs/desktop-distribution.md#test-a-fresh-mac-setup-before-publishing)
      for each architecture before packing and again on the packaged app.
      The managed archive is
      not the npm tarball and is never published to npm; the catalog's runtime archives
      are what clients download.
-   - Package each installer with `LUCIDITY_DAEMON_SETUP_PAYLOAD` set (the packager
-     refuses without it). Check the release ID ends in `-setup-<digest>`. The payload's
+   - For the unsigned Windows installer, follow the separate
+     [Windows tester runbook](../../../docs/desktop-distribution.md#opt-in-unsigned-windows-tester-channel).
+     Check that every installer release ID ends in `-setup-<digest>`. The payload's
      `apiUrl` must equal the desktop default (`https://api.lucidity.build` from
      0.5.2) or the app rejects it. Keep the bootstrap `feedUrl` on `api.lucidity.my`;
      new archive URLs are on `downloads.lucidity.build`, the payload and catalog must
@@ -71,12 +74,14 @@ that release. Mobile EAS builds only run when asked for in that message.
    - Once it is live, run `scripts/daemon-archives/cleanup.mjs PUBLIC_KEYS`, check the
      list, then add `--delete`. It keeps the newest four agent versions. Stop if the
      bucket is over 8 GB. See [direct downloads](../../../infra/daemon-updates/README.md#runtime-archives-on-r2).
-   - Only then publish. Create the GitHub release as a draft, upload the big files one
+   - Only then publish in `opencore-x/lucidity`. Create the GitHub release as a draft, upload the big files one
      at a time (a 500 MB asset can time out with a 408, retry it alone), verify size and
      digest, publish as Latest. Windows: versioned installer first, then replace
      `tester-win32-x64.yml` last, release stays a prerelease. The website and
      auto-update both follow those, so publishing earlier hands out installers whose
-     setup the catalog rejects.
+     setup the catalog rejects. The first source-repository release needs a
+     manual in-place install for clients on the historical feed. Keep unrelated
+     GitHub releases from taking the Mac Desktop Latest feed.
 6. **Mobile** uses the guarded scripts in the development workflow, never raw EAS.
 
 ## Done means checked
@@ -89,7 +94,7 @@ gh run list -w "Deploy API" -L 3                 # success on the main head SHA
 npm view @opencorelabs/lucidity version          # the new version
 curl -s https://api.lucidity.build/computer-releases/catalogs/internal.json \
   | python3 -c "import json,sys,base64;p=json.loads(base64.b64decode(json.load(sys.stdin)['payload']));print(p['sequence'],[c['id'] for c in p['clients']],[d['artifact']['version'] for d in p['daemons']])"
-gh release view desktop-vX.Y.Z -R opencore-x/lucidity-releases   # assets present, marked Latest
+gh release view desktop-vX.Y.Z -R opencore-x/lucidity            # assets present, marked Latest
 curl -s https://lucidity.build/ | grep -oE 'Lucidity-[A-Za-z]+-[0-9.]+-[a-z0-9-]+\.(dmg|exe)' | sort -u
 ```
 

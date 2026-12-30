@@ -9,7 +9,7 @@ import { uuidv7 } from 'uuidv7';
 import { RoomClient, type RoomClientEvent } from '@lucidity/shared/room-client';
 import { DesktopUpdates, desktopCompatibility } from './updates.js';
 import { DesktopAuth, type CredentialEncryption } from './auth.js';
-import type { ConnectionView, HostEvent } from './protocol.js';
+import type { ConnectionView, HostEvent, Requests } from './protocol.js';
 import type { WorkspaceIOCommand, DoctorRequest } from '@lucidity/shared';
 import { LocalWorkspaceReader } from './localWorkspace.js';
 import { LocalAttachments } from './localAttachments.js';
@@ -18,7 +18,9 @@ import { loadDeviceProfile, saveDeviceProfile } from './deviceProfile.js';
 import { DesktopHostReadEnrollment, type HostReadRegistration } from './hostReadEnrollment.js';
 import { HostReadCredentialFile } from './hostReadCredential.js';
 import { SupervisedHostReads } from './supervisedHostReads.js';
-import { DesktopHostWrites } from './hostWrites.js';
+import { DesktopHostWrites, KeptHostWrites } from './hostWrites.js';
+import { desktopPairedLan, pairedLanReadsAfter, type DesktopPairedLan } from './pairedLanDesktop.js';
+import { pairedLanHelper } from './pairedLanHelper.js';
 import { selectOfflineConversation, type OfflineStartup } from './offlineDiscovery.js';
 import { CodeReadRoutes, ControlDeviceProfileSchema, DEVICE_INSTALLATION_PROOF_HEADER, type ControlDeviceProfile,
   type CodeReadRequest } from '@lucidity/shared';
@@ -31,6 +33,10 @@ interface Options {
   release?: string;
   hostReadDirectory?: string;
   hostWriteDirectory?: string;
+  keepHostWrites?: boolean;
+  /** The Wi-Fi key helper. Absent, nothing enrolls, reads over the network or starts it. */
+  pairedLanHelper?: string;
+  pairedLanWrites?: boolean;
   encryption: CredentialEncryption;
   openBrowser(url: string): Promise<void>;
   approved?(): void;
@@ -58,7 +64,8 @@ export class DesktopConnection {
   });
   readonly auth: DesktopAuth;
   readonly devices: AccountDevicesClient;
-  readonly hostReads?: SupervisedHostReads;
+  readonly hostReads?: Pick<SupervisedHostReads, 'read'>;
+  readonly pairedLan?: DesktopPairedLan;
   private readonly hostEnrollment?: DesktopHostReadEnrollment;
   private hostRegistration?: HostReadRegistration;
   readonly hostWrites?: DesktopHostWrites;
@@ -84,26 +91,35 @@ export class DesktopConnection {
   constructor(private readonly options: Options) {
     this.devices = new AccountDevicesClient(options.apiUrl, () => this.auth.credential);
     this.auth = new DesktopAuth({ ...options, changed: () => this.synchronize() });
-    const { release, hostReadDirectory: directory, hostWriteDirectory } = options;
+    const { release, hostReadDirectory: directory, hostWriteDirectory, pairedLanHelper: helper } = options;
+    const view = () => {
+      const view = this.view;
+      return { ...view, signInRequired: view.signInRequired || this.updates?.signInRequired || this.signingOut };
+    };
+    const credential = () => this.closed ? undefined : this.auth.credential;
+    const kept = new KeptHostWrites(options.directory, options.encryption);
     if (release && hostWriteDirectory) {
       this.hostWrites = new DesktopHostWrites({ apiUrl: options.apiUrl, release, directory: hostWriteDirectory,
         current: () => ({
           view: { ...this.view, signInRequired: this.view.signInRequired || this.updates?.signInRequired || this.signingOut },
           credential: this.closed ? undefined : this.auth.credential,
         }),
-        localLink: () => this.local.deviceRosterLink(true) });
+        localLink: () => this.local.deviceRosterLink(true), kept: options.keepHostWrites ? kept : undefined });
     }
+    // With keeping off, anything an earlier start saved goes.
+    if (!this.hostWrites?.keeps) void kept.clear().catch(() => {});
     if (release && directory) {
       const store = new HostReadCredentialFile(options.directory, options.encryption);
-      const view = () => {
-        const view = this.view;
-        return { ...view, signInRequired: view.signInRequired || this.updates?.signInRequired || this.signingOut };
-      };
-      const credential = () => this.closed ? undefined : this.auth.credential;
       this.hostEnrollment = new DesktopHostReadEnrollment({ apiUrl: options.apiUrl, directory, release, store,
         current: () => ({ view: view(), credential: credential() }), localLink: () => this.local.deviceRosterLink(true) });
       this.hostReads = new SupervisedHostReads({ directory, store, release, routes: this.codeReadRoutes,
         view, credential, route: (read, signal) => this.readCode(read, signal), lifecycle: () => this.hostEnrollment!.signal });
+    }
+    if (release && helper) {
+      this.pairedLan = desktopPairedLan({ apiUrl: options.apiUrl, release, directory: options.directory,
+        encryption: options.encryption, helper: pairedLanHelper(helper), view, credential,
+        installationProof: () => this.installationProof, writes: options.pairedLanWrites });
+      this.hostReads = pairedLanReadsAfter(this.hostReads, this.pairedLan);
     }
   }
   get view(): ConnectionView {
@@ -125,6 +141,21 @@ export class DesktopConnection {
       message: auth.error ?? compatibility.message ?? this.message,
       newDevices: this.deviceList?.devices.filter(device => this.deviceList?.newDevices.includes(device.id)),
       localComputerId: this.localComputerId, directReadEvidence, device: { id: this.auth.deviceId, ...this.profile } };
+  }
+  async connectionHealth(input: Requests['connectionHealth']['input']): Promise<Requests['connectionHealth']['output']> {
+    if (!input?.accountId || !input.computerId) return null;
+    const client = this.client;
+    const current = () => {
+      const view = this.view;
+      return !!client && client === this.client && view.auth === 'signed-in' && !view.signInRequired &&
+        view.account?.id === input.accountId && view.connected && view.presence?.daemonConnected &&
+        view.presence.computer?.id === input.computerId;
+    };
+    if (!client || !current()) return null;
+    const reply = await client.request({ id: uuidv7(), kind: 'getConfig',
+      connectionHealth: { computerId: input.computerId, history: input.history === true } }, AbortSignal.timeout(5000));
+    return current() && reply.kind === 'config' && reply.connectionHealth?.computerId === input.computerId
+      ? reply.connectionHealth : null;
   }
   async start(): Promise<void> {
     if (this.closed) return;
@@ -155,6 +186,7 @@ export class DesktopConnection {
     this.hostRegistration = undefined;
     const cleared = this.hostEnrollment?.invalidate();
     await this.hostWrites?.invalidate();
+    this.pairedLan?.withdraw();
     this.codeReadRoutes.bind();
     this.client?.close(); this.updates?.close();
     try {
@@ -312,7 +344,19 @@ export class DesktopConnection {
     }, signal);
   }
 
-  close(): void { this.closed = true; this.hostEnrollment?.close(); this.hostWrites?.close(); this.codeReadRoutes.bind(); this.peer?.close(); clearTimeout(this.deviceTimer); this.auth.close(); this.client?.close(); this.updates?.close(); }
+  close(): Promise<void> | undefined {
+    this.closed = true;
+    this.hostEnrollment?.close();
+    const saved = this.hostWrites?.close();
+    this.pairedLan?.close();
+    this.codeReadRoutes.bind();
+    this.peer?.close();
+    clearTimeout(this.deviceTimer);
+    this.auth.close();
+    this.client?.close();
+    this.updates?.close();
+    return saved;
+  }
 
   private synchronize(): void {
     if (this.closed) return;
@@ -385,6 +429,7 @@ export class DesktopConnection {
     void this.hostEnrollment?.update(this.hostRegistration);
     void this.hostWrites?.update(this.hostRegistration);
     const connection = this.view;
+    this.pairedLan?.observeControl(connection);
     if (this.memoryComputerId && (connection.auth !== 'signed-in' || !connection.presence?.daemonConnected
       || connection.presence.computer?.id !== this.memoryComputerId)) {
       this.memoryComputerId = undefined;

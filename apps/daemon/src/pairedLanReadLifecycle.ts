@@ -1,7 +1,9 @@
 import { once } from 'node:events';
 import type { Duplex } from 'node:stream';
+import { PAIRED_LAN_CLOCK_SKEW_MS } from '@lucidity/shared/paired-lan-enrollment';
 import { isPairedLanAddress, samePairedLanScope } from '@lucidity/shared/paired-lan-reads';
 import { createPairedLanReadServer } from './pairedLanReadServer.js';
+import type { DirectGrant, DirectWriteDoor } from './room/directWriteDoor.js';
 import { ScopedComputerReads, type OfflineReadLease, type OfflineReadPeer } from './scopedReads.js';
 
 type Runtime = Omit<OfflineReadPeer, 'deviceId'> & { release: string };
@@ -28,12 +30,17 @@ export async function startPairedLanReads(options: {
     runtime(): Runtime | undefined;
     /** Lookup only independently authorized grants, including offline expiry and known revocation. */
     grant(fingerprint256: string): VerifiedPairedLanGrant | undefined;
+    /** The sends this certificate may make, if any. A read grant never implies one. */
+    write?(fingerprint256: string): DirectGrant | undefined;
   };
-  sources: Pick<ConstructorParameters<typeof ScopedComputerReads>[0], 'config' | 'history'>;
+  /** Present only while Wi-Fi sending is switched on. */
+  writes?: Pick<DirectWriteDoor, 'send' | 'receipt'>;
+  /** `conversations` is consulted only for a lease that covers every conversation. */
+  sources: Pick<ConstructorParameters<typeof ScopedComputerReads>[0], 'config' | 'history' | 'conversations'>;
   signal: AbortSignal;
   now?: () => number;
 }) {
-  const { identity, authority, signal, address, port, now } = options;
+  const { identity, authority, signal, address, port, now, writes } = options;
   if (!options.enabled || !identity || !authority || signal.aborted) return;
   const runtime = authority.runtime();
   if (!runtime || !runtime.accountId || !runtime.computerId || !runtime.release ||
@@ -50,9 +57,10 @@ export async function startPairedLanReads(options: {
     if (live && sameRuntime(initial, live)) return live;
     invalidated = true;
   };
-  const reads = new ScopedComputerReads({ ...options.sources, authority: current, now });
+  const reads = new ScopedComputerReads({ ...options.sources, authority: current, now, clockSkewMs: PAIRED_LAN_CLOCK_SKEW_MS });
   const server = createPairedLanReadServer({
     ...identity, reads, now, requireBinding: true,
+    writes: writes && authority.write && { door: writes, grant: fingerprint => authority.write!(fingerprint) },
     session(fingerprint256) {
       const live = current();
       if (!live) return;

@@ -38,7 +38,8 @@ import { PeopleService } from './peopleService.js';
 import { RepositoryRequestService } from './repositoryRequestService.js';
 import { NotesService, noteMethods } from './notesService.js';
 import { ComputerSettingsService, computerSettingsMethods } from './computerSettings.js';
-import { sameHostReadDirectory, sameHostWriteDirectory } from './sameHostReads.js';
+import { keepSameHostWrites, sameHostReadDirectory, sameHostWriteDirectory } from './sameHostReads.js';
+import { pairedLanHelperPath } from './pairedLanDesktop.js';
 import { applyWindowAppearance } from './appearance.js';
 import type { HostEvent } from './protocol.js';
 import { applicationMenu } from './menu.js';
@@ -52,6 +53,7 @@ import { LocalWorkspaceReader } from './localWorkspace.js';
 import { ComputerSetup } from './computerSetup.js';
 import { LocalPairing } from './localPairing.js';
 import { DesktopDaemonSetup } from './daemonSetup.js';
+import { GITHUB_CALLBACK_SCHEME, GitHubContributionsService } from './githubContributions.js';
 
 declare const __LUCIDITY_CODE_RELEASE_ID__: string | null;
 const packageName = app.isPackaged
@@ -88,6 +90,7 @@ let repositoryFolders: RepositoryFolders;
 let tasks: TaskService;
 let people: PeopleService;
 let chat: ChatService;
+let github: GitHubContributionsService;
 let repositoryRequests: RepositoryRequestService;
 let notes: NotesService;
 let computerSettings: ComputerSettingsService;
@@ -96,6 +99,7 @@ let computerSetup: ComputerSetup;
 let desktopUpdates: ReturnType<typeof startDesktopAppUpdates>;
 let restartForUpdate = false;
 let quitting = false;
+let closingServices = false;
 let closeRequested = false;
 let closeTimer: NodeJS.Timeout | undefined;
 let devRendererReady = false;
@@ -121,11 +125,16 @@ function bringToFront(steal = false) {
 // A lucidity-build:// link (the setup page's Open Lucidity Build button) only
 // brings the app forward. On Windows it arrives as a second instance.
 if (app.isPackaged) app.setAsDefaultProtocolClient(DESKTOP_LINK_SCHEME);
-app.on('open-url', (event) => {
+app.on('open-url', (event, url) => {
   event.preventDefault();
+  void github?.finishCallback(url);
   bringToFront(true);
 });
-app.on('second-instance', () => bringToFront());
+app.on('second-instance', (_event, argv) => {
+  const callback = argv.find(arg => arg.startsWith(`${GITHUB_CALLBACK_SCHEME}://github-connect?`));
+  if (callback) void github?.finishCallback(callback);
+  bringToFront();
+});
 const rendererMethods = new Set([
   'windowState',
   'commit',
@@ -277,7 +286,7 @@ async function createWindow() {
       reason: details.reason,
       exitCode: details.exitCode,
     });
-    if (quitting || !window || window.isDestroyed()) return;
+    if (closingServices || quitting || !window || window.isDestroyed()) return;
     clearTimeout(closeTimer);
     closeRequested = false;
     void dialog
@@ -392,6 +401,7 @@ app.whenReady().then(async () => {
         return connection.view;
       }
       if (method === 'signIn') return connection.signIn();
+      if (method === 'connectionHealth') return connection.connectionHealth(input as import('./protocol.js').Requests['connectionHealth']['input']);
       if (method === 'signOut') return connection.signOut();
       if (method === 'takeControl') return connection.takeControl();
       if (method === 'daemonSetupState') { await connection.refreshLocalComputer(); return daemonSetup.state(); }
@@ -584,6 +594,13 @@ app.whenReady().then(async () => {
       }
       if (method === 'openExternal')
         return openExternal((input as { url?: unknown })?.url);
+      if (method === 'githubConnection' || method === 'githubContributions' || method === 'githubConnect') {
+        const { accountId, refresh } = (input ?? {}) as { accountId?: unknown; refresh?: unknown };
+        if (typeof accountId !== 'string') throw Error('Sign in to use Contributions.');
+        if (method === 'githubConnection') return github.connection(accountId);
+        if (method === 'githubContributions') return github.contributions(accountId, refresh === true);
+        return github.connect(accountId);
+      }
       if (typeof method === 'string' && taskMethods.has(method)) return tasks.call(method, input);
       if (method === 'webhookAutomations') return readWebhookRows(
         API_URL, () => {
@@ -638,6 +655,9 @@ app.whenReady().then(async () => {
       // Off by default. Installed Keychain, startup and update checks are still required before enabling it.
       hostReadDirectory: sameHostReadDirectory(process.env, process.platform, homedir()),
       hostWriteDirectory: sameHostWriteDirectory(process.env, process.platform, homedir()),
+      keepHostWrites: keepSameHostWrites(process.env),
+      pairedLanHelper: pairedLanHelperPath(process.env, process.platform, process.resourcesPath),
+      pairedLanWrites: process.env.LUCIDITY_DESKTOP_PAIRED_LAN_WRITES === '1',
       apiUrl: API_URL,
       webUrl: (!app.isPackaged && process.env.LUCIDITY_CODE_WEB) || PAIRING_WEB_ORIGIN,
       name: `Lucidity Build on ${hostname()}`.slice(0, 120),
@@ -692,6 +712,20 @@ app.whenReady().then(async () => {
         return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
       },
     });
+    github = new GitHubContributionsService({
+      apiUrl: API_URL,
+      session: () => {
+        const accountId = connection.view.account?.id, credential = connection.auth.credential;
+        return connection.view.auth === 'signed-in' && accountId && credential ? { accountId, credential } : undefined;
+      },
+      openBrowser: async url => {
+        if (app.isPackaged && !app.isDefaultProtocolClient(GITHUB_CALLBACK_SCHEME) &&
+            !app.setAsDefaultProtocolClient(GITHUB_CALLBACK_SCHEME))
+          throw Error('Lucidity could not register the GitHub browser return.');
+        await openExternal(url);
+      },
+      changed: (accountId, error) => broadcast({ type: 'githubConnectionChanged', accountId, error }),
+    });
     await connection.start();
     repositoryRequests = new RepositoryRequestService({
       apiUrl: API_URL,
@@ -739,13 +773,14 @@ function cancelClose() {
   closeRequested = false;
   restartForUpdate = false;
 }
-function closeServices() {
+async function closeServices() {
   workbench?.close();
   automationChat?.close();
-  connection?.close();
+  await connection?.close();
 }
-app.once('will-quit', () => { if (restartForUpdate) closeServices(); });
+app.once('will-quit', () => { if (restartForUpdate) void closeServices(); });
 function finishClose() {
+  if (closingServices || quitting) return;
   clearTimeout(closeTimer);
   if (restartForUpdate) {
     if (desktopUpdates?.status.kind !== 'ready' && desktopUpdates?.status.kind !== 'install-failed') { cancelClose(); return; }
@@ -753,12 +788,15 @@ function finishClose() {
     desktopUpdates.install();
     return;
   }
-  quitting = true;
-  closeServices();
-  app.quit();
+  closingServices = true;
+  closeRequested = true;
+  void closeServices().catch(() => diagnostic('close-service-error')).finally(() => {
+    quitting = true;
+    app.quit();
+  });
 }
 function requestClose(installUpdate = false) {
-  if (closeRequested) return;
+  if (closeRequested || closingServices) return;
   closeRequested = true;
   restartForUpdate = installUpdate;
   if (!window || window.isDestroyed()) {

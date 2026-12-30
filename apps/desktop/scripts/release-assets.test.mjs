@@ -162,7 +162,7 @@ test('tester assembly isolates public assets and cannot enter the stable assembl
   assert.equal(windows.tag, 'windows-tester');
   assert.equal(manifest.tag, 'windows-tester');
   assert.equal(manifest.prerelease, true);
-  assert.equal(manifest.url, 'https://github.com/opencore-x/lucidity-releases/releases/download/windows-tester/Lucidity-Build-1.2.3-windows-x64.exe');
+  assert.equal(manifest.url, 'https://github.com/opencore-x/lucidity/releases/download/windows-tester/Lucidity-Build-1.2.3-windows-x64.exe');
   assert.equal(manifest.assets.length, 3);
   assert.equal((await readdir(f.output)).length, 5);
   assert.ok(manifest.assets.every(f => !f.name.startsWith('stable-')));

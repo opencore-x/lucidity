@@ -22,9 +22,14 @@ import('./renderer/QueuedMessages').then(({ QueuedMessages }) => {
     'Review the updated onboarding flow at narrow widths.', 'Run the desktop queue tests.'];
   window.moves = [];
   window.queueActions = [];
-  window.renderQueue = (order = [1, 2, 3], mixed = false, linkedReply = false, notice = false) => {
+  window.renderQueue = (order = [1, 2, 3], mixed = false, linkedReply = false, notice = false, scheduled = false) => {
     const queue = order.map((n, queuePosition) => ({ id: '01900000-0000-7000-8000-' + String(n).padStart(12, '0'),
       text: items[n-1] ?? 'Follow-up ' + n, queuePosition, imageCount: n === 2 ? 2 : undefined }));
+    if (scheduled) {
+      queue[0].text = 'Review the overnight dependency updates.';
+      queue[0].separateTurn = 'scheduled-task';
+      queue[1].imageCount = 0;
+    }
     if (mixed) {
       const continuationOf = '01900000-0000-7000-8000-000000000099';
       queue[0].text = notice ? 'Another agent replied: "Review", request ' + continuationOf + '.' : 'Merge the review once it passes.';
@@ -190,7 +195,7 @@ try {
     await until(() => evaluate('rows().length === 1 && rows()[0].querySelector(".queue-grip").disabled'));
     await evaluate('renderQueue([1], false, false); void 0');
     await evaluate('renderQueue([1,2], false, true); queueActions.length = 0; void 0');
-    await until(() => evaluate('document.querySelector(".queue-steering-notice")?.textContent.includes("linked reply")'));
+    await until(() => evaluate('document.querySelector(".queue-steering-notice")?.textContent.includes("runs after it")'));
     assert.ok(await evaluate(`rows().every(row => row.querySelector('[aria-label="Send to current turn"]').disabled &&
       !row.querySelector('[aria-label="Remove queued message"]').disabled)`));
     await shot(width + '-linked-reply');
@@ -203,6 +208,21 @@ try {
     await shot(width + '-ordinary-turn');
     await evaluate(`rows()[0].querySelector('[aria-label="Send to current turn"]').click(); void 0`);
     assert.deepEqual(await evaluate('queueActions'), [['steerQueued', '01900000-0000-7000-8000-000000000001']]);
+    await evaluate('renderQueue([1,2], false, false, false, true); document.activeElement.blur(); void 0');
+    await until(() => evaluate('rows()[0].textContent.includes("overnight dependency")'));
+    await mouse('mouseMoved', 5, 5);
+    const scheduledBounds = await evaluate('rows().map(row => { const { top, height } = row.getBoundingClientRect(); return { top, height }; })');
+    await mouse('mouseMoved', 60, scheduledBounds[0].top + 10);
+    await shot(width + '-scheduled');
+    assert.equal(await evaluate('rows()[0].querySelector(".queue-message-note").textContent'), 'Scheduled task · runs on its own');
+    assert.deepEqual(await evaluate('[...rows()[0].querySelectorAll("button")].map(b => [b.ariaLabel, b.disabled])'),
+      [['Remove queued message', false], ['Reorder queued message', false]]);
+    assert.deepEqual(await evaluate('rows().map(row => { const { top, height } = row.getBoundingClientRect(); return { top, height }; })'),
+      scheduledBounds, 'revealing the remaining controls keeps both rows in place');
+    assert.ok(await evaluate(`rows()[0].querySelector('.queue-message-content').getBoundingClientRect().right
+      <= rows()[0].querySelector('.queue-actions').getBoundingClientRect().left`),
+    'the status and prompt stay clear of the remaining controls');
+    await checkGripPosition();
     console.log(width, 'passed', hits);
   }
 } finally {

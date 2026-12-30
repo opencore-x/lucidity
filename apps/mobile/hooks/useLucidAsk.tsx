@@ -1,4 +1,4 @@
-import { withAttachment, withDecisions, type ChatAttachment, type DecisionSet, type ProviderFailure } from '@lucidity/shared';
+import { withAttachment, withDecisions, type ChatAttachment, type DecisionSet, type ProviderFailure, type SeparateTurnReason } from '@lucidity/shared';
 import type { RetryNotice } from '@/lib/retryStatus';
 import { hasSavedReplyOutcome, hasTurnBody, needsReplyRecovery, restoreCachedTurn, settleReplyRecovery } from '@/lib/turnRecovery';
 import { applyTurnTiming } from '@lucidity/shared';
@@ -40,7 +40,9 @@ import {
   type ProviderSwitchFields,
 } from '@/lib/roomClient';
 import { getDeviceId } from '@/lib/deviceId';
-import { installedMobileLanOwner } from '../modules/paired-lan';
+import { installedMobileLanOwner, installedMobileLanWriteOwner } from '../modules/paired-lan';
+import { mobileLanWrites } from '@/lib/mobileLanWrites';
+import { bindVerifiedCodeWrites } from '@/lib/savedCodeDelivery';
 import { usePairedLanEnrollment } from './usePairedLanEnrollment';
 import { useReadsOnLanOnly } from './useReadsOnLanOnly';
 import { getDeviceInstallationProof } from '@/lib/deviceInstallationProof';
@@ -144,6 +146,7 @@ export interface AskMessage {
   waiting?: boolean;
   /** The turn only waits on a background job: what that means for this reply or queued message. */
   jobWait?: string;
+  separateTurn?: SeparateTurnReason;
   /** Keep an idle submission in chat while delivery and startup are pending. */
   submittedWhileIdle?: boolean;
   /** The room request id backing a streaming turn, so the stop button can cancel it. */
@@ -432,6 +435,8 @@ function useLucidAskState() {
       // re-dial the socket every time it changed identity.
       onChatEvent: (e) => chatSinkRef.current?.(e),
     });
+    const writeOwner = installedMobileLanWriteOwner();
+    const unbindWrites = writeOwner && bindVerifiedCodeWrites(client, mobileLanWrites(writeOwner, scope => client.pairedCodeWriteState(scope)));
     // An account switch may recreate the client after a rename, without reloading the provider.
     client.setDeviceProfile(currentControlDevice());
     client.activity(AppState.currentState === 'active' ? 'foreground' : 'background');
@@ -441,6 +446,7 @@ function useLucidAskState() {
     setSharedRoomClient(client);
     void client.connect();
     return () => {
+      unbindWrites?.();
       setSharedRoomClient(null);
       if (clientRef.current === client) clientRef.current = null;
       client.close();
@@ -703,6 +709,7 @@ function useLucidAskState() {
             paused: held?.paused,
             waiting: held?.waiting,
             jobWait: held?.jobWait,
+            separateTurn: held?.separateTurn,
             lastSeq: seq ?? m.lastSeq,
           }));
         },

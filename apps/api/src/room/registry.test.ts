@@ -23,6 +23,18 @@ const delta = (rid: string, text: string, seq: number) => JSON.stringify({ type:
 const done = (rid: string, text: string, seq: number) => JSON.stringify({ type: 'done', requestId: rid, text, seq });
 const parse = (d: string | ArrayBuffer | Uint8Array) => JSON.parse(d as string) as Record<string, unknown>;
 
+test('daemon queue restrictions pass through live and replayed frames verbatim', () => {
+  const registry = new RoomRegistry();
+  const phone = fakeSocket(), reconnect = fakeSocket();
+  registry.join('user', 'daemon', fakeSocket());
+  registry.join('user', 'phone', phone);
+  const frame = JSON.stringify({ type: 'queue_state', requestId: 'queued-task', state: 'queued', seq: 2, separateTurn: 'scheduled-task' });
+  assert.equal(registry.forward('user', 'daemon', frame), true);
+  assert.equal(phone.sent.at(-1), frame);
+  registry.replayTo('user', reconnect);
+  assert.deepEqual(reconnect.sent, [frame]);
+});
+
 test('control device names follow verified ownership, reconnects and account isolation', () => {
   const reg = new RoomRegistry();
   const mac = fakeSocket(), phone = fakeSocket(), reconnected = fakeSocket(), other = fakeSocket();

@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { uuidv7 } from 'uuidv7';
 import { HarnessRequestSchema, type WorkerWorkspace, type CodeRequest } from '@lucidity/shared';
-import { encodeSession } from '@lucidity/runtime';
+import { ClaudeAgentExecutor, CodexExecutor, CodexRpcError, encodeSession } from '@lucidity/runtime';
+import { AgentControls, STEER_UNAVAILABLE } from '../agentControls.js';
+import { dispatchRequest, type DispatchDeps } from '../room/client.js';
 import { ExchangeGuard } from './exchangeGuard.js';
 import { AgentMessages, REPORT_FOOTER, asksForReportShape } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
@@ -41,6 +43,9 @@ function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMes
   admission.resume();
   const calls: CodeRequest[] = [];
   const steered: { targetId: string; prompt: string }[] = [];
+  let linkedProvider: AgentControls['steer'] | undefined;
+  const steerLinkedReply: AgentControls['steer'] = (id, prompt, images, controlId) =>
+    service.steerLinkedReply(id, prompt, text => linkedProvider!(id, text, images, controlId));
   const queues: DurableTurnQueue[] = [];
   let account = 'owner', allowInPlace = true, blockContinuation = false;
   let settings = { provider: 'claude' as const, model: 'opus', effort: 'high',
@@ -54,6 +59,7 @@ function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMes
   };
   const recall = new ConversationRecall(logs.runtime, registry, () => ({ apiUrl: 'https://fixture.invalid', apiKey: account }));
   let queue: DurableTurnQueue;
+  let lanes: LaneQueue;
   const service = new AgentMessages({ ...exchangeOptions, routing, store: logs.runtime, workspaces: registry, account: () => recall.binding(),
     identity: () => identity(),
     executionSettings: (_target, initial) => ({ ...settings, provider: initial?.provider ?? settings.provider,
@@ -73,8 +79,10 @@ function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMes
       queue.enqueue(HarnessRequestSchema.parse(request) as Extract<ReturnType<typeof HarnessRequestSchema.parse>, { kind: 'code' }>);
     } });
   const start = () => {
-    queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes: new LaneQueue(), admission, codeOrigin,
+    lanes = new LaneQueue();
+    queue = new DurableTurnQueue({ dir: logs.queueDirectory(), logs, lanes, admission, codeOrigin,
       sendRaw: () => {}, skipStoppedCode: request => !!service.skipStoppedExecution(request),
+      ...(linkedProvider ? { steerLinkedReply } : {}),
       steer: async (targetId, prompt) => { steered.push({ targetId, prompt }); }, execute: async request => {
         assert.equal(request.kind, 'code');
         const prepared = await service.prepareExecution(request as CodeRequest);
@@ -97,6 +105,7 @@ function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMes
     queue: () => queue, allowlistReads: () => allowlistReads,
     blockContinuation: (value: boolean) => { blockContinuation = value; },
     setExecute: (handler: typeof execute) => { execute = handler; },
+    setLinkedProvider: (steer: AgentControls['steer']) => { queue.stop(); linkedProvider = steer; start(); return steerLinkedReply; },
     linkCompletions: (notify: Parameters<AgentMessages['startCompletions']>[0]) => {
       registry.linkAgentCompletions(service.completions.bind(service));
       const off = service.startCompletions(notify);
@@ -107,7 +116,7 @@ function fixture(t: TestContext, routing?: ConstructorParameters<typeof AgentMes
     setDiscovery: (value: typeof discover) => { discover = value; },
     setIdentity: (value: typeof identity) => { identity = value; },
     setModel: (model: string) => { settings = { ...settings, model }; },
-    stop: () => queue.stop(), setAccount: (value: string) => { account = value; },
+    stop: () => queue.stop(), drain: () => lanes.drain(), setAccount: (value: string) => { account = value; },
     disableInPlace: () => { allowInPlace = false; } };
 }
 
@@ -1269,6 +1278,286 @@ test('only the initiating coordinator can close a successful exchange after revi
   assert.equal(notices.length, 1);
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((accept, refuse) => { resolve = accept; reject = refuse; });
+  return { promise, resolve, reject };
+}
+
+type ClaudeQuery = NonNullable<NonNullable<ConstructorParameters<typeof ClaudeAgentExecutor>[0]>['query']>;
+
+function steeringProvider(provider: 'claude' | 'codex') {
+  const stopped = deferred<void>();
+  const received = deferred<string>();
+  const acknowledgement = deferred<void>();
+  const finish = () => { acknowledgement.resolve(); stopped.resolve(); };
+  if (provider === 'claude') {
+    const query = ((input: Parameters<ClaudeQuery>[0]) => {
+      const prompts = (input.prompt as AsyncIterable<{ message: { content: { type: string; text: string }[] } }>)[Symbol.asyncIterator]();
+      return Object.assign((async function* () {
+        await prompts.next();
+        yield { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Working' } } };
+        const correction = await prompts.next();
+        if (!correction.done) {
+          received.resolve(correction.value.message.content.find(part => part.type === 'text')!.text);
+          await acknowledgement.promise;
+          yield correction.value;
+        }
+        await stopped.promise;
+        yield { type: 'result', subtype: 'success', result: 'Finished', session_id: 'fixture', total_cost_usd: 0 };
+      })(), { close: finish,
+        accountInfo: async () => ({ apiProvider: 'firstParty', tokenSource: 'claude.ai', apiKeySource: 'none' }) });
+    }) as unknown as ClaudeQuery;
+    return { executor: new ClaudeAgentExecutor({ query }), received: received.promise, acknowledge: acknowledgement.resolve, finish };
+  }
+  const threadId = 'fixture-thread', turnId = 'fixture-turn';
+  const executor = new CodexExecutor({ connect: () => ({
+    events: (async function* () {
+      yield { method: 'item/agentMessage/delta', params: { threadId, turnId, delta: 'Working' } };
+      await stopped.promise;
+      yield { method: 'item/completed', params: { threadId, turnId, item: {
+        type: 'agentMessage', phase: 'final_answer', text: 'Finished',
+      } } };
+      yield { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } };
+    })(),
+    async request<T>(method: string, params: unknown): Promise<T> {
+      switch (method) {
+        case 'initialize': return {} as T;
+        case 'account/read': return { account: { type: 'chatgpt' } } as T;
+        case 'config/read': return { config: {} } as T;
+        case 'thread/start': return { thread: { id: threadId } } as T;
+        case 'turn/start': return { turn: { id: turnId } } as T;
+        case 'turn/steer': {
+          const request = params as { expectedTurnId: string; input: { text: string }[] };
+          assert.equal(request.expectedTurnId, turnId);
+          received.resolve(request.input[0]!.text);
+          await acknowledgement.promise;
+          return {} as T;
+        }
+        default: throw Error(`Unexpected provider request ${method}`);
+      }
+    },
+    respond() {},
+    close: finish,
+  }) });
+  return { executor, received: received.promise, acknowledge: acknowledgement.resolve, finish };
+}
+
+for (const provider of ['claude', 'codex'] as const) {
+  for (const kind of ['direct', 'queued'] as const) {
+    test(`${provider} ${kind} human steering releases only the running linked reply`, { timeout: 20_000 }, async t => {
+      let clock = 0;
+      const f = fixture(t, undefined, undefined, { budgetMs: 60_000, clock: () => clock });
+      const runtime = f.logs.runtime;
+      const fake = steeringProvider(provider);
+      const controls = new AgentControls([fake.executor]);
+      const steerLinkedReply = f.setLinkedProvider((id, text, images, controlId) =>
+        controls.steer(id, text, images, controlId));
+      const ready = deferred<{ id: string; signal?: AbortSignal; approval: () => void }>();
+      f.setExecute(async request => {
+        if (!request.agentContinuationOf) {
+          f.logs.append(request.id, { type: 'done', text: 'Worker result', sessionId: 'fixture' });
+          return;
+        }
+        const execution = f.service.startExecution(request);
+        try {
+          for await (const event of fake.executor.runStream({ requestId: request.id, userPrompt: request.prompt, signal: execution.signal })) {
+            if (event.type === 'delta') ready.resolve({ id: request.id, signal: execution.signal, approval: execution.approval });
+          }
+        } catch (error) {
+          ready.reject(error);
+          throw error;
+        } finally {
+          execution.finish();
+        }
+        f.logs.append(request.id, { type: 'done', text: 'Finished', sessionId: 'fixture' });
+      });
+      let unlink = f.linkCompletions(() => {});
+      try {
+        await f.service.command(f.send);
+        const reply = await ready.promise;
+        unlink(); // Keep other exchanges queued for assertion without starting another fixture provider turn.
+        assert.equal(f.logs.read(reply.id).frames.find(frame => frame.type === 'queue_state' && frame.state === 'running')?.steeringBlocked, undefined);
+
+        const queued = personTurn(f, 'Please act on this new request.');
+        const frames: unknown[] = [];
+        const deps: DispatchDeps = {
+          harness: {} as DispatchDeps['harness'],
+          askContext: async () => assert.fail('Steering cannot start a chat request'),
+          briefingContext: async () => assert.fail('Steering cannot start a briefing'),
+          send: frame => frames.push(frame), sendRaw: frame => frames.push(frame),
+          turnLogs: f.logs, turnQueue: f.queue(), workspaces: f.registry, controls, steerLinkedReply,
+        };
+        const instruction = kind === 'direct'
+          ? { kind: 'steer', targetId: reply.id, prompt: queued.prompt }
+          : { kind: 'queue-control', action: 'steer', targetId: queued.id, activeId: reply.id };
+        const send = async (senderKind: 'human' | 'agent') => {
+          await dispatchRequest(JSON.stringify({ id: uuidv7(), senderKind, ...instruction }), deps);
+          return frames.at(-1) as { accepted: boolean; message?: string };
+        };
+        if (kind === 'queued') f.queue().enqueue({ ...queued, afterRequestId: reply.id });
+
+        assert.equal((await send('agent')).accepted, false);
+        const followUp = (targetId = f.send.targetId, requestId = uuidv7()) =>
+          f.service.command({ ...f.send, requestId, targetId, message: 'Follow up on that work.' });
+        await assert.rejects(followUp(f.ids[2]), /only be followed up/);
+        await followUp();
+        await assert.rejects(followUp(), /one follow-up/);
+
+        const guard = new ExchangeGuard(runtime, 60_000, () => clock);
+        const stoppedForApproval = provider === 'claude' && kind === 'direct';
+        if (stoppedForApproval) reply.approval();
+        clock = 600;
+        const human = send('human');
+        const providerText = await fake.received;
+        // Codex answers the steer itself. Claude repeats the message only once it is free, which can be
+        // minutes into a long command, so handing it to the running turn has to be enough.
+        if (provider === 'codex') {
+          await assert.rejects(followUp(f.ids[2]), /only be followed up/, 'delivery without acknowledgement carries no permission');
+          fake.acknowledge();
+        }
+        assert.equal((await human).accepted, true);
+        fake.acknowledge();
+        assert.match(providerText, /request from the person.*automatic exchange limits no longer apply/);
+        assert.ok(providerText.endsWith(queued.prompt));
+        if (kind === 'queued') assert.equal(runtime.terminal(queued.id)?.queueAction, 'steer');
+        const saved = (await f.registry.command({ action: 'history', repoId: queued.repoId, checkout: true })).runs!
+          .find(run => run.requestId === reply.id)!;
+        assert.deepEqual(saved.steering?.map(item => item.prompt), [queued.prompt]);
+
+        clock = 80_000;
+        const newExchange = uuidv7();
+        await followUp(f.ids[2], newExchange);
+        await followUp(f.ids[2]);
+        const completed = await f.service.command({ action: 'finish-exchange', sourceId: f.ids[0], reason: 'completed' });
+        assert.equal((completed.exchange as { stop: string }).stop, stoppedForApproval ? 'approval' : 'completed');
+        assert.equal(reply.signal?.aborted, false);
+        if (provider === 'codex' && kind === 'queued') {
+          const reopened = new RuntimeStore(join(f.root, 'logs', 'runtime.sqlite'));
+          try {
+            const restarted = new AgentMessages({ store: reopened, workspaces: f.registry, account: () => 'owner',
+              allowInPlace: () => true, enqueue: () => assert.fail('A restart must not start work from a steer receipt') });
+            await assert.rejects(restarted.steerLinkedReply(reply.id, queued.prompt, async () => assert.fail()), { message: STEER_UNAVAILABLE });
+            assert.equal(reopened.terminal(queued.id)?.queueAction, 'steer', 'accepted input stays settled across restart');
+          } finally { reopened.close(); }
+        }
+        assert.equal(guard.status(f.send.requestId).remainingMs, 59_400);
+        fake.finish();
+        await until(() => runtime.status(reply.id).terminated);
+        assert.equal(guard.status(f.send.requestId).remainingMs, 59_400, 'finishing does not charge the budget again');
+        assert.ok(!f.calls.some(request => request.id === queued.id));
+        await assert.rejects(steerLinkedReply(reply.id, queued.prompt), { message: STEER_UNAVAILABLE });
+        if (provider === 'claude' && kind === 'queued') {
+          const checked = deferred<void>();
+          f.setExecute(async request => {
+            if (request.agentContinuationOf === newExchange) {
+              const next = f.service.startExecution(request);
+              try {
+                await assert.rejects(followUp(f.ids[1]), /only be followed up/);
+                checked.resolve();
+              } catch (error) { checked.reject(error); }
+              finally { next.finish(); }
+            }
+            f.logs.append(request.id, { type: 'done', text: 'Next result', sessionId: 'fixture' });
+          });
+          unlink = f.linkCompletions(() => {});
+          await checked.promise;
+        }
+      } finally {
+        unlink();
+        fake.finish();
+        f.stop();
+        await f.drain();
+        await fake.executor.dispose();
+      }
+    });
+  }
+}
+
+for (const outcome of ['accepted before deadline', 'accepted after deadline', 'refused', 'unknown'] as const) {
+  test(`queued human steer at the exchange deadline: ${outcome}`, { timeout: 20_000 }, async t => {
+    let clock = 0;
+    const f = fixture(t, undefined, undefined, { budgetMs: 1000, clock: () => clock });
+    const providerReply = deferred<void>();
+    const providerStarted = deferred<void>();
+    const linked = deferred<{ id: string; signal: AbortSignal }>();
+    const stopLinked = deferred<void>();
+    const linkedEnded = deferred<void>();
+    f.setLinkedProvider(async () => {
+      providerStarted.resolve();
+      await providerReply.promise;
+    });
+    f.setExecute(async request => {
+      if (!request.agentContinuationOf) {
+        f.logs.append(request.id, { type: 'done', text: 'Result', sessionId: 'fixture' });
+        return;
+      }
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const run = f.service.startExecution(request);
+      run.signal!.addEventListener('abort', () => stopLinked.resolve(), { once: true });
+      linked.resolve({ id: request.id, signal: run.signal! });
+      try {
+        await stopLinked.promise;
+        const failure = f.service.budgetFailure(run.signal);
+        f.logs.append(request.id, failure
+          ? { type: 'error', code: 'agent_exchange_budget', message: failure }
+          : { type: 'done', text: 'Done' });
+      } finally {
+        run.finish();
+        t.mock.timers.reset();
+        linkedEnded.resolve();
+      }
+    });
+    f.linkCompletions(() => {});
+    await f.service.command(f.send);
+    const reply = await linked.promise;
+    try {
+      await f.queue().control(reply.id, 'pause');
+      const queued = { ...personTurn(f, 'Keep this request'), afterRequestId: reply.id };
+      f.queue().enqueue(queued);
+      const steering = f.queue().control(queued.id, 'steer', reply.id, true);
+      const receipt = steering.then(() => undefined, error => error as Error);
+      await providerStarted.promise;
+
+      if (outcome === 'accepted before deadline') {
+        clock = 400;
+        providerReply.resolve();
+        assert.equal(await receipt, undefined);
+        clock = 1000;
+        t.mock.timers.tick(1000);
+        assert.equal(reply.signal.aborted, false, 'acceptance releases the abort timer');
+        stopLinked.resolve();
+        await linkedEnded.promise;
+      } else {
+        clock = 1000;
+        t.mock.timers.tick(1000);
+        await linkedEnded.promise;
+        assert.equal(reply.signal.aborted, true, 'a pending provider response does not extend the exchange');
+        if (outcome === 'accepted after deadline') providerReply.resolve();
+        else if (outcome === 'refused') providerReply.reject(new Error(STEER_UNAVAILABLE));
+        else providerReply.reject(new CodexRpcError('Timed out', 'turn/steer', 'timeout'));
+      }
+
+      if (outcome.startsWith('accepted')) {
+        assert.equal(await receipt, undefined);
+        assert.equal(f.logs.runtime.terminal(queued.id)?.queueAction, 'steer');
+      } else {
+        assert.match((await receipt)?.message ?? '', outcome === 'refused' ? /still queued/ : /held for review/);
+        const waiting = f.queue().waitingIn(queued).requests.find(item => item.request.id === queued.id);
+        assert.equal(waiting?.state, outcome === 'refused' ? 'queued' : 'held');
+      }
+      await f.queue().control(reply.id, 'resume');
+      if (outcome === 'refused') await until(() => f.logs.runtime.status(queued.id).terminated);
+      assert.equal(f.calls.filter(request => request.id === queued.id).length, outcome === 'refused' ? 1 : 0);
+    } finally {
+      stopLinked.resolve();
+      providerReply.resolve();
+      await linkedEnded.promise;
+    }
+  });
+}
+
 test('a worker can preserve a successful partial result while stopping for approval', async t => {
   const f = fixture(t);
   f.linkCompletions(() => {});
@@ -1858,12 +2147,17 @@ test('an assignment moves an idle Worker to the sending Orchestrator, with its p
   const old = await send(main);
   assert.ok(!('assigned' in old));
   await idle();
-  await send(other.targetId);
-  assert.equal(parent(), undefined, 'a question does not move it');
-  await idle();
-  assert.equal((await send(other.targetId, { assign: true, steer: true })).assigned, false, 'a steer does not move it');
+  const refuse = async (sourceId: string, extra: Record<string, unknown>, reason: RegExp) => {
+    const requestId = uuidv7();
+    await assert.rejects(send(sourceId, { ...extra, requestId }), reason);
+    assert.equal(store.command(requestId), undefined);
+    assert.equal(store.get('queue', requestId), undefined);
+    assert.equal(store.get('agent-exchange-policy', requestId), undefined);
+    assert.equal(f.steered.length, 0);
+  };
+  await refuse(other.targetId, {}, /belongs to Main checkout/);
+  await refuse(other.targetId, { assign: true, steer: true }, /belongs to Main checkout/);
   assert.equal(parent(), undefined);
-  await idle();
 
   const requestId = uuidv7();
   const moved = await send(other.targetId, { assign: true, requestId });
@@ -1901,11 +2195,16 @@ test('an assignment moves an idle Worker to the sending Orchestrator, with its p
   await send(other.targetId, { assign: true, requestId: running });
   await until(() => controllers.has(running));
   const listed = async (sourceId: string) => ((await f.service.command({ action: 'list', sourceId, repoId, query: worker.workerId }))
-    .agents as { activeDelegatedTurnId?: string; titleVersion: string }[])[0]!;
+    .agents as { activeDelegatedTurnId?: string; titleVersion: string; parent: { agentId: string; workerId: string } }[])[0]!;
   assert.equal((await listed(other.targetId)).activeDelegatedTurnId, running);
   assert.equal((await listed(main)).activeDelegatedTurnId, undefined);
-  assert.equal((await send(main, { assign: true })).assigned, false, 'a running Worker does not move');
+  assert.equal((await listed(main)).parent.agentId, other.targetId);
+  assert.equal((await listed(main)).parent.workerId, other.workerId);
+  await refuse(main, { assign: true }, /current and queued turns/);
+  await refuse(main, { steer: true }, /belongs to/);
   assert.equal(parent(), other.workerId);
+  assert.equal((await send(other.targetId, { steer: true })).steeredInto, running);
+  assert.equal(f.steered.length, 1);
   const { titleVersion } = await listed(other.targetId);
   const oldToken = await caller(main), newToken = await caller(other.targetId, other.workerId);
   const rename = (sourceId: string, turnToken: string) => f.service.command({ action: 'rename-worker', sourceId, repoId,
@@ -1919,24 +2218,64 @@ test('an assignment moves an idle Worker to the sending Orchestrator, with its p
   release();
 });
 
+test('competing transfers admit just one assignment and publish just one parent', async t => {
+  const f = fixture(t);
+  const { runtime: store } = f.logs;
+  const repoId = f.repos[0]!.id;
+  const worker = freshTarget(f);
+  const candidates = [freshTarget(f), freshTarget(f)];
+  for (const candidate of candidates) f.registry.orchestration.assign({ repoId, workerId: candidate.workerId }, false);
+  f.registry.orchestration.assign({ repoId, workerId: worker.workerId }, false, { revision: '0' });
+  const parent = () => f.registry.orchestration.view({ repoId, workerId: worker.workerId }).parentWorkerId;
+  const observed: (string | undefined)[] = [];
+  t.after(f.registry.subscribe(() => observed.push(parent())));
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.after(release);
+  f.setExecute(async request => {
+    await held;
+    f.logs.append(request.id, { type: 'done', text: 'Done' });
+  });
+  const jobs = candidates.map(candidate => ({ ...f.send, sourceId: candidate.targetId,
+    targetId: worker.targetId, assign: true, requestId: uuidv7() }));
+  const results = await Promise.allSettled(jobs.map(job => f.service.command(job)));
+  const winner = results.findIndex(result => result.status === 'fulfilled');
+  assert.notEqual(winner, -1);
+  assert.equal(parent(), candidates[winner]!.workerId);
+  assert.equal(observed.filter(id => id !== undefined).length, 1);
+  const loser = results[1 - winner]!;
+  assert.equal(loser.status, 'rejected');
+  assert.match(String(loser.reason), /current and queued turns/);
+  assert.equal(store.command(jobs[1 - winner]!.requestId), undefined);
+  assert.ok(store.command(jobs[winner]!.requestId));
+  release();
+  await until(() => !store.unfinished(worker.conversationId));
+});
+
 test('a follow-up from a linked reply turn cannot take a Worker over', async t => {
   const f = fixture(t);
   const store = f.logs.runtime;
   const repoId = f.repos[0]!.id;
   const worker = freshTarget(f), other = freshTarget(f);
-  f.registry.orchestration.assign({ repoId, workerId: other.workerId }, false);
   store.set('code-orchestration', conversationKey(f.requests[0]!), { mode: 'orchestrator' });
-  f.registry.orchestration.assign({ repoId, workerId: worker.workerId }, false, { revision: '0' });
-  let followed: Record<string, unknown> | undefined;
+  const followUpId = uuidv7();
+  let reviewed = false;
   f.setExecute(async request => {
-    if (request.agentContinuationOf && !followed) followed = await f.service.command({ ...f.send, sourceId: other.targetId,
-      targetId: worker.targetId, requestId: uuidv7(), message: 'Now do this too.', assign: true });
+    if (request.agentContinuationOf) {
+      await assert.rejects(f.service.command({ ...f.send, sourceId: other.targetId,
+        targetId: worker.targetId, requestId: followUpId, message: 'Now do this too.', assign: true }), /belongs to Main checkout/);
+      reviewed = true;
+    } else if (request.workerId === worker.workerId) {
+      // Model a reply from work accepted before the worker acquired its current parent.
+      f.registry.orchestration.assign({ repoId, workerId: worker.workerId }, false, { revision: '0' });
+      f.registry.orchestration.assign({ repoId, workerId: other.workerId }, false);
+    }
     f.logs.append(request.id, { type: 'done', text: 'Done', sessionId: 'claude-session' });
   });
   f.linkCompletions(() => {});
   await f.service.command({ ...f.send, sourceId: other.targetId, targetId: worker.targetId });
-  await until(() => !!followed);
-  assert.equal(followed!.assigned, false);
+  await until(() => reviewed);
+  assert.equal(store.command(followUpId), undefined);
   assert.equal(f.registry.orchestration.view({ repoId, workerId: worker.workerId }).parentWorkerId, undefined);
   await until(() => !store.unfinished(worker.conversationId));
 });

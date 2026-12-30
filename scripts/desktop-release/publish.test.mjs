@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { feed, tester } from './candidate.mjs';
-import { parseArgs, publish, verifyHandoff, verifyWebsite } from './publish.mjs';
+import { feed, repo, tester } from './candidate.mjs';
+import { assertReleaseTarget, parseArgs, publish, verifyHandoff, verifyReleaseVersion, verifyWebsite } from './publish.mjs';
 
 function fixture(windows = false) {
   const file = name => ({ name, size: 100, digest: 'sha256:' + name, state: 'uploaded' });
@@ -15,6 +15,7 @@ function fixture(windows = false) {
     exists: () => true,
     view: () => structuredClone(release),
     latest: () => plan.tag,
+    verifyTarget: () => {},
     send: async (tag, f, replace) => {
       history.push(f.name);
       assert.equal(tag, plan.tag);
@@ -71,6 +72,40 @@ test('unexpected, partial and changed public assets cannot become Latest', async
   assert.deepEqual(history, ['wait', 'wait', 'wait']);
 });
 
+test('the first Windows tester follows an approved draft and uploads its feed last', async () => {
+  const { ops, plan, history, release } = fixture(true);
+  ops.exists = () => false;
+  ops.create = () => {
+    history.push('draft');
+    release.isDraft = true;
+    release.assets = [];
+  };
+  ops.backup = () => assert.fail('The first draft has no previous feed');
+  await publish(plan, ops);
+  assert.deepEqual(history, ['draft', 'setup.exe', 'sums', 'guard', feed, 'finish']);
+  assert(release.isPrerelease && !release.isDraft);
+});
+
+test('Desktop version approval ignores unrelated Latest tags and respects the legacy floor', () => {
+  const tag = tagName => ({ tagName, isDraft: false, isPrerelease: false });
+  const plan = version => ({ tag: 'desktop-v' + version, version });
+  verifyReleaseVersion(plan('0.7.1'), [tag('npm-v9.9.9'), { ...tag('desktop-v9.9.9'), isDraft: true }]);
+  assert.throws(() => verifyReleaseVersion(plan('0.7.0'), []), /legacy/);
+  assert.throws(() => verifyReleaseVersion({ tag: tester, version: '0.7.0' }, []), /legacy/);
+  assert.throws(() => verifyReleaseVersion(plan('0.9.0'), [tag('desktop-v0.10.0')]), /downgrade/);
+  verifyReleaseVersion(plan('0.10.0'), [tag('desktop-v0.10.0')]);
+});
+
+test('a new tag must point to the approved commit, including on a retry', () => {
+  const draft = { tagName: 'desktop-v0.7.1', isDraft: true, targetCommitish: 'approved' };
+  const ref = 'refs/tags/' + draft.tagName;
+  assertReleaseTarget('approved', draft, '');
+  assert.throws(() => assertReleaseTarget('approved', { ...draft, targetCommitish: 'dev' }, ''), /wrong commit/);
+  assert.throws(() => assertReleaseTarget('approved', draft, 'dev\t' + ref), /approved commit/);
+  assertReleaseTarget('approved', { ...draft, isDraft: false }, 'tag-object\t' + ref + '\napproved\t' + ref + '^{}');
+  assert.throws(() => assertReleaseTarget('approved', { ...draft, isDraft: false }, ''), /approved commit/);
+});
+
 test('Windows switches the feed last and keeps older downloads and prerelease status', async () => {
   const { ops, plan, history, release } = fixture(true);
   await publish(plan, ops);
@@ -112,7 +147,7 @@ test('website check waits for caches and checks both Mac links', async () => {
   const { plan } = fixture();
   let count = 0;
   const page = async () => new Response(['arm.dmg', 'intel.dmg'].slice(0, ++count)
-    .map(n => 'https://github.com/opencore-x/lucidity-releases/releases/download/' + plan.tag + '/' + n).join(' '));
+    .map(n => `https://github.com/${repo}/releases/download/${plan.tag}/${n}`).join(' '));
   await verifyWebsite(plan, page, async () => {});
   assert.equal(count, 2);
   await assert.rejects(verifyWebsite(fixture(true).plan, page, async () => {}), /still need verification/);

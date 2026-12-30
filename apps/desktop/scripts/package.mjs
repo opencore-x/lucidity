@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { downloadArtifact } from '@electron/get';
 import { setWindowsIcon } from './windows-icon.mjs';
+import { buildPairedLanHelper } from './build-paired-lan-helper.mjs';
 const require = createRequire(import.meta.url);
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const root = path.resolve(desktop, '../..');
@@ -61,6 +62,10 @@ try {
     set('CFBundleIdentifier', 'com.opencore.lucidity.code'); set('CFBundleShortVersionString', manifest.version);
     set('CFBundleVersion', manifest.version); set('CFBundleIconFile', 'lucidity-code.icns');
     await fs.copyFile(path.join(desktop, 'assets/icon.icns'), path.join(resources, 'lucidity-code.icns'));
+    const helper = path.join(resources, 'lucidity-lan-helper');
+    buildPairedLanHelper(helper, arch);
+    // --deep does not reach executables kept in Resources.
+    run('/usr/bin/codesign', ['--force', '--sign', '-', helper]);
     run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', bundle]);
     run('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
   } else {

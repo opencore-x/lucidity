@@ -18,7 +18,7 @@ import { AgentMessages } from './agentMessages.js';
 import { WorkspaceRegistry } from './workspaceRegistry.js';
 import { checkpointWorker } from './checkpointWorker.js';
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, { legacyAssignment = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'checkpoint-'));
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
   git('init', '-q', '-b', 'feature');
@@ -36,16 +36,22 @@ function fixture(t: TestContext) {
     updatedAt: new Date().toISOString(), branch: 'feature' };
   store.set('workers', workerId, worker);
   store.set('agent-current-turn', parent, turn.id);
-  store.set('code-orchestration', parent, { mode: 'orchestrator' });
-  store.set('code-orchestration', target, { mode: 'worker', parent });
+  const source = workspaces.agentConversations().find(agent => agent.conversationId === parent)!;
   const sourceId = agents.sourceFor(turn)!;
-  const assign = (finish = true, context: { taskId?: string; projectId?: string } = { taskId, projectId }) => {
+  const assign = (finish = true, context: { taskId?: string; projectId?: string } = { taskId, projectId }, legacy = false) => {
     const id = uuidv7();
     store.accept(HarnessRequestSchema.parse({ kind: 'code', repoId, workerId, mode: 'worktree', id, prompt: 'Private prompt',
-      senderKind: 'agent', agentMessage: { sourceId, targetId: agents.sourceFor(worker)!, message: 'Work', context } }));
+      senderKind: 'agent', agentMessage: { sourceId, targetId: agents.sourceFor(worker)!, message: 'Work', context,
+        ...(!legacy ? { dispatch: { at: new Date().toISOString(), delivery: 'turn',
+          source: { title: source.title, conversationId: parent, revision: source.revision, scope: { repoId, mode: source.mode } },
+          target: { title: worker.title, conversationId: target, revision: '0' }, resolved: null } } : {}),
+      } }));
     if (finish) store.append(id, { type: 'done', text: 'Private reply' });
   };
-  assign();
+  // A legacy handoff is already accepted by the time the Worker has an ownership check.
+  if (legacyAssignment) assign(true, { taskId, projectId }, true);
+  workspaces.orchestration.assign(worker, false, { revision: source.revision });
+  if (!legacyAssignment) assign();
   const input = { action: 'checkpoint', workerId, sourceId, repoId, taskId, context: 'feature needs tests. Resume with the fixture.' };
   const operations = () => workspaces.toolRecords().operations;
   const calls: string[] = [];
@@ -93,6 +99,12 @@ test('only a verified comment precedes a non-force archive receipt, including lo
   assert.equal((await f.run()).operation.id, result.operation.id);
   assert.equal(f.calls.length, 6);
   assert.equal(f.operations().length, 1);
+});
+
+test('an accepted legacy assignment without dispatch metadata can still be checkpointed', async t => {
+  const f = fixture(t, { legacyAssignment: true });
+  assert.equal((await f.run()).operation.state, 'waiting');
+  assert.equal(f.comments.size, 1);
 });
 
 test('rejects mismatched identity, assignment, task, role, busy editor and queued work before task access', async t => {

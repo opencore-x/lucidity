@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { installerConfig, updateMetadataName, RELEASE_DOWNLOADS, WINDOWS_TESTER_DOWNLOADS, requireNotarizationCredentials } from './installer-config.mjs';
 import { verifyInstallerArchive, verifyInstallerContents } from './installer-archive.mjs';
 import { mainBuildOptions } from './main-build-options.mjs';
-import { DESKTOP_LINK_SCHEME } from '@lucidity/shared';
+import { DESKTOP_LINK_SCHEME, GITHUB_CONNECT_REDIRECT } from '@lucidity/shared';
 const base = { desktop: '/desktop', application: '/stage', output: '/output', electronVersion: '42.5.0', platform: 'win32', arch: 'x64' };
 test('unsigned acceptance is explicit; signed distribution uses the fixed public feed', () => {
   assert.throws(() => installerConfig(base), /PUBLISHER/);
@@ -12,7 +12,9 @@ test('unsigned acceptance is explicit; signed distribution uses the fixed public
   assert.equal(config.win.verifyUpdateCodeSignature, true);
   assert.equal(config.publish[0].url, RELEASE_DOWNLOADS);
   assert.equal(config.asar, true);
-  assert.deepEqual(config.protocols, [{ name: 'Lucidity Build', schemes: [DESKTOP_LINK_SCHEME] }]);
+  assert.deepEqual(config.protocols, [{ name: 'Lucidity Build', schemes: [
+    DESKTOP_LINK_SCHEME, new URL(GITHUB_CONNECT_REDIRECT).protocol.slice(0, -1),
+  ] }]);
   assert.equal(config.nsis.perMachine, false);
   assert.equal(config.nsis.deleteAppDataOnUninstall, false);
   assert.equal(installerConfig({ ...base, unsignedTest: true }).forceCodeSigning, false);
@@ -55,6 +57,12 @@ test('Mac distribution includes the updater ZIP and requires notarization; platf
   assert.equal(config.productName, 'Lucidity');
   assert.equal(config.appId, 'com.opencore.lucidity.code');
   assert.equal(config.mac.signIgnore, undefined, 'packed resources need no signing exclusion');
+  for (const target of ['arm64', 'x64']) {
+    const [helper] = installerConfig({ ...base, platform: 'darwin', arch: target }).mac.extraResources;
+    assert.equal(helper.to, 'lucidity-lan-helper');
+    assert.match(helper.from.replaceAll('\\', '/'), new RegExp(`dist-native/${target}/lucidity-lan-helper$`));
+  }
+  assert.equal(config.win.extraResources, undefined);
   const names = ['darwin', 'win32'].flatMap(platform => ['arm64', 'x64'].map(arch => updateMetadataName(platform, arch)));
   assert.equal(new Set(names).size, 4);
 });

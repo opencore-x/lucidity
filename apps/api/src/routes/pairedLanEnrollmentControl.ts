@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { isAppError } from '../lib/errors.js';
 import {
   LanChallenge, LanEnrollment, LanOffer, LanPair, LanProof, LanSelfRevocation, PAIRED_LAN_CONTROL_REQUEST_BYTES, PAIRED_LAN_ENROLLMENT_WINDOW_MS,
-  PAIRED_LAN_LEASE_MS, grantsLanRead, sameLanPair, type LanRequest,
+  PAIRED_LAN_LEASE_MS, grantsLanRead, sameLanPair, sameLanWrite, type LanRequest,
 } from '@lucidity/shared/paired-lan-enrollment';
 
 type Principal = { accountId: string; deviceRecord: string; computerId?: string; generation?: string };
@@ -15,12 +15,18 @@ type Entry = {
   proof?: LanRequest;
   response?: LanEnrollment;
 };
+/** The agent polls every 15 seconds. */
+const HOST_SEEN_MS = 60_000;
 type Authority = {
   enabled(): boolean;
+  /** Wi-Fi sending has its own switch. Without it a write offer is answered as a read offer. */
+  writes?(): boolean;
   authenticate(c: Context, role: 'client' | 'host'): Promise<Principal | undefined>;
   deviceRemoved?(c: Context, pair: LanPair): Promise<boolean>;
   pairing(accountId: string, deviceRecord: string): Promise<{
     host: string; generation: string; computerId: string; deviceId: string; clientRelease?: string | null;
+    /** The device as the relay names it when it holds Code control. */
+    controllerDeviceId?: string;
   } | undefined>;
   compatibility(accountId: string, computerId: string, deviceId: string, release: string): {
     protocol: number; daemonRelease: string;
@@ -38,6 +44,14 @@ export function createPairedLanEnrollmentControl(authority: Authority) {
   const now = authority.now ?? Date.now;
   const sizeLimit = bodyLimit({ maxSize: PAIRED_LAN_CONTROL_REQUEST_BYTES });
   const current = (entry: Entry) => offers.get(entry.challenge.id) === entry && entry.challenge.deadline > now();
+  /** When each host last said it reads write offers, and offers for every conversation. An older
+   * agent cannot read either. */
+  const writers = new Map<string, number>();
+  const listers = new Map<string, number>();
+  const note = (hosts: Map<string, number>, record: string, able: boolean) => {
+    if (able) hosts.set(record, now());
+    else hosts.delete(record);
+  };
 
   const checked = async (entry: Entry) => {
     const { pair } = entry.challenge;
@@ -45,6 +59,8 @@ export function createPairedLanEnrollmentControl(authority: Authority) {
     const pairing = await authority.pairing(peer.accountId, pair.deviceRecord);
     if (!current(entry) || pairing?.host !== entry.hostRecord || pairing.generation !== pair.generation ||
         pairing.computerId !== peer.computerId || pairing.deviceId !== peer.deviceId || pairing.clientRelease !== pair.clientRelease) return false;
+    if (entry.challenge.offer.write &&
+        (!authority.writes?.() || pairing.controllerDeviceId !== entry.challenge.controllerDeviceId)) return false;
     const live = authority.compatibility(peer.accountId, peer.computerId, peer.deviceId, pair.clientRelease);
     return live?.protocol === peer.protocol && live.daemonRelease === pair.daemonRelease;
   };
@@ -89,8 +105,12 @@ export function createPairedLanEnrollmentControl(authority: Authority) {
     }
     if (offers.size >= 1024) return c.body(null, 503);
     const issuedAt = now();
-    const challenge = LanChallenge.parse({ id: randomUUID(), offer: offer.data, issuedAt,
-      deadline: issuedAt + PAIRED_LAN_ENROLLMENT_WINDOW_MS,
+    const { write, conversations, ...narrow } = offer.data;
+    const recent = (hosts: Map<string, number>) => (hosts.get(pairing.host) ?? -Infinity) > issuedAt - HOST_SEEN_MS;
+    const controllerDeviceId = write && authority.writes?.() && recent(writers) ? pairing.controllerDeviceId : undefined;
+    const challenge = LanChallenge.parse({ id: randomUUID(), issuedAt,
+      offer: { ...narrow, ...(controllerDeviceId ? { write } : {}), ...(recent(listers) ? { conversations } : {}) },
+      deadline: issuedAt + PAIRED_LAN_ENROLLMENT_WINDOW_MS, ...(controllerDeviceId ? { controllerDeviceId } : {}),
       pair: { peer: { accountId: principal.accountId, deviceId: pairing.deviceId, computerId: pairing.computerId,
         protocol: live.protocol }, deviceRecord: principal.deviceRecord, generation: pairing.generation,
         clientRelease: offer.data.release, daemonRelease: live.daemonRelease } });
@@ -126,9 +146,13 @@ export function createPairedLanEnrollmentControl(authority: Authority) {
   app.get('/pending', async c => {
     const host = await authority.authenticate(c, 'host');
     if (!host) return c.body(null, 403);
+    const writer = c.req.query('write') === '1', lister = c.req.query('conversations') === '1';
+    note(writers, host.deviceRecord, writer);
+    note(listers, host.deviceRecord, lister);
     for (const entry of offers.values()) {
       if (entry.hostRecord === host.deviceRecord && entry.challenge.pair.peer.accountId === host.accountId &&
           entry.challenge.pair.generation === host.generation && entry.proof && !entry.response &&
+          (writer || !entry.challenge.offer.write) && (lister || !entry.challenge.offer.conversations) &&
           await checked(entry) && !entry.response) return c.json(entry.proof);
     }
     return c.body(null, 204);
@@ -149,9 +173,11 @@ export function createPairedLanEnrollmentControl(authority: Authority) {
     if (!await checked(entry)) return c.body(null, 403);
     if (entry.response) return c.body(null, 409);
     const { pair, lease } = result.data;
-    if (!sameLanPair(entry.challenge.pair, pair) || !grantsLanRead(entry.challenge.offer.read, lease.read) ||
+    if (!sameLanPair(entry.challenge.pair, pair) ||
+        !grantsLanRead(entry.challenge.offer.read, lease.read, entry.challenge.offer.conversations) ||
         lease.issuedAt < entry.challenge.issuedAt || lease.issuedAt > now() || lease.expiresAt <= now() ||
-        lease.expiresAt > entry.challenge.issuedAt + PAIRED_LAN_LEASE_MS) return c.body(null, 403);
+        lease.expiresAt > entry.challenge.issuedAt + PAIRED_LAN_LEASE_MS ||
+        (lease.write && !sameLanWrite(entry.challenge.offer.write, lease.write))) return c.body(null, 403);
     entry.response = result.data;
     return c.body(null, 204);
   });

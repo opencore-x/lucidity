@@ -1,5 +1,5 @@
 {
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "name": "@lucidity/shared",
   "version": "0.0.0",
   "private": true,
@@ -50,6 +50,10 @@
     "./code-output-watch": {
       "types": "./dist/codeOutputWatch.d.ts",
       "default": "./dist/codeOutputWatch.js"
+    },
+    "./paired-lan-writes": {
+      "types": "./dist/pairedLanWrites.d.ts",
+      "default": "./dist/pairedLanWrites.js"
     },
     "./paired-lan-reads": {
       "types": "./dist/pairedLanReads.d.ts",

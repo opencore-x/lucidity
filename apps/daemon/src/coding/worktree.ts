@@ -97,19 +97,25 @@ export async function workspaceBase(repoRoot: string, configured?: string): Prom
     if (configured) throw new Error('The configured workspace base requires an origin remote.');
     return localBase(repoRoot);
   }
-  await git(repoRoot, ['fetch', 'origin']);
   let ref = configured;
-  if (!ref) {
-    const remoteHead = await git(repoRoot, ['ls-remote', '--symref', 'origin', 'HEAD']);
-    const branch = /^ref: refs\/heads\/(.+)\s+HEAD$/m.exec(remoteHead)?.[1];
-    if (branch) ref = `origin/${branch}`;
+  if (ref) {
+    await git(repoRoot, ['fetch', 'origin']);
+  } else {
+    const [fetch, remote] = await Promise.allSettled([
+      git(repoRoot, ['fetch', 'origin']),
+      git(repoRoot, ['ls-remote', '--symref', 'origin', 'HEAD', 'refs/heads/*']),
+    ]);
+    if (fetch.status === 'rejected') throw fetch.reason;
+    if (remote.status === 'rejected') throw remote.reason;
+    const branch = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(remote.value)?.[1];
+    if (branch) ref = branch;
     else {
-      const heads = (await git(repoRoot, ['ls-remote', '--heads', 'origin'])).trim().split('\n').filter(Boolean);
-      if (!heads.length && !remoteHead.trim()) return localBase(repoRoot);
-      const only = heads.length === 1 && /^[0-9a-f]+\s+refs\/heads\/(.+)$/.exec(heads[0]!)?.[1];
-      if (!only) throw new Error('Origin has no usable default branch. Choose a base branch in repository settings.');
-      ref = `origin/${only}`;
+      const heads = [...remote.value.matchAll(/^[0-9a-f]+\trefs\/heads\/(.+)$/gm)];
+      if (!remote.value.trim()) return localBase(repoRoot);
+      if (heads.length !== 1) throw new Error('Origin has no usable default branch. Choose a base branch in repository settings.');
+      ref = heads[0]![1]!;
     }
+    ref = `origin/${ref}`;
   }
   if (!ref.startsWith('origin/')) ref = `origin/${ref}`;
   const sha = (await git(repoRoot, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
@@ -351,6 +357,19 @@ export function archivedWorktreeRef(workerId: string): string {
   return `refs/lucid/archived/${slug(workerId)}`;
 }
 
+async function cleanArchiveTree(path: string, head: string): Promise<string | undefined> {
+  const status = await git(path, ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
+    'status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none', '--no-renames']);
+  if (status) return;
+  // Status can hide edits behind index flags. The empty-index snapshot also omits
+  // tracked paths that match ignore rules, so those need the full snapshot too.
+  const [entries, ignored] = await Promise.all([
+    git(path, ['ls-files', '-v', '-z']),
+    git(path, ['ls-files', '--cached', '--ignored', '--exclude-standard', '-z']),
+  ]);
+  if (!ignored && !entries.split('\0').some(entry => entry && !entry.startsWith('H '))) return `${head}^{tree}`;
+}
+
 /**
  * Free an archived worker's folder. Its full working state (tracked, staged and untracked,
  * gitignored files excluded) is parked first as a commit on top of the worktree's HEAD, so
@@ -362,8 +381,9 @@ export async function archiveWorktree(repoRoot: string, ws: Workspace, workerId:
     throw new Error(`refusing to remove the repo checkout itself: ${ws.path}`);
   }
   if (!existsSync(ws.path)) return;
-  const tree = await snapshotTree(ws);
   const head = await checkoutHead(ws.path);
+  const clean = head ? await cleanArchiveTree(ws.path, head).catch(() => undefined) : undefined;
+  const tree = clean ?? await snapshotTree(ws);
   const sha = (await git(ws.path, ['commit-tree', tree, ...(head ? ['-p', head] : []), '-m', 'Archived worktree'])).trim();
   await git(repoRoot, ['update-ref', archivedWorktreeRef(workerId), sha]);
   await git(repoRoot, ['worktree', 'remove', '--force', ws.path]);

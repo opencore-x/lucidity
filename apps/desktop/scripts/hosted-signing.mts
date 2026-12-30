@@ -11,7 +11,7 @@ import { fetchVerifiedRuntime, fileDigest, findArtifacts, maxArtifactBytes, open
 import { api } from '../../../scripts/prerelease/verify.mjs';
 import { assembleDaemonRelease } from '../../daemon/dist/updates/assembleRelease.js';
 import { finalizeDaemonSetup } from './finalize-daemon-payload.js';
-import { assembleHostedSetup, catalogTrust } from './hosted-runtime-setup.js';
+import { assembleHostedSetup, catalogTrust, hostedNodeProbeTimeout } from './hosted-runtime-setup.js';
 import { signMacDaemonSetup } from './mac-daemon-signing.js';
 import { checkout, planPackaging, requireMain, requireSpace } from './native-package-plan.mjs';
 import { nativePackage } from './native-package.mjs';
@@ -33,7 +33,7 @@ function required(name: string) {
 function nativeNode(bundle: Bundle, platform: string, version: string) {
   const node = join(bundle.directory, platform === windowsTarget ? 'node.exe' : 'node');
   const result = execFileSync(node, ['-p', 'process.platform + "-" + process.arch + " " + process.version'],
-    { encoding: 'utf8', timeout: 30_000 }).trim();
+    { encoding: 'utf8', timeout: hostedNodeProbeTimeout(platform) }).trim();
   assert.equal(result, `${platform} ${version}`, 'Staged Node did not start as its declared version and architecture');
   return node;
 }

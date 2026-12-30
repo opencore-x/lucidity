@@ -34,7 +34,8 @@ import {
 } from '@/lib/ui/modifiers';
 import type { AskMessage } from '@/hooks/useLucidAsk';
 import { useVisibleQueue } from '@/hooks/useVisibleQueue';
-import { queueSummary } from '@/lib/chat-transcript';
+import { queueSummary, queuedDraftRestricted, showQueuedSend } from '@/lib/chat-transcript';
+import { separateTurnLabel } from '@lucidity/shared';
 import { streamingTurnOf, promptFor, attachmentCountFor, canSteerQueued, useQueuedActions } from './lucidChatShared';
 
 /** Pending messages only. The current run already has its place in the transcript. */
@@ -163,6 +164,9 @@ export function QueueStrip({
                     <Text modifiers={[font({ size: 14 }), lineLimit(2)]}>
                       {promptFor(messages, message.id)}
                     </Text>
+                    {message.separateTurn ? (
+                      <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>{separateTurnLabel(message.separateTurn)}</Text>
+                    ) : null}
                     {message.blockedBy ? (
                       <Text modifiers={[font({ size: 12 }), foregroundStyle(muted)]}>
                         Held for review of the interrupted turn
@@ -203,7 +207,7 @@ export function QueueStrip({
                           )}
                         </HStack>
                       }>
-                      {onEdit && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request' ? (
+                      {onEdit && !queuedDraftRestricted(messages, message.id) ? (
                         <Button
                           label="Edit"
                           systemImage="pencil"
@@ -222,7 +226,7 @@ export function QueueStrip({
                           modifiers={[disabled(pending !== null), accessibilityIdentifier(`queue-retry-${message.id}`)]}
                         />
                       ) : null}
-                      {onSteer && !message.outbox && !message.agentHandoff?.continuationOf && message.agentHandoff?.kind !== 'team-request' ? (
+                      {onSteer && showQueuedSend(message) ? (
                         <Button
                           label="Send to current turn"
                           systemImage="arrow.up"

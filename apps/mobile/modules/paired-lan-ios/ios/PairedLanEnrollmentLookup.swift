@@ -2,6 +2,24 @@ import Foundation
 import LocalAuthentication
 import Security
 
+/// What remains of a lease at the first look, counted on a clock that setting the date does not move.
+enum PairedLanLeaseClock {
+  private static let lock = NSLock()
+  private static var deadlines: [String: UInt64] = [:]
+
+  /// Nanoseconds, including time asleep.
+  static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) }
+
+  static func deadline(lease: String, seconds: Double) -> UInt64 {
+    lock.lock()
+    defer { lock.unlock() }
+    if let known = deadlines[lease] { return known }
+    let value = now() + UInt64(seconds * 1_000_000_000)
+    deadlines[lease] = value
+    return value
+  }
+}
+
 struct PairedLanAppleScope: Equatable {
   let accountId: String
   let deviceId: String
@@ -28,9 +46,11 @@ final class PairedLanAppleRecord {
   let serverCertificate: SecCertificate
   let anchor: SecCertificate
   let expiresAt: Date
+  let deadline: UInt64
 
   init(handle: String, scope: PairedLanAppleScope, hostname: String, port: UInt16, identityReference: Data,
-       clientCertificate: SecCertificate, serverCertificate: SecCertificate, anchor: SecCertificate, expiresAt: Date) {
+       clientCertificate: SecCertificate, serverCertificate: SecCertificate, anchor: SecCertificate, expiresAt: Date,
+       deadline: UInt64 = .max) {
     self.handle = handle
     self.scope = scope
     self.hostname = hostname
@@ -40,18 +60,12 @@ final class PairedLanAppleRecord {
     self.serverCertificate = serverCertificate
     self.anchor = anchor
     self.expiresAt = expiresAt
+    self.deadline = deadline
   }
 
   func matchesBody(_ body: String) -> Bool {
-    guard body.utf8.count <= 16 * 1024,
-          let envelope = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] else { return false }
-    switch envelope["kind"] as? String {
-    case "paired-lan-probe": return scope.matches(envelope["scope"] as? [String: Any])
-    case "paired-lan-read":
-      let binding = envelope["binding"] as? [String: Any]
-      return scope.matches(binding?["scope"] as? [String: Any])
-    default: return false
-    }
+    guard let envelope = PairedLanEnvelope(Data(body.utf8)) else { return false }
+    return scope.matches(envelope.scope)
   }
 }
 
@@ -81,6 +95,7 @@ struct PairedLanKeychainIdentityStore: PairedLanAppleIdentityStore {
 final class PairedLanAppleEnrollmentLookup {
   private let store: PairedLanAppleIdentityStore
   private let now: () -> Date
+  private let elapsed: () -> UInt64
   private var revision: UInt64?
   final class Selection {
     let record: PairedLanAppleRecord
@@ -95,9 +110,11 @@ final class PairedLanAppleEnrollmentLookup {
 
   private var activeSelection: Selection?
 
-  init(store: PairedLanAppleIdentityStore = PairedLanKeychainIdentityStore(), now: @escaping () -> Date = Date.init) {
+  init(store: PairedLanAppleIdentityStore = PairedLanKeychainIdentityStore(), now: @escaping () -> Date = Date.init,
+       elapsed: @escaping () -> UInt64 = PairedLanLeaseClock.now) {
     self.store = store
     self.now = now
+    self.elapsed = elapsed
   }
 
   @discardableResult
@@ -141,7 +158,7 @@ final class PairedLanAppleEnrollmentLookup {
   func isCurrent(_ selected: Selection) -> Bool {
     guard activeSelection === selected else { return false }
     let date = now()
-    return selected.record.expiresAt > date && selected.validity.contains(date)
+    return selected.record.expiresAt > date && elapsed() < selected.record.deadline && selected.validity.contains(date)
   }
 
   func load(_ selected: Selection) -> PairedLanCredential? {

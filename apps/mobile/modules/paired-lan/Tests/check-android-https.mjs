@@ -19,6 +19,8 @@ try {
     '[ca]\nbasicConstraints=critical,CA:true\nkeyUsage=critical,keyCertSign,cRLSign\n');
   run('openssl', ['req', '-x509', '-sha256', '-days', '1', ...key, '-subj', '/CN=Fixture CA', '-config', 'ca.cnf',
     '-keyout', 'ca.key', '-out', 'ca.pem']);
+  run('openssl', ['req', '-x509', '-sha256', '-days', '1', ...key, '-subj', '/CN=Other CA', '-config', 'ca.cnf',
+    '-keyout', 'other-ca.key', '-out', 'other-ca.pem']);
   for (const [name, usage] of [
     ['host', 'serverAuth'], ['rotated', 'serverAuth'], ['phone', 'clientAuth'], ['other-phone', 'clientAuth'],
   ]) {
@@ -32,20 +34,30 @@ try {
     }
   }
   run(java('javac'), ['-d', directory, resolve('AndroidHttpsFixture.java'),
+    resolve('../android/src/main/java/my/lucidity/pairedlan/PairedLanEnrollmentChecks.java'),
     resolve('../android/src/main/java/my/lucidity/pairedlan/PairedLanEnrollmentLookup.java'),
     resolve('../android/src/main/java/my/lucidity/pairedlan/PairedLanHttps.java')]);
+  run(java('java'), ['-cp', directory, 'my.lucidity.pairedlan.AndroidHttpsFixture', directory]);
   const read = name => readFileSync(join(directory, name));
   const options = name => ({ key: read(name + '.key'), cert: read(name + '.pem'), ca: read('ca.pem'), minVersion: 'TLSv1.3' });
   let reads = 0;
+  let writes = 0;
   let withdrawOnReply = false;
   let expireCertificate = false;
   async function serve(requestCert) {
     const listener = createServer({ ...options('host'), requestCert, rejectUnauthorized: true }, async (req, res) => {
-      reads++;
       assert.equal(req.method, 'POST');
-      assert.equal(req.url, '/v1/paired-reads');
       if (requestCert) assert.equal(req.socket.authorized, true);
-      for await (const _chunk of req) { /* consume fixed-length probe */ }
+      if (req.url === '/v1/paired-writes') {
+        writes++;
+        let length = 0;
+        for await (const chunk of req) length += chunk.length;
+        assert.ok(length > 16 * 1024);
+      } else {
+        assert.equal(req.url, '/v1/paired-reads');
+        reads++;
+        for await (const _chunk of req) { /* consume fixed-length probe */ }
+      }
       if (withdrawOnReply) writeFileSync(join(directory, 'withdrawn'), '');
       if (expireCertificate) writeFileSync(join(directory, 'certificate-expired'), '');
       res.writeHead(200, { 'Content-Length': 2, Connection: 'close' });
@@ -56,9 +68,9 @@ try {
     return listener;
   }
   let port;
-  const probe = async (expected, hostname = 'fixture.local', client = 'phone') => {
+  const probe = async (expected, hostname = 'fixture.local', client = 'phone', kind = 'read') => {
     const { stdout } = await promisify(execFile)(java('java'),
-      ['-cp', directory, 'my.lucidity.pairedlan.AndroidHttpsFixture', directory, expected, hostname, String(port), client],
+      ['-cp', directory, 'my.lucidity.pairedlan.AndroidHttpsFixture', directory, expected, hostname, String(port), client, kind],
       { timeout: 10000 });
     return stdout.trim();
   };
@@ -75,6 +87,8 @@ try {
   assert.equal(await probe('host', 'fixture.local', 'other-phone'), 'LAN_DENIED');
   assert.equal(reads, 0, 'a different client leaf under the same CA must send zero HTTP requests');
   assert.equal(await probe('host'), '200 {}');
+  assert.equal(await probe('host', 'fixture.local', 'phone', 'write'), '200 {}');
+  assert.equal(writes, 1);
   assert.equal(await probe('host', 'other.local'), 'LAN_DENIED');
   server.setSecureContext(options('rotated'));
   assert.equal(await probe('host'), 'LAN_DENIED');
@@ -86,12 +100,15 @@ try {
   rmSync(join(directory, 'certificate-expired'));
   expireCertificate = false;
   withdrawOnReply = true;
+  assert.equal(await probe('rotated', 'fixture.local', 'phone', 'write'), '200 {}',
+    'the delivery owner receives the authenticated write outcome after local withdrawal');
+  rmSync(join(directory, 'withdrawn'));
   assert.equal(await probe('rotated'), 'LAN_DENIED');
   await new Promise(resolve => server.close(resolve));
   server = undefined;
   rmSync(join(directory, 'withdrawn'));
   assert.equal(await probe('rotated'), 'LAN_UNREACHABLE');
-  console.log('Android HTTPS source fixture passed: certificate validity during lookup and reply, mutual TLS, zero HTTP on missing or wrong client identity, rotation, revocation, framing and TCP refusal.');
+  console.log('Android JVM fixtures passed: enrollment validation and withdrawal, mutual TLS, certificate expiry, rotation, framing and TCP refusal.');
 } finally {
   server?.closeAllConnections();
   server?.close();

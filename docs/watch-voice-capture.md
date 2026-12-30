@@ -3,7 +3,7 @@
 ## Current continuation checkpoint — 23 September 2026
 
 - Recovered PR #356 at `67f577aa` into the persistent Conductor workspace
-  `/Users/ankitsejwal/conductor/workspaces/lucidity/seoul`, on
+  `~/conductor/workspaces/lucidity/seoul`, on
   `resume-watchos-pr-session`. The old temporary worktree disappeared after reboot.
 - The owner installed and opened the separate **Watch Setup** diagnostic on the
   Series 4 and confirmed its green check / **Watch setup works**. The iPhone

@@ -170,6 +170,13 @@ function finishTitleTurn(f: ReturnType<typeof fixture>, request: ReturnType<type
   f.registry.refreshOverview(request);
 }
 
+/** Seed an old handoff that predates ownership checks to exercise defensive title handling. */
+function acceptLegacyHandoff(store: RuntimeStore, request: ReturnType<typeof CodeRequestSchema.parse>) {
+  const admit = store.onCodeAdmission;
+  store.onCodeAdmission = undefined;
+  try { store.accept(request); } finally { store.onCodeAdmission = admit; }
+}
+
 test('parent rename records the assignment from the trusted root of a tracked or untracked handoff', async () => {
   const f = fixture();
   try {
@@ -184,14 +191,16 @@ test('parent rename records the assignment from the trusted root of a tracked or
       repoId, workerId, title, titleVersion: registry.agentConversations().find(row => row.workerId === workerId)!.titleVersion!,
     });
     const handoff = (id: string, rootId: string, taskId?: string, sourceConversationId = parent.conversationId) => {
-      f.store.accept({ id, kind: 'code', repoId, workerId, senderKind: 'agent', prompt: 'Continue the assignment', agentMessage: {
+      const request: ReturnType<typeof CodeRequestSchema.parse> = { id, kind: 'code', repoId, workerId, senderKind: 'agent', prompt: 'Continue the assignment', agentMessage: {
         sourceId: 'a'.repeat(64), targetId: 'b'.repeat(64), message: 'Continue the assignment',
         context: taskId ? { taskId } : undefined,
         dispatch: { at: '2026-12-23', chain: { id: rootId, round: rootId === id ? 1 : 2 },
           source: { title: 'Orchestrator', conversationId: sourceConversationId,
             revision: '0', scope: { repoId, workerId: parent.workerId, mode: 'worktree' } },
           target: { title: worker.title, conversationId, revision: '0' }, resolved: null },
-      } });
+      } };
+      if (sourceConversationId === parent.conversationId) f.store.accept(request);
+      else acceptLegacyHandoff(f.store, request);
       f.store.set('agent-current-turn', conversationId, id);
     };
     const savedAssignment = () => f.store.get<{ titleAssignment?: string }>('workers', workerId)?.titleAssignment;
@@ -317,7 +326,8 @@ test('reused Workers rename once per assignment after a successful reply', async
               revision: '0', scope: { repoId, workerId: parent.workerId, mode: 'worktree' } },
             target: { title: worker.title, conversationId: worker.conversationId, revision: '0' }, resolved: null },
         } });
-      f.store.accept(request);
+      if (options.from) acceptLegacyHandoff(f.store, request);
+      else f.store.accept(request);
       return request;
     };
     const finish = (request: CodeRequest, title: string, success = true) => {
@@ -677,6 +687,21 @@ test('new workers fetch the remote base without changing a dirty feature checkou
   } finally { f.close(); }
 });
 
+test('new workers use the current remote default even when the local default points elsewhere', async () => {
+  const f = fixture();
+  try {
+    git(f.remote, 'checkout', '-qb', 'dev');
+    writeFileSync(join(f.remote, 'dev-only'), 'new default');
+    git(f.remote, 'add', '.'); git(f.remote, 'commit', '-qm', 'new default');
+    assert.equal(git(f.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD'), 'refs/remotes/origin/main');
+    const workerId = uuidv7();
+    const worker = await f.registry.create('repo', workerId);
+    assert.equal(worker.baseRef, 'origin/dev');
+    assert.equal(worker.baseSha, git(f.remote, 'rev-parse', 'HEAD'));
+    assert.equal(readFileSync(join(sessionWorktreePath('repo', f.base, workerId), 'dev-only'), 'utf8'), 'new default');
+  } finally { f.close(); }
+});
+
 test('archive frees the folder and restore brings back committed and uncommitted work', async () => {
   const f = fixture();
   try {
@@ -902,14 +927,16 @@ test('setup pushes running and settled snapshots on success and failure', async 
     for (const failed of [false, true]) {
       f.store.set('repo-settings', 'repo', { copy: [], setup: failed ? 'echo fixture-setup-failed >&2; exit 1' : 'echo ready > setup-result' });
       const workerId = uuidv7();
-      const updates: Array<{ revision: number; setup?: string; error?: string }> = [];
+      const updates: Array<{ revision: number; state: WorkerWorkspace['state']; setup?: string; error?: string }> = [];
       const unsubscribe = f.registry.subscribe(() => {
         const snapshot = f.registry.snapshot();
         const worker = snapshot.workers.find(w => w.workerId === workerId);
-        if (worker) updates.push({ revision: snapshot.scope!.revision, setup: worker.setup, error: worker.error });
+        if (worker) updates.push({ revision: snapshot.scope!.revision, state: worker.state, setup: worker.setup, error: worker.error });
       });
       try {
-        await f.registry.create('repo', workerId);
+        const worker = await f.registry.create('repo', workerId);
+        assert.equal(worker.historyEmpty, true);
+        assert.equal(updates.find(update => update.state === 'ready')?.setup, 'running');
         await f.registry.prepare({ id: uuidv7(), repoId: 'repo', workerId, prompt: 'work' });
         const running = updates.find(update => update.setup === 'running');
         assert.ok(running, 'subscribers see setup start without another request');
@@ -917,6 +944,8 @@ test('setup pushes running and settled snapshots on success and failure', async 
         assert.equal(settled.setup, failed ? 'failed' : undefined);
         assert.ok(settled.revision > running.revision, 'the final push supersedes the running state');
         if (failed) assert.match(settled.error!, /fixture-setup-failed/);
+        f.store.accept({ id: uuidv7(), kind: 'code', senderKind: 'human', repoId: 'repo', workerId, prompt: 'fixture turn' });
+        assert.equal(f.registry.snapshot('repo').workers.find(w => w.workerId === workerId)?.historyEmpty, undefined);
       } finally { unsubscribe(); }
     }
   } finally { f.close(); }
@@ -1019,6 +1048,49 @@ test('failed archive keeps the worktree and a restart never replays a running ar
     await restarted.processLifecycle();
     assert.equal(restarted.list()[0]?.state, 'ready');
   } finally { f.close(); }
+});
+
+test('a running archive hook leaves other worktrees free to create and archive', async () => {
+  const f = fixture();
+  const release = join(f.repo, 'release-hook');
+  let sweep: Promise<void> | undefined;
+  try {
+    const repoId = 'repo', workerId = uuidv7();
+    await f.registry.create(repoId, workerId);
+    const path = sessionWorktreePath(repoId, f.base, workerId);
+    await f.registry.command({ action: 'save-settings', repoId, settings: {
+      copy: [], archiveScript: 'touch hook-started; for i in $(seq 1 200); do [ ! -f "$LUCIDITY_ROOT_PATH/release-hook" ] || exit 0; sleep 0.05; done; exit 1',
+    } });
+    const request = { action: 'archive' as const, id: uuidv7(), repoId, workerId };
+    f.registry.requestLifecycle(request);
+    sweep = f.registry.processLifecycle();
+    for (let i = 0; i < 200 && !existsSync(join(path, 'hook-started')); i++)
+      await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(existsSync(join(path, 'hook-started')));
+    assert.throws(() => f.registry.editorWorkspace({ repoId, workerId }), /not ready for editing/);
+
+    await f.registry.command({ action: 'save-settings', repoId, settings: { copy: [] } });
+    const otherId = uuidv7();
+    await f.registry.create(repoId, otherId);
+    const other = { ...request, id: uuidv7(), workerId: otherId };
+    f.registry.requestLifecycle(other);
+    await f.registry.processLifecycle();
+    assert.equal(f.registry.requestLifecycle(other).state, 'done');
+    assert.equal(existsSync(sessionWorktreePath(repoId, f.base, otherId)), false);
+    assert.equal(f.registry.requestLifecycle(request).state, 'running');
+    assert.ok(existsSync(path));
+
+    writeFileSync(release, '');
+    await sweep;
+    assert.equal(f.registry.requestLifecycle(request).state, 'done');
+    assert.equal(existsSync(path), false);
+    await f.registry.command({ action: 'restore', repoId, workerId });
+    assert.ok(existsSync(join(path, 'hook-started')));
+  } finally {
+    writeFileSync(release, '');
+    await sweep;
+    f.close();
+  }
 });
 
 test('a long follow-up queue cannot hide the active turn and its pending approval', async () => {
@@ -1387,7 +1459,8 @@ test('sidebar creation saves the role before the first message and never moves i
     await create(otherLead, { orchestrationMode: 'orchestrator' });
     const handoff = { id: uuidv7(), kind: 'code', repoId, workerId: worker, prompt: 'take this', senderKind: 'agent',
       agentMessage: { dispatch: { source: { revision: '0', scope: { repoId, workerId: otherLead }, conversationId: conversation(otherLead) } } } };
-    assert.equal(f.registry.orchestration.admit(handoff as never), false);
+    assert.throws(() => f.store.accept(handoff as never), /belongs to/);
+    assert.equal(f.store.command(handoff.id), undefined);
     const human = CodeRequestSchema.parse({ id: uuidv7(), kind: 'code', repoId, workerId: worker, prompt: 'start here' });
     f.store.accept(human, { request: human, state: 'queued' });
     assert.equal(f.store.get('code-orchestration-started', repoId), undefined);

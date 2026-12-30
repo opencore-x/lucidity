@@ -42,7 +42,7 @@ export function claudeErrorKind(error: SDKAssistantMessageError | undefined, tex
   }
 }
 import { AsyncQueue } from './asyncQueue.js';
-import { LiveTurns } from './liveTurns.js';
+import { LiveTurns, TurnNotRunningError } from './liveTurns.js';
 import { inheritsCodingIntegrations } from './integrations.js';
 import type {
   AgentExecutor,
@@ -519,7 +519,7 @@ export class ClaudeAgentExecutor implements AgentExecutor {
           'Wait for the command to finish before sending a message.',
         );
       if (ended || !active || !ready)
-        throw new Error('Claude has no active turn to steer.');
+        throw new TurnNotRunningError();
       const update = message({ userPrompt: text, images }, 'now');
       input.assertRoute?.();
       started = true;

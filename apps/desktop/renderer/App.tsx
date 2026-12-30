@@ -24,6 +24,7 @@ import { rendererCodeTrace, tracedReplyRequestId } from './codeTurnTrace';
 import { PastedMessage } from './PastedMessage';
 import { ExpandableMessage } from './ExpandableMessage';
 import { useAccountProfile } from './AccountProfile';
+import { GitHubContributions } from './GitHubContributions';
 import { messageMentionPeople } from '../src/personMentions';
 import { INLINE_TEXT_LIMIT, LONG_MESSAGE, pastedTextFile, isPastedTextName } from './pastedText';
 import { AnnouncementDialog } from './AnnouncementDialog';
@@ -1164,6 +1165,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
           <AutomationsIndicator />
           <RepositoryRequests workspaces={snapshot?.workspaces ?? []} repository={requestRepository} clearRepository={() => setRequestRepository(undefined)} onPendingChange={setRequestCounts} />
           <DeviceNotifications key={accountId} accountId={accountId} onReview={() => setModal('devices')} />
+          <GitHubContributions key={accountId} accountId={accountId} />
           <ConnectionBar key={JSON.stringify([accountId, computerId])} compact reconnecting={away && reconnecting}
             codeContext={active ? { accountId, computerId, workspace: cached ? undefined : ws, reconnecting } : undefined}
             onSettings={() => setModal('devices')} />
@@ -1890,7 +1892,7 @@ export function App({ accountId, computerId, connection, active = true, modeSwit
                           {ws.hasActiveTurn && (
                             <IconButton
                               label={ws.stopping ? 'Stopping…' : 'Stop agent'}
-                              disabled={!ws.writable || ws.stopping}
+                              disabled={!(ws.writable || ws.canStopHere) || ws.stopping}
                               onClick={() =>
                                 void act(async () =>
                                   setSnapshot(

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { create } from 'tar';
-import { assembleHostedSetup, catalogTrust, inspectRuntimeArchive } from '../scripts/hosted-runtime-setup.js';
+import { assembleHostedSetup, catalogTrust, hostedNodeProbeTimeout, inspectRuntimeArchive } from '../scripts/hosted-runtime-setup.js';
 
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const release = { version: '0.19.0', archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.19.0.tgz',
@@ -22,6 +22,13 @@ test('the hosted signing entry loads the runtime verifier under tsx', () => {
   assert.ifError(child.error);
   assert.equal(child.status, 1, child.stderr);
   assert.match(child.stderr, /^Usage: hosted-signing\.mts windows\|prepare-mac\|sign-mac ABS_WORK_DIRECTORY$/m);
+});
+
+test('only the Intel Node probe on Apple Silicon gets the longer startup timeout', () => {
+  assert.equal(hostedNodeProbeTimeout('darwin-x64', { platform: 'darwin', arch: 'arm64' }), 90_000);
+  assert.equal(hostedNodeProbeTimeout('darwin-arm64', { platform: 'darwin', arch: 'arm64' }), 30_000);
+  assert.equal(hostedNodeProbeTimeout('darwin-x64', { platform: 'darwin', arch: 'x64' }), 30_000);
+  assert.equal(hostedNodeProbeTimeout('win32-x64', { platform: 'win32', arch: 'x64' }), 30_000);
 });
 
 test('catalog trust accepts the reviewed map independently of whitespace and rejects changes', () => {

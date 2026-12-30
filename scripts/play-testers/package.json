@@ -1,5 +1,5 @@
 {
-  "license": "SEE LICENSE IN ../../LICENSE",
+  "license": "MIT",
   "name": "lucidity-play-testers",
   "private": true,
   "type": "module",

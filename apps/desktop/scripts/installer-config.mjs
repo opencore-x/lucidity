@@ -1,8 +1,9 @@
 import path from 'node:path';
 
-export const RELEASE_DOWNLOADS = 'https://github.com/opencore-x/lucidity-releases/releases/latest/download/';
+export const DESKTOP_RELEASE_REPO = 'opencore-x/lucidity';
+export const RELEASE_DOWNLOADS = `https://github.com/${DESKTOP_RELEASE_REPO}/releases/latest/download/`;
 
-export const WINDOWS_TESTER_DOWNLOADS = 'https://github.com/opencore-x/lucidity-releases/releases/download/windows-tester/';
+export const WINDOWS_TESTER_DOWNLOADS = `https://github.com/${DESKTOP_RELEASE_REPO}/releases/download/windows-tester/`;
 
 export const windowsProduct = 'Lucidity Build';
 export const windowsTesterProduct = 'Lucidity Build (Tester)';
@@ -23,8 +24,8 @@ export function installerConfig({ desktop, application, output, electronVersion,
     appId: windowsTester ? 'com.opencore.lucidity.code.tester' : 'com.opencore.lucidity.code',
     productName: platform === 'win32' ? windowsName : 'Lucidity', electronVersion,
     // Mac: written to CFBundleURLTypes. Windows NSIS ignores this; the app
-    // registers the scheme itself at startup. Must match DESKTOP_LINK_SCHEME.
-    protocols: [{ name: 'Lucidity Build', schemes: ['lucidity-build'] }],
+    // registers the schemes itself. GitHub reuses the existing account-link callback.
+    protocols: [{ name: 'Lucidity Build', schemes: ['lucidity-build', 'lucidity'] }],
     executableName: platform === 'win32' ? windowsName : 'Lucidity Code',
     directories: { app: application, output },
     files: ['dist/**/*', 'dist-main/**/*', 'assets/**/*', 'build.json', 'package.json', 'LICENSE', '!**/*.map', '!**/node_modules/**'],
@@ -64,8 +65,11 @@ export function installerConfig({ desktop, application, output, electronVersion,
       executableName: 'Lucidity Build',
       extendInfo: {
         CFBundleDisplayName: 'Lucidity Build',
-        NSLocalNetworkUsageDescription: 'Lucidity downloads chat attachments directly from your paired computer on this network.',
+        NSLocalNetworkUsageDescription: 'Lucidity downloads chat attachments and reads conversations directly from your paired computer on this network.',
+        NSBonjourServices: ['_lucidity-reads._tcp'],
       },
+      // The Wi-Fi key helper. It only runs when the paired LAN switch is on.
+      extraResources: [{ from: path.join(desktop, 'dist-native', arch, 'lucidity-lan-helper'), to: 'lucidity-lan-helper' }],
       ...(unsignedTest ? { identity: '-' } : {}),
     },
   };

@@ -17,9 +17,9 @@ build. Update release tickets from the checklist after the owner confirms releas
 For heavy local work such as dependency installs, native builds, packaging and
 cross-package tests, check the owner's MacBook Pro first with a short SSH probe
 (`ssh -o ConnectTimeout=5 <host> true`). Use the connection details in the private
-handoff. Run compatible jobs there when reachable. Reserve Apple Silicon,
-simulator and release packaging work for the Mac mini. Run one heavy job at a
-time on the mini and stop below 10 GB free.
+handoff. Run compatible jobs there when reachable. Use the hosted workflows
+below for release checks. For local simulator diagnostics, check free disk
+space before starting a build.
 
 Run long remote jobs detached with a log. Poll over short SSH connections,
 retry for about five minutes after a network drop and use rsync to resume copies.
@@ -49,7 +49,8 @@ failed plan after editing it. Promotion checks the declaration again.
 
 ## Local feature checks and release batches
 
-- PRs into `dev` run one advisory Linux job, **Dev type checks**, which runs
+- While the repository is private, PRs into `dev` run the advisory Linux job
+  **Dev type checks**, which runs
   `turbo run check-types lint` for the shared, daemon and desktop packages (none
   of the three defines `lint` yet, so today that is type checks). It skips PRs
   that only touch mobile, the API, the database, docs or infra, restores turbo's
@@ -60,6 +61,10 @@ failed plan after editing it. Promotion checks the declaration again.
   feedback until promotion, so `dev` can contain regressions that block a release
   batch. CI cannot guarantee that every issue is caught; review and native UI
   checks still matter.
+- Once the repository is public, **Public PR checks** runs the scoped Linux
+  package checks and desktop type checks and tests on standard hosted Windows
+  and macOS runners. Configure branch protection after verifying a fork PR.
+  Signing, publishing and deployment use their trusted release workflows.
 - The `Prerelease` workflow runs on PRs targeting `main`. It has no path filter
   that could leave a required aggregate waiting forever. Draft candidates cannot
   receive approval. Mark a small, frozen batch ready to run the expensive checks.
@@ -84,23 +89,18 @@ base or a release-version/config change require a new candidate run. Never
 substitute old feature-PR results. Retarget any pre-existing feature PRs from
 `main` to `dev` and confirm their diff before merging.
 
-## Mac builds: local Mac mini only
+## Mac runner policy
 
-GitHub-hosted macOS runners are prohibited. All Mac jobs (desktop packaging,
-watch, sync pilots/full app, npm speech packaging and install checks)
-target `[self-hosted, macOS, ARM64, lucidity-mac-mini]`. Linux and Windows jobs
-retain their existing runners. There is no hosted Mac fallback or runner-choice
-input. `.github/runner-policy.test.mjs` checks for hosted Mac labels in workflows.
+The public repository uses standard GitHub-hosted ARM64 macOS images for PR
+checks, native prerelease acceptance, npm checks, and manual diagnostics.
+Desktop packaging uses `macos-26` for the current Security SDK. iOS builds
+use the same image for Expo's Swift 6.2 toolchain requirement.
+Keep self-hosted runners detached. Native prerelease acceptance runs on
+same-repository candidates and has no release credentials. The release gate
+uses receipts for the exact candidate. `.github/runner-policy.test.mjs` checks
+these boundaries.
 
-The labels describe the required local runner, not proof it has been installed.
-Registering a runner is a separate setup operation. Until a matching runner is
-online, Mac jobs wait and cannot satisfy the release gate. Use a dedicated build
-account and checkout on the Mac mini; do not attach an unattended runner to the
-interactive development account with its personal credentials. Reusable Mac
-jobs reject fork PRs. Review same-repository code before sending it to the runner.
-GitHub documents [self-hosted runner routing and queueing](https://docs.github.com/en/actions/reference/runners/self-hosted-runners).
-
-For local diagnostics, run the existing recipes on the Mac mini:
+For local diagnostics on a suitable Mac, use these recipes:
 
 - Desktop: `pnpm --filter @lucidity/shared build`, then
   `pnpm --filter @lucidity/desktop check-types`, `test` and `package`.
@@ -129,8 +129,19 @@ tests still check functionality, but do not establish interactive frame pacing.
 
 Keep required checks and receipts intact; offline runners or exhausted Actions
 credits must block promotion rather than turn required Mac checks into skips.
-Existing remote branches keep their old workflows until this change reaches
-those refs. Do not dispatch or rerun an older revision with hosted Mac labels.
+Older refs can still contain the retired runner labels. Dispatch native jobs
+only on refs with the hosted workflow. Keep repository and organization
+self-hosted runner access disabled for this repository. Keep signing, publishing
+and deployment credentials in trusted release jobs. Public fork PR checks use
+hosted runners with read-only permissions.
+
+The mobile beta workflow reads `MOBILE_BETA_EXPO_TOKEN` from the `mobile-beta`
+GitHub environment restricted to `main`. Once `main` has this workflow, run
+`gh workflow run mobile-beta.yml --ref main -f verify_credentials_only=true`
+and confirm it can read the Expo project. After it passes, remove the legacy
+`EXPO_TOKEN` copies from the repository and the `mobile-beta` environment.
+Keep the API deployment credentials in `production-api`, which also restricts
+deployment to `main`.
 
 ## Promotion commands for humans and AI agents
 

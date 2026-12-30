@@ -93,7 +93,7 @@ Android physical installation/update acceptance remains #445.
 
 ## Preserved release artifacts
 
-Directory: `/Users/ankitsejwal/.lucidity/releases/0.2.5-eas-2026-09-19/`.
+Directory: `~/.lucidity/releases/0.2.5-eas-2026-09-19/`.
 Both store bundles, the iOS archive/dSYMs, checksum receipts, build logs and
 cleanup receipt are preserved there. The old 1189 release is untouched.
 

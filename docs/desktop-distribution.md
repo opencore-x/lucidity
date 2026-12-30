@@ -133,9 +133,13 @@ Windows acceptance and production feed/trust preparation. Stable release still
 requires trusted Windows delivery, physical Intel and real account/install/upgrade
 acceptance, and exact-candidate release approval.
 
-The private monorepo and its Git history are not mirrored into the public [opencore-x/lucidity-releases](https://github.com/opencore-x/lucidity-releases) distribution repository. On 26 November 2026 its default Git tree still contains only a README; releases contain Windows tester installers and updater metadata, plus an unpublished draft. GitHub's generated source archives refer to this distribution repository, not the private monorepo. Never push private repository history or publish a GitHub credential there. Creating the repository does not authorize an unverified release.
+New Desktop installers publish in [opencore-x/lucidity](https://github.com/opencore-x/lucidity/releases). The [historical distribution repository](https://github.com/opencore-x/lucidity-releases/releases) retains its tags, installers and update metadata through 0.7.0. Its old Mac and Windows tester feeds stay pinned to their last releases.
 
-Downloadable JavaScript remains inspectable. On 26 November the owner approved the existing Lucidity Commercial License for all Lucidity-owned code. The [license audit](license-audit.md) records third-party exceptions and coverage. Public npm 0.9.6 and the retained notarized candidate still contain the previously distributed AGPL daemon source; their licensing does not change retroactively. Future packages must omit original Lucidity source and maps while preserving third-party notices. Rebuild and revalidate a new version before publication.
+The first source-repository release must be newer than 0.7.0. Installed legacy Macs check `opencore-x/lucidity-releases/releases/latest/download/`, and Windows testers check `opencore-x/lucidity-releases/releases/download/windows-tester/`. Those packaged URLs cannot discover the first new build. Ask existing users to download and install it once over the existing app for their platform and channel. Keep the Windows tester installer identity and profile. Verify the in-place install and profile retention on both Mac architectures and Windows before distribution. New installs use the source repository for subsequent updates. Verify an actual update from one source-repository build to a newer one before claiming automatic updates work across the new feed.
+
+Deploy the website discovery change before publishing the first new installers. The website offers the verified historical 0.7.0 downloads until each new feed answers, and retains the last valid link per platform through feed outages. Keep those historical client IDs supported in the signed catalog while users migrate and while the installers serve as rollback downloads. Rollback to a historical build requires its versioned installer and native acceptance with the existing profile. After both versions are in the source repository, use the previous Mac release or the verified Windows tester feed backup to stop offering a bad update. Those feed changes do not downgrade an already-updated app.
+
+This checkout licenses Lucidity-owned code under MIT. The [license audit](license-audit.md) records third-party terms and earlier release licensing. Public npm 0.9.6 and the retained notarized candidate still contain the previously distributed AGPL daemon source under its original terms. Release packaging stages compiled output and preserves third-party notices. Rebuild and revalidate a new version before publication.
 
 The stable app checks at startup, after wake and every 15 minutes. These checks discover updates. Choose Download to start the offered version, or Later to skip the download. After staging, choose Restart to update or Later to install on normal quit after the existing draft-save handshake. Reopen a dismissed offer from Check for Updates or Settings → Computer. Closing the desktop does not stop the independently installed computer agent. Checks fail without closing the app; development sessions and unpacked acceptance bundles do not enroll in updates. Windows session-end disables on-quit installation because the OS can terminate an installer during shutdown. Test the next ordinary launch/quit before claiming that recovery works on Windows.
 
@@ -185,8 +189,8 @@ starts from 0.3.0 and is required before releasing its successor.
 For the user-authorized Windows trial, `package:installer win32 x64 --windows-tester`
 builds **Lucidity Build (Tester)**. It has its own NSIS identity, shortcuts, profile and
 updater cache. It installs alongside Lucidity Build. Sign in once in the
-tester app. It uses the `windows-tester` prerelease tag in the public binary-only
-repository and `tester-win32-x64.yml`, never the stable/latest feed. Keep this
+tester app. It uses the `windows-tester` prerelease tag in `opencore-x/lucidity`
+and `tester-win32-x64.yml`. Keep this
 release marked prerelease and `--latest=false`. The old unsigned Lucidity Code
 installer is not enrolled; testers must install this separate app once.
 
@@ -392,6 +396,8 @@ node scripts/desktop-release/publish.mjs mac-only "$MAC_ASSETS" "$MAC_NOTES" "$P
 node scripts/desktop-release/publish.mjs windows-tester "$WIN_ASSETS" "$WIN_NOTES" "$PUBLIC_KEYS" "$WIN_RECEIPT"
 ```
 
-By default these commands check the local artifacts, exact main approval and both live catalogs without uploading. For an authorized release, repeat one command at a time with `--publish` last. Start with Mac. Use a single publisher. The command checks every uploaded size and SHA-256, rechecks approval and catalog before switching channels, then waits for the website. Mac uses a draft until the full set matches. Windows keeps its prerelease and replaces only the update feed after uploading the versioned files.
+By default these commands check the local artifacts, exact main approval and both live catalogs without uploading. For an authorized release, repeat one command at a time with `--publish` last. Start with Mac. Use a single publisher. The command checks every uploaded size and SHA-256, rechecks approval and catalog before switching channels, then waits for the website.
+
+Mac uses a draft at the exact approved main commit until the full set matches. The downgrade check considers published stable `desktop-vX.Y.Z` tags and the historical 0.7.0 floor. Once verified, the publisher marks that Desktop release Latest so the generic Mac updater can reach its metadata. Keep unrelated releases, including any GitHub releases for npm tags, at `--latest=false`. The first Windows tester is a draft prerelease at its approved main commit. Later builds keep that fixed channel tag and switch only the feed after uploading and verifying the versioned files from the new approved commit.
 
 After an interrupted upload, rerun the same command with unchanged inputs. Matching uploads are skipped. A different versioned asset stops the run. If the Windows feed switch fails and the feed is missing, the command tries to restore its verified backup. On failure the printed temporary directory retains any backup. Verify the feed before retrying. A website timeout after publishing means check the cached links separately. No new build is needed just to refresh the page.

@@ -96,3 +96,74 @@ test('LAN enrollment requires both authenticated roles, the current pairing and 
   assert.deepEqual(await replaced.json(), revoked);
   assert.deepEqual(await (await request('POST', '/status', 'host', [result.pair])).json(), { revoked: [{ deviceRecord, generation: result.pair.generation }] });
 });
+
+test('a write offer reaches only an agent that reads them, with the control identity named here', async () => {
+  const deviceRecord = randomUUID(), host = randomUUID(), group = randomUUID();
+  const generation = lanPairGeneration(host, 'first');
+  let now = Date.now(), writes = true, controller = group;
+  const app = createPairedLanEnrollmentControl({
+    enabled: () => true, writes: () => writes, now: () => now,
+    async authenticate(c, role) {
+      if (c.req.header('authorization') === role) return role === 'client' ? { accountId: 'account', deviceRecord }
+        : { accountId: 'account', deviceRecord: host, generation };
+    },
+    async pairing() {
+      return { host, generation, computerId: 'computer', deviceId: 'phone', controllerDeviceId: controller,
+        clientRelease: 'app-1' };
+    },
+    compatibility: () => ({ protocol: 2, daemonRelease: 'daemon-1' }),
+  });
+  const request = (method: string, path: string, authorization: string, body?: unknown) =>
+    app.request(path, { method, headers: { authorization, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+  const write = { worktrees: [{ repoId: 'fixture/repo', workerId: '01900000-0000-7000-8000-000000000001' }] };
+  const offer = { computerId: 'computer', release: 'app-1', publicKey: 'dGVzdA==', read: { settings: true }, write };
+  const poll = (query = '') => request('GET', '/pending' + query, 'host');
+  async function offered() {
+    now += PAIRED_LAN_ENROLLMENT_WINDOW_MS;
+    const response = await request('POST', '/', 'client', offer);
+    assert.equal(response.status, 201);
+    return LanChallenge.parse(await response.json());
+  }
+  const readOnly = (challenge: LanChallenge) => {
+    assert.equal(challenge.offer.write, undefined);
+    assert.equal(challenge.controllerDeviceId, undefined);
+  };
+
+  // No poll yet, then a poll from an agent that predates writes, then one that has gone quiet.
+  readOnly(await offered());
+  await poll();
+  readOnly(await offered());
+  await poll('?write=1');
+  readOnly(await offered());
+
+  now += PAIRED_LAN_ENROLLMENT_WINDOW_MS;
+  await poll('?write=1');
+  const start = await request('POST', '/', 'client', offer);
+  const challenge = LanChallenge.parse(await start.json());
+  assert.deepEqual(challenge.offer.write, write);
+  assert.equal(challenge.controllerDeviceId, group);
+  const path = '/requests/' + challenge.id;
+  assert.equal((await request('PUT', path + '/proof', 'client', { signature: 'dGVzdA==' })).status, 204);
+  // An agent rolled back since the offer is not handed something it cannot parse.
+  assert.equal((await poll()).status, 204);
+  assert.equal((await poll('?write=1')).status, 200);
+
+  const certificate = 'Y2VydA==';
+  const lease = { id: challenge.id, issuedAt: challenge.issuedAt, expiresAt: challenge.issuedAt + PAIRED_LAN_LEASE_MS,
+    read: offer.read as LanEnrollment['lease']['read'] };
+  const result = (value: LanEnrollment['lease']) => request('PUT', path + '/result', 'host', { pair: challenge.pair,
+    endpoint: { hostname: 'fixture.local', port: 8000 }, anchor: certificate, client: certificate, server: certificate, lease: value });
+  const wider = { worktrees: [...write.worktrees, { repoId: 'fixture/repo', workerId: '01900000-0000-7000-8000-000000000002' }] };
+  assert.equal((await result({ ...lease, write: wider })).status, 403);
+  controller = randomUUID();
+  assert.equal((await result({ ...lease, write })).status, 403);
+  controller = group;
+  writes = false;
+  assert.equal((await result({ ...lease, write })).status, 403);
+  writes = true;
+  assert.equal((await result({ ...lease, write })).status, 204);
+  await poll('?write=1');
+  writes = false;
+  readOnly(await offered());
+});

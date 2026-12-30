@@ -1,18 +1,12 @@
-# Contributing to Lucidity
-
-Thanks for the interest. A few notes on the current state.
+# Contributing to Lucidity Build
 
 ## Pull requests
 
-**Not currently accepted.** Lucidity is in early solo-led development and the
-architecture is changing rapidly (the three-transport model, the agent-mediated
-communications layer, and the local daemon are all being designed and
-prototyped at the moment). Reviewing external PRs against a shifting target
-isn't productive yet.
+Start from `dev` and target `dev` when opening a pull request. For a larger feature or an architectural change, open an issue first so we can discuss the scope.
 
-This will change once the architecture stabilizes. When PRs open up, this
-file will be updated and a `good-first-issue` label will start appearing on
-the issue tracker.
+Follow the [development setup](README.md#development) and run the relevant package checks and tests for your change. Include the problem, what changed, and how you verified it in the PR description.
+
+Include a standalone `Fallback cleanup: none` line for changes with no temporary compatibility fallback. If your change adds or extends a fallback, link its cleanup task on that line. See the [development workflow](docs/development-workflow.md#compatibility-fallbacks) for details.
 
 ## Issues are welcome
 
@@ -53,11 +47,7 @@ Update [`CHANGELOG.md`](CHANGELOG.md) alongside each user-visible feature or fix
 
 ## Licensing of contributions
 
-When PRs do open up, contributions will be accepted under the license that
-applies to the material they modify (the Lucidity Commercial License for
-Lucidity-owned code; existing upstream licenses for third-party material).
-Contributors will be asked to confirm they have the right to submit their
-work under those terms.
+By submitting a contribution, you confirm you have the right to share it under the applicable [repository license](LICENSE). Include the required notices for any third-party material you add.
 
 ## Conduct
 

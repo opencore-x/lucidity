@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { workerHistory, workerRunMessages } from './workerHistory';
 import type { AskMessage } from '@/hooks/useLucidAsk';
-import { activityAfterLinkedReports, applyTranscriptTiming, createSendingTurn, interruptTurn, isQueuedTurn, queueSummary, settleQueuedMessage, transcriptMessages } from './chat-transcript';
+import { activityAfterLinkedReports, applyTranscriptTiming, canSteerQueued, createSendingTurn, interruptTurn, isQueuedTurn, queueSummary, settleQueuedMessage, transcriptMessages } from './chat-transcript';
 import { HistoryPages } from '@lucidity/shared';
 import { checkoutMessages } from './checkoutHistory';
 import { settleReplyRecovery, restoreCachedTurn } from './turnRecovery';
@@ -42,6 +42,31 @@ for (const kind of ['Main', 'worker']) {
     ]);
   });
 }
+
+test('restored queue rows keep the same action restriction as live rows', () => {
+  const messages = workerRunMessages({ requestId: request(12), prompt: 'Read the report', terminated: false,
+    frames: [{ seq: 1, type: 'queue_state', state: 'queued', separateTurn: 'scheduled-task' }] });
+  assert.equal(messages.find(message => message.state === 'queued')?.separateTurn, 'scheduled-task');
+});
+
+test('phone queue controls can send a waiting human message into a running agent reply', () => {
+  const linked = request(14), queued = request(15), continuationOf = request(13);
+  const prompt = `Another agent replied: "Reviewer", request ${continuationOf}.`;
+  const messages = workerHistory({ workers: [], runs: [
+    { requestId: linked, prompt, terminated: false, agentHandoff: { sender: 'Lucidity', message: prompt, continuationOf },
+      frames: [{ seq: 1, type: 'queue_state', state: 'running' }] },
+    { requestId: queued, prompt: 'Use this new instruction', terminated: false,
+      frames: [{ seq: 1, type: 'queue_state', state: 'queued' }] },
+  ] }, []);
+  const active = messages.find(message => message.state === 'streaming');
+  assert.equal(active?.requestId, linked);
+  assert.ok(active && !active.observed);
+  const id = messages.find(message => message.state === 'queued')!.id;
+  assert.equal(canSteerQueued(messages, id), true);
+  const settled = transcriptMessages(settleQueuedMessage(messages, id, 'steer'));
+  assert.deepEqual(settled.filter(message => message.requestId === queued).map(message => [message.text, message.steering?.targetId]),
+    [['Use this new instruction', linked]]);
+});
 
 test('reports delivered during a turn precede a promoted prompt and its answer before and after reconnect', () => {
   const followup = { requestId: request(12), prompt: 'Correction', terminated: false, frames: [

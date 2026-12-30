@@ -35,6 +35,7 @@ const iCloudVaultEnabled = process.env.LUCIDITY_ICLOUD_VAULT === '1';
 // container (so a dev build can't touch the real app's data). The project name stays Lucidity, so
 // both variants share one ios/ project and the release scripts' paths.
 const devVariant = APP_ENV !== 'production';
+const productionDisplayName = 'Lucidity Build';
 const syncAcceptance = process.env.LUCIDITY_SYNC_ACCEPTANCE === '1';
 if (syncAcceptance && (
   !devVariant ||
@@ -152,13 +153,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // not bump it for JS, which is the whole point of shipping over the air. Marketing `version`
   // above is deliberately separate, since a release with no native change should not strand
   // updates for builds that could have taken them.
-  // DocumentPicker adds native file selection for chat attachments on Android.
-  runtimeVersion: `8-android-chat-artifacts${runtimeDomainSuffix}`,
+  // The paired Wi-Fi enrollment and HTTPS transport change the native Code path.
+  runtimeVersion: `9-android-paired-lan${runtimeDomainSuffix}`,
   ios: {
     // App-owned collection declarations survive clean prebuilds. SDK reason APIs still merge in.
     privacyManifests,
-    // Code task taps use the transcript's native openURL modifier.
-    runtimeVersion: `${iCloudVaultEnabled ? '15-icloud-code-task-links' : '15-code-task-links'}${runtimeDomainSuffix}`,
+    runtimeVersion: `${iCloudVaultEnabled ? '16-icloud-paired-lan' : '16-paired-lan'}${runtimeDomainSuffix}`,
     supportsTablet: true,
     bundleIdentifier: bundleId,
     buildNumber: iosBuildNumber,
@@ -172,7 +172,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     infoPlist: {
       // The home-screen name. `name` stays Lucidity because it also names the Xcode project.
-      CFBundleDisplayName: devVariant ? 'Lucidity Dev' : 'Lucidity',
+      CFBundleDisplayName: devVariant ? 'Lucidity Dev' : productionDisplayName,
       // iOS shows this at the first local network request, which paired LAN reads make only when switched on.
       NSLocalNetworkUsageDescription: 'Lucidity reads your conversations directly from your Mac when the internet is down.',
       // iPhone stays portrait (the top-level `orientation: 'portrait'`), but iPad gets all four so
@@ -208,6 +208,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     'expo-router',
+    ...(!devVariant ? [['./plugins/withAndroidAppName', productionDisplayName] as [string, string]] : []),
     // Store profiles enable iCloud on iOS and retain local storage on Android.
     // This is a build-time rollout switch, not a user provider picker.
     ...(iCloudVaultEnabled ? [iCloudVaultPlugin] : []),
@@ -268,7 +269,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // ActivityIndicator in the app was spinning in. See the plugin.
     './plugins/withAndroidAccent',
     './plugins/withAppIntents',
-    './plugins/withWatchCapture',
+    ['./plugins/withWatchCapture', { displayName: devVariant ? 'Lucidity' : productionDisplayName }],
     './plugins/withCodingActivity',
     // Attach photos to Lucid (#157): library + camera permission strings for the composer
     // attach button. Downscaling/paste use expo-image-manipulator/expo-clipboard (no plugin).

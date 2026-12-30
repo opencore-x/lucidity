@@ -25,6 +25,7 @@ concurrency:
 jobs:
   types:
     name: Types and lint
+    if: github.event.repository.private == true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -34,6 +35,8 @@ jobs:
       CI_PACKAGES: '["@lucidity/shared","@lucidity/daemon","@lucidity/desktop"]'
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

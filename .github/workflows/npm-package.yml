@@ -56,8 +56,8 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   pack:
-    if: inputs.docs_base_version == ''
-    runs-on: ${{ inputs.publish && fromJSON('["self-hosted","macOS","ARM64","lucidity-mac-mini"]') || 'ubuntu-latest' }}
+    if: inputs.docs_base_version == '' && (!inputs.publish || (github.event.repository.private == false && github.ref == 'refs/heads/main' && github.repository == 'opencore-x/lucidity'))
+    runs-on: ${{ inputs.publish && 'macos-15' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -75,8 +75,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          # Publication uses the Mac mini's persistent local pnpm store.
-          cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
+          cache: pnpm
       - run: npm run test:npm-release
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/daemon...
       - name: Build Apple Silicon speech helper for publication
@@ -96,12 +95,13 @@ jobs:
           if-no-files-found: error
   install:
     needs: pack
+    if: github.event.repository.private == false
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, mac-mini, ubuntu-latest]
+        os: [windows-latest, macos-15, ubuntu-latest]
         install-mode: [global, local]
-    runs-on: ${{ matrix.os == 'mac-mini' && fromJSON('["self-hosted","macOS","ARM64","lucidity-mac-mini"]') || matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -116,12 +116,12 @@ jobs:
 
   managed-runtime:
     needs: pack
-    if: inputs.managed
+    if: github.event.repository.private == false && inputs.managed
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, mac-mini, ubuntu-latest]
-    runs-on: ${{ matrix.os == 'mac-mini' && fromJSON('["self-hosted","macOS","ARM64","lucidity-mac-mini"]') || matrix.os }}
+        os: [windows-latest, macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4

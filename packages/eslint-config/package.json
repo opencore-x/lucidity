@@ -1,5 +1,5 @@
 {
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "name": "@repo/eslint-config",
   "version": "0.0.0",
   "type": "module",

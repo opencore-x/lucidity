@@ -1,7 +1,7 @@
 /** The renderer never receives filesystem or process handles. */
 import type { DesktopCommand } from './commands.js';
 import type { ConversationOverviewState, ConversationSource, ConversationSourceResult } from '@lucidity/shared';
-import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand, ProviderRetry } from '@lucidity/shared';
+import type { AgentModelOption, ComputerPresence, TerminalOutput, ImagePreview, HarnessImage, HarnessFile, WorktreeOperation, ShellCommand, ProviderRetry, SeparateTurnReason } from '@lucidity/shared';
 import type { ToolMark } from '@lucidity/shared/chat-activity';
 import type { TaskRequests } from './taskService.js';
 import type { NotesRequests } from './notesService.js';
@@ -9,6 +9,7 @@ import type { ComputerSettingsRequests } from './computerSettings.js';
 import type { ChatRequests, ChatEvent } from './chatService.js';
 import type { PeopleRequests } from './peopleService.js';
 import type { RepositoryRequestMethods } from './repositoryRequestService.js';
+import type { GitHubContributionsService } from './githubContributions.js';
 export interface ConnectionView {
   auth: 'signed-out' | 'waiting' | 'signed-in';
   account?: { id: string; name: string; email: string; avatarUrl?: string | null };
@@ -90,6 +91,7 @@ export interface QueueMove {
 }
 export interface QueuedPrompt {
   queuePosition?: number;
+  separateTurn?: SeparateTurnReason;
   at?: number;
   delivery?: Message['delivery'];
   replyTo?: ConversationSource;
@@ -142,9 +144,12 @@ export interface Workspace {
   queueManuallyPaused?: boolean;
   queueBlocked?: boolean;
   queueChecking?: boolean;
-  checkingRepositoryPermissions?: boolean;
+  /** Why queued messages are held while the computer's account rules are checked. */
+  routeWait?: 'connection' | 'repository';
   canReorderQueue?: boolean;
   canPauseQueue?: boolean;
+  /** The relay is down and the agent on this Mac can still stop this worktree's turn. */
+  canStopHere?: boolean;
   status: TurnStatus;
   completedTurnId?: string;
   providerTurnFailed?: boolean;
@@ -165,6 +170,7 @@ export interface Workspace {
   canSend?: boolean;
   /** The computer is away, and this saved conversation can hold a message for it. */
   canQueue?: boolean;
+  directSend?: 'same-host' | 'lan';
   canArchive?: boolean;
   hasActiveTurn?: boolean;
   activeTurnId?: string;
@@ -254,6 +260,9 @@ export type RepositoryFolderScan = {
   folders: { name: string; path: string }[];
 } & ({ status: 'scanning' } | { status: 'complete'; count: number } | { status: 'failed'; message: string });
 export interface Requests extends ChatRequests, TaskRequests, NotesRequests, ComputerSettingsRequests, PeopleRequests, RepositoryRequestMethods {
+  githubConnection: { input: { accountId: string }; output: Awaited<ReturnType<GitHubContributionsService['connection']>> };
+  githubContributions: { input: { accountId: string; refresh?: boolean }; output: Awaited<ReturnType<GitHubContributionsService['contributions']>> };
+  githubConnect: { input: { accountId: string }; output: void };
   publishDesktopNavigation: { input: NonNullable<Snapshot['desktopNavigation']> & { openRepos: string[] }; output: void };
   automationJobs: { input: void; output: import('./automations.js').AutomationJobRow[] };
   automationPlan: { input: { jobId: string }; output: import('./automations.js').AutomationPlanView };
@@ -300,6 +309,7 @@ export interface Requests extends ChatRequests, TaskRequests, NotesRequests, Com
   restartForAppUpdate: { input: void; output: void };
   applicationMenu: { input: { id: 'file' | 'edit' | 'view' | 'window'; x: number; y: number }; output: void };
   connection: { input: void; output: ConnectionView };
+  connectionHealth: { input: { accountId: string; computerId: string; history: boolean }; output: import('@lucidity/shared').ConnectionHealth | null };
   signIn: { input: void; output: ConnectionView };
   signOut: { input: void; output: ConnectionView };
   takeControl: { input: void; output: ConnectionView };
@@ -467,6 +477,7 @@ export type HostEvent =
   | { type: 'appUpdateCheckRequested'; state: import('./appUpdates.js').AppUpdateState }
   | { type: 'command'; command: DesktopCommand }
   | { type: 'connection'; connection: ConnectionView }
+  | { type: 'githubConnectionChanged'; accountId: string; error?: string }
   | { type: 'repositoryFolderScan'; scan: RepositoryFolderScan }
   | { type: 'prepareClose' }
   | { type: 'snapshot'; snapshot: Snapshot; sequence?: number }

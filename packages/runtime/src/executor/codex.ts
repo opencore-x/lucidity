@@ -16,7 +16,7 @@ import {
   type CodexConnection,
   type RpcMessage,
 } from './codexRpc.js';
-import { LiveTurns, abortError } from './liveTurns.js';
+import { TurnNotRunningError, LiveTurns, abortError } from './liveTurns.js';
 import { inheritsCodingIntegrations } from './integrations.js';
 import {
   CodexSessions,
@@ -492,7 +492,7 @@ export class CodexExecutor implements AgentExecutor {
           'Wait for the command to finish before sending a message.',
         );
       if (!rpc || !turnId || ended)
-        throw new Error('Codex has no active turn to steer.');
+        throw new TurnNotRunningError();
       const params: TurnSteerParams = {
         threadId,
         expectedTurnId: turnId,
@@ -500,7 +500,7 @@ export class CodexExecutor implements AgentExecutor {
       };
       if (input.assertCodexIdentity) await checkCodexAccount(rpc, input.assertCodexIdentity, accountCheck);
       owner.check();
-      if (ended) throw new Error('Codex has no active turn to steer.');
+      if (ended) throw new TurnNotRunningError();
       started = true;
       await rpc.request('turn/steer', params);
     }, { waitForReady: !command });

@@ -27,6 +27,7 @@ function client(row: typeof accountDevices.$inferSelect | undefined) {
 
 export default createPairedLanEnrollmentControl({
   enabled: () => process.env.LUCIDITY_PAIRED_LAN_ENROLLMENT === '1',
+  writes: () => process.env.LUCIDITY_PAIRED_LAN_WRITES === '1',
   async authenticate(c, role) {
     const identity = devicePrincipal(c);
     const proof = DeviceInstallationProofSchema.safeParse(c.req.header(DEVICE_INSTALLATION_PROOF_HEADER));
@@ -67,7 +68,7 @@ export default createPairedLanEnrollmentControl({
         eq(accountDevices.role, 'access'), isNull(accountDevices.revokedAt)));
     if (devices.some(device => device.group !== access.installationGroupId)) return;
     return { host: installed.row.id, generation: installed.generation, computerId: installed.row.installationId,
-      deviceId: access.installationId, clientRelease: access.appVersion };
+      deviceId: access.installationId, controllerDeviceId: access.installationGroupId!, clientRelease: access.appVersion };
   },
   compatibility(accountId, computerId, deviceId, release) {
     const runtime = hostReadRuntime?.(accountId, computerId);
