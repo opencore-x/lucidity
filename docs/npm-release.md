@@ -101,7 +101,7 @@ To publish an approved stable version from `main`, set its exact version explici
 gh workflow run npm-package.yml --ref main -f publish=true -f version=VERSION
 ```
 
-Replace the example version with the new version in `npm/package.json`. Publication builds on the local Apple Silicon Mac mini (`self-hosted`, `macOS`, `ARM64`, `lucidity-mac-mini`) so the archive includes speech support, checks global and local installs on all three platforms, then publishes that same archive from a separate job. The job rejects mismatched versions, changed archive bytes and missing speech files. Ordinary check runs and tag pushes do not publish. Merging the workflow does not release anything.
+Replace the example version with the new version in `npm/package.json`. A GitHub-hosted Apple Silicon runner (`macos-15`) builds the release archive with speech support. GitHub-hosted jobs check global and local installs on all three platforms, then a separate Ubuntu job publishes the verified archive. The job rejects mismatched versions, changed archive bytes and missing speech files. Ordinary check runs and tag pushes do not publish. Merging the workflow does not release anything.
 
 **Routine authentication is automatic:** the publish job runs on GitHub-hosted
 Ubuntu with `id-token: write` and npm 11.21.0. Do not make local `npm login`,
@@ -135,7 +135,7 @@ login alone does not repair OIDC. See the [recorded trust-expiry recovery](relea
 
 Run `node --test scripts/check-npm-release.test.mjs` to check the archive guards without publishing.
 
-The workflow globally and locally installs the same archive on Windows, the local Mac mini, and Linux using
+The workflow globally and locally installs the same archive on GitHub-hosted Windows, macOS, and Linux using
 Node.js 22. It verifies CLI/imports, platform-specific provider binaries (and absence
 of foreign-platform binaries), Codex
 app-server initialization, and both MCP entry points without running inference.
