@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { nativePackage } from './native-package.mjs';
 import { smokeTimeouts } from './smoke-timeouts.mjs';
 import { approval, json, planPackaging, requireMain, requireSpace, withPackagingLock } from './native-package-plan.mjs';
@@ -26,6 +28,50 @@ test('matches a promoted tree to its exact parents or a manual main retry', () =
   for (const error of [{ tree: source.commit }, { scope: {} }, { approved: false }, { base: source.commit },
     { head: source.commit }, { pr: null, base: null, head: source.commit, commit: source.parents[1] }])
     assert.throws(() => check(error), /approval/);
+});
+
+test('all six hosted Desktop receipt checks retain the exact commit and one layer of parents', () => {
+  for (const [workflow, count] of [
+    ['desktop-managed-input', 1], ['desktop-runtime-inputs', 1], ['desktop-hosted-signing', 3], ['desktop-windows-tester', 1],
+  ]) {
+    const yaml = readFileSync(new URL(`../../../.github/workflows/${workflow}.yml`, import.meta.url), 'utf8');
+    const checkouts = [...yaml.matchAll(/^ {6}- uses: actions\/checkout@[^\n]+\n((?: {8,}[^\n]+\n)+)/gm)];
+    assert.equal(checkouts.length, count, workflow);
+    for (const [, settings] of checkouts)
+      assert.match(settings, /ref: \$\{\{ github\.sha \}\}\n {10}fetch-depth: 2\n {10}persist-credentials: false/, workflow);
+  }
+});
+
+test('depth two resolves both parents of a promoted release for PR receipt approval', t => {
+  const root = temp(t), remote = path.join(root, 'origin');
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Release Fixture',
+    '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+  { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git(root, 'init', '-q', '-b', 'main', remote);
+  git(remote, 'commit', '-qm', 'base', '--allow-empty');
+  const base = git(remote, 'rev-parse', 'HEAD');
+  git(remote, 'switch', '-qc', 'candidate');
+  git(remote, 'commit', '-qm', 'candidate', '--allow-empty');
+  const head = git(remote, 'rev-parse', 'HEAD');
+  git(remote, 'switch', '-q', 'main');
+  git(remote, 'merge', '-q', '--no-ff', '-m', 'promoted', 'candidate');
+  const commit = git(remote, 'rev-parse', 'HEAD');
+  const tree = git(remote, 'rev-parse', 'HEAD^{tree}');
+  const receipt = { pr: 9, runId: 11, approved: true, tree, base, head, scope: { desktop: true } };
+  const checkout = depth => {
+    const directory = path.join(root, `depth-${depth}`);
+    git(root, 'clone', '-q', '--depth', String(depth), pathToFileURL(remote).href, directory);
+    return { commit: git(directory, 'rev-parse', 'HEAD'), tree: git(directory, 'rev-parse', 'HEAD^{tree}'),
+      parents: git(directory, 'show', '-s', '--format=%P').split(' ') };
+  };
+  const shallow = checkout(1);
+  assert.equal(shallow.commit, commit);
+  assert.equal(shallow.tree, tree);
+  assert.throws(() => approval(shallow, () => receipt), /approval/);
+  const exact = checkout(2);
+  assert.deepEqual(exact, { commit, tree, parents: [base, head] });
+  assert.equal(approval(exact, () => receipt), 11);
+  assert.throws(() => approval(exact, () => ({ ...receipt, base: head, head: base })), /approval/);
 });
 
 test('requires a disk floor on every volume and one packaging process across checkout paths', t => {
