@@ -228,9 +228,9 @@ from the same schemas), and an app gates a feature on that with
 list leaves the answer unknown; the app then tries the action and treats a
 rejection as the answer.
 
-Supported mobile commands (`release:beta`, `android:release:internal`, local
-`ios:testflight`/`android:release`, and `update:beta`/`update:production`) require a
-clean checkout of current `main` and a successful prerelease receipt. Bump version/config before the candidate run. A main commit with
+Use the protected [mobile beta workflow](../.github/workflows/mobile-beta.yml)
+for EAS delivery. All distribution entry points require current `main` and a
+successful prerelease receipt. Bump version/config before the candidate run. A main commit with
 only API/docs checks cannot authorize a mobile release; run full `Prerelease`
 manually on that main commit if needed.
 
@@ -241,12 +241,10 @@ metadata, incompatible native inputs or unavailable EAS/GitHub evidence block
 publication. Build/distribute a compatible binary first; do not weaken the check
 to force an OTA. See [OTA releases](mobile-ota-updates.md).
 
-Authenticate `gh` for local release commands. GitHub jobs use their read-only
-`GH_TOKEN` with `actions:read`; EAS authentication remains separate. Raw EAS CLI,
-the EAS website and direct host deployment are credential-owner escape hatches,
-not supported substitutes for the guarded release commands. Do not use them to
-bypass missing approval. Restrict release credentials and configure server-side
-protection to enforce this beyond the repository's supported entry points.
+Give the hosted jobs `actions:read` for prerelease evidence and keep EAS
+authentication in the protected release environment. Use the guarded workflows
+for publication. If a mobile release or OTA path has only an operator command,
+add and verify a hosted workflow before shipping.
 
 Rollback is a separate authorized recovery operation. Restore a known-good API
 release using the host runbook; code rollback does not undo database migrations.

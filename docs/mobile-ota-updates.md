@@ -8,9 +8,8 @@ profile/channel. A channel belongs to the binary, not to a TestFlight group:
 do not promote a beta binary to the public store if it should receive production
 updates. Preview/pilot/simulator builds use `preview`.
 
-Local `ios:testflight` and `android:release` scripts embed `beta` too. They pin
-iOS to iCloud Notes and Android to local Notes, matching the cloud profiles.
-Override `LUCIDITY_UPDATE_CHANNEL=production` for a deliberate public build.
+The hosted beta workflow pins iOS to iCloud Notes and Android to local Notes.
+Use the production EAS profile for a deliberately approved public build.
 Build 0.2.7 and earlier did not embed a channel and need a new store build first.
 
 ## Tester experience
@@ -30,7 +29,9 @@ recovery remain enabled.
 ## Publish a compatible update
 
 First follow the [development and prerelease workflow](development-workflow.md).
-From a clean checkout of current `main` with a passing prerelease receipt:
+These are the guarded commands for a hosted job with a clean checkout of
+current `main` and a passing prerelease receipt. Add and verify a protected
+GitHub-hosted OTA workflow before starting an OTA publication.
 
 ```sh
 cd apps/mobile
@@ -49,8 +50,8 @@ Publishing requires EAS authentication. Neither a commit nor a merge publishes
 an OTA automatically. If one platform fails, check `eas update:list` before
 retrying just that platform; the preceding upload may already have succeeded.
 
-The wrapper also requires authenticated GitHub access (`gh auth login`, or
-`GH_TOKEN` with Actions read access). It checks the exact source tree against the
+The hosted job uses `GH_TOKEN` with Actions read access. The wrapper checks the
+exact source tree against the
 passing `Prerelease` run. Failed/skipped checks and stale receipts stop publication.
 Before uploading either platform, it generates each platform's native fingerprint
 under its release profile and requires a matching finished EAS store build with
