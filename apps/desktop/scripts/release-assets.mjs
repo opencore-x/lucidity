@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { updateMetadataName, WINDOWS_TESTER_DOWNLOADS } from './installer-config.mjs';
+import { DESKTOP_RELEASE_REPO, updateMetadataName, WINDOWS_TESTER_DOWNLOADS } from './installer-config.mjs';
 
 // Parse the same YAML format as the pinned updater.
 const require = createRequire(import.meta.url);
@@ -115,7 +115,7 @@ export async function assembleDesktopRelease(directories, destination, { macOnly
         assets.push({ name: file.path, sha512: file.sha512, size: file.size });
       }
       downloads.push({ releaseId: release.artifact.releaseId, platform: release.artifact.platform, arch: release.artifact.arch,
-        url: `https://github.com/opencore-x/lucidity-releases/releases/download/${tag}/${release.installer}` });
+        url: `https://github.com/${DESKTOP_RELEASE_REPO}/releases/download/${tag}/${release.installer}` });
     }
     assets.sort((a, b) => a.name.localeCompare(b.name));
     const manifest = { schema: 1, version: first.version, commit: first.commit, tree: first.tree,

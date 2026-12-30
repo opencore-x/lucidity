@@ -11,12 +11,15 @@ import { candidate, checkCatalog, feed, identity, repo, smallFile, tester } from
 const matches = (asset, file) => asset?.state === 'uploaded' && asset.digest === file.digest && asset.size === file.size;
 const assetFor = (release, file) => release.assets.find(a => a.name === file.name);
 const empty = asset => asset?.state === 'starter' && asset.size === 0;
+// Both frozen legacy feeds end at 0.7.0. A manual migration still needs a
+// higher version for the installed package to accept it as an upgrade.
+const legacyVersion = '0.7.0';
 
 function inspect(release, plan, complete = false) {
   assert.equal(release.tagName, plan.tag);
   assert.equal(release.isPrerelease, plan.tag === tester);
-  if (plan.tag === tester) assert(!release.isDraft, 'Expected existing Windows tester prerelease');
-  else assert(release.assets.every(a => plan.files.some(f => f.name === a.name)), 'Unknown asset in Mac draft');
+  if (plan.tag !== tester || release.isDraft)
+    assert(release.assets.every(a => plan.files.some(f => f.name === a.name)), 'Unknown asset in Desktop release');
   for (const file of plan.files) {
     const found = assetFor(release, file);
     if (matches(found, file)) continue;
@@ -47,26 +50,32 @@ async function upload(plan, file, ops, previous) {
 
 export async function publish(plan, ops) {
   const windows = plan.tag === tester;
-  if (!windows && !ops.exists(plan.tag)) ops.create(plan);
+  if (!ops.exists(plan.tag)) ops.create(plan);
   const start = ops.view(plan.tag);
   inspect(start, plan);
+  if (!windows || start.isDraft) ops.verifyTarget(plan, start);
   if (!windows && !start.isDraft) {
     assert.equal(ops.latest(), plan.tag, 'Already published Mac release is no longer Latest');
     return;
   }
   const metadata = plan.files.find(file => file.name === feed);
+  if (windows) assert(metadata, 'Missing Windows feed');
   let previous;
   if (windows && !matches(assetFor(start, metadata), metadata)) {
-    previous = await ops.backup(assetFor(start, metadata), plan.version);
+    const current = assetFor(start, metadata);
+    if (start.isDraft) assert(!current || empty(current), 'Windows draft has different feed metadata');
+    else previous = await ops.backup(current, plan.version);
   }
   for (const file of plan.files) if (file !== metadata) await upload(plan, file, ops);
   await ops.guard();
   const ready = ops.view(plan.tag);
   inspect(ready, plan);
+  assert.equal(ready.isDraft, start.isDraft, 'Desktop release visibility changed during publication');
+  if (!windows || start.isDraft) ops.verifyTarget(plan, ready);
   assert(plan.files.every(f => f === metadata || matches(assetFor(ready, f), f)), 'Missing uploaded file');
   if (windows && !matches(assetFor(ready, metadata), metadata)) {
     try {
-      assert(previous, 'Windows feed disappeared during publication');
+      assert(start.isDraft || previous, 'Windows feed disappeared during publication');
       await upload(plan, metadata, ops, previous);
     } catch (error) {
       const current = assetFor(ops.view(tester), metadata);
@@ -79,6 +88,7 @@ export async function publish(plan, ops) {
   const result = ops.view(plan.tag);
   inspect(result, plan, true);
   assert(!result.isDraft);
+  if (!windows || start.isDraft) ops.verifyTarget(plan, result);
   if (!windows) assert.equal(ops.latest(), plan.tag);
 }
 
@@ -88,12 +98,27 @@ function github(notes, backupDir, guard) {
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 4 * 1024 * 1024,
     });
   }
+  function releases() {
+    const entries = execFileSync('gh', ['api', '--paginate', `repos/${repo}/releases?per_page=100`,
+      '--jq', '.[] | {tagName: .tag_name, isDraft: .draft, isPrerelease: .prerelease}'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 4 * 1024 * 1024 });
+    return entries.trim() ? entries.trim().split('\n').map(line => JSON.parse(line)) : [];
+  }
   return {
     guard, wait: pause,
-    exists: tag => JSON.parse(gh('list', '--limit', '100', '--json', 'tagName')).some(r => r.tagName === tag),
-    view: tag => JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets')),
+    exists: tag => releases().some(r => r.tagName === tag),
+    releases,
+    view: tag => JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets,targetCommitish')),
     latest: () => JSON.parse(gh('view', '--json', 'tagName')).tagName,
-    create: p => gh('create', p.tag, '--draft', '--title', 'Lucidity Build ' + p.version + ' for macOS', '--notes', notes),
+    create: p => gh('create', p.tag, '--draft', '--target', p.commit, '--latest=false',
+      ...(p.tag === tester ? ['--prerelease', '--title', 'Lucidity Build Windows tester']
+        : ['--title', 'Lucidity Build ' + p.version + ' for macOS']),
+      '--notes', notes),
+    verifyTarget(plan, release) {
+      const ref = 'refs/tags/' + plan.tag;
+      const output = command('git', ['ls-remote', '--tags', `https://github.com/${repo}.git`, ref, ref + '^{}']);
+      assertReleaseTarget(plan.commit, release, output);
+    },
     async backup(current, version) {
       assert(current?.state === 'uploaded' && current.size < 65536, 'Windows feed missing or invalid');
       const path = join(backupDir, feed);
@@ -110,14 +135,35 @@ function github(notes, backupDir, guard) {
       catch { console.warn('Checking upload result for ' + file.name); }
     },
     finish: p => gh('edit', p.tag, '--notes', notes, ...(p.tag === tester
-      ? ['--prerelease', '--latest=false'] : ['--draft=false', '--latest'])),
+      ? ['--draft=false', '--prerelease', '--latest=false'] : ['--draft=false', '--latest'])),
   };
+}
+
+export function assertReleaseTarget(commit, release, refs) {
+  const target = new Map(refs.trim().split('\n').filter(Boolean).map(line => {
+    const [sha, ref] = line.split('\t');
+    return [ref, sha];
+  }));
+  const ref = 'refs/tags/' + release.tagName;
+  const tagged = target.get(ref + '^{}') ?? target.get(ref);
+  if (release.isDraft && !tagged) assert.equal(release.targetCommitish, commit, 'Desktop draft targets the wrong commit');
+  else assert.equal(tagged, commit, 'Desktop release tag is not at the approved commit');
 }
 
 function newer(version, previous) {
   const parts = previous.split('.').map(Number);
   const diff = version.split('.').map((n, i) => Number(n) - parts[i]);
   return diff.find(n => n !== 0) > 0;
+}
+
+export function verifyReleaseVersion(plan, releases) {
+  assert(newer(plan.version, legacyVersion), 'Desktop version must exceed the frozen legacy feeds');
+  if (plan.tag === tester) return;
+  for (const release of releases) {
+    const version = /^desktop-v(\d+\.\d+\.\d+)$/.exec(release.tagName)?.[1];
+    if (version && !release.isDraft && !release.isPrerelease)
+      assert(release.tagName === plan.tag || newer(plan.version, version), 'Refusing Mac downgrade');
+  }
 }
 
 export function parseArgs(args) {
@@ -185,11 +231,7 @@ async function run(args) {
     assert.equal(feeds[0], feeds[1], 'Public catalogs disagree');
     const { manifest } = verifyReleaseManifest(feeds[0], { keys, channel: 'internal' });
     checkCatalog(manifest, plan.clients, daemon);
-    if (!windows) {
-      const latest = github(notes).latest();
-      assert(latest === plan.tag || (/^desktop-v\d+\.\d+\.\d+$/.test(latest) && newer(version, latest.slice(9))),
-        'Refusing Mac downgrade');
-    }
+    verifyReleaseVersion(plan, windows ? [] : github(notes).releases());
   }
   await guard();
   console.log(plan.tag, version, commit, plan.files.map(f => f.name));

@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DESKTOP_RELEASE_REPO } from '../../apps/desktop/scripts/installer-config.mjs';
 import { verifyInstaller } from '../../apps/desktop/scripts/release-assets.mjs';
 
-export const repo = 'opencore-x/lucidity-releases';
+export const repo = DESKTOP_RELEASE_REPO;
 export const tester = 'windows-tester';
 export const feed = 'tester-win32-x64.yml';
 
@@ -64,7 +65,7 @@ export async function candidate({ directory, receipts, windows, version, commit,
     const path = join(directory, name);
     files.push({ path, name, ...await identity(path) });
   }
-  return { tag, version, clients, files: files.sort((a,b) => b.size - a.size) };
+  return { tag, version, commit, clients, files: files.sort((a,b) => b.size - a.size) };
 }
 
 export function checkCatalog(catalog, clients, version) {
