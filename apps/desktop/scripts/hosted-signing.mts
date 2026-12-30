@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
-import { DaemonRuntimeArchiveSchema } from '@lucidity/shared';
-import { archiveUrl } from '../../../scripts/daemon-archives/plan.mjs';
-import { requireHostedSigningHost, signingRun } from '../../../scripts/desktop-release/hosted-signing-host.mjs';
-import { fetchManagedInput, positiveId, verifyDesktopApproval } from '../../../scripts/desktop-release/managed-input.mjs';
+import { DaemonReleaseSchema, DaemonRuntimeArchiveSchema } from '@lucidity/shared';
+import { archiveUrl, PLATFORMS } from '../../../scripts/daemon-archives/plan.mjs';
+import { requireHostedSigningHost, signingRun, signingWorkflow } from '../../../scripts/desktop-release/hosted-signing-host.mjs';
+import { fetchManagedInput, positiveId, verifyDesktopApproval, verifyInputRun } from '../../../scripts/desktop-release/managed-input.mjs';
 import { fetchVerifiedRuntime, fileDigest, findArtifacts, maxArtifactBytes, openArtifact,
   type preflightRuntimeInputs } from '../../../scripts/desktop-release/runtime-artifacts.mjs';
+import { requireHostedWindowsTester, verifyCompletedSigning, verifyTesterRelease } from '../../../scripts/desktop-release/windows-tester.mjs';
 import { api } from '../../../scripts/prerelease/verify.mjs';
 import { assembleDaemonRelease } from '../../daemon/dist/updates/assembleRelease.js';
 import { finalizeDaemonSetup } from './finalize-daemon-payload.js';
@@ -15,6 +16,8 @@ import { assembleHostedSetup, catalogTrust, hostedNodeProbeTimeout } from './hos
 import { signMacDaemonSetup } from './mac-daemon-signing.js';
 import { checkout, planPackaging, requireMain, requireSpace } from './native-package-plan.mjs';
 import { nativePackage } from './native-package.mjs';
+import { windowsTesterProduct } from './installer-config.mjs';
+import { DesktopDaemonSetup } from '../src/daemonSetup.js';
 
 const macTargets = ['darwin-arm64', 'darwin-x64'] as const;
 const windowsTarget = 'win32-x64';
@@ -87,11 +90,11 @@ async function packWindows(plan: RuntimePlan, trust: Trust, work: string) {
   await rm(bundle.directory, { recursive: true, force: true });
 }
 
-async function fetchWindows(plan: RuntimePlan, trust: Trust, work: string) {
-  const run = requireHostedSigningHost(plan.source);
+async function fetchWindows(plan: RuntimePlan, trust: Trust, work: string, run: RuntimePlan['run'], expectedId?: number) {
   const name = `desktop-windows-runtime-${run.runId}-${run.attempt}`;
   const [artifact] = findArtifacts(api, run, plan.source, [name], maxArtifactBytes);
-  assert.equal(artifact.id, positiveId(required('WINDOWS_ARTIFACT_ID')), 'Windows artifact differs from the successful native job');
+  if (expectedId !== undefined)
+    assert.equal(artifact.id, expectedId, 'Windows artifact differs from the successful native job');
   const zip = join(work, 'windows.zip'), output = join(work, 'windows.tgz');
   try {
     const reader = await openArtifact(artifact, zip, ['runtime.tgz', 'runtime.json']);
@@ -106,9 +109,9 @@ async function fetchWindows(plan: RuntimePlan, trust: Trust, work: string) {
 }
 
 async function prepareMac(plan: RuntimePlan, trust: Trust, work: string) {
-  requireHostedSigningHost(plan.source);
+  const run = requireHostedSigningHost(plan.source);
   requireSpace();
-  const windows = await fetchWindows(plan, trust, work);
+  const windows = await fetchWindows(plan, trust, work, run, positiveId(required('WINDOWS_ARTIFACT_ID')));
   const candidates = [];
   for (const platform of macTargets) {
     const prepared = await setup(plan, platform, trust, work);
@@ -165,10 +168,77 @@ async function signMac(work: string) {
     await copyFile(join(build.installer, 'artifact.json'), join(receipts, `${build.platform}.json`));
 }
 
+async function fetchTesterRelease(plan: RuntimePlan, trust: Trust, work: string) {
+  const signingId = positiveId(required('DESKTOP_SIGNING_RUN_ID'));
+  const run = verifyInputRun(api(`actions/runs/${signingId}`), signingId, plan.source, signingWorkflow);
+  verifyCompletedSigning(run);
+  const windows = await fetchWindows(plan, trust, work, run);
+  await rm(windows.output);
+
+  const name = `desktop-runtime-release-${run.runId}-${run.attempt}`;
+  const [artifact] = findArtifacts(api, run, plan.source, [name], 3 * maxArtifactBytes + 514 * 1024 ** 2);
+  const zip = join(work, 'runtime-release.zip');
+  const version = plan.managed.release.version;
+  const sourceName = `lucidity-${version}-source.tgz`;
+  const entries = [sourceName, ...PLATFORMS.map(platform => `lucidity-${version}-${platform}.tgz`)];
+  try {
+    const reader = await openArtifact(artifact, zip, [...entries, 'release.json', 'artifacts.json']);
+    const release = DaemonReleaseSchema.parse(reader.json('release.json'));
+    verifyTesterRelease(release, plan.managed.release, windows.artifact);
+    const declarations = [release, ...PLATFORMS.map(platform => release.runtimeArchives![platform]!)];
+    for (const [index, entry] of entries.entries()) {
+      const { bytes, integrity } = declarations[index]!;
+      const output = join(work, entry);
+      await reader.extract(entry, output, bytes);
+      assert.equal(`sha512-${await fileDigest(output, 'sha512', 'base64', bytes)}`, integrity, `Release digest differs for ${entry}`);
+      await rm(output);
+    }
+    return { release, run, artifact };
+  } finally { await rm(zip, { force: true }); }
+}
+
+async function stageWindowsTester(plan: RuntimePlan, trust: Trust, work: string) {
+  requireHostedWindowsTester(plan.source);
+  requireSpace();
+  const { release, run, artifact } = await fetchTesterRelease(plan, trust, work);
+  const { bundle } = await setup(plan, windowsTarget, trust, work);
+  const payload = await finalizeDaemonSetup(bundle, release, join(work, 'final-windows'));
+  await rm(bundle.directory, { recursive: true, force: true });
+  const config = { target: 'windows-tester', main: plan.source.commit, payloads: [payload] };
+  const configPath = join(work, 'native-package.json');
+  await write(configPath, config);
+  const packaging = planPackaging(config, plan.source);
+  process.env.PRERELEASE_RUN_ID = String(plan.managed.prereleaseRunId);
+  nativePackage([configPath, '--execute']);
+
+  // This installer registers the tester app for the current user. Run it only on the disposable hosted VM.
+  const evidence = join(packaging.output, 'evidence');
+  await mkdir(evidence);
+  const installed = join(work, 'installed-tester');
+  const installer = join(packaging.output, 'assets', `Lucidity-Build-${plan.source.version}-windows-x64.exe`);
+  const env = { ...process.env };
+  delete env.GH_TOKEN;
+  delete env.GITHUB_TOKEN;
+  execFileSync(installer, ['/S', `/D=${installed}`], { timeout: 120_000, stdio: 'inherit', env });
+  const binary = join(installed, `${windowsTesterProduct}.exe`);
+  const setup = new DesktopDaemonSetup({ payload: join(installed, 'resources', 'daemon-setup'), target: windowsTarget,
+    apiUrl: 'https://api.lucidity.build', retained: '', managed: '', view: () => ({ auth: 'signed-out', connected: false, presence: null }) });
+  const installedPayload = await setup.verifyPayload('archive');
+  assert.equal(installedPayload.id, payload.manifestSha256, 'The installed setup manifest differs from the staged payload');
+  execFileSync(process.execPath, ['scripts/smoke.mjs', binary, join(evidence, 'smoke')], { timeout: 180_000, stdio: 'inherit', env });
+  const [build] = packaging.builds;
+  assert(build);
+  await copyFile(join(build.installer, 'artifact.json'), join(evidence, 'artifact.json'));
+  await write(join(evidence, 'staging.json'), { source: plan.source, prereleaseRunId: plan.managed.prereleaseRunId,
+    runtimeRun: plan.run, signingRun: run, runtimeReleaseArtifact: artifact, manifestSha256: installedPayload.id,
+    catalogTrustSha256: trust.sha256, installedSignedOut: true });
+  requireMain(plan.source);
+}
+
 async function main() {
   const [mode, output, ...extra] = process.argv.slice(2);
-  assert(output && isAbsolute(output) && !extra.length && ['windows', 'prepare-mac', 'sign-mac'].includes(mode),
-    'Usage: hosted-signing.mts windows|prepare-mac|sign-mac ABS_WORK_DIRECTORY');
+  assert(output && isAbsolute(output) && !extra.length && ['windows', 'prepare-mac', 'sign-mac', 'windows-tester'].includes(mode),
+    'Usage: hosted-signing.mts windows|prepare-mac|sign-mac|windows-tester ABS_WORK_DIRECTORY');
   if (mode === 'sign-mac') return signMac(await realpath(output));
   const plan = JSON.parse(required('DESKTOP_RUNTIME_PLAN')) as RuntimePlan;
   const source = checkout();
@@ -180,6 +250,7 @@ async function main() {
   try {
     const work = await realpath(output);
     if (mode === 'windows') await packWindows(plan, trust, work);
+    else if (mode === 'windows-tester') await stageWindowsTester(plan, trust, work);
     else await prepareMac(plan, trust, work);
   } catch (error) {
     await rm(output, { recursive: true, force: true });
