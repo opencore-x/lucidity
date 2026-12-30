@@ -89,15 +89,19 @@ export async function openArtifact(artifact, zip, files, download = downloadArti
     'Artifact ZIP SHA-256 differs from GitHub metadata');
   const [exe, args] = zipCommand(zip);
   const entries = execFileSync(exe, args, { encoding: 'utf8', maxBuffer: maxReceipt, timeout: 30_000 });
-  assert.deepEqual(entries.trimEnd().split(/\r?\n/).sort(), [...files].sort(), 'Unexpected files in the artifact ZIP');
+  const listed = entries.trimEnd().split(/\r?\n/);
+  const allowed = typeof files === 'function' ? files(listed) : files;
+  assert.deepEqual(listed.sort(), [...allowed].sort(), 'Unexpected files in the artifact ZIP');
+  function readText(name) {
+    assert(allowed.includes(name));
+    const [exe, args] = zipCommand(zip, name);
+    return execFileSync(exe, args, { encoding: 'utf8', maxBuffer: maxReceipt, timeout: 30_000 });
+  }
   return {
-    json(name) {
-      assert(files.includes(name));
-      const [exe, args] = zipCommand(zip, name);
-      return JSON.parse(execFileSync(exe, args, { encoding: 'utf8', maxBuffer: maxReceipt, timeout: 30_000 }));
-    },
+    text: readText,
+    json: name => JSON.parse(readText(name)),
     async extract(name, file, size) {
-      assert(files.includes(name));
+      assert(allowed.includes(name));
       const [exe, args] = zipCommand(zip, name);
       await commandToFile(exe, args, file, size);
     },

@@ -375,19 +375,17 @@ acceptance before distributing the installers.
 
 ### Publish staged release artifacts
 
-Runtime archives are not GitHub release assets. Publish them to R2, pass the full
-SHA-512 check and activate the signed catalog first, as described in
-[runtime archives on R2](../infra/daemon-updates/README.md#runtime-archives-on-r2).
-
-Once native acceptance passes and the signed catalog is live, run the following from the approved, clean main checkout with the shared and daemon packages built. Use the native packaging output for each channel. Keep its private `checked.json` beside the `assets/` directory. Pin `PRERELEASE_RUN_ID` to the run used for packaging. Supply the two public `assets/` directories, original private installer receipts (`artifact.json`), reviewed public Markdown notes for each channel and the bootstrap public key map. Windows notes replace the tester release body, so retain the unsigned warning and historical links.
-
-```sh
-node scripts/desktop-release/publish.mjs mac-only "$MAC_ASSETS" "$MAC_NOTES" "$PUBLIC_KEYS" "$ARM_RECEIPT" "$INTEL_RECEIPT"
-node scripts/desktop-release/publish.mjs windows-tester "$WIN_ASSETS" "$WIN_NOTES" "$PUBLIC_KEYS" "$WIN_RECEIPT"
-```
-
-By default these commands check the local artifacts, exact main approval and both live catalogs without uploading. For an authorized release, repeat one command at a time with `--publish` last. Start with Mac. Use a single publisher. The command checks every uploaded size and SHA-256, rechecks approval and catalog before switching channels, then waits for the website.
+Publish runtime archives to R2 and pass the full SHA-512 check first. After
+native acceptance, use [Desktop hosted distribution](desktop-hosted-distribution.md)
+to activate the signed catalog on both API hostnames and publish the staged
+installers with separate approval. The workflow checks uploaded sizes and
+SHA-256 digests, rechecks the active catalog before switching channels, and
+waits for the website links to refresh.
 
 Mac uses a draft at the exact approved main commit until the full set matches. The downgrade check considers published stable `desktop-vX.Y.Z` tags and the historical 0.7.0 floor. Once verified, the publisher marks that Desktop release Latest so the generic Mac updater can reach its metadata. Keep unrelated releases, including any GitHub releases for npm tags, at `--latest=false`. The first Windows tester is a draft prerelease at its approved main commit. Later builds keep that fixed channel tag and switch only the feed after uploading and verifying the versioned files from the new approved commit.
 
-After an interrupted upload, rerun the same command with unchanged inputs. Matching uploads are skipped. A different versioned asset stops the run. If the Windows feed switch fails and the feed is missing, the command tries to restore its verified backup. On failure the printed temporary directory retains any backup. Verify the feed before retrying. A website timeout after publishing means check the cached links separately. No new build is needed just to refresh the page.
+After an interrupted upload, check the live catalog and both releases before
+dispatching again. Matching uploads are skipped. A different versioned asset
+stops the run. If the Windows feed switch fails and the feed is missing, the
+publisher tries to restore its verified backup and retains it as a workflow
+artifact. A website timeout after publishing calls for a separate link check.
