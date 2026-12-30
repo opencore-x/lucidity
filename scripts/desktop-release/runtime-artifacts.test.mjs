@@ -11,7 +11,7 @@ import { archiveTar } from './archive-tools.mjs';
 import { nodeDistribution } from './hosted-node.mjs';
 import { runtimeReceipt } from './hosted-runtime-inputs.mjs';
 import { managedWorkflow } from './managed-input.mjs';
-import { fetchVerifiedRuntime, preflightRuntimeInputs } from './runtime-artifacts.mjs';
+import { fetchVerifiedRuntime, openArtifact, preflightRuntimeInputs } from './runtime-artifacts.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), daemon: '0.19.0' };
 const runtimeWorkflow = '.github/workflows/desktop-runtime-inputs.yml';
@@ -28,6 +28,28 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const artifact = (run, id, name, bytes) => ({
   id, name, digest: 'sha256:' + hash(bytes), size_in_bytes: bytes.length, expired: false,
   workflow_run: { id: run.id, head_branch: 'main', head_sha: source.commit, repository_id: host.id, head_repository_id: host.id },
+});
+
+test('reads nested installer manifests only from an authenticated ZIP inventory', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'lucidity-installer-zip-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'assets'));
+  await writeFile(join(root, 'assets', 'downloads.json'), '{"assets":[]}');
+  const zip = join(root, 'installer.zip');
+  if (process.platform === 'win32') execFileSync(archiveTar, ['-acf', zip, 'assets/downloads.json'], { cwd: root });
+  else execFileSync('zip', ['-q', zip, 'assets/downloads.json'], { cwd: root });
+  const bytes = await readFile(zip);
+  const metadata = artifact(runtimes, 61, 'desktop-installer-fixture', bytes);
+  const inventory = entries => {
+    assert.deepEqual(entries, ['assets/downloads.json']);
+    return entries;
+  };
+  const open = pin => openArtifact(pin, join(root, 'incoming.zip'), inventory, (_, to) => copyFile(zip, to));
+  const reader = await open(metadata);
+  assert.deepEqual(reader.json('assets/downloads.json'), { assets: [] });
+  assert.equal(reader.text('assets/downloads.json'), '{"assets":[]}');
+  assert.throws(() => reader.text('assets/*.json'));
+  await assert.rejects(open({ ...metadata, digest: 'sha256:' + 'a'.repeat(64) }), /ZIP SHA-256/);
 });
 
 async function fixture(t) {
