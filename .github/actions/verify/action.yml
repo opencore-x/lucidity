@@ -32,6 +32,10 @@ runs:
       run: node .github/install-ci.mjs
     - shell: bash
       run: node --test .github/*.test.mjs scripts/prerelease/*.test.mjs
+    - name: Check Desktop release handoffs and publication order
+      if: contains(fromJSON(inputs.packages), '@lucidity/desktop')
+      shell: bash
+      run: node --test scripts/desktop-release/runtime-artifacts.test.mjs scripts/desktop-release/publish.test.mjs
     - shell: bash
       run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
     - shell: bash

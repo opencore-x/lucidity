@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { requireNotarizationCredentials, windowsTesterProduct } from './installer-config.mjs';
 import { requireHostedSigningHost } from '../../../scripts/desktop-release/hosted-signing-host.mjs';
-import { approval, checkout, desktop, json, planPackaging, requireHost, requireMain,
+import { requireHostedWindowsTester } from '../../../scripts/desktop-release/windows-tester.mjs';
+import { approval, checkout, desktop, json, planPackaging, requireMain,
   requireSpace, verifySetup, withPackagingLock } from './native-package-plan.mjs';
 
 function commands({ builds, target, output, source }, team) {
@@ -22,8 +23,8 @@ function commands({ builds, target, output, source }, team) {
   pnpm('test');
   pnpm('test:installer');
   node('scripts/installer-security-check.mjs', path.join(output, 'security'));
-  if (tester) pnpm('exec', 'electron', 'scripts/encryption-smoke.cjs');
-  else steps.push({ exe: 'python3', args: ['../../.github/scripts/with-test-keychain.py', 'corepack', 'pnpm', 'exec', 'electron', 'scripts/encryption-smoke.cjs'] });
+  if (tester) node('scripts/run-encryption-smoke.cjs');
+  else steps.push({ exe: 'python3', args: ['../../.github/scripts/with-test-keychain.py', process.execPath, 'scripts/run-encryption-smoke.cjs'] });
   for (const build of builds) {
     const { arch, installer, platform } = build;
     if (tester) pnpm('package:installer', 'win32', 'x64', '--windows-tester');
@@ -126,34 +127,29 @@ function execute(plan, steps, ops) {
   return result;
 }
 
-const local = { checkout, requireMain, approval, requireSpace, requireHost, requireHostedSigningHost, withPackagingLock, run, desktop, env: process.env };
+const local = { checkout, requireMain, approval, requireSpace, requireHostedSigningHost, requireHostedWindowsTester,
+  withPackagingLock, run, desktop, env: process.env };
 
 export function nativePackage(args, ops = local) {
-  const [file, flag, route] = args;
-  const hosted = route === '--hosted';
-  if (!file || file.startsWith('-') || args.length > 3 || (flag !== undefined && flag !== '--execute') ||
-      (route !== undefined && (!hosted || flag !== '--execute')))
-    throw Error('Usage: node apps/desktop/scripts/native-package.mjs CONFIG.json [--execute [--hosted]]');
+  const [file, flag] = args;
+  if (!file || file.startsWith('-') || args.length > 2 || (flag !== undefined && flag !== '--execute'))
+    throw Error('Usage: node apps/desktop/scripts/native-package.mjs CONFIG.json [--execute]');
   const config = json(file);
-  const prepare = () => {
-    const plan = planPackaging(config, ops.checkout(), ops.desktop);
-    if (hosted) {
-      if (plan.target !== 'mac-only') throw Error('Hosted signing only packages Mac distribution installers');
-      ops.requireHostedSigningHost(plan.source);
-    } else ops.requireHost(plan.target);
+  const plan = planPackaging(config, ops.checkout(), ops.desktop);
+  if (!flag) return { dryRun: true, ...plan, commands: commands(plan, '<Apple team>').map(step => [step.exe, ...step.args]),
+    deferred: ['Hosted job and exact desktop Prerelease approval', 'full setup verification', 'native checks, packaging and assembly'] };
+  if (plan.target === 'mac-only') ops.requireHostedSigningHost(plan.source);
+  else ops.requireHostedWindowsTester(plan.source);
+  return ops.withPackagingLock(() => {
     ops.requireSpace();
     const team = ops.env.LUCIDITY_MAC_TEAM_ID ?? ops.env.APPLE_TEAM_ID;
-    const steps = commands(plan, flag ? team : '<Apple team>');
-    if (!flag) return { dryRun: true, ...plan, commands: steps.map(step => [step.exe, ...step.args]),
-      deferred: ['GitHub main and desktop Prerelease approval', 'full setup verification', 'native checks, packaging and assembly'] };
     if (ops.env.LUCIDITY_DESKTOP_TEST_FEED) throw Error('Remove the desktop test feed override.');
     if (plan.target === 'mac-only') {
       requireNotarizationCredentials(ops.env);
       if (!/^[A-Z0-9]{10}$/.test(team ?? '')) throw Error('Set the Mac signing team.');
     }
-    return execute(plan, steps, ops);
-  };
-  return flag ? ops.withPackagingLock(prepare) : prepare();
+    return execute(plan, commands(plan, team), ops);
+  });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -8,6 +8,8 @@ import { build, Platform, Arch } from 'electron-builder';
 import { installerConfig, updateMetadataName, requireNotarizationCredentials } from './installer-config.mjs';
 import { verifyInstallerContents } from './installer-archive.mjs';
 import { buildPairedLanHelper } from './build-paired-lan-helper.mjs';
+import { requireHostedSigningHost } from '../../../scripts/desktop-release/hosted-signing-host.mjs';
+import { requireHostedWindowsTester } from '../../../scripts/desktop-release/windows-tester.mjs';
 
 const require = createRequire(import.meta.url);
 // Read using the same pinned ASAR implementation that writes the installer.
@@ -21,7 +23,6 @@ const [target = process.platform, arch = process.arch, ...extra] = args.filter(a
 if (!['darwin', 'win32'].includes(target) || !['arm64', 'x64'].includes(arch) || extra.length)
   throw Error('Usage: pnpm package:installer [darwin|win32] [arm64|x64] [--unsigned-test|--windows-tester]');
 if (target !== process.platform) throw Error('Build installers on their native OS; use package for cross-platform unpacked artifacts.');
-if (target === 'darwin' && !unsignedTest) requireNotarizationCredentials(process.env);
 // Every installer a person can download carries the computer agent. Only a local
 // --unsigned-test acceptance build may omit it.
 if (!process.env.LUCIDITY_DAEMON_SETUP_PAYLOAD && (!unsignedTest || windowsTester))
@@ -30,6 +31,12 @@ const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8'
 if (git('status', '--porcelain')) throw Error('Commit the reviewed source before packaging an identifiable build.');
 const manifest = JSON.parse(await fs.readFile(path.join(desktop, 'package.json'), 'utf8'));
 const commit = git('rev-parse', 'HEAD'), tree = git('rev-parse', 'HEAD^{tree}');
+if (windowsTester) requireHostedWindowsTester({ commit });
+else if (!unsignedTest) {
+  if (target !== 'darwin') throw Error('Signed Windows distribution requires an approved hosted signing workflow.');
+  requireHostedSigningHost({ commit });
+  requireNotarizationCredentials(process.env);
+}
 const electronVersion = require('electron/package.json').version;
 const setupPayload = process.env.LUCIDITY_DAEMON_SETUP_PAYLOAD;
 const setupTeam = target === 'darwin' && !unsignedTest && setupPayload

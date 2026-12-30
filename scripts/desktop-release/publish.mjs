@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { assertRelease, command, root } from '../prerelease/verify.mjs';
+import { api, assertRelease, command, root } from '../prerelease/verify.mjs';
 import { candidate, checkCatalog, feed, identity, repo, smallFile, tester } from './candidate.mjs';
+import { requireDistributionRun, requireOwnerApproval } from './hosted-distribution.mjs';
 
 const matches = (asset, file) => asset?.state === 'uploaded' && asset.digest === file.digest && asset.size === file.size;
 const assetFor = (release, file) => release.assets.find(a => a.name === file.name);
@@ -205,6 +207,12 @@ async function run(args) {
   const tree = command('git', ['rev-parse', 'HEAD^{tree}']);
   const version = JSON.parse(await smallFile(join(root, 'apps/desktop/package.json'))).version;
   const daemon = JSON.parse(await smallFile(join(root, 'npm/package.json'))).version;
+  const pinned = process.env.DESKTOP_EXPECTED_CATALOG_SHA256;
+  if (apply) {
+    requireDistributionRun({ commit }, process.env);
+    assert.equal(process.env.GITHUB_JOB, 'publish', 'Use the protected hosted distribution publication job');
+    assert.match(pinned ?? '', /^[a-f0-9]{64}$/, 'Pin the activated internal catalog SHA-256');
+  }
   assert(notesFile.endsWith('.md'), 'Supply reviewed public release notes in Markdown');
   const notes = await smallFile(notesFile);
   assert(notes.trim() && !notes.includes('PRIVATE KEY---'), 'Invalid public release notes');
@@ -214,6 +222,7 @@ async function run(args) {
   const keys = JSON.parse(await smallFile(keysFile));
   const { verifyReleaseManifest } = await import('../../apps/daemon/dist/updates/releases.js');
   async function guard() {
+    if (apply) requireOwnerApproval(api, process.env.GITHUB_RUN_ID, 'desktop-publication', process.env.DESKTOP_RELEASE_OWNER);
     const approval = assertRelease('desktop');
     assert.equal(approval.tree, tree);
     const parents = command('git', ['show', '-s', '--format=%P', commit]).split(' ');
@@ -229,6 +238,8 @@ async function run(args) {
       return response.text();
     }));
     assert.equal(feeds[0], feeds[1], 'Public catalogs disagree');
+    if (pinned) assert.equal(createHash('sha256').update(feeds[0]).digest('hex'), pinned,
+      'Catalog changed after hosted activation');
     const { manifest } = verifyReleaseManifest(feeds[0], { keys, channel: 'internal' });
     checkCatalog(manifest, plan.clients, daemon);
     verifyReleaseVersion(plan, windows ? [] : github(notes).releases());
@@ -236,13 +247,18 @@ async function run(args) {
   await guard();
   console.log(plan.tag, version, commit, plan.files.map(f => f.name));
   if (!apply) return console.log('Checks passed. No files uploaded.');
-  const scratch = await mkdtemp(join(tmpdir(), 'lucidity-feed-'));
+  const backup = windows && process.env.DESKTOP_WINDOWS_FEED_BACKUP;
+  if (backup) {
+    assert(isAbsolute(backup), 'Use an absolute Windows feed backup directory');
+    await mkdir(backup, { mode: 0o700 });
+  }
+  const scratch = backup || await mkdtemp(join(tmpdir(), 'lucidity-feed-'));
   try { await publish(plan, github(notes, scratch, guard)); }
   catch (error) {
     console.error('Stopped. Retained any previous feed for recovery in ' + scratch);
     throw error;
   }
-  await rm(scratch, { recursive: true });
+  if (!backup) await rm(scratch, { recursive: true });
   console.log('Verified GitHub release. Checking website links as caches refresh.');
   await verifyWebsite(plan);
   console.log('Verified publication of ' + plan.tag);

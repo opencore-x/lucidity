@@ -11,38 +11,35 @@ published declaration cannot change.
 
 The bucket is `lucidity-downloads`, with `downloads.lucidity.build` as its R2
 custom domain. Do not add a lifecycle rule that deletes by age: an archive stays
-until the cleanup below removes it. The scripts use R2's S3 API (wrangler stops
-at 315 MB per upload) with an Object Read & Write token limited to this bucket.
-Keep it in `~/.config/cloudflare/lucidity-r2.env`, mode 600, outside the
-repository:
+until the cleanup below removes it. Desktop release uploads use the protected
+`desktop-runtime-publication` GitHub environment in `opencore-x/lucidity`.
+Restrict its deployment branches to `main` and configure its protection rules
+before enabling production use. Set the environment variable `R2_ACCOUNT_ID` and
+the environment secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` from an R2 S3
+credential with Object Read & Write limited to `lucidity-downloads`. The workflow
+fixes `R2_BUCKET` to that bucket. Keep the credential out of repository secrets
+and the signing environment. [Cloudflare R2 credential setup](https://developers.cloudflare.com/r2/get-started/s3/)
 
-```sh
-R2_ACCOUNT_ID=...
-R2_BUCKET=lucidity-downloads
-R2_ACCESS_KEY_ID=...
-R2_SECRET_ACCESS_KEY=...
-```
-
-Load it with `set -a; source ~/.config/cloudflare/lucidity-r2.env; set +a`.
-`cleanup.mjs` and the catalog signer need the daemon built first, and the signer
-needs `gh` signed in. A release goes in this order:
+A release goes in this order:
 
 1. `node scripts/daemon-archives/plan.mjs VERSION` prints the three URLs. Use them
    as `archiveUrl` for `pack-runtime.mjs`, so the payload and the catalog carry
    the same ones.
-2. `node scripts/daemon-archives/publish.mjs ASSEMBLED_RELEASE_DIRECTORY` checks
-   every local file's size and SHA-512 against `release.json` and reads the
-   bucket. Add `--publish` to upload. It never replaces an object, stops before
-   the bucket would pass 8 GB and can be rerun after a dropped connection. R2
-   checks each uploaded part's Content-MD5. It cannot check SHA-512, so the
-   declared value is only recorded on the object. From the public address the
-   script then requires a direct 206 answer, no content encoding, the declared
-   total size and matching first and last MiB.
-3. Run the `gh workflow run verify-daemon-archives.yml ...` command it printed and
-   wait for the run to pass. A GitHub Linux job downloads each complete public
-   file and compares its SHA-512, so the Mac doesn't have to pull about 1 GB back
-   over a home connection. The workflow runs from `dev`, uses the account's
-   Actions minutes and is blocked by a billing failure like any other job.
+2. Dispatch **Publish Desktop runtime archives** on `main`. Supply the full
+   current `main` SHA, the matching successful Desktop Prerelease run ID, the
+   successful **Desktop hosted signing** run ID on that SHA, and the GitHub
+   artifact ID of `desktop-runtime-release-<signing-run-id>-<run-attempt>`.
+   Standard hosted Linux checks the signing workflow identity and latest attempt,
+   the artifact ZIP SHA-256, and all three runtime sizes and SHA-512 hashes.
+   The publisher stops at the 8 GB bucket cap, accepts retries for identical
+   objects, and refuses replacement. It spot checks the first and last MiB at
+   each public URL.
+3. Wait for the separately dispatched **Verify daemon archives** run on `dev`.
+   It downloads every byte and checks SHA-512. Match its run name to the version
+   and declaration digest from the publisher. A successful upload or dispatch
+   alone cannot authorize catalog signing. If dispatch fails after an upload,
+   rerun the publication workflow with the same inputs or use the verifier
+   command printed by the publisher.
 4. `node scripts/daemon-archives/retire.mjs CATALOG_CANDIDATE.json` lists the
    Desktop entries that would need an agent older than the newest four. Add
    `--write` to set them `supported: false` in the unsigned candidate. **A retired
@@ -51,11 +48,16 @@ needs `gh` signed in. A release goes in this order:
 5. Sign with `scripts/sign-update-catalog.mjs`. It refuses a new R2-hosted agent
    without a passed verify run for exactly those files. Activate the catalog as
    below.
-6. `node scripts/daemon-archives/cleanup.mjs PUBLIC_KEYS` reads the live catalog
+6. In separate maintenance, `node scripts/daemon-archives/cleanup.mjs PUBLIC_KEYS` reads the live catalog
    from both API hosts and lists what would be deleted. Add `--delete` to delete.
    It only removes archives of catalog versions older than the newest four that no
    supported entry recommends. Anything else is left alone and named. It reports
    the bucket size and fails above 8 GB. Catalog entries stay.
+
+Catalog signing and activation still require their own trusted signing key and
+deployment path. Installer publication separately requires accepted native
+installer receipts, the live catalog, and GitHub release write permission. The
+runtime upload workflow carries none of those permissions or signing keys.
 
 The 10 GB free storage allowance is per Cloudflare account, so other buckets count
 toward it. Four releases of three archives come to about 4.3 GB.
