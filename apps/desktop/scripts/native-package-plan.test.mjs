@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { nativePackage } from './native-package.mjs';
 import { smokeTimeouts } from './smoke-timeouts.mjs';
-import { approval, json, planPackaging, requireHost, requireMain, requireSpace, withPackagingLock } from './native-package-plan.mjs';
+import { approval, json, planPackaging, requireMain, requireSpace, withPackagingLock } from './native-package-plan.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), parents: ['c'.repeat(40), 'd'.repeat(40)], version: '1.2.3', daemon: '4.5.6' };
 const temp = t => {
@@ -28,13 +28,7 @@ test('matches a promoted tree to its exact parents or a manual main retry', () =
     assert.throws(() => check(error), /approval/);
 });
 
-test('native runners, disk floor on every volume and one local process even across checkout paths', t => {
-  const mini = { platform: 'darwin', arch: 'arm64', hardware: () => 'Mac mini' };
-  requireHost('mac-only', mini);
-  requireHost('windows-tester', { platform: 'win32', arch: 'x64' });
-  for (const wrong of [{ arch: 'x64' }, { platform: 'win32' }, { hardware: () => 'MacBook Pro' }])
-    assert.throws(() => requireHost('mac-only', { ...mini, ...wrong }), /Mac mini/);
-  assert.throws(() => requireHost('windows-tester', mini), /native Windows/);
+test('requires a disk floor on every volume and one packaging process across checkout paths', t => {
   const disk = name => ({ bavail: name === 'full' ? 9 : 10, bsize: 1024 ** 3 });
   requireSpace(['source', 'temp'], disk);
   assert.throws(() => requireSpace(['source', 'full'], disk), /10 GiB/);
@@ -110,7 +104,9 @@ function fixture(t, tester = false) {
   const identity = { commit: source.commit, tree: source.tree, version: source.version };
   const ops = {
     desktop: root, env: tester ? {} : { LUCIDITY_MAC_TEAM_ID: 'ABCDEFGHIJ', APPLE_KEYCHAIN_PROFILE: 'test-only' },
-    requireHost: value => assert.equal(value, target), requireSpace() {}, checkout: () => source,
+    requireHostedSigningHost: tester ? assert.fail : candidate => assert.deepEqual(candidate, source),
+    requireHostedWindowsTester: tester ? candidate => assert.deepEqual(candidate, source) : assert.fail,
+    requireSpace() {}, checkout: () => source,
     withPackagingLock: run => withPackagingLock(run, root),
     requireMain: candidate => requireMain(candidate, source.commit), approval: () => 11,
     run(step) {
@@ -166,20 +162,15 @@ test('Mac distribution signs and checks both architectures in sequence before as
   assert.deepEqual(calls.at(-1).args, ['scripts/release-assets.mjs', '--mac-only', result.assets, ...plan.builds.map(b => b.installer)]);
 });
 
-test('the explicit hosted route adds the hosted gate and preserves Mac release checks', t => {
-  const { file, ops, calls, plan } = fixture(t);
-  const hosted = [file, '--execute', '--hosted'];
-  ops.requireHost = assert.fail;
-  ops.requireHostedSigningHost = () => { throw Error('hosted gate rejected'); };
-  assert.throws(() => nativePackage(hosted, ops), /hosted gate rejected/);
-  assert.deepEqual(calls, []);
-  ops.requireHostedSigningHost = candidate => assert.deepEqual(candidate, source);
-  const result = nativePackage(hosted, ops);
-  assert.deepEqual(result, json(path.join(plan.output, 'checked.json')));
-  assert.deepEqual(calls.filter(step => step.build).map(step => step.build.platform), ['darwin-arm64', 'darwin-x64']);
-  assert.equal(calls.filter(step => step.args[0] === 'stapler').length, 2);
-  const windows = fixture(t, true);
-  assert.throws(() => nativePackage([windows.file, '--execute', '--hosted'], windows.ops), /only packages Mac/);
+test('both production targets require their hosted gate before locking or building', t => {
+  for (const tester of [false, true]) {
+    const { ops, execute, calls, plan } = fixture(t, tester);
+    ops[tester ? 'requireHostedWindowsTester' : 'requireHostedSigningHost'] = () => { throw Error('hosted gate rejected'); };
+    ops.withPackagingLock = assert.fail;
+    assert.throws(execute, /hosted gate rejected/);
+    assert.deepEqual(calls, []);
+    assert.equal(existsSync(plan.output), false);
+  }
 });
 
 test('only the Intel Mac release opts into bounded Rosetta timeouts, preserving CI defaults', t => {
