@@ -60,7 +60,7 @@ test('Desktop runtime publication isolates upload credentials and dispatches the
   }
   assert.match(publish, /^    environment: desktop-runtime-publication\n    permissions:\n      contents: read\n      actions: read$/m);
   const [stage, upload] = publish.split('      - name: Publish immutable archives to the existing R2 bucket\n');
-  assert.match(stage, /persist-credentials: false/);
+  assert.match(stage, /ref: \$\{\{ github\.sha \}\}\n          fetch-depth: 2\n          persist-credentials: false/);
   assert.match(stage, /stage-hosted\.mjs[\s\S]*git\/ref\/heads\/main/);
   assert.doesNotMatch(stage, /secrets\./);
   assert.match(upload, /R2_BUCKET: lucidity-downloads/);
