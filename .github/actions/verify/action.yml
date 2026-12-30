@@ -13,8 +13,8 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: pnpm/action-setup@v4
-    - uses: actions/setup-node@v4
+    - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
       with:
         node-version: 22
         cache: pnpm
@@ -32,6 +32,10 @@ runs:
       run: node .github/install-ci.mjs
     - shell: bash
       run: node --test .github/*.test.mjs scripts/prerelease/*.test.mjs
+    - name: Check Desktop release handoffs and publication order
+      if: contains(fromJSON(inputs.packages), '@lucidity/desktop')
+      shell: bash
+      run: node --test scripts/desktop-release/runtime-artifacts.test.mjs scripts/desktop-release/publish.test.mjs
     - shell: bash
       run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
     - shell: bash

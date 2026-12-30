@@ -18,11 +18,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
           cache: pnpm
@@ -48,9 +48,9 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
-            python3 .github/scripts/with-test-keychain.py pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+            python3 .github/scripts/with-test-keychain.py node apps/desktop/scripts/run-encryption-smoke.cjs
           else
-            pnpm --filter @lucidity/desktop exec electron scripts/encryption-smoke.cjs
+            node apps/desktop/scripts/run-encryption-smoke.cjs
           fi
       - name: Check the Windows Store package verifier
         if: runner.os == 'Windows'
@@ -59,7 +59,7 @@ jobs:
       - name: Exercise Windows installer security on the disposable app
         if: runner.os == 'Windows'
         run: node apps/desktop/scripts/installer-security-check.mjs .context/windows-installer-security
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
           name: desktop-${{ matrix.os }}-${{ github.sha }}

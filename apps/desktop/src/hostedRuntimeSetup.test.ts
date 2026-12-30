@@ -21,7 +21,7 @@ test('the hosted signing entry loads the runtime verifier under tsx', () => {
   });
   assert.ifError(child.error);
   assert.equal(child.status, 1, child.stderr);
-  assert.match(child.stderr, /^Usage: hosted-signing\.mts windows\|prepare-mac\|sign-mac ABS_WORK_DIRECTORY$/m);
+  assert.match(child.stderr, /^Usage: hosted-signing\.mts windows\|prepare-mac\|sign-mac\|windows-tester ABS_WORK_DIRECTORY$/m);
 });
 
 test('only the Intel Node probe on Apple Silicon gets the longer startup timeout', () => {
