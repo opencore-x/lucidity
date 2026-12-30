@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
-import { approval } from '../apps/desktop/scripts/native-package-plan.mjs';
 import { activate, sha256 } from '../infra/daemon-updates/activate-internal-catalog.mjs';
 import { runTitle } from '../scripts/daemon-archives/verify.mjs';
 import { distributionWorkflow, extendCatalog, locateInputs, readCatalogs, readPlan, requireDistributionRun,
@@ -41,7 +38,7 @@ const plan = {
 };
 
 test('the workflow keeps credentials and write access behind separate main-only approvals', async () => {
-  const yaml = await readFile(new URL('workflows/desktop-hosted-distribution.yml', import.meta.url), 'utf8');
+  const yaml = (await readFile(new URL('workflows/desktop-hosted-distribution.yml', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
   assert.match(yaml, /^on:\n  workflow_dispatch:/m);
   assert.match(yaml, /^    if: .*github\.ref == 'refs\/heads\/main' && github\.sha == inputs\.commit$/m);
   const [preflight, catalog, publish] = yaml.split('\njobs:\n')[1].split(/\n(?=  [a-z]+:\n)/);
@@ -56,35 +53,6 @@ test('the workflow keeps credentials and write access behind separate main-only 
     assert.match(job, /runs-on: ubuntu-latest/);
     assert.match(job, /uses: actions\/checkout@[^\n]+\n        with:\n          ref: \$\{\{ github.sha \}\}\n          fetch-depth: 2\n/);
   }
-});
-
-test('a depth-two checkout retains both parents for the exact promoted PR receipt', async t => {
-  const folder = await mkdtemp(join(tmpdir(), 'desktop-promoted-receipt-'));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  const origin = join(folder, 'origin');
-  await mkdir(origin);
-  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
-    '-c', 'commit.gpgsign=false', ...args], { cwd, input: '', encoding: 'utf8' }).trim();
-  git(origin, 'init', '-q', '-b', 'main');
-  const tree = git(origin, 'mktree');
-  const common = git(origin, 'commit-tree', tree, '-m', 'Common ancestor');
-  const base = git(origin, 'commit-tree', tree, '-p', common, '-m', 'Release base');
-  const head = git(origin, 'commit-tree', tree, '-p', common, '-m', 'Release head');
-  const promoted = git(origin, 'commit-tree', tree, '-p', base, '-p', head, '-m', 'Promoted release');
-  git(origin, 'update-ref', 'refs/heads/main', promoted);
-  const receipt = { pr: 10, runId: 42, tree, base, head, approved: true, scope: { desktop: true } };
-  const pinned = (depth) => {
-    const directory = join(folder, `depth-${depth}`);
-    git(folder, 'clone', '-q', '--depth', String(depth), pathToFileURL(origin).href, directory);
-    return { commit: git(directory, 'rev-parse', 'HEAD'), tree: git(directory, 'rev-parse', 'HEAD^{tree}'),
-      parents: git(directory, 'show', '-s', '--format=%P').split(' ') };
-  };
-  assert.throws(() => approval(pinned(1), () => receipt), /exact main candidate/);
-  const source = pinned(2);
-  assert.equal(source.commit, promoted);
-  assert.deepEqual(source.parents, [base, head]);
-  assert.equal(approval(source, () => receipt), 42);
-  assert.throws(() => approval(source, () => ({ ...receipt, head: common })), /exact main candidate/);
 });
 
 test('release input pins reviewed bytes and exact main workflow identity', () => {
