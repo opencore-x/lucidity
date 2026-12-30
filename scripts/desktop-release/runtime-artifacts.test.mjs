@@ -39,7 +39,7 @@ test('reads nested installer manifests only from an authenticated ZIP inventory'
   if (process.platform === 'win32') execFileSync(archiveTar, ['-acf', zip, 'assets/downloads.json'], { cwd: root });
   else execFileSync('zip', ['-q', zip, 'assets/downloads.json'], { cwd: root });
   const bytes = await readFile(zip);
-  const metadata = artifact(runtimes, 61, 'desktop-installer-fixture', bytes);
+  const metadata = { id: 61, name: 'desktop-installer-fixture', digest: 'sha256:' + hash(bytes), size: bytes.length };
   const inventory = entries => {
     assert.deepEqual(entries, ['assets/downloads.json']);
     return entries;
