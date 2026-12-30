@@ -65,6 +65,27 @@ procedure must use the same exclusive lock. If the helper is killed and the
 lock remains, verify no writer is active and inspect the served hashes before
 removing the stale lock.
 
+### Temporary access to the catalog origin
+
+The existing API origin uses temporary runner ingress for SSH. Arrange for a
+production firewall operator to watch the approved `desktop-catalog` job. The
+job prints `Catalog origin SSH access` with its public IPv4 `/32` and waits up
+to five minutes for TCP port 22. Identify the firewall attached to the
+catalog origin and, through the operator's existing DigitalOcean access, add
+an inbound SSH rule for that single `/32` on port 22. Preserve existing rules
+and avoid overlapping API and catalog deployments when they share that
+firewall. Keep the catalog environments free of the API deploy key and
+DigitalOcean token.
+[API runner ingress](api-deployment.md#github-configuration)
+
+Remove only the rule added for this run when `Catalog origin SSH step
+finished` appears, or when the job fails, times out, or is canceled. If the
+runner disappears, use the copied `/32` from the job log to remove the rule
+and verify it is gone before retrying. Keep broad GitHub runner ranges and
+public SSH access off the firewall. The catalog job uses IPv4 and verifies the
+pinned origin host key before sending the signed request.
+[DigitalOcean rule removal](https://docs.digitalocean.com/reference/doctl/reference/compute/firewall/remove-rules/)
+
 `desktop-publication` uses the hosted job's repository token with
 `contents: write`. It does not need the origin, catalog signing, R2 or Apple
 credentials. Keep other workflows from taking over the Mac Latest feed.
