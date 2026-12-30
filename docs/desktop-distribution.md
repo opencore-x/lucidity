@@ -143,27 +143,12 @@ This checkout licenses Lucidity-owned code under MIT. The [license audit](licens
 
 The stable app checks at startup, after wake and every 15 minutes. These checks discover updates. Choose Download to start the offered version, or Later to skip the download. After staging, choose Restart to update or Later to install on normal quit after the existing draft-save handshake. Reopen a dismissed offer from Check for Updates or Settings → Computer. Closing the desktop does not stop the independently installed computer agent. Checks fail without closing the app; development sessions and unpacked acceptance bundles do not enroll in updates. Windows session-end disables on-quit installation because the OS can terminate an installer during shutdown. Test the next ordinary launch/quit before claiming that recovery works on Windows.
 
-Build installers on their native OS, using the pinned pnpm version:
-
-```sh
-corepack pnpm --filter @lucidity/shared build
-corepack pnpm --filter @lucidity/desktop check-types
-corepack pnpm --filter @lucidity/desktop test
-corepack pnpm --filter @lucidity/desktop test:installer
-corepack pnpm --filter @lucidity/desktop package:installer darwin arm64
-corepack pnpm --filter @lucidity/desktop package:installer darwin x64
-# On Windows:
-corepack pnpm --filter @lucidity/desktop package:installer win32 x64
-```
-
-The command requires committed source, retains its commit/tree identity, and refuses to overwrite an existing output. macOS produces DMG and ZIP (the updater needs ZIP); Windows produces a per-user NSIS installer. Neither command publishes a release. Mac distribution packaging uploads the signed app, including any bundled daemon payload, to Apple's notarization service for scanning; this does not list or host it in the App Store. For local acceptance without a trusted identity, append `--unsigned-test`, which disables Mac notarization and its upload. These artifacts are labelled test-only and are not release approval. A Mac ad-hoc signature does not establish downloadable-app trust or working Squirrel updates. Distribution requires Developer ID signing/notarization on Mac and an explicit Windows signing decision. The default Windows distribution build requires `LUCIDITY_WINDOWS_PUBLISHER`; unsigned Windows acceptance may be blocked by OS policy. Do not disable Windows protections to make a test pass.
+Build distribution installers through [Desktop hosted signing](#hosted-mac-signing) for Mac or [Windows tester staging](#opt-in-unsigned-windows-tester-channel). The packaging entry points require the matching standard hosted job on the approved commit and refuse to overwrite an existing output. Mac produces DMG and ZIP, and Windows produces a per-user NSIS installer. Use `--unsigned-test` for test-only installer diagnostics. Those artifacts cannot establish downloadable-app trust or approval. Do not disable Windows protections for acceptance.
 
 The computer agent stays compressed in installed desktop resources until local
 setup starts. Remote desktop use only needs the small setup inventory. The
 installer reports loose runtime and archive sizes independently of the final
 artifact size. See [desktop setup resource packaging](daemon-updates.md#pack-the-desktop-installer-resource).
-
-For Mac distribution, use the Keychain profile `lucidity-desktop-notary` after verifying it authenticates with `xcrun notarytool history --keychain-profile lucidity-desktop-notary`. The profile authenticated on 23 November 2026, superseding the 21 November missing-profile report. Use `APPLE_KEYCHAIN_PROFILE=lucidity-desktop-notary corepack pnpm --filter @lucidity/desktop package:installer darwin arm64` (or `x64`). A complete Apple API credential set or Apple ID/app-specific-password/team set is also supported. If credentials need replacing, enter them locally with `xcrun notarytool store-credentials "lucidity-desktop-notary"`; never put them in repository files. The packaging entry point rejects missing or incomplete credentials because the pinned builder can otherwise skip notarization with only a warning. Authentication and a working Developer ID identity are prerequisites, not proof that a particular app has passed notarization; verify the resulting app's stapled ticket and Gatekeeper assessment.
 
 Each OS/architecture has its own metadata filename (`stable-win32-x64.yml`, `stable-darwin-arm64-mac.yml`, `stable-darwin-x64-mac.yml`). These are variants of one stable channel. Upload all validated variants into the same draft GitHub release before making it latest; otherwise a platform can lose its feed. Artifacts and metadata named in `artifact.json` must be uploaded together, including blockmaps. Version numbers must increase for updates; changing only a Git tree does not create an upgrade. Publish only after the exact candidate passes [prerelease approval](development-workflow.md) and native installation acceptance. Updates to a supported version also require real N-to-N+1 acceptance. Enroll each immutable desktop release ID in the daemon compatibility catalog before delivery. An unsigned test may override its baked feed with `LUCIDITY_DESKTOP_TEST_FEED` (HTTPS only); distribution builds refuse that override.
 
@@ -186,8 +171,8 @@ starts from 0.3.0 and is required before releasing its successor.
 
 ## Opt-in unsigned Windows tester channel
 
-For the user-authorized Windows trial, `package:installer win32 x64 --windows-tester`
-builds **Lucidity Build (Tester)**. It has its own NSIS identity, shortcuts, profile and
+The **Desktop Windows tester staging** workflow builds **Lucidity Build (Tester)**
+on standard GitHub-hosted Windows x64. It has its own NSIS identity, shortcuts, profile and
 updater cache. It installs alongside Lucidity Build. Sign in once in the
 tester app. It uses the `windows-tester` prerelease tag in `opencore-x/lucidity`
 and `tester-win32-x64.yml`. Keep this
@@ -202,14 +187,19 @@ audit and native installation/launch against the committed candidate. Verify an
 installed N-to-N+1 download and normal-quit upgrade, including preserved profile
 data, before calling automatic updates working or inviting another tester.
 
-Assemble an explicit public allowlist (the directory must not already exist):
+Run the workflow on approved current `main` with `signing_run_id`,
+`runtime_run_id` and the reviewed `catalog_keys_sha256` used for signing. The
+successful hosted signing run must match that commit and runtime matrix. The
+job verifies the archive bytes, finalizes the bundled Windows daemon payload,
+builds the tester, then installs and launches it with an isolated signed-out
+profile on the disposable VM. The smoke test checks the installed payload and
+sign-in screen. Paired setup, profile retention and an actual upgrade still
+require separate acceptance before publication.
 
-```sh
-corepack pnpm --filter @lucidity/desktop release:assemble --windows-tester OUTPUT INSTALLER
-```
-
-The result contains the EXE, blockmap, tester YAML, versioned checksums and a
-versioned manifest. Upload binaries and versioned receipts first, verify GitHub's
+The assets artifact contains the EXE, blockmap, tester YAML, versioned checksums
+and a versioned manifest. Keep its matching evidence artifact, which contains
+`checked.json`, the installer receipt and the hosted smoke result. Upload
+binaries and versioned receipts first, verify GitHub's
 asset digests, then replace `tester-win32-x64.yml` last. Retain older versioned
 assets for clients with downloads in progress. The assembly command rejects
 ordinary unsigned builds, other platforms and stable artifacts. It does not upload.

@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { nativePackage } from './native-package.mjs';
 import { smokeTimeouts } from './smoke-timeouts.mjs';
-import { approval, json, planPackaging, requireHost, requireMain, requireSpace, withPackagingLock } from './native-package-plan.mjs';
+import { approval, json, planPackaging, requireMain, requireSpace, withPackagingLock } from './native-package-plan.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), parents: ['c'.repeat(40), 'd'.repeat(40)], version: '1.2.3', daemon: '4.5.6' };
 const temp = t => {
@@ -28,13 +30,51 @@ test('matches a promoted tree to its exact parents or a manual main retry', () =
     assert.throws(() => check(error), /approval/);
 });
 
-test('native runners, disk floor on every volume and one local process even across checkout paths', t => {
-  const mini = { platform: 'darwin', arch: 'arm64', hardware: () => 'Mac mini' };
-  requireHost('mac-only', mini);
-  requireHost('windows-tester', { platform: 'win32', arch: 'x64' });
-  for (const wrong of [{ arch: 'x64' }, { platform: 'win32' }, { hardware: () => 'MacBook Pro' }])
-    assert.throws(() => requireHost('mac-only', { ...mini, ...wrong }), /Mac mini/);
-  assert.throws(() => requireHost('windows-tester', mini), /native Windows/);
+test('all six hosted Desktop receipt checks retain the exact commit and one layer of parents', () => {
+  for (const [workflow, count] of [
+    ['desktop-managed-input', 1], ['desktop-runtime-inputs', 1], ['desktop-hosted-signing', 3], ['desktop-windows-tester', 1],
+  ]) {
+    const yaml = readFileSync(new URL(`../../../.github/workflows/${workflow}.yml`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+    const checkouts = [...yaml.matchAll(/^ {6}- uses: actions\/checkout@[^\n]+\n((?: {8,}[^\n]+\n)+)/gm)];
+    assert.equal(checkouts.length, count, workflow);
+    for (const [, settings] of checkouts)
+      assert.match(settings, /ref: \$\{\{ github\.sha \}\}\n {10}fetch-depth: 2\n {10}persist-credentials: false/, workflow);
+  }
+});
+
+test('depth two resolves both parents of a promoted release for PR receipt approval', t => {
+  const root = temp(t), remote = path.join(root, 'origin');
+  const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=Release Fixture',
+    '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args],
+  { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git(root, 'init', '-q', '-b', 'main', remote);
+  git(remote, 'commit', '-qm', 'base', '--allow-empty');
+  const base = git(remote, 'rev-parse', 'HEAD');
+  git(remote, 'switch', '-qc', 'candidate');
+  git(remote, 'commit', '-qm', 'candidate', '--allow-empty');
+  const head = git(remote, 'rev-parse', 'HEAD');
+  git(remote, 'switch', '-q', 'main');
+  git(remote, 'merge', '-q', '--no-ff', '-m', 'promoted', 'candidate');
+  const commit = git(remote, 'rev-parse', 'HEAD');
+  const tree = git(remote, 'rev-parse', 'HEAD^{tree}');
+  const receipt = { pr: 9, runId: 11, approved: true, tree, base, head, scope: { desktop: true } };
+  const checkout = depth => {
+    const directory = path.join(root, `depth-${depth}`);
+    git(root, 'clone', '-q', '--depth', String(depth), pathToFileURL(remote).href, directory);
+    return { commit: git(directory, 'rev-parse', 'HEAD'), tree: git(directory, 'rev-parse', 'HEAD^{tree}'),
+      parents: git(directory, 'show', '-s', '--format=%P').split(' ') };
+  };
+  const shallow = checkout(1);
+  assert.equal(shallow.commit, commit);
+  assert.equal(shallow.tree, tree);
+  assert.throws(() => approval(shallow, () => receipt), /approval/);
+  const exact = checkout(2);
+  assert.deepEqual(exact, { commit, tree, parents: [base, head] });
+  assert.equal(approval(exact, () => receipt), 11);
+  assert.throws(() => approval(exact, () => ({ ...receipt, base: head, head: base })), /approval/);
+});
+
+test('requires a disk floor on every volume and one packaging process across checkout paths', t => {
   const disk = name => ({ bavail: name === 'full' ? 9 : 10, bsize: 1024 ** 3 });
   requireSpace(['source', 'temp'], disk);
   assert.throws(() => requireSpace(['source', 'full'], disk), /10 GiB/);
@@ -110,7 +150,9 @@ function fixture(t, tester = false) {
   const identity = { commit: source.commit, tree: source.tree, version: source.version };
   const ops = {
     desktop: root, env: tester ? {} : { LUCIDITY_MAC_TEAM_ID: 'ABCDEFGHIJ', APPLE_KEYCHAIN_PROFILE: 'test-only' },
-    requireHost: value => assert.equal(value, target), requireSpace() {}, checkout: () => source,
+    requireHostedSigningHost: tester ? assert.fail : candidate => assert.deepEqual(candidate, source),
+    requireHostedWindowsTester: tester ? candidate => assert.deepEqual(candidate, source) : assert.fail,
+    requireSpace() {}, checkout: () => source,
     withPackagingLock: run => withPackagingLock(run, root),
     requireMain: candidate => requireMain(candidate, source.commit), approval: () => 11,
     run(step) {
@@ -166,20 +208,15 @@ test('Mac distribution signs and checks both architectures in sequence before as
   assert.deepEqual(calls.at(-1).args, ['scripts/release-assets.mjs', '--mac-only', result.assets, ...plan.builds.map(b => b.installer)]);
 });
 
-test('the explicit hosted route adds the hosted gate and preserves Mac release checks', t => {
-  const { file, ops, calls, plan } = fixture(t);
-  const hosted = [file, '--execute', '--hosted'];
-  ops.requireHost = assert.fail;
-  ops.requireHostedSigningHost = () => { throw Error('hosted gate rejected'); };
-  assert.throws(() => nativePackage(hosted, ops), /hosted gate rejected/);
-  assert.deepEqual(calls, []);
-  ops.requireHostedSigningHost = candidate => assert.deepEqual(candidate, source);
-  const result = nativePackage(hosted, ops);
-  assert.deepEqual(result, json(path.join(plan.output, 'checked.json')));
-  assert.deepEqual(calls.filter(step => step.build).map(step => step.build.platform), ['darwin-arm64', 'darwin-x64']);
-  assert.equal(calls.filter(step => step.args[0] === 'stapler').length, 2);
-  const windows = fixture(t, true);
-  assert.throws(() => nativePackage([windows.file, '--execute', '--hosted'], windows.ops), /only packages Mac/);
+test('both production targets require their hosted gate before locking or building', t => {
+  for (const tester of [false, true]) {
+    const { ops, execute, calls, plan } = fixture(t, tester);
+    ops[tester ? 'requireHostedWindowsTester' : 'requireHostedSigningHost'] = () => { throw Error('hosted gate rejected'); };
+    ops.withPackagingLock = assert.fail;
+    assert.throws(execute, /hosted gate rejected/);
+    assert.deepEqual(calls, []);
+    assert.equal(existsSync(plan.output), false);
+  }
 });
 
 test('only the Intel Mac release opts into bounded Rosetta timeouts, preserving CI defaults', t => {
