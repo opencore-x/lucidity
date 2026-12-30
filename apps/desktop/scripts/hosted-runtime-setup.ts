@@ -10,6 +10,11 @@ import type { DaemonRelease } from '@lucidity/shared';
 import { extractSetupArchive, maxSetupBytes, setupArchiveName } from '../src/daemonSetupArchive.js';
 import { prepareDaemonSetup } from './daemon-setup-payload.js';
 
+export function hostedNodeProbeTimeout(platform: string, host: Pick<NodeJS.Process, 'platform' | 'arch'> = process) {
+  // Launching a system binary under Rosetta does not warm translation for the staged Intel Node.
+  return platform === 'darwin-x64' && host.platform === 'darwin' && host.arch === 'arm64' ? 90_000 : 30_000;
+}
+
 export function catalogTrust(raw: string, expectedSha256: string) {
   assert(raw && raw.length <= 32 * 1024, 'Set the reviewed Desktop catalog public key map');
   let input;
