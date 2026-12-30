@@ -840,8 +840,11 @@ export class RemoteWorkbench {
     if (overlays.length) view.messages = insertConversationOverlays(view.messages, overlays);
     view.messages.push(...pendingPrompts);
     const active = view.activeId ? entry.runs.get(view.activeId) : undefined;
-    const linkedReply = active?.agentHandoff?.continuationOf || active?.frames.some(frame =>
-      frame.type === 'queue_state' && frame.state === 'running' && frame.steeringBlocked === 'linked-reply');
+    const queueState = active?.frames.slice().reverse().find(frame => frame.type === 'queue_state');
+    const explicitlyBlocked = queueState?.state === 'running' && queueState.steeringBlocked === 'linked-reply';
+    // Keep the history fallback until the computer reports a running state and can return a steering refusal.
+    const useHandoff = queueState?.state !== 'running' || !this.features?.includes('steer-unavailable-receipt');
+    const linkedReply = explicitlyBlocked || (useHandoff && active?.agentHandoff?.continuationOf);
     return { ...view, queueSteeringBlocked: linkedReply ? 'linked-reply' as const : undefined };
   }
   private get shellAvailable() { return this.connection.view.presence?.runtime?.features.includes('shell-commands') ?? false; }
