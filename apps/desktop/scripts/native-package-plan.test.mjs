@@ -34,7 +34,7 @@ test('all six hosted Desktop receipt checks retain the exact commit and one laye
   for (const [workflow, count] of [
     ['desktop-managed-input', 1], ['desktop-runtime-inputs', 1], ['desktop-hosted-signing', 3], ['desktop-windows-tester', 1],
   ]) {
-    const yaml = readFileSync(new URL(`../../../.github/workflows/${workflow}.yml`, import.meta.url), 'utf8');
+    const yaml = readFileSync(new URL(`../../../.github/workflows/${workflow}.yml`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
     const checkouts = [...yaml.matchAll(/^ {6}- uses: actions\/checkout@[^\n]+\n((?: {8,}[^\n]+\n)+)/gm)];
     assert.equal(checkouts.length, count, workflow);
     for (const [, settings] of checkouts)
