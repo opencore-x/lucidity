@@ -375,12 +375,15 @@ acceptance before distributing the installers.
 
 ### Publish staged release artifacts
 
-Publish runtime archives to R2 and pass the full SHA-512 check first. After
-native acceptance, use [Desktop hosted distribution](desktop-hosted-distribution.md)
-to activate the signed catalog on both API hostnames and publish the staged
-installers with separate approval. The workflow checks uploaded sizes and
-SHA-256 digests, rechecks the active catalog before switching channels, and
-waits for the website links to refresh.
+Publish runtime archives to R2 and pass the full SHA-512 check first.
+Use [Desktop hosted distribution](desktop-hosted-distribution.md) for the
+separately approved catalog phase. When both hosts serve the authenticated
+catalog, verify fresh paired setup, an in-place upgrade and retention of
+profile and daemon data on the exact installers on hosted native runners.
+The publication phase verifies the exact activation and native receipts
+before it requests separate owner approval. It checks uploaded sizes and
+digests, rechecks the active catalog before switching channels and waits for
+the website links to refresh.
 
 Mac uses a draft at the exact approved main commit until the full set matches. The downgrade check considers published stable `desktop-vX.Y.Z` tags and the historical 0.7.0 floor. Once verified, the publisher marks that Desktop release Latest so the generic Mac updater can reach its metadata. Keep unrelated releases, including any GitHub releases for npm tags, at `--latest=false`. The first Windows tester is a draft prerelease at its approved main commit. Later builds keep that fixed channel tag and switch only the feed after uploading and verifying the versioned files from the new approved commit.
 
