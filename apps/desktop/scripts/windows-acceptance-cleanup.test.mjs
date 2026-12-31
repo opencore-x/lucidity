@@ -3,7 +3,8 @@ import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
-import { assertTesterRegistration, runWindowsAcceptanceScope, windowsAcceptancePaths, withWindowsAcceptanceCleanup }
+import { assertTesterRegistration, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
+  withWindowsAcceptanceCleanup }
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 
 const temp = 'D:\\Runner scratch';
@@ -80,6 +81,20 @@ test('checks exact per-user Tester registration and isolated Windows roots', () 
   for (const foreign of [root + '\\child', root.replace('windows-acceptance-', ''), temp + '\\..\\windows-acceptance-fixture']) {
     assert.throws(() => windowsAcceptancePaths(temp, home, foreign));
   }
+});
+
+test('PowerShell resolves only the canonical system modules and omits inherited hooks and credentials', async () => {
+  const systemRoot = 'C:\\Windows';
+  const modules = systemRoot + '\\System32\\WindowsPowerShell\\v1.0\\Modules';
+  const source = { PSModulePath: 'C:\\Users\\Runner\\Modules', WINDIR: 'C:\\other', SystemRoot: 'C:\\other',
+    NODE_OPTIONS: '--require initialize.cjs', GH_TOKEN: 'fixture', USERPROFILE: home };
+  assert.deepEqual(await windowsAcceptancePowerShellEnv(source, systemRoot, async actual => {
+    assert.equal(actual, modules);
+    return modules.toLowerCase();
+  }), { USERPROFILE: home, SystemRoot: systemRoot, WINDIR: systemRoot, PSModulePath: modules.toLowerCase() });
+  await assert.rejects(windowsAcceptancePowerShellEnv(source, systemRoot, async () => source.PSModulePath), /outside their expected path/);
+  await assert.rejects(windowsAcceptancePowerShellEnv(source, systemRoot + ';' + source.PSModulePath,
+    async () => assert.fail('must reject before resolving')), /canonical Windows SystemRoot/);
 });
 
 test('tears down an owned in-place upgrade after success or scenario failure', async t => {

@@ -123,21 +123,38 @@ export async function runWindowsAcceptanceScope(paths, ops, run) {
   }
 }
 
+export async function windowsAcceptancePowerShellEnv(source, systemRoot, canonicalize = realpath) {
+  assert(/^[a-z]:\\[^:;%"<>|?*\x00-\x1f]+$/i.test(systemRoot) && path.normalize(systemRoot) === systemRoot,
+    'Expected a canonical Windows SystemRoot');
+  const modules = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
+  const canonical = await canonicalize(modules);
+  assert(same(canonical, modules), 'Windows PowerShell system modules resolved outside their expected path');
+  const names = ['PATH', 'ComSpec', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)',
+    'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
+  return { ...Object.fromEntries(names.filter(key => source[key] !== undefined).map(key => [key, source[key]])),
+    SystemRoot: systemRoot, WINDIR: systemRoot, PSModulePath: canonical };
+}
+
+const encodedPowerShell = script =>
+  ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
+
 function powershellAt(binary, env, report) {
-  return (operation, script, input = {}, timeout = 15_000) => new Promise((resolve, reject) => {
+  const run = (operation, executable, args, input, timeout = 15_000) => new Promise((resolve, reject) => {
+    assert(same(executable, binary), 'Expected the system Windows PowerShell executable');
     report(operation);
-    const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand',
-      Buffer.from(`$ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
-$scope = [Console]::In.ReadToEnd() | ConvertFrom-Json
-${script}`, 'utf16le').toString('base64')];
     const child = execFile(binary, args, { env, windowsHide: true, maxBuffer: 16_384, timeout }, (error, stdout) => {
       if (error) reject(new Error(`Windows acceptance ${operation} ${error.killed ? 'timed out' : 'failed'}`));
       else resolve(stdout.trim());
     });
     child.stdin.on('error', () => {});
-    child.stdin.end(JSON.stringify(input));
+    child.stdin.end(input);
   });
+  const command = (operation, script, input = {}, timeout) =>
+    run(operation, binary, encodedPowerShell(`$ErrorActionPreference = 'Stop'
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+$scope = [Console]::In.ReadToEnd() | ConvertFrom-Json
+${script}`), JSON.stringify(input), timeout);
+  return { command, run };
 }
 
 const registrations = String.raw`
@@ -204,10 +221,8 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = 
   const temp = await realpath(env.RUNNER_TEMP);
   const systemRoot = await realpath(env.SystemRoot);
   const ps = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const names = ['SystemRoot', 'WINDIR', 'PATH', 'ComSpec', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)',
-    'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
-  const childEnv = Object.fromEntries(names.filter(key => env[key] !== undefined).map(key => [key, env[key]]));
-  const command = powershellAt(ps, childEnv, report);
+  const childEnv = await windowsAcceptancePowerShellEnv(env, systemRoot);
+  const { command, run: runPowerShell } = powershellAt(ps, childEnv, report);
   const sid = await command('login identity', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value');
   assert.match(sid, localSid, 'Expected a per-user Windows login SID');
   const task = `Lucidity-Updater-${sid}`;
@@ -221,11 +236,10 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = 
   const { preparedDaemonRuntime } = await import('../../apps/daemon/dist/updates/installer.js');
   const root = await mkdtemp(path.join(temp, 'windows-acceptance-'));
   const paths = windowsAcceptancePaths(temp, home, root);
+  const created = await lstat(root);
 
-  const assertTaskAbsent = () => {
-    report('updater task absence');
-    return assertWindowsTaskAbsent(ps, task);
-  };
+  const assertTaskAbsent = () => assertWindowsTaskAbsent(ps, task, (binary, args) =>
+    runPowerShell('updater task absence', binary, args));
   const assertProcessesExited = async (launcher = '', daemon = paths.daemon) => {
     await command('process and service inspection', String.raw`
 function Scoped([string]$value) {
@@ -308,7 +322,9 @@ $item.SetAccessControl($acl)
         const withStoppedOwnership = await stoppedOwnership({ directory: paths.managed, daemonDirectory: paths.daemon,
           assertProcessesExited: () => assertProcessesExited(launcher) });
         daemonIdentity ??= await assertPrivateControlPath(paths.daemon, true, true);
-        return { ...windowsTaskTeardown({ sid, name: task, systemRoot, previous: plan.contents, withStoppedOwnership }), launcher };
+        const teardown = windowsTaskTeardown({ sid, name: task, systemRoot, previous: plan.contents, withStoppedOwnership },
+          (binary, script, input) => runPowerShell('updater task ownership or detach', binary, encodedPowerShell(script), input));
+        return { ...teardown, launcher };
       },
       async assertOwnedTrees() {
         report('scoped directory ownership');
@@ -333,6 +349,11 @@ if ($process.ExitCode -ne 0) { throw 'Scoped Tester uninstall failed' }
   } finally {
     // Preflight can fail before the callback. Remove only an empty scratch in
     // that case and preserve any install state that refused verified cleanup.
-    await rmdir(root).catch(error => { if (!['ENOENT', 'ENOTEMPTY'].includes(error.code)) throw error; });
+    const current = await existing(root);
+    if (current) {
+      assert(current.isDirectory() && !current.isSymbolicLink() && current.dev === created.dev &&
+        current.ino === created.ino && same(await realpath(root), root), 'Refuse to remove a replaced scratch directory');
+      await rmdir(root).catch(error => { if (!['ENOENT', 'ENOTEMPTY'].includes(error.code)) throw error; });
+    }
   }
 }
