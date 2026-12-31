@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { lstat, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { win32 as path } from 'node:path';
@@ -138,6 +138,17 @@ export async function windowsAcceptancePowerShellEnv(source, systemRoot, canonic
 const encodedPowerShell = script =>
   ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
 
+export function windowsAcceptanceScopeArgs(script, input) {
+  // The payload carries scoped paths and process markers. Keep it as data and
+  // leave room for the executable and flags in the Windows command line.
+  const data = Buffer.from(JSON.stringify(input), 'utf8').toString('base64');
+  const args = encodedPowerShell(`$ErrorActionPreference = 'Stop'
+$scope = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}')) | ConvertFrom-Json
+${script}`);
+  assert(args.at(-1).length <= 24_000, 'Windows acceptance command exceeds its input limit');
+  return args;
+}
+
 function powershellAt(binary, env, report) {
   const run = (operation, executable, args, input, timeout = 15_000) => new Promise((resolve, reject) => {
     assert(same(executable, binary), 'Expected the system Windows PowerShell executable');
@@ -149,12 +160,19 @@ function powershellAt(binary, env, report) {
     child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
-  const command = (operation, script, input = {}, timeout) =>
-    run(operation, binary, encodedPowerShell(`$ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
-$scope = [Console]::In.ReadToEnd() | ConvertFrom-Json
-${script}`), JSON.stringify(input), timeout);
-  return { command, run };
+  const command = (operation, script, input, timeout) =>
+    run(operation, binary, windowsAcceptanceScopeArgs(script, input), undefined, timeout);
+  const login = () => {
+    report('login identity (direct)');
+    try {
+      return execFileSync(binary,
+        ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
+        { env, encoding: 'utf8', maxBuffer: 16_384, timeout: 15_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    } catch (error) {
+      throw new Error(`Windows acceptance login identity ${error.code === 'ETIMEDOUT' ? 'timed out' : 'failed'}`);
+    }
+  };
+  return { command, run, login };
 }
 
 const registrations = String.raw`
@@ -222,8 +240,8 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = 
   const systemRoot = await realpath(env.SystemRoot);
   const ps = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const childEnv = await windowsAcceptancePowerShellEnv(env, systemRoot);
-  const { command, run: runPowerShell } = powershellAt(ps, childEnv, report);
-  const sid = await command('login identity', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value');
+  const { command, run: runPowerShell, login } = powershellAt(ps, childEnv, report);
+  const sid = login();
   assert.match(sid, localSid, 'Expected a per-user Windows login SID');
   const task = `Lucidity-Updater-${sid}`;
   const { assertWindowsTaskAbsent } = await import('../../apps/daemon/dist/updates/windowsBootstrapService.js');

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
 import { assertTesterRegistration, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
-  withWindowsAcceptanceCleanup }
+  windowsAcceptanceScopeArgs, withWindowsAcceptanceCleanup }
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 
 const temp = 'D:\\Runner scratch';
@@ -95,6 +95,17 @@ test('PowerShell resolves only the canonical system modules and omits inherited 
   await assert.rejects(windowsAcceptancePowerShellEnv(source, systemRoot, async () => source.PSModulePath), /outside their expected path/);
   await assert.rejects(windowsAcceptancePowerShellEnv(source, systemRoot + ';' + source.PSModulePath,
     async () => assert.fail('must reject before resolving')), /canonical Windows SystemRoot/);
+});
+
+test('scoped PowerShell arguments round-trip structured input without reading stdin', () => {
+  const input = { root: "D:\\É O'Brien & scratch\\windows-acceptance-fixture", values: ["'; throw 'injected", ''] };
+  const args = windowsAcceptanceScopeArgs('Write-Output $scope.root', input);
+  assert.deepEqual(args.slice(0, -1), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+  const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+  assert.doesNotMatch(script, /Console|ReadToEnd|injected/);
+  const payload = script.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)?.[1];
+  assert.deepEqual(JSON.parse(Buffer.from(payload, 'base64').toString('utf8')), input);
+  assert.throws(() => windowsAcceptanceScopeArgs('', { root: 'a'.repeat(10_000) }), /exceeds its input limit/);
 });
 
 test('tears down an owned in-place upgrade after success or scenario failure', async t => {
