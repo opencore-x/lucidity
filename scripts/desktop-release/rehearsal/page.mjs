@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { readFile, mkdir, rm, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+import { desktopProcessEnv } from './desktop-process-env.mjs';
 
 export async function until(check, ms = 45_000) {
   const deadline = Date.now() + ms;
@@ -21,11 +22,8 @@ export async function page(binary, args, profile, url, cleanup, { reopen = false
     // The old process has exited. Never connect through its stale port file.
     await rm(join(profile, 'DevToolsActivePort'), { force: true });
   } else await mkdir(profile, { mode: 0o700 });
-  const keys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
-    'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
-  const env = Object.fromEntries(keys.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
   const child = spawn(binary, ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', ...args], {
-    stdio: 'ignore', env: { ...env, LUCIDITY_CODE_DATA: profile },
+    stdio: 'ignore', env: { ...desktopProcessEnv(), LUCIDITY_CODE_DATA: profile },
   });
   let failed = false;
   child.once('error', () => { failed = true; });
