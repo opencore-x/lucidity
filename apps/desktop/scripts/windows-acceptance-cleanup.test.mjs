@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
 import { assertTesterRegistration, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
-  windowsAcceptanceScopeArgs, withWindowsAcceptanceCleanup }
+  windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, withWindowsAcceptanceCleanup }
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 
 const temp = 'D:\\Runner scratch';
@@ -106,6 +106,23 @@ test('scoped PowerShell arguments round-trip structured input without reading st
   const payload = script.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)?.[1];
   assert.deepEqual(JSON.parse(Buffer.from(payload, 'base64').toString('utf8')), input);
   assert.throws(() => windowsAcceptanceScopeArgs('', { root: 'a'.repeat(10_000) }), /exceeds its input limit/);
+});
+
+test('scratch setup uses literal data, direct ACL construction and fixed checkpoints', () => {
+  const scratch = "D:\\É O'Brien & scratch\\windows-acceptance-fixture";
+  const sid = 'S-1-5-21-123-456-789-1001';
+  const script = Buffer.from(windowsAcceptanceScratchArgs(scratch, sid).at(-1), 'base64').toString('utf16le');
+  assert.doesNotMatch(script, /New-Object|ConvertFrom-Json|Get-Item|ReadToEnd|O'Brien/);
+  const payload = script.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)?.[1];
+  assert.equal(Buffer.from(payload, 'base64').toString('utf8'), scratch);
+  assert.match(script, /GetCurrent\(\).User\nif \(\$sid.Value -cne 'S-1-5-21-123-456-789-1001'/);
+  assert.match(script, /GetAttributes\(\$root\)[\s\S]*ReparsePoint[\s\S]*DirectorySecurity\]::new\(\)/);
+  assert.match(script, /SetAccessRuleProtection\(\$true, \$false\)[\s\S]*FileSystemAccessRule\]::new[\s\S]*SetAccessControl\(\$acl\)[\s\S]*GetAccessControl\(\)/);
+  assert.deepEqual([...script.matchAll(/\[Console\]::WriteLine\('([^']+)'\)/g)].map(match => match[1]), [
+    'scratch path decoding', 'scratch directory inspection', 'scratch ACL construction',
+    'scratch ACL write', 'scratch ACL readback', 'scratch ACL verified',
+  ]);
+  assert.throws(() => windowsAcceptanceScratchArgs(scratch, 'S-1-5-18'), /per-user Windows login SID/);
 });
 
 test('tears down an owned in-place upgrade after success or scenario failure', async t => {

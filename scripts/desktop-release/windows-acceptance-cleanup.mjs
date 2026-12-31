@@ -138,24 +138,79 @@ export async function windowsAcceptancePowerShellEnv(source, systemRoot, canonic
 const encodedPowerShell = script =>
   ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
 
-export function windowsAcceptanceScopeArgs(script, input) {
-  // The payload carries scoped paths and process markers. Keep it as data and
-  // leave room for the executable and flags in the Windows command line.
-  const data = Buffer.from(JSON.stringify(input), 'utf8').toString('base64');
-  const args = encodedPowerShell(`$ErrorActionPreference = 'Stop'
-$scope = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}')) | ConvertFrom-Json
-${script}`);
+function boundedPowerShell(script) {
+  const args = encodedPowerShell(script);
   assert(args.at(-1).length <= 24_000, 'Windows acceptance command exceeds its input limit');
   return args;
 }
 
+export function windowsAcceptanceScopeArgs(script, input) {
+  // The payload carries scoped paths and process markers. Keep it as data and
+  // leave room for the executable and flags in the Windows command line.
+  const data = Buffer.from(JSON.stringify(input), 'utf8').toString('base64');
+  return boundedPowerShell(`$ErrorActionPreference = 'Stop'
+$scope = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}')) | ConvertFrom-Json
+${script}`);
+}
+
+const scratchPhases = [
+  'scratch path decoding',
+  'scratch directory inspection',
+  'scratch ACL construction',
+  'scratch ACL write',
+  'scratch ACL readback',
+  'scratch ACL verified',
+];
+
+export function windowsAcceptanceScratchArgs(root, expectedSid) {
+  assert.match(expectedSid, localSid, 'Expected a per-user Windows login SID');
+  const data = Buffer.from(root, 'utf8').toString('base64');
+  return boundedPowerShell(`$ErrorActionPreference = 'Stop'
+[Console]::WriteLine('${scratchPhases[0]}')
+$root = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}'))
+[Console]::WriteLine('${scratchPhases[1]}')
+$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+if ($sid.Value -cne '${expectedSid}') { throw 'Unexpected scratch owner identity' }
+$attributes = [IO.File]::GetAttributes($root)
+if (($attributes -band [IO.FileAttributes]::ReparsePoint) -or
+    -not ($attributes -band [IO.FileAttributes]::Directory)) { throw 'Invalid private scratch' }
+$item = [IO.DirectoryInfo]::new($root)
+[Console]::WriteLine('${scratchPhases[2]}')
+$acl = [System.Security.AccessControl.DirectorySecurity]::new()
+$acl.SetOwner($sid)
+$acl.SetAccessRuleProtection($true, $false)
+$inheritance = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+$rights = [System.Security.AccessControl.FileSystemRights]::FullControl
+$rule = [System.Security.AccessControl.FileSystemAccessRule]::new($sid, $rights, $inheritance,
+  [System.Security.AccessControl.PropagationFlags]::None, [System.Security.AccessControl.AccessControlType]::Allow)
+$acl.AddAccessRule($rule)
+[Console]::WriteLine('${scratchPhases[3]}')
+$item.SetAccessControl($acl)
+[Console]::WriteLine('${scratchPhases[4]}')
+$actual = $item.GetAccessControl()
+$rules = $actual.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+if ($actual.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -cne $sid.Value -or
+    -not $actual.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IsInherited -or
+    $rules[0].IdentityReference.Value -cne $sid.Value -or $rules[0].AccessControlType -ne $rule.AccessControlType -or
+    $rules[0].FileSystemRights -ne $rights -or $rules[0].InheritanceFlags -ne $inheritance -or
+    $rules[0].PropagationFlags -ne $rule.PropagationFlags) { throw 'Unexpected private scratch ACL' }
+[Console]::WriteLine('${scratchPhases[5]}')
+`);
+}
+
 function powershellAt(binary, env, report) {
-  const run = (operation, executable, args, input, timeout = 15_000) => new Promise((resolve, reject) => {
+  const run = (operation, executable, args, input, timeout = 15_000, phases = []) => new Promise((resolve, reject) => {
     assert(same(executable, binary), 'Expected the system Windows PowerShell executable');
     report(operation);
     const child = execFile(binary, args, { env, windowsHide: true, maxBuffer: 16_384, timeout }, (error, stdout) => {
-      if (error) reject(new Error(`Windows acceptance ${operation} ${error.killed ? 'timed out' : 'failed'}`));
-      else resolve(stdout.trim());
+      const trace = phases.length === 0 ? [] : stdout.split(/\r?\n/).filter(phase => phases.includes(phase));
+      for (const phase of trace) report(phase);
+      if (error) {
+        const phase = trace.length ? ' at ' + trace.at(-1) : '';
+        reject(new Error(`Windows acceptance ${operation} ${error.killed ? 'timed out' : 'failed'}${phase}`));
+      } else if (trace.length !== phases.length || trace.some((phase, index) => phase !== phases[index])) {
+        reject(new Error(`Windows acceptance ${operation} did not verify its ACL phases`));
+      } else resolve(stdout.trim());
     });
     child.stdin.on('error', () => {});
     child.stdin.end(input);
@@ -172,7 +227,9 @@ function powershellAt(binary, env, report) {
       throw new Error(`Windows acceptance login identity ${error.code === 'ETIMEDOUT' ? 'timed out' : 'failed'}`);
     }
   };
-  return { command, run, login };
+  const secureScratch = (root, sid) =>
+    run('private scratch setup', binary, windowsAcceptanceScratchArgs(root, sid), undefined, 15_000, scratchPhases);
+  return { command, run, login, secureScratch };
 }
 
 const registrations = String.raw`
@@ -240,7 +297,7 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = 
   const systemRoot = await realpath(env.SystemRoot);
   const ps = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const childEnv = await windowsAcceptancePowerShellEnv(env, systemRoot);
-  const { command, run: runPowerShell, login } = powershellAt(ps, childEnv, report);
+  const { command, run: runPowerShell, login, secureScratch } = powershellAt(ps, childEnv, report);
   const sid = login();
   assert.match(sid, localSid, 'Expected a per-user Windows login SID');
   const task = `Lucidity-Updater-${sid}`;
@@ -299,18 +356,10 @@ foreach ($folder in @('Desktop', 'Programs')) {
     return fileDigest(paths.uninstaller, 'sha256', 'hex', executable.size);
   }
   try {
-    await command('private scratch setup', String.raw`
-$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
-$item = Get-Item -LiteralPath $scope.root -Force
-if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid private scratch' }
-$acl = New-Object Security.AccessControl.DirectorySecurity
-$acl.SetOwner($sid)
-$acl.SetAccessRuleProtection($true, $false)
-$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-$item.SetAccessControl($acl)
-`, { root });
+    await secureScratch(root, sid);
     report('private scratch ownership');
     const rootIdentity = await assertPrivateControlPath(root, true, true);
+    assert(rootIdentity.dev === created.dev && rootIdentity.ino === created.ino, 'Private scratch directory changed during setup');
     let daemonIdentity;
     return await runWindowsAcceptanceScope(paths, {
       registry, exists: existing, installerDigest, assertTaskAbsent, assertProcessesExited, assertShortcuts,
