@@ -4,6 +4,12 @@ Use the [hosted release workflow](../development-workflow.md) and the component 
 
 ## CI and npm
 
+### The Windows baseline pairs a computer in the account but Desktop cannot verify it locally
+
+The [Windows 0.7.0 Tester rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52993160503/job/164080621936) completed sign-in, then timed out with `local-computer-mismatch`, `computer-setup: failed`, and `daemon-setup: idle`. Intel passed on the same rehearsal revision. Desktop setup verifies the saved `computer-id` and config owner, while the connection view gets its local identity from the daemon’s loopback editor endpoint. A paired account record can appear before the Windows scheduled task starts the daemon and publishes that endpoint.
+
+Check `registration` for a missing versus different local identity and compare it with `saved-local-identity`, `daemon-connection`, and `computer-setup-reason`. `background-start-failed` points to the installer’s service start request, while `background-registration-timeout` means setup returned from service start and waited for the daemon. The original Windows run did not record these signals, so the underlying failure remains open. Keep the exact identity check and verify account cleanup separately.
+
 ### A Node-only job fails to locate pnpm before its first script runs
 
 In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.

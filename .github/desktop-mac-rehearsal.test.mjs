@@ -72,27 +72,34 @@ const connected = {
 test('requires the right signed-in account, compatible managed runtime and matching local computer', () => {
   assert(paired(connected, account));
   assert(!paired(connected, 'other'));
-  for (const override of [{ localComputerId: 'remote' }, { workReady: false }, { auth: 'waiting' },
+  for (const override of [{ localComputerId: undefined }, { localComputerId: 'remote' }, { workReady: false }, { auth: 'waiting' },
     { presence: { ...connected.presence, runtime: { appVersion: '0.19.0' } } },
     { presence: { ...connected.presence, daemonConnected: false } }])
     assert(!paired({ ...connected, ...override }, account));
 });
 
-test('exercise the driver with in-memory pages, including failure cleanup and signed-out PR isolation', async () => {
-  for (const mode of ['launch', 'pair', 'failure', 'registration-timeout', 'registration-and-cleanup-failure', 'cleanup-failure']) {
+test('exercise the driver with in-memory pages, including failure diagnostics and signed-out PR isolation', async () => {
+  const modes = ['launch', 'pair', 'failure', 'registration-timeout', 'registration-local-missing',
+    'registration-and-cleanup-failure', 'cleanup-failure'];
+  for (const mode of modes) {
     const calls = [];
     const diagnostics = [];
     const views = [{ auth: 'signed-out' }, { approvalCode: code }, { approvalCode: code },
       { ...connected, presence: { computer: null } }, connected, connected];
     const registrationFails = mode.startsWith('registration');
     const cleanupFails = mode.endsWith('cleanup-failure');
+    const localMissing = mode === 'registration-local-missing';
     const privateValue = 'fixture-private-data';
-    if (registrationFails) views[4] = { ...connected, presence: { ...connected.presence,
+    if (mode === 'registration-timeout') views[4] = { ...connected, presence: { ...connected.presence,
       runtime: { ...connected.presence.runtime, appVersion: privateValue } } };
+    if (localMissing) views[4] = { ...connected, localComputerId: undefined,
+      presence: { ...connected.presence, daemonConnected: false } };
+    if (mode === 'registration-and-cleanup-failure') views[4] = { ...connected, localComputerId: privateValue };
     const app = { evaluate: async (fn, method, input) => {
       if (method === 'connection') return views.shift();
       if (method === 'computerSetupInfo') return { verifiedLocal: true, computerId: 'local',
-        status: cleanupFails ? privateValue : 'failed', message: privateValue };
+        status: cleanupFails ? privateValue : 'failed',
+        message: localMissing ? 'Lucidity couldn’t start its background service. Try again.' : privateValue };
       if (method === 'daemonSetupState') return { available: true, running: false, message: privateValue };
       if (method === 'disconnectComputer') {
         assert.deepEqual(input, { expectedComputerId: 'local', expectedPairedAt: 'time' });
@@ -125,8 +132,17 @@ test('exercise the driver with in-memory pages, including failure cleanup and si
     assert.deepEqual(calls, mode === 'launch' ? [approval] :
       [requestLink(code), 'redeem', 'approve', 'disconnect', 'revoke', 'logout']);
     const expected = [];
-    if (registrationFails) expected.push(['registration', 'runtime-version-mismatch'],
-      ['computer-setup', cleanupFails ? 'unknown' : 'failed'], ['daemon-setup', 'idle']);
+    if (registrationFails) {
+      const registration = {
+        'registration-timeout': 'runtime-version-mismatch',
+        'registration-local-missing': 'local-computer-missing',
+        'registration-and-cleanup-failure': 'local-computer-mismatch',
+      };
+      expected.push(['registration', registration[mode]], ['daemon-connection', localMissing ? 'offline' : 'online'],
+        ['computer-setup', cleanupFails ? 'unknown' : 'failed'],
+        ['computer-setup-reason', localMissing ? 'background-start-failed' : 'unknown'],
+        ['saved-local-identity', 'verified'], ['daemon-setup', 'idle']);
+    }
     if (mode !== 'launch') expected.push(['account-cleanup', cleanupFails ? 'failed' : 'verified']);
     assert.deepEqual(diagnostics, expected);
   }

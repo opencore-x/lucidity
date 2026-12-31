@@ -32,6 +32,7 @@ function registrationStatus(view, account) {
   if (view.account?.id !== account) return 'account-mismatch';
   if (view.connected !== true) return 'desktop-offline';
   if (!host?.id) return 'computer-missing';
+  if (!view.localComputerId) return 'local-computer-missing';
   if (host.id !== view.localComputerId) return 'local-computer-mismatch';
   if (!host.pairedAt) return 'pairing-unconfirmed';
   if (view.presence.daemonConnected !== true) return 'daemon-offline';
@@ -45,10 +46,23 @@ function registrationStatus(view, account) {
   return 'work-not-ready';
 }
 
+// The pinned 0.7.0 API returns display text, so only exact known messages yield a code.
+const setupReasons = new Map([
+  ['Lucidity couldn’t prepare the local installer. Try again. If this keeps happening, check for a Lucidity Build update.', 'installer-preparation-failed'],
+  ['Couldn’t finish local pairing. Check file permissions and try again.', 'pairing-save-failed'],
+  ['Couldn’t read this computer’s local settings. Check file permissions and try again.', 'local-settings-unreadable'],
+  ['Lucidity couldn’t start its background service. Try again.', 'background-start-failed'],
+  ['This computer has not connected yet. Its pairing is saved. Try again to start the background service.', 'background-registration-timeout'],
+  ['The background service connected but didn’t finish starting. Try again to restart it.', 'background-runtime-unready'],
+]);
+
 async function reportSetupStatus(request, report) {
   const computer = await request('computerSetupInfo').catch(() => null);
   const computerStatuses = ['idle', 'preparing', 'checking', 'failed', 'connected', 'disconnected', 'changed'];
   report('computer-setup', computerStatuses.includes(computer?.status) ? computer.status : 'unknown');
+  report('computer-setup-reason', setupReasons.get(computer?.message) ?? 'unknown');
+  const verified = computer?.verifiedLocal;
+  report('saved-local-identity', typeof verified === 'boolean' ? (verified ? 'verified' : 'unverified') : 'unknown');
 
   const daemon = await request('daemonSetupState').catch(() => null);
   let status = 'unknown';
@@ -148,14 +162,20 @@ export async function run(app, browser, identity, stage, { report = () => {}, re
     await until(() => click('.onboarding-actions button.primary-button', 'Use this computer'));
     stage('local managed daemon registration');
     let status;
+    let daemonConnection;
     try {
       await until(async () => {
         status = 'connection-read-failed';
-        status = registrationStatus(await connection(), account);
+        daemonConnection = 'unknown';
+        const current = await connection();
+        const connected = current.presence?.daemonConnected;
+        if (typeof connected === 'boolean') daemonConnection = connected ? 'online' : 'offline';
+        status = registrationStatus(current, account);
         return status === 'ready';
       }, registrationTimeoutMs);
     } catch (error) {
       report('registration', status);
+      report('daemon-connection', daemonConnection);
       await reportSetupStatus(request, report);
       throw error;
     }
