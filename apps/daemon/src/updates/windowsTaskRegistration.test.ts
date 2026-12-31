@@ -19,9 +19,11 @@ const base = { sid: 'S-1-5-21-1-2-3-1001', name: 'Lucidity-Updater-S-1-5-21-1-2-
 
 test('registration validates identity and keeps mutations inside stopped ownership', async () => {
   let calls = 0, held = false;
-  const run = async (_path: string, _script: string, input: string) => {
+  const run = async (_path: string, script: string, input: string) => {
     const { action, version } = JSON.parse(input); calls++;
     assert.equal(held, action === 'register' || action === 'detach');
+    assert.match(script, /\[IO\.Path\]::Combine\(\$PSHOME, 'Modules', 'Microsoft\.PowerShell\.Utility', 'Microsoft\.PowerShell\.Utility\.psd1'\)/);
+    assert.match(script, /Import-Module -Name \$utilityManifest -ErrorAction Stop[\s\S]*New-Object[\s\S]*ConvertFrom-Json/);
     return JSON.stringify({ version: action === 'detach' ? 'absent' : version ?? 'previous', running: false });
   };
   for (const options of [{ ...base, sid: 'SYSTEM' }, { ...base, name: 'unrelated' }, { ...base, systemRoot: 'relative' }])
