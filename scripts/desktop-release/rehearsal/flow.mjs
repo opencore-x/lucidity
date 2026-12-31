@@ -23,11 +23,38 @@ export function requestLink(code) {
 }
 
 export function paired(view, account) {
+  return registrationStatus(view, account) === 'ready';
+}
+
+function registrationStatus(view, account) {
   const host = view.presence?.computer, runtime = view.presence?.runtime;
-  return view.auth === 'signed-in' && view.account?.id === account && view.connected === true &&
-    view.workReady === true && view.presence?.daemonConnected === true && !!host?.id &&
-    host.id === view.localComputerId && !!host.pairedAt &&
-    runtime?.managedUpdates === 1 && runtime.appVersion === '0.19.0';
+  if (view.auth !== 'signed-in') return 'signed-out';
+  if (view.account?.id !== account) return 'account-mismatch';
+  if (view.connected !== true) return 'desktop-offline';
+  if (!host?.id) return 'computer-missing';
+  if (host.id !== view.localComputerId) return 'local-computer-mismatch';
+  if (!host.pairedAt) return 'pairing-unconfirmed';
+  if (view.presence.daemonConnected !== true) return 'daemon-offline';
+  if (!runtime) return 'runtime-missing';
+  if (runtime.managedUpdates !== 1) return 'runtime-unmanaged';
+  if (runtime.appVersion !== '0.19.0') return 'runtime-version-mismatch';
+  if (view.workReady === true) return 'ready';
+  if (view.compatibility === 'checking') return 'compatibility-checking';
+  if (view.compatibility === 'updating') return 'compatibility-updating';
+  if (view.compatibility === 'blocked') return 'compatibility-blocked';
+  return 'work-not-ready';
+}
+
+async function reportSetupStatus(request, report) {
+  const computer = await request('computerSetupInfo').catch(() => null);
+  const computerStatuses = ['idle', 'preparing', 'checking', 'failed', 'connected', 'disconnected', 'changed'];
+  report('computer-setup', computerStatuses.includes(computer?.status) ? computer.status : 'unknown');
+
+  const daemon = await request('daemonSetupState').catch(() => null);
+  let status = 'unknown';
+  if (daemon?.available === false) status = 'unavailable';
+  else if (daemon?.available === true && typeof daemon.running === 'boolean') status = daemon.running ? 'running' : 'idle';
+  report('daemon-setup', status);
 }
 
 // These functions execute in the isolated browser tab. A change of origin,
@@ -67,7 +94,7 @@ export function approve(user, code, url) {
   return true;
 }
 
-export async function run(app, browser, identity, stage) {
+export async function run(app, browser, identity, stage, { report = () => {}, registrationTimeoutMs = 180_000 } = {}) {
   const request = (method, input) => app.evaluate((method, input) =>
     window.lucidityCode.request(method, input), method, input);
   const connection = () => request('connection');
@@ -82,6 +109,7 @@ export async function run(app, browser, identity, stage) {
   assert.equal((await connection()).auth, 'signed-out');
 
   let attemptedSetup = false;
+  let failed = false;
   try {
     let code;
     if (identity) {
@@ -117,41 +145,65 @@ export async function run(app, browser, identity, stage) {
     attemptedSetup = true;
     await until(() => click('.onboarding-actions button.primary-button', 'Use this computer'));
     stage('local managed daemon registration');
-    await until(async () => paired(await connection(), account), 180_000);
+    let status;
+    try {
+      await until(async () => {
+        status = 'connection-read-failed';
+        status = registrationStatus(await connection(), account);
+        return status === 'ready';
+      }, registrationTimeoutMs);
+    } catch (error) {
+      report('registration', status);
+      await reportSetupStatus(request, report);
+      throw error;
+    }
+    stage('local workbench verification');
     await until(() => app.evaluate(() => !!document.querySelector('.mode-switcher')));
     assert.equal((await request('computerSetupInfo')).verifiedLocal, true);
     stage('disconnect and revoke');
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
     if (identity) {
-      const { user, account } = identity;
       try {
-        if (attemptedSetup) {
-          const view = await connection();
-          const host = view.presence?.computer;
-          if (host) {
-            const info = await request('computerSetupInfo');
-            assert(view.account?.id === account && info.verifiedLocal && !info.activeWork &&
-              info.computerId === host.id && host.pairedAt);
-            const result = await request('disconnectComputer', {
-              expectedComputerId: host.id, expectedPairedAt: host.pairedAt,
-            });
-            assert.equal(result.status, 'disconnected');
-          }
-        }
-      } finally {
-        try {
-          assert.equal((await request('signOut')).auth, 'signed-out');
-          assert(await browser.evaluate(emptyAccount, user, approval, account));
-        } finally {
-          await browser.evaluate(url => {
-            if (location.origin + location.pathname !== url || !window.Clerk?.session) return false;
-            void Clerk.signOut({ redirectUrl: url });
-            return true;
-          }, approval);
-          await until(() => browser.evaluate(url => location.origin + location.pathname === url &&
-            window.Clerk?.loaded && !Clerk.session, approval).catch(() => false));
-        }
+        await cleanupAccount(request, browser, identity, attemptedSetup);
+        report('account-cleanup', 'verified');
+      } catch (error) {
+        report('account-cleanup', 'failed');
+        if (!failed) throw error;
       }
+    }
+  }
+}
+
+async function cleanupAccount(request, browser, { user, account }, attemptedSetup) {
+  try {
+    if (attemptedSetup) {
+      const view = await request('connection');
+      const host = view.presence?.computer;
+      if (host) {
+        const info = await request('computerSetupInfo');
+        assert(view.account?.id === account && info.verifiedLocal && !info.activeWork &&
+          info.computerId === host.id && host.pairedAt);
+        const result = await request('disconnectComputer', {
+          expectedComputerId: host.id, expectedPairedAt: host.pairedAt,
+        });
+        assert.equal(result.status, 'disconnected');
+      }
+    }
+  } finally {
+    try {
+      assert.equal((await request('signOut')).auth, 'signed-out');
+      assert(await browser.evaluate(emptyAccount, user, approval, account));
+    } finally {
+      await browser.evaluate(url => {
+        if (location.origin + location.pathname !== url || !window.Clerk?.session) return false;
+        void Clerk.signOut({ redirectUrl: url });
+        return true;
+      }, approval);
+      await until(() => browser.evaluate(url => location.origin + location.pathname === url &&
+        window.Clerk?.loaded && !Clerk.session, approval).catch(() => false));
     }
   }
 }

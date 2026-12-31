@@ -79,19 +79,31 @@ test('requires the right signed-in account, compatible managed runtime and match
 });
 
 test('exercise the driver with in-memory pages, including failure cleanup and signed-out PR isolation', async () => {
-  for (const mode of ['launch', 'pair', 'failure']) {
+  for (const mode of ['launch', 'pair', 'failure', 'registration-timeout', 'registration-and-cleanup-failure', 'cleanup-failure']) {
     const calls = [];
+    const diagnostics = [];
     const views = [{ auth: 'signed-out' }, { approvalCode: code }, { approvalCode: code },
       { ...connected, presence: { computer: null } }, connected, connected];
+    const registrationFails = mode.startsWith('registration');
+    const cleanupFails = mode.endsWith('cleanup-failure');
+    const privateValue = 'fixture-private-data';
+    if (registrationFails) views[4] = { ...connected, presence: { ...connected.presence,
+      runtime: { ...connected.presence.runtime, appVersion: privateValue } } };
     const app = { evaluate: async (fn, method, input) => {
       if (method === 'connection') return views.shift();
-      if (method === 'computerSetupInfo') return { verifiedLocal: true, computerId: 'local' };
+      if (method === 'computerSetupInfo') return { verifiedLocal: true, computerId: 'local',
+        status: cleanupFails ? privateValue : 'failed', message: privateValue };
+      if (method === 'daemonSetupState') return { available: true, running: false, message: privateValue };
       if (method === 'disconnectComputer') {
         assert.deepEqual(input, { expectedComputerId: 'local', expectedPairedAt: 'time' });
         calls.push('disconnect');
         return { status: 'disconnected' };
       }
-      if (method === 'signOut') { calls.push('revoke'); return { auth: 'signed-out' }; }
+      if (method === 'signOut') {
+        calls.push('revoke');
+        if (cleanupFails) throw Error(privateValue);
+        return { auth: 'signed-out' };
+      }
       if (input === 'Use this computer' && mode === 'failure') {
         views.shift();
         throw Error('lost response');
@@ -103,10 +115,19 @@ test('exercise the driver with in-memory pages, including failure cleanup and si
       if (String(fn).includes('Clerk.signOut')) calls.push('logout');
       return true;
     } };
-    const result = run(app, browser, mode === 'launch' ? undefined : { user, account, ticket: 'fixture' }, () => {});
+    const result = run(app, browser, mode === 'launch' ? undefined : { user, account, ticket: 'fixture' }, () => {}, {
+      report: (phase, status) => diagnostics.push([phase, status]), registrationTimeoutMs: 0,
+    });
     if (mode === 'failure') await assert.rejects(result, /lost response/);
+    else if (registrationFails) await assert.rejects(result, /^Error: Timed out$/);
+    else if (cleanupFails) await assert.rejects(result, /^Error: fixture-private-data$/);
     else await result;
     assert.deepEqual(calls, mode === 'launch' ? [approval] :
       [requestLink(code), 'redeem', 'approve', 'disconnect', 'revoke', 'logout']);
+    const expected = [];
+    if (registrationFails) expected.push(['registration', 'runtime-version-mismatch'],
+      ['computer-setup', cleanupFails ? 'unknown' : 'failed'], ['daemon-setup', 'idle']);
+    if (mode !== 'launch') expected.push(['account-cleanup', cleanupFails ? 'failed' : 'verified']);
+    assert.deepEqual(diagnostics, expected);
   }
 });

@@ -40,9 +40,11 @@ try {
   const browser = await page(chromeBinary,
     ['--headless=new', '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + chrome, 'about:blank'],
     chrome, 'about:blank', cleanup);
-  await run(app, browser, identity, name => { stage = name; console.log(name); });
+  await run(app, browser, identity, name => { stage = name; console.log(name); }, {
+    report: (phase, status) => console.log(`${phase}: ${status}`),
+  });
 } catch {
-  console.error('Rehearsal failed during ' + stage + ' or account cleanup.');
+  console.error('Rehearsal failed during ' + stage + '.');
   process.exitCode = 1;
 } finally {
   for (const close of cleanup.reverse()) {
