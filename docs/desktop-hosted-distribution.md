@@ -142,8 +142,9 @@ the live envelope SHA-256, exact source, reviewed plan and staged ZIPs.
 
 ### Run hosted native acceptance
 
-The required producer is `.github/workflows/desktop-native-acceptance.yml`,
-manually dispatched on the same current `main`. Before catalog activation,
+Dispatch [Desktop native acceptance](desktop-native-acceptance.md) on the same
+current `main`. Use the original attempt for readiness and acceptance. Start
+a fresh dispatch after any failed observation or cleanup. Before catalog activation,
 the gate expects `Native readiness (macos-arm64)`, `Native readiness
 (macos-x64)` and `Native readiness (windows-x64)`. Each job uses the real
 Desktop sign-in and browser pairing actions against a supported published
@@ -159,6 +160,9 @@ After the approved catalog job finishes, the gate expects three successful jobs 
 `Native acceptance (windows-x64)` on standard GitHub-hosted runners. Apple
 Silicon uses `macos-26`, Intel uses `macos-26-intel`, and Windows uses
 `windows-latest`. Mac signing still uses the existing Apple Silicon runner.
+The Mac jobs verify both observations from the same attempt before assembling
+each target receipt. Windows remains blocked on authenticated service startup
+and per-user cleanup. Both release gates require Windows to pass.
 
 An authorized operator must provision isolated test accounts with no real data
 and an approved path to supply short-lived, account-bound Clerk sign-in tickets
@@ -190,7 +194,10 @@ profile and daemon data retained. Upload one immutable
 - `checks` with `freshPairedSetup`, `inPlaceUpgrade`, `profileRetained` and
   `daemonDataRetained` all true from observations of the installed candidate.
 
-The named workflow, hosted job, timing, source, run attempt, immutable ZIP,
+The native producer and publication preflight use the same plan and activation
+receipt verifier. It checks the original catalog job's owner approval and
+requires the catalog artifact to have been created during that job. The named
+native workflow, hosted job, timing, source, run attempt, immutable ZIP,
 candidate inventory and exact current catalog are all checked. A signed-out
 smoke, manual link or an older candidate's evidence cannot qualify.
 

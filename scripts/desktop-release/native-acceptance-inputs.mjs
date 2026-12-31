@@ -6,9 +6,9 @@ import { sha256 } from '../../infra/daemon-updates/activate-internal-catalog.mjs
 import { api } from '../prerelease/verify.mjs';
 import { installers, locateInputs, readCatalogs, requireOwnerApproval,
   trustedKeys, withArtifact } from './hosted-distribution.mjs';
-import { positiveId, verifyDesktopApproval, verifyInputRun } from './managed-input.mjs';
-import { activationReceipt, distributionWorkflow } from './native-acceptance.mjs';
-import { fileDigest, findArtifacts } from './runtime-artifacts.mjs';
+import { positiveId, verifyDesktopApproval } from './managed-input.mjs';
+import { verifyCatalogActivation } from './native-acceptance.mjs';
+import { fileDigest } from './runtime-artifacts.mjs';
 
 const targets = {
   'macos-arm64': 'darwin-arm64',
@@ -54,7 +54,7 @@ export async function verifyInstalledDaemon({ resources, target, expectedSeal, r
 // The caller runs the native observations inside inspect and waits for the
 // final catalog readback before using its result. This module emits no proof.
 export async function withNativeAcceptanceInputs({
-  directory, source, target, plan, catalogRun, catalogSha256, publicKeys, releaseOwner,
+  directory, source, target, plan, catalogRun, catalogSha256, publicKeys, releaseOwner, startedAt,
 }, inspect) {
   assert(isAbsolute(directory), 'Use a private absolute scratch directory');
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'Use a GitHub-hosted native runner');
@@ -69,18 +69,15 @@ export async function withNativeAcceptanceInputs({
   verifyDesktopApproval(source, positiveId(plan.prereleaseRun));
   const artifacts = locateInputs(api, source, plan);
 
-  const run = positiveId(catalogRun);
-  const activation = verifyInputRun(api(`actions/runs/${run}`), run, source, distributionWorkflow);
-  assert.equal(activation.attempt, 1, 'Require the original catalog activation attempt');
-  requireOwnerApproval(api, run, 'desktop-catalog', releaseOwner);
-  const [proof] = findArtifacts(api, activation, source, [`desktop-catalog-${run}-1`], 128 * 1024);
-  const expected = activationReceipt({ source, plan, artifacts, run, catalogSha256 });
   const keys = trustedKeys(publicKeys, plan.keysSha256);
   const scratch = await mkdtemp(join(directory, 'desktop-acceptance-'));
   try {
-    await withArtifact(scratch, 'catalog', proof, ['catalog.json'], reader => {
-      assert.deepEqual(reader.json('catalog.json'), expected, 'Catalog activation differs from the reviewed candidate');
+    const { finishedAt } = await verifyCatalogActivation({
+      get: api, source, plan, artifacts, catalogSha256, catalogRunId: catalogRun,
+      verifyCatalogApproval: id => requireOwnerApproval(api, id, 'desktop-catalog', releaseOwner),
+      readProof: (artifact, name) => withArtifact(scratch, 'catalog', artifact, [name], reader => reader.json(name)),
     });
+    assert(finishedAt < startedAt, 'Catalog activation must finish before native observation');
     const windows = target === 'windows-x64';
     const staged = await installers({ root: scratch, source, artifacts, windows, plan });
     const input = await verifyAcceptanceInstaller(staged, target);
@@ -101,6 +98,7 @@ export async function withNativeAcceptanceInputs({
       path: input.path, installer: input.installer, releaseId: input.client.releaseId,
       installerZipDigest: (windows ? artifacts.windows : artifacts.mac).digest,
       daemonSetupSha256: input.client.daemonSetupSha256,
+      activationFinished: finishedAt,
       verifyInstalled: resources => verifyInstalledDaemon({
         resources, target, expectedSeal: input.client.daemonSetupSha256, release, keys,
       }),

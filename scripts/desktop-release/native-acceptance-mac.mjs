@@ -4,6 +4,7 @@ import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
+import { nativeAcceptanceWorkflow } from './native-acceptance.mjs';
 import { observeNativeInstallation } from './native-acceptance-install.mjs';
 import { desktopAcceptanceObservers } from './native-acceptance-observers.mjs';
 import { upgradeRetention } from './native-upgrade-retention.mjs';
@@ -14,7 +15,6 @@ const command = promisify(execFile);
 const updater = 'my.lucidity.updater';
 const standalone = 'my.lucidity.daemon';
 const repository = 'opencore-x/lucidity';
-const workflow = '.github/workflows/desktop-native-acceptance.yml';
 
 async function exists(path) {
   try { return await lstat(path); }
@@ -115,7 +115,7 @@ async function withMacBrowser(source, inspect) {
   'Authenticated native acceptance currently requires a disposable hosted Mac');
   assert(env.GITHUB_REPOSITORY === repository && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
     env.GITHUB_REF === 'refs/heads/main' && env.GITHUB_SHA === source.commit &&
-    env.GITHUB_WORKFLOW_SHA === source.commit && env.GITHUB_WORKFLOW_REF === `${repository}/${workflow}@refs/heads/main`,
+    env.GITHUB_WORKFLOW_SHA === source.commit && env.GITHUB_WORKFLOW_REF === `${repository}/${nativeAcceptanceWorkflow}@refs/heads/main`,
   'Use the exact reviewed main candidate in the hosted native acceptance workflow');
   const daemon = await disposableDaemon();
   const chrome = await mkdtemp(join(await realpath(env.RUNNER_TEMP), 'acceptance-chrome-'));

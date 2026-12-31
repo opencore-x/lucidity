@@ -9,7 +9,7 @@ import { runTitle } from '../scripts/daemon-archives/verify.mjs';
 import { distributionWorkflow, extendCatalog, locateInputs, readCatalogs, readPlan, requireDistributionRun,
   requireOwnerApproval, verifyPublicEvidence, verifyWindowsEvidence, waitForCatalogOrigin } from '../scripts/desktop-release/hosted-distribution.mjs';
 import { repository } from '../scripts/prerelease/verify.mjs';
-import { activationReceipt, nativeAcceptanceWorkflow, requireNativeAcceptanceWorkflow,
+import { acceptanceReceipt, activationReceipt, nativeAcceptanceWorkflow, readinessReceipt, requireNativeAcceptanceWorkflow,
   verifyNativeReadiness, verifyPostCatalogAcceptance } from '../scripts/desktop-release/native-acceptance.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), version: '0.8.0', daemon: '0.20.0' };
@@ -116,7 +116,7 @@ function workflowRun(id, path, head = source.commit) {
 function postCatalogFixture() {
   const catalogRunId = 420, acceptanceRunId = 421;
   const activation = { ...workflowRun(catalogRunId, distributionWorkflow), run_attempt: 1 };
-  const acceptance = workflowRun(acceptanceRunId, nativeAcceptanceWorkflow);
+  const acceptance = { ...workflowRun(acceptanceRunId, nativeAcceptanceWorkflow), run_attempt: 1 };
   const catalogSha256 = 'c'.repeat(64);
   const artifacts = { mac: { digest }, windows: { digest: 'sha256:' + 'b'.repeat(64) }, runtime: { digest } };
   const catalogJob = { name: 'Sign and activate the internal catalog', run_attempt: 1, status: 'completed',
@@ -125,18 +125,18 @@ function postCatalogFixture() {
   const nativeClients = clients.map((client, i) => ({ ...client, arch: i === 0 ? 'arm64' : 'x64',
     daemonSetupSha256: hash, files: [{ path: i === 2 ? 'installer.exe' : 'installer.dmg', sha512: 'installer-checksum' }] }));
   const jobs = nativeClients.map((client, i) => ({ ...catalogJob, id: 500 + i,
-    name: `Native acceptance (${client.platform}-${client.arch})`, run_attempt: 2,
+    name: `Native acceptance (${client.platform}-${client.arch})`, run_attempt: 1,
     started_at: '2026-01-25T00:11:00Z', completed_at: '2026-01-25T00:31:00Z',
     labels: [['macos-26', 'macos-26-intel', 'windows-latest'][i]] }));
   const artifact = (id, name, run) => ({ id, name, expired: false, digest, size_in_bytes: 1048,
     workflow_run: { id: run.id, head_branch: 'main', head_sha: source.commit, repository_id: repo.id, head_repository_id: repo.id } });
   const catalogArtifact = artifact(110, 'desktop-catalog-420-1', activation);
   const nativeArtifacts = nativeClients.map((client, i) =>
-    artifact(111 + i, `desktop-native-acceptance-421-2-${client.platform}-${client.arch}`, acceptance));
+    artifact(111 + i, `desktop-native-acceptance-421-1-${client.platform}-${client.arch}`, acceptance));
   const records = new Map([[catalogArtifact.id, activationReceipt({ source, plan, artifacts, run: 420, catalogSha256 })]]);
   for (const [i, client] of nativeClients.entries()) {
     records.set(nativeArtifacts[i].id, {
-      schema: 1, source: structuredClone(source), catalogRun: 420, catalogSha256, run: 421, attempt: 2,
+      schema: 1, source: structuredClone(source), catalogRun: 420, catalogSha256, run: 421, attempt: 1,
       job: jobs[i].id, target: client.platform + '-' + client.arch, platform: i === 2 ? 'win32' : 'darwin',
       arch: client.arch, installer: structuredClone(client.files[0]),
       installerZipDigest: i === 2 ? artifacts.windows.digest : artifacts.mac.digest,
@@ -148,9 +148,10 @@ function postCatalogFixture() {
     [`contents/${nativeAcceptanceWorkflow}?ref=${source.commit}`]: { type: 'file', sha: source.tree },
     'actions/runs/420': activation, 'actions/runs/421': acceptance,
     'actions/runs/420/attempts/1/jobs?per_page=100': { jobs: [catalogJob] },
-    'actions/runs/421/attempts/2/jobs?per_page=100': { jobs },
+    'actions/runs/421/attempts/1/jobs?per_page=100': { jobs },
     'actions/runs/420/artifacts?per_page=100': { artifacts: [catalogArtifact] },
     'actions/runs/421/artifacts?per_page=100': { artifacts: nativeArtifacts },
+    'actions/artifacts/110': { created_at: '2026-01-25T00:09:00Z' },
     ...Object.fromEntries(nativeArtifacts.map(({ id }) => [`actions/artifacts/${id}`, { created_at: '2026-01-25T00:30:00Z' }])),
   };
   return { records, routes, jobs, nativeArtifacts, input: {
@@ -179,6 +180,9 @@ test('publication rejects missing, stale or mismatched native and catalog proof'
     [f => { f.input.verifyCatalogApproval = () => { throw Error('missing owner approval'); }; }, /owner approval/],
     [f => { f.input.catalogSha256 = 'b'.repeat(64); }, /Catalog receipt does not match/],
     [f => { f.records.get(110).planSha256 = hash; }, /Catalog receipt does not match/],
+    [f => { f.routes['actions/artifacts/110'].created_at = '2026-01-25T00:10:01Z'; }, /outside its hosted job/],
+    [f => { f.routes['actions/runs/420'].run_attempt = 2; }, /original catalog activation/],
+    [f => { f.routes['actions/runs/421'].run_attempt = 2; }, /original Desktop native run/],
     [f => { f.routes['actions/runs/421'].head_sha = source.tree; }, /exact main/],
     [f => { f.routes['actions/runs/421'].path = distributionWorkflow; }, /exact main/],
     [f => { f.jobs[0].started_at = '2026-01-25T00:09:00Z'; }, /job chronology/],
@@ -191,13 +195,37 @@ test('publication rejects missing, stale or mismatched native and catalog proof'
     [f => { f.records.get(111).catalogSha256 = hash; }, /does not match macos-arm64/],
     [f => { f.records.get(112).installer.sha512 = hash; }, /does not match macos-x64/],
     [f => { f.records.get(113).installerZipDigest = digest; }, /does not match windows-x64/],
-    [f => { f.records.get(113).attempt = 1; }, /does not match windows-x64/],
+    [f => { f.records.get(113).attempt = 2; }, /does not match windows-x64/],
     [f => { f.records.get(113).checks.profileRetained = false; }, /does not match windows-x64/],
   ]) {
     const fixture = postCatalogFixture();
     change(fixture);
     await assert.rejects(verifyPostCatalogAcceptance(fixture.input), failure);
   }
+});
+
+test('Mac producer receipts leave both release gates blocked without a successful Windows job', async () => {
+  const { input, jobs, nativeArtifacts, records, routes } = postCatalogFixture();
+  for (const { id } of nativeArtifacts.slice(0, 2)) {
+    records.set(id, acceptanceReceipt({ ...records.get(id), repositoryId: repo.id, startedAt: now }));
+  }
+  await verifyPostCatalogAcceptance(input);
+  delete jobs[2].conclusion;
+  await assert.rejects(verifyPostCatalogAcceptance(input), /Invalid hosted job or job chronology: Native acceptance \(windows-x64\)/);
+  routes['actions/runs/421'].conclusion = 'failure';
+  await assert.rejects(verifyPostCatalogAcceptance(input), /Expected a successful .* on this exact main commit/);
+  routes['actions/runs/421'].conclusion = 'success';
+  jobs.pop();
+  for (const [i, job] of jobs.entries()) {
+    job.name = job.name.replace('Native acceptance', 'Native readiness');
+    const artifact = nativeArtifacts[i];
+    artifact.name = artifact.name.replace('desktop-native-acceptance', 'desktop-native-readiness');
+    records.set(artifact.id, readinessReceipt({ ...records.get(artifact.id), catalogSha256: hash }));
+  }
+  const readiness = { get: input.get, readProof: input.readProof, source, predecessor: hash, readinessRunId: 421 };
+  await assert.rejects(verifyNativeReadiness(readiness), /Expected one hosted job: Native readiness \(windows-x64\)/);
+  routes['actions/runs/421'].run_attempt = 2;
+  await assert.rejects(verifyNativeReadiness(readiness), /original Desktop native run/);
 });
 
 test('a workflow file alone cannot unlock catalog activation', async () => {

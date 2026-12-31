@@ -25,6 +25,18 @@ export function activationReceipt({ source, plan, artifacts, run, catalogSha256 
     macDigest: artifacts.mac.digest, windowsDigest: artifacts.windows.digest, runtimeDigest: artifacts.runtime.digest };
 }
 
+export function readinessReceipt({ source, catalogSha256, run, attempt, job, target, platform, arch }) {
+  return { schema: 1, source, catalogSha256, run, attempt, job, target, platform, arch,
+    checks: { browserSignIn: true, pairedSupportedDaemon: true, cleanup: true } };
+}
+
+export function acceptanceReceipt({ source, catalogRun, catalogSha256, run, attempt, job, target, platform, arch,
+  installer, installerZipDigest, releaseId, installedDaemonSeal }) {
+  return { schema: 1, source, catalogRun, catalogSha256, run, attempt, job, target, platform, arch,
+    installer, installerZipDigest, releaseId, installedDaemonSeal,
+    checks: { freshPairedSetup: true, inPlaceUpgrade: true, profileRetained: true, daemonDataRetained: true } };
+}
+
 function completedJob(get, run, name, label, after) {
   const { jobs } = get(`actions/runs/${run.runId}/attempts/${run.attempt}/jobs?per_page=100`);
   const matches = jobs.filter(job => job.name === name);
@@ -38,64 +50,76 @@ function completedJob(get, run, name, label, after) {
   return job;
 }
 
-async function nativeProof({ get, readProof, run, source, artifactPrefix, target, job }) {
-  const [artifact] = findArtifacts(get, run, source,
-    [`${artifactPrefix}-${run.runId}-${run.attempt}-${target}`], maxProofZip);
+async function jobProof(get, readProof, run, source, name, job, file) {
+  const [artifact] = findArtifacts(get, run, source, [name], maxProofZip);
   const created = Date.parse(get(`actions/artifacts/${artifact.id}`).created_at);
   assert(created >= Date.parse(job.started_at) && created <= Date.parse(job.completed_at),
-    'Native evidence was created outside its hosted job');
-  return { artifact, receipt: await readProof(artifact, 'acceptance.json') };
+    'Evidence was created outside its hosted job');
+  return { artifact, receipt: await readProof(artifact, file) };
+}
+
+function originalNativeRun(get, source, id) {
+  requireNativeAcceptanceWorkflow(get, source);
+  const run = verifyInputRun(get(`actions/runs/${id}`), id, source, nativeAcceptanceWorkflow);
+  assert.equal(run.attempt, 1, 'Require an original Desktop native run');
+  return run;
 }
 
 export async function verifyNativeReadiness({ get, readProof, source, predecessor, readinessRunId }) {
-  requireNativeAcceptanceWorkflow(get, source);
   const id = positiveId(readinessRunId);
-  const run = verifyInputRun(get(`actions/runs/${id}`), id, source, nativeAcceptanceWorkflow);
+  const run = originalNativeRun(get, source, id);
   const verified = [];
   for (const [target, label, platform, arch] of targets) {
     const job = completedJob(get, run, `Native readiness (${target})`, label, 0);
-    const { artifact, receipt } = await nativeProof({ get, readProof, run, source, artifactPrefix: 'desktop-native-readiness', target, job });
-    assert.deepEqual(receipt, { schema: 1, source, catalogSha256: predecessor, run: id, attempt: run.attempt,
-      job: job.id, target, platform, arch, checks: { browserSignIn: true, pairedSupportedDaemon: true, cleanup: true } },
+    const { artifact, receipt } = await jobProof(get, readProof, run, source,
+      `desktop-native-readiness-${id}-${run.attempt}-${target}`, job, 'acceptance.json');
+    assert.deepEqual(receipt, readinessReceipt({ source, catalogSha256: predecessor, run: id, attempt: run.attempt,
+      job: job.id, target, platform, arch }),
     `Authenticated native readiness does not match ${target} and the reviewed predecessor`);
     verified.push(artifact);
   }
   return verified;
 }
 
-// Read only immutable artifacts from the exact trusted runs. The caller supplies
-// the ZIP reader and checks the owner approval on the original activation run.
-export async function verifyPostCatalogAcceptance({
-  get, readProof, verifyCatalogApproval, source, plan, artifacts, clients, catalogSha256, catalogRunId, acceptanceRunId,
+export async function verifyCatalogActivation({
+  get, readProof, verifyCatalogApproval, source, plan, artifacts, catalogSha256, catalogRunId,
 }) {
   assert.match(catalogSha256, /^[a-f0-9]{64}$/);
-  requireNativeAcceptanceWorkflow(get, source);
   const catalogId = positiveId(catalogRunId);
   const activation = verifyInputRun(get(`actions/runs/${catalogId}`), catalogId, source, distributionWorkflow);
   assert.equal(activation.attempt, 1, 'Require the original catalog activation attempt');
   verifyCatalogApproval(catalogId);
   const catalogJob = completedJob(get, activation, 'Sign and activate the internal catalog', 'ubuntu-latest', 0);
-  const [catalogArtifact] = findArtifacts(get, activation, source, [`desktop-catalog-${catalogId}-1`], maxProofZip);
-  assert.deepEqual(await readProof(catalogArtifact, 'catalog.json'),
+  const { artifact, receipt } = await jobProof(get, readProof, activation, source,
+    `desktop-catalog-${catalogId}-1`, catalogJob, 'catalog.json');
+  assert.deepEqual(receipt,
     activationReceipt({ source, plan, artifacts, run: catalogId, catalogSha256 }), 'Catalog receipt does not match the live catalog and staged candidate');
+  return { artifact, finishedAt: Date.parse(catalogJob.completed_at) };
+}
 
+export async function verifyPostCatalogAcceptance({
+  get, readProof, verifyCatalogApproval, source, plan, artifacts, clients, catalogSha256, catalogRunId, acceptanceRunId,
+}) {
   const id = positiveId(acceptanceRunId);
-  const acceptance = verifyInputRun(get(`actions/runs/${id}`), id, source, nativeAcceptanceWorkflow);
-  const activationFinished = Date.parse(catalogJob.completed_at);
+  const acceptance = originalNativeRun(get, source, id);
+  const catalogId = positiveId(catalogRunId);
+  const { artifact: catalogArtifact, finishedAt: activationFinished } = await verifyCatalogActivation({
+    get, readProof, verifyCatalogApproval, source, plan, artifacts, catalogSha256, catalogRunId: catalogId,
+  });
   const native = [];
   for (const [target, label, platform, arch] of targets) {
     const job = completedJob(get, acceptance, `Native acceptance (${target})`, label, activationFinished + 1);
-    const { artifact, receipt } = await nativeProof({ get, readProof, run: acceptance, source, artifactPrefix: 'desktop-native-acceptance', target, job });
+    const { artifact, receipt } = await jobProof(get, readProof, acceptance, source,
+      `desktop-native-acceptance-${id}-${acceptance.attempt}-${target}`, job, 'acceptance.json');
     const client = clients.find(item => item.platform + '-' + item.arch === target);
     const installer = client?.files.find(file => /\.(dmg|exe)$/.test(file.path));
     assert(installer && client.daemonSetupSha256, `Missing verified installer for ${target}`);
-    const expected = {
-      schema: 1, source, catalogRun: catalogId, catalogSha256, run: id, attempt: acceptance.attempt,
+    const expected = acceptanceReceipt({
+      source, catalogRun: catalogId, catalogSha256, run: id, attempt: acceptance.attempt,
       job: job.id, target, platform, arch, installer,
       installerZipDigest: (platform === 'win32' ? artifacts.windows : artifacts.mac).digest,
       releaseId: client.releaseId, installedDaemonSeal: client.daemonSetupSha256,
-      checks: { freshPairedSetup: true, inPlaceUpgrade: true, profileRetained: true, daemonDataRetained: true },
-    };
+    });
     assert.deepEqual(receipt, expected, `Native acceptance does not match ${target}, the candidate or active catalog`);
     native.push(artifact);
   }
