@@ -1,0 +1,68 @@
+# Hosted Desktop native acceptance
+
+The [native acceptance workflow](../.github/workflows/desktop-native-acceptance.yml)
+runs only on the exact approved `main` candidate. It reads the catalog,
+staged installer artifacts, and GitHub approval records. It does not activate
+the catalog or publish installers.
+
+**Release gates remain closed.** Readiness can observe the published Mac
+baseline on either architecture. Windows still lacks verified authenticated
+service startup and per-user cleanup. Its required job fails without accessing
+credentials or writing a receipt. Both Mac post-activation scenarios can make
+observations, but the acceptance jobs fail until actual profile and daemon data
+retention are verified. Stable device and computer identities alone are
+insufficient to show that application data survived. Keep the exact job names
+and immutable artifact requirements from the
+[distribution gate](https://github.com/opencore-x/lucidity/pull/1124)
+when finishing that integration.
+
+## Protected account and ticket setup
+
+Reserve a different disposable account for each target and scenario. Each
+account must start with no real data, active work, other sessions or paired
+computers. Use these environment names.
+
+| Scenario | Apple Silicon | Intel Mac |
+| --- | --- | --- |
+| Readiness | `desktop-native-readiness-macos-arm64` | `desktop-native-readiness-macos-x64` |
+| Fresh candidate | `desktop-native-fresh-macos-arm64` | `desktop-native-fresh-macos-x64` |
+| Upgrade | `desktop-native-upgrade-macos-arm64` | `desktop-native-upgrade-macos-x64` |
+
+Restrict each environment to the `main` branch, make the exact account in
+`DESKTOP_RELEASE_OWNER` its sole required reviewer, and disable administrator
+bypass. The job verifies its exact runner, attempt, branch policy and recorded
+owner approval. Use the existing repository variable
+`DESKTOP_CATALOG_PUBLIC_KEYS`. Set `DESKTOP_NATIVE_CLERK_USER` and
+`DESKTOP_NATIVE_ACCOUNT` as environment variables.
+
+Only after reviewing the waiting job, mint a single-use Clerk sign-in ticket
+off-runner for that environment's user, with an expiry of at most 600 seconds.
+Immediately before approving the job, pass the JSON object through stdin to
+the environment secret `DESKTOP_NATIVE_TICKET`. Use `ticket` and `userId` from
+the issuance response, with `issuedAt` and `expiresAt` as Unix seconds.
+The Mac job must get through preparation and reach browser redemption before
+expiry. Each scenario gets its own job, disposable login and ticket. Keep
+the issuing key off GitHub Actions and keep ticket values out of dispatch
+inputs, command arguments, logs and artifacts. Remove the environment secret
+once the job starts. A failed or canceled job requires checking that no
+session or pairing remains, revoking anything left over and using a new
+ticket with a fresh dispatch. Ticket expiry alone does not end a session.
+
+## Reviewed inputs
+
+Use `commit`, `prerelease_run`, and `keys_sha256` for both phases. The first
+two bind to the approved Desktop source. The key digest binds to the exact
+reviewed catalog key map. For `readiness`, pin `catalog_sha256` to the current
+signed predecessor bytes and leave `catalog_run` and `release` empty. The
+shared baseline download pins the published 0.7.0 installers by architecture
+and expects the supported 0.19.0 managed daemon. Both public hosts must serve
+the same authenticated catalog before and after real browser pairing, daemon
+readiness and scoped cleanup.
+
+For `acceptance`, use the active catalog envelope digest, the original
+successful activation run, and the exact activation plan JSON. The
+fresh job installs the verified staged candidate. The upgrade job installs
+the pinned baseline, pairs it, then replaces the app at the same path and
+reopens the original profile. Both use the reviewed packaged seal and check
+the active signed catalog again after observation and cleanup. A successful
+observation job still provides no eligible publication evidence.
