@@ -10,6 +10,8 @@ The [Windows 0.7.0 Tester rehearsal](https://github.com/opencore-x/lucidity/acti
 
 Check `registration` for a missing versus different local identity and compare it with `saved-local-identity`, `daemon-connection`, and `computer-setup-reason`. `background-start-failed` points to the installer’s service start request, while `background-registration-timeout` means setup returned from service start and waited for the daemon. The original Windows run did not record these signals, so the underlying failure remains open. Keep the exact identity check and verify account cleanup separately.
 
+The [next Windows run](https://github.com/opencore-x/lucidity/actions/runs/53007326757/job/164128190423) verified the saved identity and reported `background-start-failed` with the daemon offline. The hosted Windows setup fixture uses the real start-background request and scheduler with a synthetic runtime and signed fixture catalogs. It checks that the request refuses an unapproved policy, can retry with an approved policy, launches the fixture supervisor, and restores the scheduler to its original empty state. Signed-in acceptance still requires the installed app and managed daemon to pair and open the workbench.
+
 ### A Node-only job fails to locate pnpm before its first script runs
 
 In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.

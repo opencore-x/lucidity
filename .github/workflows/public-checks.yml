@@ -37,5 +37,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
       - run: pnpm --filter '@lucidity/desktop^...' build
+      - name: Check Windows Desktop background setup and task cleanup
+        if: runner.os == 'Windows' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          LUCIDITY_WINDOWS_START_FIXTURE: '1'
+        run: pnpm --filter @lucidity/daemon exec node --import tsx --test --test-name-pattern 'native Windows starts background setup' src/updates/bootstrap.integration.ts
       - run: pnpm --filter @lucidity/desktop check-types
       - run: pnpm --filter @lucidity/desktop test

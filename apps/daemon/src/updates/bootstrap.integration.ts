@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, access, copyFile, symlink, readdir, rename, cp, chmod, stat } from 'node:fs/promises';
 import { constants, existsSync, realpathSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, delimiter } from 'node:path';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign, randomUUID } from 'node:crypto';
 import { create } from 'tar';
 import type { DaemonRelease, ReleaseCatalog } from '@lucidity/shared';
@@ -33,17 +34,21 @@ async function fixture(run: (data: {
   fetch: typeof fetch; calls: string[];
   publish(version: string): Promise<DaemonRelease>;
   bundle(): Promise<{ directory: string; manifestSha256: string }>;
-}) => Promise<void>) {
+}) => Promise<void>, supervisor?: string) {
   const root = realpathSync(await mkdtemp(join(tmpdir(), 'lucidity-bootstrap-')));
   try {
     const pkg = join(root, 'package');
     await mkdir(join(pkg, 'dist'), { recursive: true }); await mkdir(join(pkg, 'bin'));
-    const manifest = { name: '@opencorelabs/lucidity', version: '0.10.0', type: 'module', lucidityUpdate: { protocol: 1, stateEpoch: 1 } };
+    const manifest = { name: '@opencorelabs/lucidity', version: supervisor ? '0.19.0' : '0.10.0',
+      type: 'module', lucidityUpdate: { protocol: 1, stateEpoch: 1 } };
     await writeFile(join(pkg, 'package.json'), JSON.stringify(manifest));
     await writeFile(join(pkg, 'npm-shrinkwrap.json'), JSON.stringify({ name: manifest.name, version: manifest.version,
       lockfileVersion: 3, packages: { '': { name: manifest.name, version: manifest.version } } }));
-    for (const file of ['bin/lucidity.js', 'dist/index.js', 'dist/updateService.js'])
-      await writeFile(join(pkg, file), 'throw new Error("bootstrap must never execute this");');
+    for (const file of ['bin/lucidity.js', 'dist/index.js', 'dist/updateService.js']) {
+      const contents = file === 'dist/updateService.js' && supervisor
+        ? supervisor : 'throw new Error("bootstrap must never execute this");';
+      await writeFile(join(pkg, file), contents);
+    }
     await writeFile(join(pkg, '.lucidity-runtime.json'), JSON.stringify({ schema: 1, version: manifest.version, platform }));
     const archive = join(root, 'runtime.tgz');
     await create({ cwd: root, file: archive, gzip: true, portable: true }, ['package']);
@@ -52,9 +57,9 @@ async function fixture(run: (data: {
       npmCli, channel: 'stable', feedUrl: 'https://updates.example.com/stable.json',
       keys: { test: pair.publicKey.export({ type: 'spki', format: 'pem' }).toString() },
       release: { version: manifest.version, stateEpoch: 1, updateProtocol: 1, nodeMinimum: '22.13.0', platforms: [`${process.platform}-${process.arch}`],
-        archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.10.0.tgz',
+        archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${manifest.version}.tgz`,
         bytes: bytes.length, integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
-        runtimeArchives: { [platform]: { archiveUrl: 'https://updates.example.com/0.10.0.tgz', bytes: bytes.length,
+        runtimeArchives: { [platform]: { archiveUrl: `https://updates.example.com/${manifest.version}.tgz`, bytes: bytes.length,
           integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` } } } });
     const catalog: ReleaseCatalog = { schema: 2, channel: 'stable', sequence: 1, issuedAt: new Date(Date.now() - 1000).toISOString(),
       expiresAt: new Date(Date.now() + 3600_000).toISOString(), minimumVersion: manifest.version, withdrawnVersions: [],
@@ -101,6 +106,11 @@ async function fixture(run: (data: {
         }
       };
       await inventory(runtime, 'lucidity/');
+      if (supervisor) {
+        const node = join(directory, 'node.exe');
+        await copyFile(process.execPath, node);
+        files['node.exe'] = createHash('sha256').update(await readFile(node)).digest('hex');
+      }
       const manifest = JSON.stringify({ schema: 1, platform: `${process.platform}-${process.arch}`,
         bootstrap: { release: config.release }, files });
       await writeFile(join(directory, 'manifest.json'), manifest);
@@ -112,6 +122,44 @@ async function fixture(run: (data: {
     await run({ config, catalog, fetch, calls, publish, bundle });
   } finally { await rm(root, { recursive: true, force: true }); }
 }
+
+test('native Windows starts background setup and restores an empty scheduler slot', {
+  skip: process.env.LUCIDITY_WINDOWS_START_FIXTURE !== '1',
+  timeout: 180_000,
+}, () => fixture(async ({ config, catalog, fetch, bundle }) => {
+  assert(process.platform === 'win32' && process.env.RUNNER_ENVIRONMENT === 'github-hosted');
+  const home = join(config.directory, '..', 'fixture home');
+  const retained = join(home, '.lucidity', 'desktop-bootstrap', 'fixture');
+  const packaged = await bundle();
+  await mkdir(join(retained, '..'), { recursive: true });
+  await rename(packaged.directory, retained);
+  config.bundledRuntime = { ...packaged, directory: retained };
+  config.directory = join(home, '.lucidity', 'managed');
+  const accepted = await (await fetch(config.feedUrl)).text();
+  catalog.sequence++;
+  catalog.distributionPaused = true;
+  const rejected = await (await fetch(config.feedUrl)).text();
+  catalog.sequence++;
+  catalog.distributionPaused = false;
+  const restored = await (await fetch(config.feedUrl)).text();
+  const input = join(home, 'fixture.json');
+  await writeFile(input, JSON.stringify({ home, config, accepted, rejected, restored }));
+
+  const script = fileURLToPath(new URL('../../scripts/windows-background-setup-fixture.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script, input], {
+    env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8', timeout: 160_000, windowsHide: true,
+  });
+  const milestones = ['prepare', 'catalog-rejected', 'retry', 'supervisor-started', 'scheduler-restored'];
+  const failureCodes = ['scheduler-register-failed', 'scheduler-start-failed', 'scheduler-definition-mismatch',
+    'catalog-rejected-on-retry', 'start-background-rejected', 'start-background-transport-failed'];
+  const allowed = new Set([...milestones, ...failureCodes]);
+  const output = (result.stdout ?? '').split(/\r?\n/).filter(line => allowed.has(line));
+  assert.equal(result.status, 0, `Windows fixture stopped after: ${output.join(', ')}`);
+  assert.deepEqual(output, milestones);
+  console.log(`Windows setup fixture: ${output.join(', ')}`);
+}, `import { writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+writeFileSync(join(dirname(process.argv[2]), 'fixture-started'), 'fixture only');`));
 
 test('bootstrap prepares a real locked package, persists policy, and safely resumes without executing it', () => fixture(async ({ config, fetch, calls }) => {
   const result = await prepareUpdateBootstrap(config, { fetch });
