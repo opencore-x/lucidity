@@ -151,8 +151,12 @@ test('native Windows starts background setup and restores an empty scheduler slo
   await writeFile(input, JSON.stringify({ home, config, accepted, rejected, restored }));
 
   const script = fileURLToPath(new URL('../../scripts/windows-background-setup-fixture.mjs', import.meta.url));
+  const keys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
+    'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
+  const inherited = Object.fromEntries(keys.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
   const result = spawnSync(process.execPath, [script, input], {
-    env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8', timeout: 160_000, windowsHide: true,
+    env: { ...inherited, USERPROFILE: home, RUNNER_ENVIRONMENT: 'github-hosted', LUCIDITY_WINDOWS_START_FIXTURE: '1' },
+    encoding: 'utf8', timeout: 160_000, windowsHide: true,
   });
   const milestones = ['prepare', 'bootstrap-prepared', 'setup-listening', 'catalog-rejected', 'retry',
     'supervisor-started', 'scheduler-restored'];

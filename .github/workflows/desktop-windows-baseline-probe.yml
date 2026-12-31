@@ -28,6 +28,10 @@ jobs:
       - run: node --test apps/desktop/scripts/windows-baseline-service-probe.test.mjs
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
       - run: pnpm --filter '@lucidity/desktop^...' build
+      - name: Check the synthetic startup control on this Windows runner
+        env:
+          LUCIDITY_WINDOWS_START_FIXTURE: '1'
+        run: pnpm --filter @lucidity/daemon exec node --import tsx --test --test-name-pattern 'native Windows starts background setup' src/updates/bootstrap.integration.ts
       - name: Install the pinned Windows Tester
         env:
           REHEARSAL_TARGET: win32-x64

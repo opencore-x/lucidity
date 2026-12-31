@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { baselinePreload } from './windows-baseline-service-probe.mjs';
+import { baselinePreload, safeProbeTrace } from './windows-baseline-service-probe.mjs';
 
 test('the probe preload blocks native task launch and permits only the public catalog read', () => {
   const stub = `globalThis.fetch = async () => new Response('catalog-fixture');`;
@@ -20,5 +20,39 @@ test('the probe preload blocks native task launch and permits only the public ca
     }`;
   const result = spawnSync(process.execPath, ['--import', `data:text/javascript;base64,${Buffer.from(stub).toString('base64')}`,
     '--import', baselinePreload(), '--input-type=module', '-e', program], { encoding: 'utf8', timeout: 10_000 });
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0);
+  assert.deepEqual(safeProbeTrace(result.stderr).map(line => line.split(' ').slice(1, 3)),
+    [['scheduler-launch', 'start'], ['scheduler-launch', 'blocked'], ['catalog-get', 'start'], ['catalog-get', 'ok']]);
+});
+
+test('the async scheduler trace preserves native promises and emits fixed outcomes', () => {
+  const stub = `
+    import cp from 'node:child_process';
+    import { promisify } from 'node:util';
+    cp.execFile = () => { throw Error('Expected the native promisified path'); };
+    cp.execFile[promisify.custom] = (command, args, options) => {
+      const payload = Buffer.from(args[1], 'base64').toString('utf16le');
+      const result = payload.includes('fixture-timeout') ? Promise.reject(Object.assign(Error('raw error'), { killed: true }))
+        : payload.includes('fixture-spawn') ? Promise.reject(Object.assign(Error('raw error'), { code: 'ENOENT' }))
+        : payload.includes('fixture-exit') ? Promise.reject(Object.assign(Error('raw error'), { code: 1 }))
+        : Promise.resolve({ stdout: 'fixture-output', stderr: 'fixture-private' });
+      result.child = 'fixture-child';
+      return result;
+    };`;
+  const program = `
+    import assert from 'node:assert/strict';
+    import { execFile } from 'node:child_process';
+    import { promisify } from 'node:util';
+    const run = (mode) => promisify(execFile)('powershell.exe', ['-EncodedCommand',
+      Buffer.from("New-Object 'Schedule.Service' " + mode, 'utf16le').toString('base64')], { timeout: 1 });
+    const result = run('fixture-ok');
+    assert.equal(result.child, 'fixture-child');
+    assert.deepEqual(await result, { stdout: 'fixture-output', stderr: 'fixture-private' });
+    for (const mode of ['fixture-timeout', 'fixture-spawn', 'fixture-exit']) await assert.rejects(run(mode));`;
+  const result = spawnSync(process.execPath, ['--import', `data:text/javascript;base64,${Buffer.from(stub).toString('base64')}`,
+    '--import', baselinePreload(), '--input-type=module', '-e', program], { encoding: 'utf8', timeout: 10_000 });
+  assert.equal(result.status, 0);
+  assert.deepEqual(safeProbeTrace(result.stderr).map(line => line.split(' ')[2]),
+    ['start', 'ok', 'start', 'timeout', 'start', 'spawn-failed', 'start', 'other-exit']);
+  assert.equal(safeProbeTrace('baseline-trace scheduler-inspect raw-secret 12').length, 0);
 });

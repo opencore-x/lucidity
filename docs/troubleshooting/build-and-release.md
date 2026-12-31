@@ -14,6 +14,8 @@ The [next Windows run](https://github.com/opencore-x/lucidity/actions/runs/53007
 
 The published Tester probe checks the pinned installer and uses its bundled CLI, public catalog, and the hosted runner’s user and paths. It prepares the runtime and inspects the native task after registration. The isolated probe blocks the task launch and permits only an unauthenticated read of the public catalog. `task-launch-boundary-reached` therefore verifies the startup path through registration. Native launch with the signed-in profile and daemon readiness still need protected acceptance.
 
+Compare the probe’s fixed `baseline-trace` phase, outcome, and elapsed milliseconds with the scheduler controls using the runner and bundled Node executables. The controls use the same allowlisted environment and canonical home as the packaged CLI. The synthetic startup control on the same runner uses its own disposable home and checks actual task execution and restoration.
+
 ### A Node-only job fails to locate pnpm before its first script runs
 
 In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.
