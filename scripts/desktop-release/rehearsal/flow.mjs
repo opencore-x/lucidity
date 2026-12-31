@@ -22,11 +22,11 @@ export function requestLink(code) {
   return approval + '#code=' + code + '&from=desktop';
 }
 
-export function paired(view, account) {
-  return registrationStatus(view, account) === 'ready';
+export function paired(view, account, daemon = '0.19.0') {
+  return registrationStatus(view, account, daemon) === 'ready';
 }
 
-function registrationStatus(view, account) {
+function registrationStatus(view, account, daemon) {
   const host = view.presence?.computer, runtime = view.presence?.runtime;
   if (view.auth !== 'signed-in') return 'signed-out';
   if (view.account?.id !== account) return 'account-mismatch';
@@ -38,7 +38,7 @@ function registrationStatus(view, account) {
   if (view.presence.daemonConnected !== true) return 'daemon-offline';
   if (!runtime) return 'runtime-missing';
   if (runtime.managedUpdates !== 1) return 'runtime-unmanaged';
-  if (runtime.appVersion !== '0.19.0') return 'runtime-version-mismatch';
+  if (runtime.appVersion !== daemon) return 'runtime-version-mismatch';
   if (view.workReady === true) return 'ready';
   if (view.compatibility === 'checking') return 'compatibility-checking';
   if (view.compatibility === 'updating') return 'compatibility-updating';
@@ -108,11 +108,11 @@ export function approve(user, code, url) {
   return true;
 }
 
-// Measured from the setup click, this also covers archive extraction and the
-// installer's five-minute handoff before Desktop starts its registration wait.
-export async function run(app, browser, identity, stage, { report = () => {}, registrationTimeoutMs = 600_000 } = {}) {
-  const request = (method, input) => app.evaluate((method, input) =>
-    window.lucidityCode.request(method, input), method, input);
+export const desktopRequest = app => (method, input) => app.evaluate((method, input) =>
+  window.lucidityCode.request(method, input), method, input);
+
+async function connect(app, browser, identity, stage, { report, registrationTimeoutMs, daemon, markSignIn, markSetup }) {
+  const request = desktopRequest(app);
   const connection = () => request('connection');
   const click = (selector, label) => app.evaluate((selector, label) => {
     const button = document.querySelector(selector);
@@ -124,90 +124,115 @@ export async function run(app, browser, identity, stage, { report = () => {}, re
   await until(() => app.evaluate(() => !!document.querySelector('.sign-in-screen button.primary-button')));
   assert.equal((await connection()).auth, 'signed-out');
 
+  let code;
+  if (identity) {
+    stage('Desktop sign-in request');
+    markSignIn();
+    assert(await click('.sign-in-screen button.primary-button', 'Sign in'));
+    code = await until(async () => (await connection()).approvalCode);
+    await until(() => app.evaluate(code =>
+      document.querySelector('.sign-in-screen')?.textContent.includes('Request ' + code), code));
+  }
+  stage('isolated Chrome approval page');
+  await browser.navigate(identity ? requestLink(code) : approval);
+  await until(() => browser.evaluate(url => location.origin + location.pathname === url &&
+    window.Clerk?.loaded && Clerk.frontendApi === 'clerk.lucidity.build' && !Clerk.session &&
+    typeof Clerk.client?.signIn?.create === 'function' && !!document.querySelector('#sign-in button'), approval).catch(() => false));
+  if (!identity) return;
+
+  const { ticket, user, account } = identity;
+  stage('single-use Clerk sign-in');
+  assert(await browser.evaluate(redeem, ticket, approval));
+  await until(() => browser.evaluate(() => !!document.querySelector('#approve')));
+  stage('account and approval code');
+  assert(await browser.evaluate(emptyAccount, user, approval, account));
+  assert.equal((await connection()).approvalCode, code);
+  assert(await browser.evaluate(approve, user, code, approval));
+  stage('signed-in Desktop and unpaired account');
+  const view = await until(async () => {
+    const current = await connection();
+    return current.auth === 'signed-in' && current.connected && current.presence && current;
+  });
+  assert.equal(view.account.id, account);
+  assert.equal(view.presence.computer, null);
+  stage('Use this computer');
+  markSetup();
+  await until(() => click('.onboarding-actions button.primary-button', 'Use this computer'));
+  stage('local managed daemon registration');
+  let status;
+  let daemonConnection;
+  try {
+    // Include archive extraction and the installer handoff in the wait.
+    await until(async () => {
+      status = 'connection-read-failed';
+      daemonConnection = 'unknown';
+      const current = await connection();
+      const connected = current.presence?.daemonConnected;
+      if (typeof connected === 'boolean') daemonConnection = connected ? 'online' : 'offline';
+      status = registrationStatus(current, account, daemon);
+      return status === 'ready';
+    }, registrationTimeoutMs);
+  } catch (error) {
+    report('registration', status);
+    report('daemon-connection', daemonConnection);
+    await reportSetupStatus(request, report);
+    throw error;
+  }
+  stage('local workbench verification');
+  await until(() => app.evaluate(() => !!document.querySelector('.mode-switcher')));
+  assert.equal((await request('computerSetupInfo')).verifiedLocal, true);
+}
+
+export function desktopPairing(browser, identity, stage, {
+  report = () => {}, registrationTimeoutMs = 600_000, daemon = '0.19.0',
+} = {}) {
+  let startedSignIn = false;
   let attemptedSetup = false;
+  return {
+    connect: app => connect(app, browser, identity, stage, {
+      report, registrationTimeoutMs, daemon, markSignIn: () => { startedSignIn = true; },
+      markSetup: () => { attemptedSetup = true; },
+    }),
+    cleanup: (app, observed) => startedSignIn
+      ? cleanupAccount(desktopRequest(app), browser, identity, attemptedSetup, observed) : undefined,
+  };
+}
+
+export async function run(app, browser, identity, stage, options = {}) {
+  const pairing = desktopPairing(browser, identity, stage, options);
   let failed = false;
   try {
-    let code;
-    if (identity) {
-      stage('Desktop sign-in request');
-      assert(await click('.sign-in-screen button.primary-button', 'Sign in'));
-      code = await until(async () => (await connection()).approvalCode);
-      await until(() => app.evaluate(code =>
-        document.querySelector('.sign-in-screen')?.textContent.includes('Request ' + code), code));
-    }
-    stage('isolated Chrome approval page');
-    await browser.navigate(identity ? requestLink(code) : approval);
-    await until(() => browser.evaluate(url => location.origin + location.pathname === url &&
-      window.Clerk?.loaded && Clerk.frontendApi === 'clerk.lucidity.build' && !Clerk.session &&
-      typeof Clerk.client?.signIn?.create === 'function' && !!document.querySelector('#sign-in button'), approval).catch(() => false));
-    if (!identity) return;
-
-    const { ticket, user, account } = identity;
-    stage('single-use Clerk sign-in');
-    assert(await browser.evaluate(redeem, ticket, approval));
-    await until(() => browser.evaluate(() => !!document.querySelector('#approve')));
-    stage('account and approval code');
-    assert(await browser.evaluate(emptyAccount, user, approval, account));
-    assert.equal((await connection()).approvalCode, code);
-    assert(await browser.evaluate(approve, user, code, approval));
-    stage('signed-in Desktop and unpaired account');
-    const view = await until(async () => {
-      const current = await connection();
-      return current.auth === 'signed-in' && current.connected && current.presence && current;
-    });
-    assert.equal(view.account.id, account);
-    assert.equal(view.presence.computer, null);
-    stage('Use this computer');
-    attemptedSetup = true;
-    await until(() => click('.onboarding-actions button.primary-button', 'Use this computer'));
-    stage('local managed daemon registration');
-    let status;
-    let daemonConnection;
-    try {
-      await until(async () => {
-        status = 'connection-read-failed';
-        daemonConnection = 'unknown';
-        const current = await connection();
-        const connected = current.presence?.daemonConnected;
-        if (typeof connected === 'boolean') daemonConnection = connected ? 'online' : 'offline';
-        status = registrationStatus(current, account);
-        return status === 'ready';
-      }, registrationTimeoutMs);
-    } catch (error) {
-      report('registration', status);
-      report('daemon-connection', daemonConnection);
-      await reportSetupStatus(request, report);
-      throw error;
-    }
-    stage('local workbench verification');
-    await until(() => app.evaluate(() => !!document.querySelector('.mode-switcher')));
-    assert.equal((await request('computerSetupInfo')).verifiedLocal, true);
-    stage('disconnect and revoke');
+    await pairing.connect(app);
+    if (identity) stage('disconnect and revoke');
   } catch (error) {
     failed = true;
     throw error;
   } finally {
     if (identity) {
       try {
-        await cleanupAccount(request, browser, identity, attemptedSetup);
-        report('account-cleanup', 'verified');
+        await pairing.cleanup(app);
+        options.report?.('account-cleanup', 'verified');
       } catch (error) {
-        report('account-cleanup', 'failed');
+        options.report?.('account-cleanup', 'failed');
         if (!failed) throw error;
       }
     }
   }
 }
 
-async function cleanupAccount(request, browser, { user, account }, attemptedSetup) {
+async function cleanupAccount(request, browser, { user, account }, attemptedSetup, observed) {
+  let view;
   try {
     if (attemptedSetup) {
-      const view = await request('connection');
+      view = await request('connection');
+      if (observed) assert(view.device?.id === observed.device, 'Cleanup device differs from the observed profile');
       const host = view.presence?.computer;
       if (host) {
         const info = await request('computerSetupInfo');
         assert(view.account?.id === account && info.verifiedLocal && !info.activeWork &&
           info.computerId === host.id && host.pairedAt);
+        if (observed) assert(host.id === observed.computer && host.pairedAt === observed.pairedAt,
+          'Cleanup computer differs from the observed pairing');
         const result = await request('disconnectComputer', {
           expectedComputerId: host.id, expectedPairedAt: host.pairedAt,
         });
@@ -216,14 +241,18 @@ async function cleanupAccount(request, browser, { user, account }, attemptedSetu
     }
   } finally {
     try {
+      assert((!attemptedSetup || view) && (!view || view.auth !== 'signed-in' || view.account?.id === account),
+        'Refuse to revoke an unverified account');
+      if (observed) assert(view?.device?.id === observed.device, 'Refuse to revoke a different Desktop profile');
       assert.equal((await request('signOut')).auth, 'signed-out');
       assert(await browser.evaluate(emptyAccount, user, approval, account));
     } finally {
-      await browser.evaluate(url => {
+      await browser.evaluate((url, expectedUser) => {
         if (location.origin + location.pathname !== url || !window.Clerk?.session) return false;
+        if (Clerk.session.user.id !== expectedUser) return false;
         void Clerk.signOut({ redirectUrl: url });
         return true;
-      }, approval);
+      }, approval, user);
       await until(() => browser.evaluate(url => location.origin + location.pathname === url &&
         window.Clerk?.loaded && !Clerk.session, approval).catch(() => false));
     }

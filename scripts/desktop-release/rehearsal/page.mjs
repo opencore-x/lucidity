@@ -1,7 +1,7 @@
 // Same loopback CDP transport as apps/desktop/scripts/smoke.mjs. Never
 // forward browser output, page exceptions, request URLs or screenshots.
 import { spawn } from 'node:child_process';
-import { readFile, mkdir } from 'node:fs/promises';
+import { readFile, mkdir, rm, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 
@@ -15,8 +15,12 @@ export async function until(check, ms = 45_000) {
   throw Error('Timed out');
 }
 
-export async function page(binary, args, profile, url, cleanup) {
-  await mkdir(profile, { mode: 0o700 });
+export async function page(binary, args, profile, url, cleanup, { reopen = false } = {}) {
+  if (reopen) {
+    if (await realpath(profile) !== profile) throw Error('Expected the original disposable profile');
+    // The old process has exited. Never connect through its stale port file.
+    await rm(join(profile, 'DevToolsActivePort'), { force: true });
+  } else await mkdir(profile, { mode: 0o700 });
   const keys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
     'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
   const env = Object.fromEntries(keys.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
