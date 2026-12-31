@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import { observeNativeInstallation } from './native-acceptance-install.mjs';
 import { desktopAcceptanceObservers } from './native-acceptance-observers.mjs';
 import { page, until } from './rehearsal/page.mjs';
+import { installMacBaseline } from './rehearsal/mac-baseline.mjs';
 
 const command = promisify(execFile);
 const updater = 'my.lucidity.updater';
@@ -105,7 +106,7 @@ async function closeAll(cleanup) {
   if (failed) throw Error('Could not close the disposable native processes');
 }
 
-export async function observeMacAcceptance({ source, candidate, baseline, identity, stage, report }) {
+async function withMacBrowser(source, inspect) {
   const env = process.env;
   assert(process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch) &&
     env.RUNNER_ARCH === (process.arch === 'arm64' ? 'ARM64' : 'X64') &&
@@ -124,25 +125,21 @@ export async function observeMacAcceptance({ source, candidate, baseline, identi
     const browser = await page('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
       ['--headless=new', '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + profile, 'about:blank'],
       profile, 'about:blank', cleanup);
-    const observers = desktopAcceptanceObservers({
-      browser, identity, daemon: source.daemon, baselineDaemon: baseline?.daemon, stage, report,
-      async openDesktop(installed, reopen) {
-        const exits = [];
-        assert(inside(dirname(chrome), installed.profile) && installed.daemonData === join(daemon.home, '.lucidity'),
-          'Expected the disposable Desktop profile and runner daemon data');
-        try {
-          const app = await page(installed.binary, [], installed.profile, 'lucidity-code://app/index.html', exits, { reopen });
-          return { app, close: () => closeAll(exits) };
-        } catch (error) {
-          await closeAll(exits);
-          throw error;
-        }
-      },
-    });
-    const seal = await observeNativeInstallation({ version: source.version, candidate, baseline,
-      macRunnerHome: daemon.home }, observers);
+    async function openDesktop(installed, reopen) {
+      const exits = [];
+      assert(inside(dirname(chrome), installed.profile) && installed.daemonData === join(daemon.home, '.lucidity'),
+        'Expected the disposable Desktop profile and runner daemon data');
+      try {
+        const app = await page(installed.binary, [], installed.profile, 'lucidity-code://app/index.html', exits, { reopen });
+        return { app, close: () => closeAll(exits) };
+      } catch (error) {
+        await closeAll(exits);
+        throw error;
+      }
+    }
+    const result = await inspect({ browser, openDesktop, home: daemon.home, scratch: chrome });
     clean = true;
-    return seal;
+    return result;
   } finally {
     try {
       await closeAll(cleanup);
@@ -151,4 +148,25 @@ export async function observeMacAcceptance({ source, candidate, baseline, identi
       await daemon.finish(clean);
     }
   }
+}
+
+export async function observeMacReadiness({ source, baseline, identity, stage, report }) {
+  return withMacBrowser(source, async ({ browser, openDesktop, home, scratch }) => {
+    const installed = await installMacBaseline(baseline);
+    const observers = desktopAcceptanceObservers({ browser, openDesktop, identity, daemon: baseline.daemon, stage, report });
+    try {
+      await observers.candidate({ ...installed, home, profile: join(scratch, 'desktop'), daemonData: join(home, '.lucidity') });
+    } finally {
+      await observers.finish();
+    }
+  });
+}
+
+export async function observeMacAcceptance({ source, candidate, baseline, identity, stage, report }) {
+  return withMacBrowser(source, ({ browser, openDesktop, home }) => {
+    const observers = desktopAcceptanceObservers({
+      browser, openDesktop, identity, daemon: source.daemon, baselineDaemon: baseline?.daemon, stage, report,
+    });
+    return observeNativeInstallation({ version: source.version, candidate, baseline, macRunnerHome: home }, observers);
+  });
 }
