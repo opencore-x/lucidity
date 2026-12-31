@@ -141,7 +141,16 @@ const schedulerPhases = [
   ['json', 'ConvertTo-Json -InputObject '],
 ];
 
-export function timedSchedulerArguments(args) {
+function timedPowerShellLine(phase, line) {
+  return [
+    `[Console]::Error.WriteLine('scheduler-phase ${phase} start 0')`,
+    '$__schedulerClock.Restart()',
+    line,
+    `[Console]::Error.WriteLine('scheduler-phase ${phase} ok ' + $__schedulerClock.ElapsedMilliseconds)`,
+  ];
+}
+
+export function timedSchedulerArguments(args, importUtility = false) {
   assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
   assert.equal(args.length, 4);
   const script = Buffer.from(args[3], 'base64').toString('utf16le');
@@ -150,12 +159,12 @@ export function timedSchedulerArguments(args) {
     const phase = schedulerPhases.find(([, prefix]) => line.startsWith(prefix))?.[0];
     if (!phase) return [line];
     found.push(phase);
-    return [
-      `[Console]::Error.WriteLine('scheduler-phase ${phase} start 0')`,
-      '$__schedulerClock.Restart()',
-      line,
-      `[Console]::Error.WriteLine('scheduler-phase ${phase} ok ' + $__schedulerClock.ElapsedMilliseconds)`,
-    ];
+    const timed = timedPowerShellLine(phase, line);
+    if (importUtility && phase === 'com-create') {
+      timed.unshift(...timedPowerShellLine('utility-import',
+        "Import-Module -Name ([IO.Path]::Combine($PSHOME, 'Modules', 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Utility.psd1')) -ErrorAction Stop"));
+    }
+    return timed;
   });
   assert.deepEqual(found, schedulerPhases.map(([phase]) => phase));
   const startup = "[Console]::Error.WriteLine('scheduler-phase startup ok ' + [long](([DateTime]::UtcNow - [Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime()).TotalMilliseconds))";
@@ -165,15 +174,15 @@ export function timedSchedulerArguments(args) {
 
 export function safeSchedulerPhaseTrace(stderr) {
   return stderr.split(/\r?\n/).filter(line =>
-    /^scheduler-phase (startup|com-create|com-connect|folder-tasks|running-tasks|json) (start|ok) \d{1,8}$/.test(line));
+    /^scheduler-phase (startup|utility-import|com-create|com-connect|folder-tasks|running-tasks|json) (start|ok) \d{1,8}$/.test(line));
 }
 
-async function inspectScheduler(scope, env, command, args) {
+async function inspectScheduler(scope, env, command, args, importUtility = false) {
   const started = performance.now();
   let stderr = '';
   let outcome = 'inspection-failed';
   try {
-    const result = await promisify(execFile)(command, timedSchedulerArguments(args),
+    const result = await promisify(execFile)(command, timedSchedulerArguments(args, importUtility),
       { env, timeout: schedulerTimeoutMs, maxBuffer: 16_384, windowsHide: true });
     stderr = result.stderr;
     outcome = 'inspection-ok';
@@ -232,7 +241,19 @@ async function run(diagnoseOnly) {
         console.log(`${scope} task-absence-unverified`);
       }
     }
-    assert(systemVerified, 'The sanitized read-only inspection did not establish task absence');
+    if (!systemVerified) {
+      // Separate Utility loading from New-Object without accepting this
+      // diagnostic as the required stock launcher task-absence proof.
+      const scope = 'system-modules-explicit-utility';
+      try {
+        await assertWindowsTaskAbsent(powershell, task,
+          (command, args) => inspectScheduler(scope, env, command, args, true));
+        console.log(`${scope} task-absence-verified`);
+      } catch {
+        console.log(`${scope} task-absence-unverified`);
+      }
+      throw Error('The sanitized read-only inspection did not establish task absence');
+    }
     return;
   }
 

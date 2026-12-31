@@ -64,6 +64,13 @@ ConvertTo-Json -InputObject @{ registered = [bool]$registered; running = [bool]$
       'running-tasks', 'running-tasks', 'json', 'json']);
   assert.equal(decoded.split('\n').filter(line =>
     !line.startsWith('[Console]::Error.WriteLine') && !line.includes('$__schedulerClock')).join('\n'), script);
+  const explicit = Buffer.from(timedSchedulerArguments([...flags, encode(script)], true)[3], 'base64').toString('utf16le');
+  assert.deepEqual(explicit.split('\n').filter(line => !decoded.split('\n').includes(line)), [
+    "[Console]::Error.WriteLine('scheduler-phase utility-import start 0')",
+    "Import-Module -Name ([IO.Path]::Combine($PSHOME, 'Modules', 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Utility.psd1')) -ErrorAction Stop",
+    "[Console]::Error.WriteLine('scheduler-phase utility-import ok ' + $__schedulerClock.ElapsedMilliseconds)",
+  ]);
+  assert(explicit.indexOf('scheduler-phase utility-import ok') < explicit.indexOf('scheduler-phase com-create start'));
   assert.throws(() => timedSchedulerArguments([...flags, encode(script.replace('$scheduler.Connect()\n', ''))]));
   assert.throws(() => timedSchedulerArguments(['-Command', 'unexpected']));
 });
@@ -71,6 +78,7 @@ ConvertTo-Json -InputObject @{ registered = [bool]$registered; running = [bool]$
 test('timed scheduler inspection emits only fixed markers from partial or failed commands', () => {
   assert.deepEqual(safeSchedulerPhaseTrace([
     'scheduler-phase startup ok 163',
+    'scheduler-phase utility-import ok 287',
     'scheduler-phase com-create start 0',
     'scheduler-phase com-create ok 11135',
     'scheduler-phase com-connect start 0',
@@ -79,6 +87,7 @@ test('timed scheduler inspection emits only fixed markers from partial or failed
     'scheduler-phase folder-tasks ok 1 with private task data',
   ].join('\r\n')), [
     'scheduler-phase startup ok 163',
+    'scheduler-phase utility-import ok 287',
     'scheduler-phase com-create start 0',
     'scheduler-phase com-create ok 11135',
     'scheduler-phase com-connect start 0',
