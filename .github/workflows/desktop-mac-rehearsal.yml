@@ -1,4 +1,4 @@
-name: Desktop Apple Silicon rehearsal
+name: Desktop macOS rehearsal
 
 on:
   pull_request:
@@ -13,6 +13,12 @@ on:
         description: Reviewed dev commit (full SHA)
         required: true
         type: string
+      architecture:
+        description: Architecture of the published macOS installer
+        required: true
+        type: choice
+        options: [arm64, x64]
+        default: arm64
 
 permissions:
   contents: read
@@ -20,7 +26,17 @@ permissions:
 jobs:
   launch:
     if: github.event.repository.private == false && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: macos-26
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: arm64
+            runner: macos-26
+          - architecture: x64
+            runner: macos-26-intel
+    env:
+      REHEARSAL_ARCH: ${{ matrix.architecture }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
@@ -35,8 +51,10 @@ jobs:
       - run: node scripts/desktop-release/rehearsal/mac.mjs launch
 
   pair:
-    if: github.event.repository.private == false && github.repository == 'opencore-x/lucidity' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && github.sha == inputs.revision
-    runs-on: macos-26
+    if: github.event.repository.private == false && github.repository == 'opencore-x/lucidity' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && github.sha == inputs.revision && (inputs.architecture == 'arm64' || inputs.architecture == 'x64')
+    runs-on: ${{ inputs.architecture == 'x64' && 'macos-26-intel' || 'macos-26' }}
+    env:
+      REHEARSAL_ARCH: ${{ inputs.architecture }}
     timeout-minutes: 15
     environment: desktop-mac-rehearsal
     concurrency: desktop-mac-rehearsal
