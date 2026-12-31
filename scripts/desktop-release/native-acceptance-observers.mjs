@@ -42,7 +42,7 @@ export async function observeManagedDesktop(app, { account, daemon, profile, dae
 // Compatible with observeNativeInstallation. A baseline is paired only once.
 // The upgrade must reopen the original profile and resume the same pairing.
 export function desktopAcceptanceObservers({ browser, identity, daemon, baselineDaemon, openDesktop,
-  stage, report, wait }) {
+  stage, report, wait, retention }) {
   assert(identity?.user && identity?.account && identity?.ticket, 'Require a disposable account and its sign-in ticket');
   let pairing, current, initial, before;
 
@@ -51,9 +51,9 @@ export function desktopAcceptanceObservers({ browser, identity, daemon, baseline
     return current.app;
   }
 
-  async function closeDesktop() {
+  async function closeDesktop(saveDrafts = false) {
     if (!current) return;
-    await current.close();
+    await current.close(saveDrafts);
     current = undefined;
   }
 
@@ -69,7 +69,11 @@ export function desktopAcceptanceObservers({ browser, identity, daemon, baseline
     async baseline(installed) {
       assert(!pairing && baselineDaemon, 'Expected the reviewed baseline daemon');
       before = await signIn(installed, baselineDaemon);
-      await closeDesktop();
+      if (retention) {
+        stage('prepare app and daemon retention state');
+        await retention.prepare(current.app, { ...before, daemon: baselineDaemon });
+      }
+      await closeDesktop(Boolean(retention));
       return { profile: ['desktop-device-id'], daemonData: ['computer-id'] };
     },
     async candidate(installed) {
@@ -80,7 +84,11 @@ export function desktopAcceptanceObservers({ browser, identity, daemon, baseline
       assert(['binary', 'profile', 'daemonData', 'home'].every(key => installed[key] === initial[key]),
         'Upgrade must resume the original app path and data roots');
       const app = await launch(installed, true);
-      await observeManagedDesktop(app, { ...installed, account: identity.account, daemon, previous: before }, wait);
+      const observed = await observeManagedDesktop(app, { ...installed, account: identity.account, daemon, previous: before }, wait);
+      if (retention) {
+        stage('verify retained app and daemon state');
+        await retention.verify(app, { ...observed, daemon });
+      }
     },
     async finish() {
       try {
@@ -91,7 +99,14 @@ export function desktopAcceptanceObservers({ browser, identity, daemon, baseline
           try { await launch(initial, true); }
           catch { report?.('cleanup-relaunch', 'failed'); }
         }
-        await pairing.cleanup(current?.app, before);
+        try {
+          if (retention && before && current) {
+            stage('restore disposable app and daemon state');
+            await retention.cleanup(current.app, before);
+          }
+        } finally {
+          await pairing.cleanup(current?.app, before);
+        }
       } finally {
         await closeDesktop();
       }

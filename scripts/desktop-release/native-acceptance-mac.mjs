@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { observeNativeInstallation } from './native-acceptance-install.mjs';
 import { desktopAcceptanceObservers } from './native-acceptance-observers.mjs';
+import { upgradeRetention } from './native-upgrade-retention.mjs';
 import { page, until } from './rehearsal/page.mjs';
 import { installMacBaseline } from './rehearsal/mac-baseline.mjs';
 
@@ -131,7 +132,10 @@ async function withMacBrowser(source, inspect) {
         'Expected the disposable Desktop profile and runner daemon data');
       try {
         const app = await page(installed.binary, [], installed.profile, 'lucidity-code://app/index.html', exits, { reopen });
-        return { app, close: () => closeAll(exits) };
+          return { app, async close(saveDrafts) {
+            if (saveDrafts) await app.closeWindow();
+            await closeAll(exits);
+          } };
       } catch (error) {
         await closeAll(exits);
         throw error;
@@ -166,6 +170,7 @@ export async function observeMacAcceptance({ source, candidate, baseline, identi
   return withMacBrowser(source, ({ browser, openDesktop, home }) => {
     const observers = desktopAcceptanceObservers({
       browser, openDesktop, identity, daemon: source.daemon, baselineDaemon: baseline?.daemon, stage, report,
+      retention: baseline ? upgradeRetention() : undefined,
     });
     return observeNativeInstallation({ version: source.version, candidate, baseline, macRunnerHome: home }, observers);
   });

@@ -10,8 +10,7 @@ baseline on either architecture. Windows still lacks verified authenticated
 service startup and per-user cleanup. Its required job fails without accessing
 credentials or writing a receipt. Both Mac post-activation scenarios can make
 observations, but the acceptance jobs fail until actual profile and daemon data
-retention are verified. Stable device and computer identities alone are
-insufficient to show that application data survived. Keep the exact job names
+retention are verified in a live hosted run. Keep the exact job names
 and immutable artifact requirements from the
 [distribution gate](https://github.com/opencore-x/lucidity/pull/1124)
 when finishing that integration.
@@ -66,3 +65,13 @@ the pinned baseline, pairs it, then replaces the app at the same path and
 reopens the original profile. Both use the reviewed packaged seal and check
 the active signed catalog again after observation and cleanup. A successful
 observation job still provides no eligible publication evidence.
+
+The upgrade observer types a unique unsent task draft through the Tasks UI
+and saves a unique Batch mode instruction through the existing Computer
+Settings request. It verifies the draft and setting after the upgraded
+Desktop reconnects to the same paired computer on the expected new daemon
+version. Cleanup clears only that draft and restores only that setting, then
+revokes the disposable pairing. No task is submitted and no model turn is
+started. The published baseline supports both paths. Ordinary fixtures verify
+ordering and failures. Live protected execution still needs to demonstrate that
+the exact installed builds preserve the two records.
