@@ -8,6 +8,7 @@ import { installWindows } from './install-windows.mjs';
 import { fileDigest } from './runtime-artifacts.mjs';
 import { parseWindowsRegistryInventory, registryInspection, registryPhases, testerKey }
   from './windows-acceptance-registry.mjs';
+import { shortcutInspection, shortcutObservations, shortcutPhases } from './windows-acceptance-shortcuts.mjs';
 
 const versionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const localSid = /^S-1-5-21-(?:\d+-){3}\d+$/;
@@ -246,21 +247,22 @@ if ($actual.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -cne 
 }
 
 function powershellAt(binary, env, report) {
-  const run = (operation, executable, args, input, { timeout = 15_000, phases = [], modules = [] } = {}) => new Promise((resolve, reject) => {
+  const run = (operation, executable, args, input, { timeout = 15_000, phases = [], modules = [], observations = [] } = {}) => new Promise((resolve, reject) => {
     assert(same(executable, binary), 'Expected the system Windows PowerShell executable');
     const commandArgs = modules.length ? windowsAcceptanceModuleArgs(args, modules, env.PSModulePath) : args;
     const checkpoints = [...modules.flatMap(modulePhases), ...phases];
     report(operation);
     const child = execFile(binary, commandArgs, { env, windowsHide: true, maxBuffer: 16_384, timeout }, (error, stdout) => {
       const lines = stdout.split(/\r?\n/);
-      const trace = lines.filter(phase => checkpoints.includes(phase));
+      const trace = lines.filter(phase => checkpoints.includes(phase) || observations.includes(phase));
       for (const phase of trace) report(phase);
+      const completed = trace.filter(phase => checkpoints.includes(phase));
       if (error) {
         const phase = trace.length ? ' at ' + trace.at(-1) : '';
         reject(new Error(`Windows acceptance ${operation} ${error.killed ? 'timed out' : 'failed'}${phase}`));
-      } else if (trace.length !== checkpoints.length || trace.some((phase, index) => phase !== checkpoints[index])) {
+      } else if (completed.length !== checkpoints.length || completed.some((phase, index) => phase !== checkpoints[index])) {
         reject(new Error(`Windows acceptance ${operation} did not complete its checkpoints`));
-      } else resolve(lines.filter(line => !checkpoints.includes(line)).join('\n').trim());
+      } else resolve(lines.filter(line => !trace.includes(line)).join('\n').trim());
     });
     child.stdin.on('error', () => {});
     child.stdin.end(input);
@@ -353,21 +355,8 @@ foreach ($service in (Get-CimInstance Win32_Service -OperationTimeoutSec 10)) {
   };
   const registry = async () => parseWindowsRegistryInventory(
     await command('installer registration inspection', registryInspection, {}, { phases: registryPhases }));
-  const assertShortcuts = (target = '') => command('Tester shortcut inspection', String.raw`
-$shell = $null
-foreach ($folder in @('Desktop', 'Programs')) {
-  $parent = [Environment]::GetFolderPath($folder)
-  if (-not $parent) { throw 'Missing per-user shortcut location' }
-  $link = [IO.Path]::Combine($parent, $scope.name)
-  try { $attributes = [IO.File]::GetAttributes($link) }
-  catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
-  if ($scope.target -eq '' -or ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint))) {
-    throw 'Unexpected Tester shortcut'
-  }
-  if ($null -eq $shell) { $shell = [Activator]::CreateInstance([type]::GetTypeFromProgID('WScript.Shell', $true)) }
-  if ($shell.CreateShortcut($link).TargetPath -ine $scope.target) { throw 'Unexpected Tester shortcut' }
-}
-`, { name: windowsTesterProduct + '.lnk', target });
+  const assertShortcuts = (target = '') => command('Tester shortcut inspection', shortcutInspection,
+    { home, name: windowsTesterProduct + '.lnk', target }, { phases: shortcutPhases, observations: shortcutObservations });
   async function installerDigest() {
     await assertPrivateControlPath(paths.app, true, true);
     await assertPrivateControlPath(paths.executable, false, true);

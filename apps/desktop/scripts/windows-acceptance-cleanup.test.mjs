@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { lstat, mkdir, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
@@ -8,6 +9,7 @@ import { assertTesterRegistration, runWindowsAcceptanceScope, windowsAcceptanceP
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 import { parseWindowsRegistryInventory, registryInspection, registryPhases }
   from '../../../scripts/desktop-release/windows-acceptance-registry.mjs';
+import { inspectShortcut, shortcutInspection, shortcutPhases } from '../../../scripts/desktop-release/windows-acceptance-shortcuts.mjs';
 
 const temp = 'D:\\Runner scratch';
 const home = 'C:\\Users\\Runner';
@@ -131,6 +133,13 @@ test('scoped PowerShell arguments round-trip structured input without reading st
   assert.throws(() => windowsAcceptanceScopeArgs('', { root: 'valid', Root: 'duplicate' }), /input field/);
   assert.throws(() => windowsAcceptanceScopeArgs('', { 'root;fire': 'invalid' }), /input field/);
   assert.throws(() => windowsAcceptanceScopeArgs('', { root: 'a'.repeat(10_000) }), /exceeds its input limit/);
+});
+
+test('shortcut preflight checks configured paths and only classifies missing entries as absent', () => {
+  assert.match(shortcutInspection, /\[Environment\+SpecialFolderOption\]::DoNotVerify/);
+  assert.match(inspectShortcut, /catch \[IO.FileNotFoundException\], \[IO.DirectoryNotFoundException\] \{ return \$null \}/);
+  assert.doesNotMatch(inspectShortcut, /Test-Path|\.Exists\(|catch \{/);
+  assert.deepEqual(shortcutPhases.slice(-2), ['Programs attribute inspection', 'Programs shortcut inspection complete']);
 });
 
 const registrySlots = ['CurrentUser', 'LocalMachine'].flatMap(hive =>
@@ -275,6 +284,55 @@ test('a partial install or unverified detach can never pass cleanup', async () =
 
 const hostedWindows = process.platform === 'win32' && process.arch === 'x64' &&
   process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+
+test('hosted Windows shortcut inspection distinguishes absence, reparse points and exact link targets', {
+  skip: !hostedWindows, timeout: 120_000,
+}, async () => {
+  const systemRoot = await realpath(process.env.SystemRoot);
+  const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const env = await windowsAcceptancePowerShellEnv(process.env, systemRoot);
+  const home = await mkdtemp(join(await realpath(process.env.RUNNER_TEMP), 'windows-shortcuts-'));
+  const folder = join(home, 'shortcuts');
+  const name = 'fixture.lnk';
+  const target = join(systemRoot, 'System32', 'cmd.exe');
+  const run = (script, scope) => spawnSync(powershell, windowsAcceptanceScopeArgs(script, scope), {
+    env, encoding: 'utf8', windowsHide: true, timeout: 15_000, maxBuffer: 16_384, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const inspect = (parent, target = '') => run(`${inspectShortcut}\nAssert-TesterShortcut $scope.parent 'Desktop'`,
+    { home, parent, name, target });
+  const check = (result, status, message) => {
+    assert.equal(result.error?.code, undefined);
+    assert.equal(result.status, status);
+    assert(message.test(status === 0 ? result.stdout : result.stderr), `Expected shortcut fixture outcome ${message}`);
+  };
+  try {
+    check(inspect(folder), 0, /Desktop configured directory absent/);
+    check(inspect(home + '-outside'), 1, /Invalid configured per-user shortcut location/);
+    check(inspect(join(home, 'NUL', 'shortcuts')), 1, /Invalid configured shortcut path component/);
+    await mkdir(folder);
+    check(inspect(folder), 0, /Desktop link absent/);
+    const junction = join(home, 'junction');
+    await symlink(folder, junction, 'junction');
+    check(inspect(junction), 1, /Invalid configured shortcut directory/);
+    const entry = join(folder, name);
+    await mkdir(entry);
+    check(inspect(folder, target), 1, /Unexpected Tester shortcut/);
+    await rm(entry, { recursive: true });
+    const create = run(String.raw`
+$shell = [Activator]::CreateInstance([type]::GetTypeFromProgID('WScript.Shell', $true))
+$link = $shell.CreateShortcut($scope.entry)
+$link.TargetPath = $scope.target
+$link.Save()
+[Console]::WriteLine('fixture shortcut saved')
+`, { entry, target });
+    check(create, 0, /fixture shortcut saved/);
+    check(inspect(folder), 1, /Unexpected Tester shortcut/);
+    check(inspect(folder, entry), 1, /Unexpected Tester shortcut target/);
+    check(inspect(folder, target), 0, /Desktop link validation/);
+  } finally {
+    await rm(home, { recursive: true });
+  }
+});
 
 test('hosted Windows inspects the real clean login and removes a private fixture profile', {
   skip: !hostedWindows, timeout: 120_000,
