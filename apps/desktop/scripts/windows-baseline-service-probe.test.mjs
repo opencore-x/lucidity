@@ -5,9 +5,12 @@ import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/de
 import { baselinePreload, compareSchedulerEnvironment, safeProbeTrace } from './windows-baseline-service-probe.mjs';
 
 test('the shared launcher passes only its explicit environment keys', () => {
-  const base = desktopProcessEnv({ HOME: 'test-home', SystemRoot: 'test-windows', TEMP: 'test-temp',
-    WINDIR: 'test-windows', GITHUB_TOKEN: 'fixture' });
-  assert.deepEqual(base, { HOME: 'test-home', SystemRoot: 'test-windows', TEMP: 'test-temp' });
+  const source = { HOME: 'test-home', SystemRoot: 'test-windows', TEMP: 'test-temp', USERDOMAIN: 'test-domain',
+    USERNAME: 'test-user', WINDIR: 'test-windows', PSModulePath: 'test-modules', GITHUB_TOKEN: 'fixture' };
+  const base = { HOME: 'test-home', SystemRoot: 'test-windows', TEMP: 'test-temp' };
+  assert.deepEqual(desktopProcessEnv(source, 'darwin'), base);
+  assert.deepEqual(desktopProcessEnv(source, 'win32'), { ...base, USERDOMAIN: 'test-domain' });
+  assert.deepEqual(desktopProcessEnv({ HOME: 'test-home' }, 'win32'), { HOME: 'test-home' });
 });
 
 const timeout = { ok: false, inspectionTimedOut: true };

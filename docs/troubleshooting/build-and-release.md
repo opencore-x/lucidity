@@ -16,7 +16,7 @@ The published Tester probe checks the pinned installer and uses its bundled CLI,
 
 In the [pinned Tester probe](https://github.com/opencore-x/lucidity/actions/runs/53018777870/job/164166503563), catalog reads and identity lookup succeeded. The first Task Scheduler inspection timed out at 15,027 ms before registration. Runner and bundled Node reproduced the timeout using the same restricted environment and canonical home. The [ordinary Windows fixture](https://github.com/opencore-x/lucidity/actions/runs/53018778011/job/164166503957) reached supervisor launch and restored the scheduler slot under the default runner environment.
 
-Use the probe’s fixed phase, outcome and elapsed time to compare a restricted baseline with targeted Windows OS keys on the same runner. The probe gives the smallest set it verified to the pinned CLI, checks task registration and stops before task launch. It removes its task and profile before checking the bundled Node control. Use genuine signed-in acceptance to verify pairing and the workbench.
+In the [same-run comparison](https://github.com/opencore-x/lucidity/actions/runs/53021513545/job/164175666102), the restricted baseline and both spellings of `windir` timed out. Adding only `USERDOMAIN` restored inspection and let the pinned CLI register a task and reach the launch stop. The shared Windows launcher allowlist now adds that key. The probe compares against the restricted baseline, uses the launcher allowlist for the pinned CLI and checks the bundled Node executable after removing the task but before deleting the disposable profile. Verify actual task launch, pairing and the workbench through genuine signed-in acceptance.
 
 ### A Node-only job fails to locate pnpm before its first script runs
 

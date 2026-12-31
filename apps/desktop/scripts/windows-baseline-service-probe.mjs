@@ -5,7 +5,7 @@ import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
+import { desktopProcessEnv, windowsSchedulerKeys } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
 
 const launchBlocked = 'Baseline probe stopped before the Windows task launch';
 const feedUrl = 'https://api.lucidity.my/computer-releases/catalogs/internal.json';
@@ -205,20 +205,22 @@ async function run() {
   await assertWindowsTaskAbsent(powershell, task);
 
   const apiUrl = 'http://127.0.0.1:1';
-  const base = { ...desktopProcessEnv(), USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
-  let keys = [];
+  const env = { ...desktopProcessEnv(), USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
+  const base = { ...env };
+  for (const key of windowsSchedulerKeys) delete base[key];
   let comparisonFailed = false;
   try {
-    keys = compareSchedulerEnvironment(process.env, base,
+    const keys = compareSchedulerEnvironment(process.env, base,
       (label, env) => schedulerControl(process.execPath, `runner-control ${label}`, env));
     console.log(`scheduler-environment-selected ${keys.join('+') || 'baseline'}`);
+    assert(keys.every(key => windowsSchedulerKeys.includes(key)), 'The comparison needed a key outside the launcher allowlist');
   } catch {
     comparisonFailed = true;
     console.log('scheduler-environment-unresolved');
   }
-  const env = { ...base, ...Object.fromEntries(keys.map(key => [key, process.env[key]])) };
   await mkdir(directory);
   let publishedNode;
+  let bundledControlPassed = false;
   let childExit;
   let stderr = '';
   const setup = new DesktopDaemonSetup({ payload, retained: join(directory, 'desktop-bootstrap'), managed,
@@ -262,12 +264,16 @@ async function run() {
       execFileSync(scheduler, ['/Delete', '/TN', task, '/F'], { windowsHide: true, timeout: 10_000 });
     }
     await assertWindowsTaskAbsent(powershell, task);
-    await rm(directory, { recursive: true, force: true });
-    console.log('native-task-and-profile-clean');
+    try {
+      // The pinned executable lives in the retained setup directory.
+      if (publishedNode) bundledControlPassed = schedulerControl(publishedNode, 'published-node-control launcher', env).ok;
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+      console.log('native-task-and-profile-clean');
+    }
   }
   assert(!comparisonFailed, 'Scheduler comparison failed');
-  assert(publishedNode && schedulerControl(publishedNode, 'published-node-control selected', env).ok,
-    'The selected environment did not pass the bundled Node control');
+  assert(bundledControlPassed, 'The launcher environment did not pass the bundled Node control');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
