@@ -45,10 +45,13 @@ test('Windows scheduler uses system Utility under the rehearsal launcher environ
 
     console.log('windows-scheduler-fixture registration started');
     await adapter.register('previous');
+    console.log('windows-scheduler-fixture registration verified');
+
+    console.log('windows-scheduler-fixture readback started');
     assert.deepEqual(await windowsTaskState(powershell, name, definition),
       { registered: true, running: false, matches: true, enabled: true });
     await assert.rejects(assertWindowsTaskAbsent(powershell, name), /unregister/);
-    console.log('windows-scheduler-fixture registration verified');
+    console.log('windows-scheduler-fixture readback verified');
 
     console.log('windows-scheduler-fixture foreign started');
     const foreign = windowsTaskRegistration({ ...options, previous: options.previous

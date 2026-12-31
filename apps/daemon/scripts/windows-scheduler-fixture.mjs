@@ -9,7 +9,7 @@ const result = spawnSync(process.execPath, ['--import', 'tsx', '--test', 'src/up
   cwd: new URL('../', import.meta.url), env: desktopRehearsalEnv(), encoding: 'utf8',
 });
 for (const line of (result.stdout ?? '').split(/\r?\n/)) {
-  if (/^(?:# )?windows-scheduler-fixture (read-only|registration|foreign|cleanup) (started|verified)$/.test(line))
+  if (/^(?:# )?windows-scheduler-fixture (read-only|registration|readback|foreign|cleanup) (started|verified)$/.test(line))
     console.log(line);
 }
 if (result.status !== 0) {
