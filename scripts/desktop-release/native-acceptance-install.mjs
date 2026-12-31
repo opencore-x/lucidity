@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFile, lstat, mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import { constants } from 'node:fs';
+import { userInfo } from 'node:os';
 import path from 'node:path';
 import { windowsTesterProduct } from '../../apps/desktop/scripts/installer-config.mjs';
 import { installMac, macApp } from './install-mac.mjs';
@@ -59,8 +60,8 @@ async function fingerprints(root, files) {
   return entries;
 }
 
-// The observers close the app before returning. Both installs use the same
-// destination and the same isolated profile and daemon roots.
+// The baseline observer closes the app before the replacement. Both installs
+// use the same destination, profile and daemon roots.
 export async function observeInPlaceUpgrade({ destination, profile, daemonData, installBaseline, installCandidate,
   verifyInstalled, observeBaseline, observeCandidate }) {
   const directories = { profile, daemonData };
@@ -79,11 +80,13 @@ export async function observeInPlaceUpgrade({ destination, profile, daemonData, 
 }
 
 /** Run one install scenario using inputs provided by withNativeAcceptanceInputs. */
-export async function observeNativeInstallation({ version, candidate, baseline }, observers) {
+export async function observeNativeInstallation({ version, candidate, baseline, macRunnerHome }, observers) {
   const windows = process.platform === 'win32' && process.arch === 'x64';
   const mac = process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch);
   assert((windows || mac) && process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted',
     'Require a disposable hosted native runner');
+  if (macRunnerHome !== undefined) assert(mac && macRunnerHome === await realpath(userInfo().homedir),
+    'Require the disposable macOS runner login');
   assert.match(version, stable);
   assert.equal(path.basename(candidate.path), candidate.installer.path, 'Candidate filename differs from the verified receipt');
   assert.match(candidate.installer.sha512, /^[A-Za-z0-9+/]{86}==$/);
@@ -94,9 +97,9 @@ export async function observeNativeInstallation({ version, candidate, baseline }
   try {
     const destination = path.join(root, 'app');
     const profile = path.join(root, 'profile');
-    const home = path.join(root, 'home');
+    const home = macRunnerHome ?? path.join(root, 'home');
     const daemonData = path.join(home, '.lucidity');
-    await mkdir(home, { mode: 0o700 });
+    if (!macRunnerHome) await mkdir(home, { mode: 0o700 });
     if (mac) await mkdir(destination, { mode: 0o700 });
     const observeCandidate = installed => observers.candidate({ ...installed, home });
     if (!baseline) {
@@ -121,6 +124,8 @@ export async function observeNativeInstallation({ version, candidate, baseline }
         version: baseline.version, destination, windows }),
     });
   } finally {
+    // Cleanup may need the installed app and its signed-in profile.
+    await observers.finish?.();
     await rm(root, { recursive: true, force: true });
   }
 }
