@@ -20,7 +20,7 @@ if ((Get-Item -LiteralPath $installer).Length -ne 531710048 -or
 $destination = Join-Path $baseline 'app'
 $install = Start-Process -FilePath $installer -ArgumentList '/S', "/D=$destination" -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw 'Windows baseline installation failed.' }
-$installed = Get-Item -LiteralPath (Join-Path $destination 'Lucidity Build.exe')
+$installed = Get-Item -LiteralPath (Join-Path $destination 'Lucidity Build (Tester).exe')
 if ($installed.VersionInfo.ProductVersion -notmatch '^0\.7\.0(?:\.0)?$') {
   throw 'Installed Windows baseline version differs.'
 }

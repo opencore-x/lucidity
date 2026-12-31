@@ -31,7 +31,7 @@ try {
   const root = await mkdtemp(join(env.RUNNER_TEMP, 'profiles-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   stage = 'Desktop launch';
-  const app = await page(join(bundle, windows ? 'Lucidity Build.exe' : 'MacOS/Lucidity Build'), [], join(root, 'app'),
+  const app = await page(join(bundle, windows ? 'Lucidity Build (Tester).exe' : 'MacOS/Lucidity Build'), [], join(root, 'app'),
     'lucidity-code://app/index.html', cleanup);
   stage = 'Chrome launch';
   const chrome = join(root, 'chrome');
