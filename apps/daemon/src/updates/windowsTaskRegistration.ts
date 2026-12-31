@@ -17,6 +17,14 @@ const execute: Execute = (powershell, script, input) => new Promise((resolve, re
   child.stdin!.on('error', () => {}); child.stdin!.end(input);
 });
 
+// Resolve the built-in module from the Windows PowerShell executable's home.
+// Loading by name makes scheduler startup depend on module autoload and the
+// caller's module search path.
+export const windowsSchedulerUtilityImport = `
+ $utilityManifest = [IO.Path]::Combine($PSHOME, 'Modules', 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Utility.psd1')
+ if (-not [IO.File]::Exists($utilityManifest)) { throw 'Windows PowerShell system Utility module is unavailable' }
+ Microsoft.PowerShell.Core\\Import-Module -Name $utilityManifest -ErrorAction Stop`;
+
 // Both desktop setup and replacement compare scheduler definitions for the
 // signed-in SID. Normalizing a definition never registers or updates a task.
 export const windowsTaskNormalization = `
@@ -59,6 +67,7 @@ export const windowsTaskNormalization = `
 // TASK_CREATE=2 prevents replacement of a registration created after inspection.
 const script = `$ErrorActionPreference = 'Stop'
 try {
+${windowsSchedulerUtilityImport}
  [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
  $inputData = [Console]::In.ReadToEnd() | ConvertFrom-Json
  $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value

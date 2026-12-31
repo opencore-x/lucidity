@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { windowsTaskNormalization } from './windowsTaskRegistration.js';
+import { windowsSchedulerUtilityImport, windowsTaskNormalization } from './windowsTaskRegistration.js';
 import { windowsUpdateServicePlan } from './windowsService.js';
 import type { upgradeBootstrap } from './bootstrapUpgrade.js';
 
@@ -25,6 +25,7 @@ export async function windowsTaskState(powershell: string, taskName: string, def
   if (!/^Lucidity-Updater-S-1-5-(?:\d+-)+\d+(?:-Acceptance-[a-f0-9-]+)?$/.test(taskName))
     throw Error('Unexpected Lucidity task identity');
   const script = `$ErrorActionPreference = 'Stop'
+${windowsSchedulerUtilityImport}
 $scheduler = New-Object -ComObject 'Schedule.Service'
 $scheduler.Connect()
 $taskPath = ${ps(`\\${taskName}`)}

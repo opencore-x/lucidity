@@ -15,6 +15,8 @@ test('Windows migration rejects registered, disabled and orphaned running tasks'
     assert.equal(command, powershell);
     assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
     const script = Buffer.from(args[3]!, 'base64').toString('utf16le');
+    assert.match(script, /\[IO\.Path\]::Combine\(\$PSHOME, 'Modules', 'Microsoft\.PowerShell\.Utility', 'Microsoft\.PowerShell\.Utility\.psd1'\)/);
+    assert.match(script, /Import-Module -Name \$utilityManifest -ErrorAction Stop[\s\S]*New-Object -ComObject/);
     assert.ok(script.includes('GetTasks(1)') && script.includes('GetRunningTasks(1)'));
     assert.ok(script.includes(`\\${taskName}`));
     assert.doesNotMatch(script, /DeleteTask|Stop-ScheduledTask|RegisterTask|\.Stop\(/);
