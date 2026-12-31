@@ -8,12 +8,11 @@ the catalog or publish installers.
 **Release gates remain closed.** Readiness can observe the published Mac
 baseline on either architecture. Windows still lacks verified authenticated
 service startup and per-user cleanup. Its required job fails without accessing
-credentials or writing a receipt. Both Mac post-activation scenarios can make
-observations, but the acceptance jobs fail until actual profile and daemon data
-retention are verified in a live hosted run. Keep the exact job names
-and immutable artifact requirements from the
+credentials or writing a receipt. Each Mac target can assemble its receipt only
+after both live post-activation jobs and their cleanup pass in the same original
+run attempt. The complete run still fails the three-target requirement from the
 [distribution gate](https://github.com/opencore-x/lucidity/pull/1124)
-when finishing that integration.
+while Windows is blocked. Ordinary PR jobs produce no native receipts.
 
 ## Protected account and ticket setup
 
@@ -63,8 +62,20 @@ successful activation run, and the exact activation plan JSON. The
 fresh job installs the verified staged candidate. The upgrade job installs
 the pinned baseline, pairs it, then replaces the app at the same path and
 reopens the original profile. Both use the reviewed packaged seal and check
-the active signed catalog again after observation and cleanup. A successful
-observation job still provides no eligible publication evidence.
+the active signed catalog again after observation and cleanup. Each job then
+uploads one immutable `desktop-native-observation-<run>-<attempt>-<target>-<scenario>`
+ZIP containing only `observation.json`. The record pins the approved source,
+plan, catalog, installer and daemon seal, plus the actual job and scenario.
+
+The credential-free `Native acceptance (<target>)` job rechecks the staged
+installer and signed catalog. It verifies the fresh and upgrade jobs' protected
+approvals, completed observation and upload steps, artifact digests and
+creation times. Both observations must match the rechecked target and every
+required result, including cleanup. It verifies the live catalog once more
+before uploading `desktop-native-acceptance-<run>-<attempt>-<target>` with only
+`acceptance.json`. The distribution gate separately requires the original
+complete successful run and all three target receipts. Use a new dispatch
+if any job or cleanup fails. Rerun attempts cannot reuse an observation.
 
 The upgrade observer types a unique unsent task draft through the Tasks UI
 and saves a unique Batch mode instruction through the existing Computer

@@ -1,25 +1,26 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkout, requireMain } from '../../apps/desktop/scripts/native-package-plan.mjs';
 import { sha256 } from '../../infra/daemon-updates/activate-internal-catalog.mjs';
 import { api, repository } from '../prerelease/verify.mjs';
-import { distributionWorkflow, readCatalogs, requireOwnerApproval, trustedKeys } from './hosted-distribution.mjs';
+import { distributionWorkflow, readCatalogs, requireOwnerApproval, trustedKeys, withArtifact } from './hosted-distribution.mjs';
 import { positiveId, verifyDesktopApproval, verifyInputRun } from './managed-input.mjs';
 import { withNativeAcceptanceInputs } from './native-acceptance-inputs.mjs';
 import { observeMacAcceptance, observeMacReadiness } from './native-acceptance-mac.mjs';
+import { macRunners, nativeObservation, verifyMacObservations } from './native-acceptance-aggregation.mjs';
 import { credentials } from './rehearsal/flow.mjs';
 import { downloadMacBaseline } from './rehearsal/mac-baseline.mjs';
 
 export const nativeWorkflow = '.github/workflows/desktop-native-acceptance.yml';
 const main = 'refs/heads/main';
 const sha = /^[a-f0-9]{64}$/;
-const runners = { arm64: 'macos-26', x64: 'macos-26-intel' };
+const scenarios = ['readiness', 'fresh', 'upgrade', 'aggregate'];
 
 export function nativeInputs(env) {
   const scenario = env.NATIVE_SCENARIO;
-  assert(['readiness', 'fresh', 'upgrade'].includes(scenario), 'Expected a supported native scenario');
+  assert(scenarios.includes(scenario), 'Expected a supported native scenario');
   const catalogSha256 = env.CATALOG_SHA256, keysSha256 = env.KEYS_SHA256;
   assert(sha.test(catalogSha256 ?? '') && sha.test(keysSha256 ?? ''), 'Pin the reviewed catalog bytes and key map');
   const prereleaseRun = positiveId(env.PRERELEASE_RUN);
@@ -38,10 +39,12 @@ export function nativeInputs(env) {
 export function nativeJob(source, scenario, { env = process.env, get = api,
   platform = process.platform, arch = process.arch } = {}) {
   const target = env.NATIVE_TARGET;
-  assert(platform === 'darwin' && Object.hasOwn(runners, arch) && target === `macos-${arch}` &&
+  const aggregate = scenario === 'aggregate';
+  assert(platform === 'darwin' && Object.hasOwn(macRunners, arch) && target === `macos-${arch}` &&
     env.RUNNER_OS === 'macOS' && env.RUNNER_ARCH === (arch === 'arm64' ? 'ARM64' : 'X64') &&
-    ['readiness', 'fresh', 'upgrade'].includes(scenario), 'This scenario requires a supported native runner');
-  assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' && env.GITHUB_JOB === 'native' &&
+    scenarios.includes(scenario), 'This scenario requires a supported native runner');
+  assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' &&
+    env.GITHUB_JOB === (aggregate ? 'acceptance' : 'native') &&
     env.GITHUB_REPOSITORY === repository && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
     env.GITHUB_REF === main && env.GITHUB_SHA === source.commit && env.RELEASE_COMMIT === source.commit &&
     env.GITHUB_WORKFLOW_SHA === source.commit && env.GITHUB_WORKFLOW_REF === `${repository}/${nativeWorkflow}@${main}` &&
@@ -53,14 +56,16 @@ export function nativeJob(source, scenario, { env = process.env, get = api,
     live.event === 'workflow_dispatch' && live.head_branch === 'main' && live.head_sha === source.commit &&
     live.repository?.full_name === repository && live.head_repository?.full_name === repository &&
     live.repository.id === live.head_repository.id, 'The live native run differs from the reviewed candidate');
-  const name = scenario === 'readiness' ? `Native readiness (${target})` : `Native observation (${target}, ${scenario})`;
+  const name = aggregate ? `Native acceptance (${target})` : scenario === 'readiness'
+    ? `Native readiness (${target})` : `Native observation (${target}, ${scenario})`;
   const matching = jobs.filter(item => item.name === name);
   assert.equal(matching.length, 1, 'Expected one live native job for this scenario');
   const [job] = matching;
   assert(job.run_attempt === 1 && job.status === 'in_progress' && job.runner_group_name === 'GitHub Actions' &&
-    job.labels?.includes(runners[arch]) && Number.isFinite(Date.parse(job.started_at)), 'Unexpected hosted native job');
-  requireOwnerApproval(get, run, `desktop-native-${scenario}-${target}`, env.DESKTOP_RELEASE_OWNER);
-  return { run, attempt: 1, job: positiveId(job.id), target, platform, arch, startedAt: Date.parse(job.started_at) };
+    job.labels?.includes(macRunners[arch]) && Number.isFinite(Date.parse(job.started_at)), 'Unexpected hosted native job');
+  if (!aggregate) requireOwnerApproval(get, run, `desktop-native-${scenario}-${target}`, env.DESKTOP_RELEASE_OWNER);
+  return { run, attempt: 1, job: positiveId(job.id), target, platform, arch, startedAt: Date.parse(job.started_at),
+    repositoryId: positiveId(live.repository.id) };
 }
 
 export async function observeReviewedCatalog(expected, read, observe) {
@@ -78,9 +83,19 @@ function requirePriorActivation(source, run, startedAt) {
   const matches = jobs.filter(job => job.name === 'Sign and activate the internal catalog');
   assert.equal(matches.length, 1, 'Missing the exact catalog activation job');
   const [job] = matches;
+  const finishedAt = Date.parse(job.completed_at);
   assert(job.run_attempt === 1 && job.status === 'completed' && job.conclusion === 'success' &&
     job.runner_group_name === 'GitHub Actions' && job.labels?.includes('ubuntu-latest') &&
-    Date.parse(job.completed_at) < startedAt, 'Catalog activation must finish before native observation');
+    finishedAt < startedAt, 'Catalog activation must finish before native observation');
+  return finishedAt;
+}
+
+async function writeResult(directory, context, phase, name, body) {
+  const folder = join(directory, `native-${phase}-${context.run}-${context.attempt}-${context.target}`);
+  await mkdir(folder, { mode: 0o700 });
+  const file = join(folder, name);
+  await writeFile(file, JSON.stringify(body) + '\n', { flag: 'wx', mode: 0o600 });
+  await appendFile(process.env.GITHUB_OUTPUT, `receipt=${file}\n`);
 }
 
 async function mainDriver(setStage) {
@@ -93,9 +108,12 @@ async function mainDriver(setStage) {
   const context = nativeJob(source, inputs.scenario);
   verifyDesktopApproval(source, inputs.prereleaseRun);
   const keys = trustedKeys(env.DESKTOP_CATALOG_PUBLIC_KEYS, inputs.keysSha256);
-  const identity = credentials({ ...env, CLERK_TICKET: ticket });
+  const aggregate = inputs.scenario === 'aggregate';
+  if (aggregate) assert(!ticket, 'The aggregation job must not receive a sign-in ticket');
+  const identity = aggregate ? undefined : credentials({ ...env, CLERK_TICKET: ticket });
   const notes = { stage: setStage, report: (phase, status) => console.log(`${phase}: ${status}`) };
   const directory = env.RUNNER_TEMP;
+  const { startedAt, repositoryId: _repositoryId, ...job } = context;
 
   if (inputs.scenario === 'readiness') {
     const { verifyReleaseManifest } = await import('../../apps/daemon/dist/updates/releases.js');
@@ -116,27 +134,45 @@ async function mainDriver(setStage) {
     setStage('readiness receipt');
     requireMain(source);
     assert.deepEqual(nativeJob(source, inputs.scenario), context);
-    const { startedAt: _startedAt, ...job } = context;
-    const folder = join(directory, `native-readiness-${job.run}-${job.attempt}-${job.target}`);
-    await mkdir(folder, { mode: 0o700 });
-    const receipt = join(folder, 'acceptance.json');
-    await writeFile(receipt, JSON.stringify({
+    await writeResult(directory, context, 'readiness', 'acceptance.json', {
       schema: 1, source, catalogSha256: inputs.catalogSha256, ...job,
       checks: { browserSignIn: true, pairedSupportedDaemon: true, cleanup: true },
-    }) + '\n', { flag: 'wx', mode: 0o600 });
-    await appendFile(env.GITHUB_OUTPUT, `receipt=${receipt}\n`);
+    });
     return;
   }
 
   setStage('approved catalog activation and staged inputs');
-  requirePriorActivation(source, inputs.catalogRun, context.startedAt);
-  await withNativeAcceptanceInputs({ directory, source, target: context.target, publicKeys: env.DESKTOP_CATALOG_PUBLIC_KEYS,
+  const activationFinished = requirePriorActivation(source, inputs.catalogRun, startedAt);
+  const result = await withNativeAcceptanceInputs({ directory, source, target: context.target, publicKeys: env.DESKTOP_CATALOG_PUBLIC_KEYS,
     plan: inputs.plan, catalogRun: inputs.catalogRun, catalogSha256: inputs.catalogSha256,
     releaseOwner: env.DESKTOP_RELEASE_OWNER }, async candidate => {
+    if (aggregate) {
+      setStage('verify both completed native observations');
+      const scratch = await mkdtemp(join(directory, 'native-observations-'));
+      try {
+        await verifyMacObservations({ get: api, source, inputs, context, candidate, activationFinished,
+          releaseOwner: env.DESKTOP_RELEASE_OWNER,
+          readObservation: (artifact, name) => withArtifact(scratch, String(artifact.id), artifact,
+            [name], reader => reader.json(name)),
+        });
+        return {
+          schema: 1, source, catalogRun: inputs.catalogRun, catalogSha256: inputs.catalogSha256, ...job,
+          installer: candidate.installer, installerZipDigest: candidate.installerZipDigest, releaseId: candidate.releaseId,
+          installedDaemonSeal: candidate.daemonSetupSha256,
+          checks: { freshPairedSetup: true, inPlaceUpgrade: true, profileRetained: true, daemonDataRetained: true },
+        };
+      } finally {
+        await rm(scratch, { recursive: true, force: true });
+      }
+    }
     const baseline = inputs.scenario === 'upgrade' ? await downloadMacBaseline() : undefined;
-    await observeMacAcceptance({ source, candidate, baseline, identity, ...notes });
+    const installedSeal = await observeMacAcceptance({ source, candidate, baseline, identity, ...notes });
+    assert.equal(installedSeal, candidate.daemonSetupSha256, 'The observed daemon seal differs from the verified installer');
+    return nativeObservation({ source, inputs, context, candidate }, inputs.scenario);
   });
-  console.log('Native observation and cleanup completed. No publication receipt was produced.');
+  setStage(aggregate ? 'acceptance receipt' : 'observation record');
+  assert.deepEqual(nativeJob(source, inputs.scenario), context);
+  await writeResult(directory, context, inputs.scenario, aggregate ? 'acceptance.json' : 'observation.json', result);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
