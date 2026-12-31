@@ -239,12 +239,14 @@ async function run() {
     await assertWindowsTaskAbsent(powershell, task, inspectTask);
     try {
       // The pinned executable lives in the retained setup directory.
-      if (publishedNode) bundledControlPassed = schedulerControl(publishedNode, 'published-node-control launcher', env).ok;
+      if (publishedNode) bundledControlPassed = schedulerControl(publishedNode, 'published-node-control launcher', env);
     } finally {
       await rm(directory, { recursive: true, force: true });
       console.log('native-task-and-profile-clean');
     }
   }
+  console.log('scheduler-verification', `runner-${runnerControlPassed ? 'pass' : 'fail'}`,
+    `published-${publishedInspectionPassed ? 'pass' : 'fail'}`, `bundled-${bundledControlPassed ? 'pass' : 'fail'}`);
   assert(runnerControlPassed && publishedInspectionPassed && bundledControlPassed,
     'System module path did not complete every expected scheduler inspection within its command deadline');
 }
