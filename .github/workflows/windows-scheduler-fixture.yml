@@ -1,0 +1,32 @@
+name: Windows scheduler fixture
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/windows-scheduler-fixture.yml
+      - apps/daemon/scripts/windows-scheduler-fixture.mjs
+      - apps/daemon/src/updates/windows*.ts
+      - scripts/desktop-release/rehearsal/page.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  scheduler:
+    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --filter @lucidity/daemon... --frozen-lockfile
+      - run: pnpm --filter '@lucidity/daemon^...' build
+      - name: Check scheduler registration under the rehearsal launcher allowlist
+        run: pnpm --filter @lucidity/daemon exec node scripts/windows-scheduler-fixture.mjs

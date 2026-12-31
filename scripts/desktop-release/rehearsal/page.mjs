@@ -15,17 +15,20 @@ export async function until(check, ms = 45_000) {
   throw Error('Timed out');
 }
 
+export function desktopRehearsalEnv(source = process.env) {
+  const keys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
+    'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
+  return Object.fromEntries(keys.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
+}
+
 export async function page(binary, args, profile, url, cleanup, { reopen = false } = {}) {
   if (reopen) {
     if (await realpath(profile) !== profile) throw Error('Expected the original disposable profile');
     // The old process has exited. Never connect through its stale port file.
     await rm(join(profile, 'DevToolsActivePort'), { force: true });
   } else await mkdir(profile, { mode: 0o700 });
-  const keys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
-    'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
-  const env = Object.fromEntries(keys.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
   const child = spawn(binary, ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', ...args], {
-    stdio: 'ignore', env: { ...env, LUCIDITY_CODE_DATA: profile },
+    stdio: 'ignore', env: { ...desktopRehearsalEnv(), LUCIDITY_CODE_DATA: profile },
   });
   let failed = false;
   child.once('error', () => { failed = true; });
