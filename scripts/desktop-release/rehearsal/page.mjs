@@ -69,6 +69,17 @@ export async function page(binary, args, profile, url, cleanup, { reopen = false
   }
   return {
     navigate: url => send('Page.navigate', { url }),
+    insertText: text => send('Input.insertText', { text }),
+    async eraseSelection() {
+      const key = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 };
+      await send('Input.dispatchKeyEvent', { ...key, type: 'keyDown' });
+      await send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+    },
+    async closeWindow() {
+      await send('Runtime.evaluate', { expression: 'setTimeout(() => window.close(), 50)' });
+      await until(() => child.exitCode !== null || child.signalCode, 15_000);
+      if (child.exitCode !== 0) throw Error('Desktop did not close cleanly');
+    },
     async evaluate(fn, ...args) {
       const expression = '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')';
       const { result } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });

@@ -106,7 +106,7 @@ jobs:
     steps:
       - name: Require real profile and daemon data retention evidence
         run: |
-          echo 'Current observations verify retained identities only. Publication evidence is disabled.'
+          echo 'Live profile and daemon data retention still require verification. Publication evidence is disabled.'
           exit 1
 
   windows:
