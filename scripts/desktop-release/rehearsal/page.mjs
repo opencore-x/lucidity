@@ -17,9 +17,11 @@ export async function until(check, ms = 45_000) {
 
 export async function page(binary, args, profile, url, cleanup) {
   await mkdir(profile, { mode: 0o700 });
-  const { HOME, PATH, USER, TMPDIR, LANG } = process.env;
+  const keys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
+    'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
+  const env = Object.fromEntries(keys.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
   const child = spawn(binary, ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', ...args], {
-    stdio: 'ignore', env: { HOME, PATH, USER, TMPDIR, LANG, LUCIDITY_CODE_DATA: profile },
+    stdio: 'ignore', env: { ...env, LUCIDITY_CODE_DATA: profile },
   });
   let failed = false;
   child.once('error', () => { failed = true; });

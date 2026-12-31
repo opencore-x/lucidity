@@ -9,10 +9,12 @@ const mode = process.argv[2];
 const cleanup = [];
 let stage = 'host and inputs';
 try {
-  const architecture = env.REHEARSAL_ARCH;
-  assert(process.platform === 'darwin' && env.RUNNER_OS === 'macOS' && env.RUNNER_ENVIRONMENT === 'github-hosted');
-  assert((architecture === 'arm64' && env.RUNNER_ARCH === 'ARM64') || (architecture === 'x64' && env.RUNNER_ARCH === 'X64'));
-  assert.equal(process.arch, architecture);
+  const target = `${process.platform}-${process.arch}`;
+  assert(['darwin-arm64', 'darwin-x64', 'win32-x64'].includes(target));
+  assert.equal(env.REHEARSAL_TARGET, target);
+  const windows = process.platform === 'win32';
+  assert(env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === (windows ? 'Windows' : 'macOS'));
+  assert.equal(env.RUNNER_ARCH, process.arch === 'arm64' ? 'ARM64' : 'X64');
   assert(env.GITHUB_REPOSITORY === 'opencore-x/lucidity' &&
     env.GITHUB_WORKFLOW_REF === 'opencore-x/lucidity/.github/workflows/desktop-mac-rehearsal.yml@' + env.GITHUB_REF);
   if (mode === 'pair') {
@@ -22,17 +24,20 @@ try {
   } else assert(mode === 'launch' && env.GITHUB_EVENT_NAME === 'pull_request' && !env.CLERK_TICKET);
   const identity = mode === 'pair' ? credentials(env) : undefined;
   delete env.CLERK_TICKET;
-  const bundle = join(env.RUNNER_TEMP, 'baseline/Lucidity Build.app/Contents');
-  const manifest = JSON.parse(await readFile(join(bundle, 'Resources/daemon-setup/manifest.json'), 'utf8'));
-  assert(manifest.platform === `darwin-${architecture}` && manifest.bootstrap.release.version === '0.19.0');
+  const bundle = join(env.RUNNER_TEMP, 'baseline', windows ? 'app' : 'Lucidity Build.app/Contents');
+  const resources = join(bundle, windows ? 'resources' : 'Resources');
+  const manifest = JSON.parse(await readFile(join(resources, 'daemon-setup/manifest.json'), 'utf8'));
+  assert(manifest.platform === target && manifest.bootstrap.release.version === '0.19.0');
   const root = await mkdtemp(join(env.RUNNER_TEMP, 'profiles-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   stage = 'Desktop launch';
-  const app = await page(join(bundle, 'MacOS/Lucidity Build'), [], join(root, 'app'),
+  const app = await page(join(bundle, windows ? 'Lucidity Build.exe' : 'MacOS/Lucidity Build'), [], join(root, 'app'),
     'lucidity-code://app/index.html', cleanup);
   stage = 'Chrome launch';
   const chrome = join(root, 'chrome');
-  const browser = await page('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  const chromeBinary = windows ? join(env.ProgramFiles, 'Google/Chrome/Application/chrome.exe')
+    : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  const browser = await page(chromeBinary,
     ['--headless=new', '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + chrome, 'about:blank'],
     chrome, 'about:blank', cleanup);
   await run(app, browser, identity, name => { stage = name; console.log(name); });

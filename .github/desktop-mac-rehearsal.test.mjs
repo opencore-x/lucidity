@@ -15,13 +15,16 @@ test('ordinary launch has no ticket and only a reviewed dev dispatch can request
     assert.match(job, /uses: actions\/setup-node@[a-f0-9]{40}\n        with:\n          node-version: 22\n          package-manager-cache: false/);
   assert.doesNotMatch(workflow, /write|upload-artifact|pull_request_target|id-token/);
   assert.match(launch, /github.event_name == 'pull_request'/);
-  assert.doesNotMatch(launch, /secrets\.|environment:|mac.mjs pair/);
+  assert.doesNotMatch(launch, /secrets\.|environment:|desktop\.mjs pair/);
   assert.match(pair, /github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/dev' && github.sha == inputs.revision/);
   assert.match(pair, /environment: desktop-mac-rehearsal/);
   assert.deepEqual([...pair.matchAll(/secrets\.(\w+)/g)].map(m => m[1]), ['DESKTOP_REHEARSAL_TICKET']);
-  assert.match(launch, /architecture: arm64\s+runner: macos-26\s+- architecture: x64\s+runner: macos-26-intel/);
-  assert.match(pair, /inputs\.architecture == 'arm64' \|\| inputs\.architecture == 'x64'/);
-  assert.match(pair, /runs-on: \$\{\{ inputs\.architecture == 'x64' && 'macos-26-intel' \|\| 'macos-26' \}\}/);
+  const targets = [['darwin-arm64', 'macos-26'], ['darwin-x64', 'macos-26-intel'], ['win32-x64', 'windows-latest']];
+  for (const [target, runner] of targets) {
+    assert.match(launch, new RegExp(`target: ${target}\\s+runner: ${runner}$`, 'm'));
+    assert.match(pair, new RegExp(`inputs\\.target == '${target}'`));
+  }
+  assert.match(pair, /runs-on: \$\{\{ inputs\.target == 'win32-x64' && 'windows-latest' \|\| inputs\.target == 'darwin-x64' && 'macos-26-intel' \|\| 'macos-26' \}\}/);
 });
 
 test('short-lived ticket and two independent account identifiers are required', () => {
