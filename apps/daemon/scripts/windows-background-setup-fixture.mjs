@@ -20,6 +20,9 @@ function serviceError(message) {
   }
   if (message === 'Existing Windows updater task does not match the saved Lucidity definition.') return 'scheduler-definition-mismatch';
   if (message === 'Bootstrap release is not approved by the current signed catalog') return 'catalog-rejected-on-retry';
+  if (message === 'This setup session is unavailable. Run lucidity setup again.') return 'setup-session-rejected';
+  if (message === 'Unrecognized setup host.') return 'setup-host-rejected';
+  if (message === 'Finish connecting your account first.') return 'setup-config-missing';
   return 'start-background-rejected';
 }
 
@@ -59,10 +62,12 @@ async function run() {
     const plan = windowsUpdateServicePlan({ home, systemRoot, userSid, configPath, logs: LOGS_DIR,
       node: join(seed.bundledRuntime.directory, 'node.exe'), supervisorEntry: join(cwd, 'dist/updateService.js') });
     definition = plan.path;
+    console.log('bootstrap-prepared');
 
     await mkdir(CONFIG_DIR, { recursive: true });
     await writeFile(join(CONFIG_DIR, 'config.json'), JSON.stringify({ apiUrl, apiKey: 'luc_fixture' }), { flag: 'wx' });
     const setup = await createSetupServer({ app: true, apiUrl, background: { install } });
+    console.log('setup-listening');
     const start = () => realFetch(`${setup.origin}/api/start-background`, {
       method: 'POST', body: '{}', signal: AbortSignal.timeout(60_000),
       headers: { Origin: setup.origin, 'X-Setup-Token': setup.token, 'Content-Type': 'application/json' },
@@ -71,8 +76,10 @@ async function run() {
       catalog = rejected;
       const response = await start();
       const refused = await response.json();
-      assert(response.status === 400 && refused.error === 'Bootstrap release is not approved by the current signed catalog',
-        'Unexpected start-background refusal');
+      if (response.status !== 400 || refused.error !== 'Bootstrap release is not approved by the current signed catalog') {
+        console.log(response.ok ? 'unexpected-start' : serviceError(refused.error));
+        throw Error('Unexpected start-background refusal');
+      }
       await assertWindowsTaskAbsent(powershell, task);
       console.log('catalog-rejected');
 
@@ -99,6 +106,12 @@ async function run() {
       setup.server.closeAllConnections();
       await new Promise(resolve => setup.server.close(() => resolve()));
     }
+  } catch (error) {
+    const codes = ['EACCES', 'EPERM', 'ENOENT', 'EINVAL', 'ERR_SQLITE_ERROR'];
+    if (codes.includes(error?.code)) console.log(`fixture-${error.code.toLowerCase()}`);
+    if (error?.message === 'Bundled runtime root must be canonical') console.log('fixture-bundle-path');
+    if (error?.message === 'Installation parent must be canonical') console.log('fixture-installation-path');
+    throw error;
   } finally {
     const deadline = Date.now() + 15_000;
     let found = await windowsTaskState(powershell, task, definition);

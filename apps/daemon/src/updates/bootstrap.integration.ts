@@ -149,9 +149,13 @@ test('native Windows starts background setup and restores an empty scheduler slo
   const result = spawnSync(process.execPath, [script, input], {
     env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8', timeout: 160_000, windowsHide: true,
   });
-  const milestones = ['prepare', 'catalog-rejected', 'retry', 'supervisor-started', 'scheduler-restored'];
+  const milestones = ['prepare', 'bootstrap-prepared', 'setup-listening', 'catalog-rejected', 'retry',
+    'supervisor-started', 'scheduler-restored'];
   const failureCodes = ['scheduler-register-failed', 'scheduler-start-failed', 'scheduler-definition-mismatch',
-    'catalog-rejected-on-retry', 'start-background-rejected', 'start-background-transport-failed'];
+    'catalog-rejected-on-retry', 'start-background-rejected', 'start-background-transport-failed',
+    'setup-session-rejected', 'setup-host-rejected', 'setup-config-missing', 'unexpected-start',
+    'fixture-eacces', 'fixture-eperm', 'fixture-enoent', 'fixture-einval', 'fixture-err_sqlite_error',
+    'fixture-bundle-path', 'fixture-installation-path'];
   const allowed = new Set([...milestones, ...failureCodes]);
   const output = (result.stdout ?? '').split(/\r?\n/).filter(line => allowed.has(line));
   assert.equal(result.status, 0, `Windows fixture stopped after: ${output.join(', ')}`);
