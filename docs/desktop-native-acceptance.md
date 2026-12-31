@@ -86,3 +86,27 @@ revokes the disposable pairing. No task is submitted and no model turn is
 started. The published baseline supports both paths. Ordinary fixtures verify
 ordering and failures. Live protected execution still needs to demonstrate that
 the exact installed builds preserve the two records.
+
+## Windows ownership and cleanup
+
+The Windows cleanup helper is available for the future protected observer.
+It checks both NSIS registry views for the Stable and Tester keys, checks the
+Tester shortcuts and updater task for the runner login SID, and requires empty
+Desktop and daemon roots. It uses a private scratch directory for the Tester
+installation and profile. After the verified installer runs, it records the
+exact per-user registry values and the scoped uninstaller's digest.
+
+The Windows observer still has to prove authenticated startup and ask the
+paired app to detach the test computer while it is idle. It must then close
+Desktop and stop the verified launcher, supervisor and daemon cleanly. The
+helper rechecks the expected task definition and holds both existing ownership
+leases across task removal. It runs only the recorded per-user uninstaller,
+checks the task, registry and shortcuts again, and removes only its profile
+and daemon roots. A changed definition, active process, unobserved partial
+install or incomplete teardown fails the scenario and leaves the unverified
+state for disposal with the hosted runner.
+
+The ordinary Windows fixture inspects the real empty login and removes a
+private fixture profile. Local fixtures check partial install, active and
+foreign state and teardown failures. The release workflow still blocks
+Windows until an authenticated run proves both startup and teardown.
