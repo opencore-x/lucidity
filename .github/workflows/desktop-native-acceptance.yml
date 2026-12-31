@@ -93,21 +93,63 @@ jobs:
           path: ${{ steps.observe.outputs.receipt }}
           if-no-files-found: error
           retention-days: 7
+      - name: Upload the completed native observation
+        if: matrix.scenario != 'readiness'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: desktop-native-observation-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}-${{ matrix.scenario }}
+          path: ${{ steps.observe.outputs.receipt }}
+          if-no-files-found: error
+          retention-days: 7
 
   acceptance:
     if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && inputs.phase == 'acceptance'
     name: Native acceptance (${{ matrix.target }})
     needs: native
     strategy:
+      fail-fast: false
       matrix:
         target: [macos-arm64, macos-x64]
     runs-on: ${{ matrix.target == 'macos-arm64' && 'macos-26' || 'macos-26-intel' }}
-    timeout-minutes: 5
+    timeout-minutes: 35
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - name: Require real profile and daemon data retention evidence
-        run: |
-          echo 'Live profile and daemon data retention still require verification. Publication evidence is disabled.'
-          exit 1
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/desktop...
+      - run: pnpm --filter '@lucidity/daemon...' build
+      - id: assemble
+        name: Verify and assemble the target's native acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          PRERELEASE_RUN: ${{ inputs.prerelease_run }}
+          CATALOG_SHA256: ${{ inputs.catalog_sha256 }}
+          KEYS_SHA256: ${{ inputs.keys_sha256 }}
+          CATALOG_RUN: ${{ inputs.catalog_run }}
+          RELEASE_PLAN: ${{ inputs.release }}
+          NATIVE_TARGET: ${{ matrix.target }}
+          NATIVE_SCENARIO: aggregate
+          DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+          DESKTOP_RELEASE_OWNER: ${{ vars.DESKTOP_RELEASE_OWNER }}
+        working-directory: apps/desktop
+        run: node --import tsx ../../scripts/desktop-release/native-acceptance-driver.mjs
+      - name: Upload the verified target acceptance receipt
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: desktop-native-acceptance-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+          path: ${{ steps.assemble.outputs.receipt }}
+          if-no-files-found: error
+          retention-days: 7
 
   windows:
     if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && (inputs.phase == 'readiness' || inputs.phase == 'acceptance')

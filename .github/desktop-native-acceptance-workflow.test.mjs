@@ -23,12 +23,16 @@ test('the exact-main native workflow gives each Mac scenario a separate protecte
   assert.match(observe, /if: matrix.scenario == 'readiness'\n/);
   assert.match(observe, /path: \$\{\{ steps.observe.outputs.receipt \}\}\n          if-no-files-found: error/);
   assert.match(observe, /name: desktop-native-readiness-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}-\$\{\{ matrix.target \}\}/);
+  assert.match(observe, /name: desktop-native-observation-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}-\$\{\{ matrix.target \}\}-\$\{\{ matrix.scenario \}\}/);
   assert.match(acceptance, /name: Native acceptance \(\$\{\{ matrix.target \}\}\)/);
+  assert.match(acceptance, /needs: native/);
+  assert.match(acceptance, /NATIVE_SCENARIO: aggregate/);
+  assert.match(acceptance, /name: desktop-native-acceptance-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}-\$\{\{ matrix.target \}\}/);
+  assert.match(acceptance, /path: \$\{\{ steps.assemble.outputs.receipt \}\}\n          if-no-files-found: error/);
+  assert.doesNotMatch(acceptance, /secrets\.|environment:|always\(\)|continue-on-error/);
   assert.match(windows, /'Native readiness \(windows-x64\)'.*'Native acceptance \(windows-x64\)'/);
-  for (const job of [acceptance, windows]) {
-    assert.match(job, /exit 1/);
-    assert.doesNotMatch(job, /secrets\.|environment:|upload-artifact/);
-  }
+  assert.match(windows, /exit 1/);
+  assert.doesNotMatch(windows, /secrets\.|environment:|upload-artifact/);
 });
 
 const commit = 'a'.repeat(40);
@@ -82,6 +86,10 @@ test('a live native job must match exact main, attempt, matrix runner and protec
   job.labels = ['macos-26'];
   approval.state = 'rejected';
   assert.throws(() => nativeJob({ commit }, 'readiness', args), /must approve/);
+  job.name = 'Native acceptance (macos-arm64)';
+  const aggregate = { ...args, env: { ...env, GITHUB_JOB: 'acceptance' } };
+  assert.equal(nativeJob({ commit }, 'aggregate', aggregate).repositoryId, repo.id);
+  assert.throws(() => nativeJob({ commit }, 'aggregate', args), /exact main/);
 });
 
 test('readiness rejects changed catalog bytes and failed observations before any result', async () => {

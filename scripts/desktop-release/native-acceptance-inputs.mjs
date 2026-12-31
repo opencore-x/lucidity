@@ -100,6 +100,7 @@ export async function withNativeAcceptanceInputs({
     const result = await inspect({
       path: input.path, installer: input.installer, releaseId: input.client.releaseId,
       installerZipDigest: (windows ? artifacts.windows : artifacts.mac).digest,
+      daemonSetupSha256: input.client.daemonSetupSha256,
       verifyInstalled: resources => verifyInstalledDaemon({
         resources, target, expectedSeal: input.client.daemonSetupSha256, release, keys,
       }),
