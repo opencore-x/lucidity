@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, access, copyFile, symlink, readdir, rename, cp, chmod, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, access, copyFile, symlink, readdir, rename, cp, chmod, stat, realpath } from 'node:fs/promises';
 import { constants, existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, delimiter } from 'node:path';
@@ -128,13 +128,18 @@ test('native Windows starts background setup and restores an empty scheduler slo
   timeout: 180_000,
 }, () => fixture(async ({ config, catalog, fetch, bundle }) => {
   assert(process.platform === 'win32' && process.env.RUNNER_ENVIRONMENT === 'github-hosted');
-  const home = join(config.directory, '..', 'fixture home');
-  const retained = join(home, '.lucidity', 'desktop-bootstrap', 'fixture');
+  const fixtureHome = join(config.directory, '..', 'fixture home');
+  const managed = join(fixtureHome, '.lucidity', 'managed');
+  const retainedStore = join(fixtureHome, '.lucidity', 'desktop-bootstrap');
   const packaged = await bundle();
-  await mkdir(join(retained, '..'), { recursive: true });
+  await mkdir(managed, { recursive: true });
+  await mkdir(retainedStore);
+  // Desktop resolves the retained store through the native filesystem before preparing the seed.
+  const retained = join(await realpath(retainedStore), 'fixture');
   await rename(packaged.directory, retained);
-  config.bundledRuntime = { ...packaged, directory: retained };
-  config.directory = join(home, '.lucidity', 'managed');
+  config.bundledRuntime = { ...packaged, directory: await realpath(retained) };
+  config.directory = await realpath(managed);
+  const home = await realpath(fixtureHome);
   const accepted = await (await fetch(config.feedUrl)).text();
   catalog.sequence++;
   catalog.distributionPaused = true;
