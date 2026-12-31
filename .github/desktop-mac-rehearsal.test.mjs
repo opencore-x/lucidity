@@ -9,7 +9,7 @@ const code = '1234567890ABCDEF12345678';
 const ticket = 'fixture.' + Buffer.from(JSON.stringify({ sub: user })).toString('base64url') + '.fixture';
 
 test('ordinary launch has no ticket and only a reviewed dev dispatch can request the protected job', () => {
-  const workflow = readFileSync(new URL('workflows/desktop-mac-rehearsal.yml', import.meta.url), 'utf8');
+  const workflow = readFileSync(new URL('workflows/desktop-mac-rehearsal.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const [launch, pair] = workflow.split('\n  pair:\n');
   for (const job of [launch, pair])
     assert.match(job, /uses: actions\/setup-node@[a-f0-9]{40}\n        with:\n          node-version: 22\n          package-manager-cache: false/);
