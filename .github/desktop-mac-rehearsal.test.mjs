@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { approval, approve, credentials, paired, redeem, requestLink, run } from '../scripts/desktop-release/rehearsal/flow.mjs';
+
+const user = 'user_fixture', account = 'aaaaaaaa-abcd-abcd-abcd-123456789abc';
+const code = '1234567890ABCDEF12345678';
+const ticket = exp => 'test.' + Buffer.from(JSON.stringify({ iat: 100, exp })).toString('base64url') + '.test';
+
+test('ordinary launch has no ticket and only a reviewed dev dispatch can request the protected job', () => {
+  const workflow = readFileSync(new URL('workflows/desktop-mac-rehearsal.yml', import.meta.url), 'utf8');
+  const [launch, pair] = workflow.split('\n  pair:\n');
+  assert.doesNotMatch(workflow, /write|upload-artifact|pull_request_target|id-token/);
+  assert.match(launch, /github.event_name == 'pull_request'/);
+  assert.doesNotMatch(launch, /secrets\.|environment:|mac.mjs pair/);
+  assert.match(pair, /github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/dev' && github.sha == inputs.revision/);
+  assert.match(pair, /environment: desktop-mac-rehearsal/);
+  assert.deepEqual([...pair.matchAll(/secrets\.(\w+)/g)].map(m => m[1]), ['DESKTOP_REHEARSAL_TICKET']);
+});
+
+test('short-lived ticket and two independent account identifiers are required', () => {
+  const env = { CLERK_TICKET: ticket(700), EXPECTED_CLERK_USER: user, EXPECTED_ACCOUNT: account };
+  assert.equal(credentials(env, 101).account, account);
+  for (const now of [99, 700]) assert.throws(() => credentials(env, now));
+  for (const key of Object.keys(env)) assert.throws(() => credentials({ ...env, [key]: '' }, 101));
+  assert.throws(() => credentials({ ...env, CLERK_TICKET: ticket(701) }, 101));
+  assert.equal(requestLink(code), approval + '#code=' + code + '&from=desktop');
+  assert.throws(() => requestLink(code + '&computer=extra'));
+});
+
+test('browser refuses a foreign origin, another account or a stale or ambiguous code', async () => {
+  let clicks = 0;
+  const context = {
+    location: new URL(approval), window: {}, Clerk: { session: { status: 'active', user: { id: user } } },
+    document: {
+      querySelector: () => ({ click: () => clicks++ }),
+      querySelectorAll: () => [{ textContent: code.match(/.{4}/g).join(' ') }],
+    },
+  };
+  const inspect = runInNewContext('(' + approve + ')', context);
+  assert.equal(inspect(user, code, approval), true);
+  assert.equal(inspect('user_other', code, approval), false);
+  assert.equal(inspect(user, '0'.repeat(24), approval), false);
+  context.location = new URL('https://example.com/connect-computer');
+  assert.equal(inspect(user, code, approval), false);
+  assert.equal(await runInNewContext('(' + redeem + ')', context)('fixture', approval), false);
+  context.location = new URL(approval);
+  context.document.querySelectorAll = () => [{ textContent: code }, { textContent: code }];
+  assert.equal(inspect(user, code, approval), false);
+  assert.equal(clicks, 1);
+});
+
+const connected = {
+  auth: 'signed-in', account: { id: account }, connected: true, workReady: true, localComputerId: 'local',
+  presence: { computer: { id: 'local', pairedAt: 'time' }, daemonConnected: true,
+    runtime: { managedUpdates: 1, appVersion: '0.19.0' } },
+};
+
+test('requires the right signed-in account, compatible managed runtime and matching local computer', () => {
+  assert(paired(connected, account));
+  assert(!paired(connected, 'other'));
+  for (const override of [{ localComputerId: 'remote' }, { workReady: false }, { auth: 'waiting' },
+    { presence: { ...connected.presence, runtime: { appVersion: '0.19.0' } } },
+    { presence: { ...connected.presence, daemonConnected: false } }])
+    assert(!paired({ ...connected, ...override }, account));
+});
+
+test('exercise the driver with in-memory pages, including failure cleanup and signed-out PR isolation', async () => {
+  for (const mode of ['launch', 'pair', 'failure']) {
+    const calls = [];
+    const views = [{ auth: 'signed-out' }, { approvalCode: code }, { approvalCode: code },
+      { ...connected, presence: { computer: null } }, connected, connected];
+    const app = { evaluate: async (fn, method, input) => {
+      if (method === 'connection') return views.shift();
+      if (method === 'computerSetupInfo') return { verifiedLocal: true, computerId: 'local' };
+      if (method === 'disconnectComputer') {
+        assert.deepEqual(input, { expectedComputerId: 'local', expectedPairedAt: 'time' });
+        calls.push('disconnect');
+        return { status: 'disconnected' };
+      }
+      if (method === 'signOut') { calls.push('revoke'); return { auth: 'signed-out' }; }
+      if (input === 'Use this computer' && mode === 'failure') {
+        views.shift();
+        throw Error('lost response');
+      }
+      return true;
+    } };
+    const browser = { navigate: async url => calls.push(url), evaluate: async fn => {
+      if (fn === approve || fn === redeem) calls.push(fn.name);
+      if (String(fn).includes('Clerk.signOut')) calls.push('logout');
+      return true;
+    } };
+    const result = run(app, browser, mode === 'launch' ? undefined : { user, account, ticket: 'fixture' }, () => {});
+    if (mode === 'failure') await assert.rejects(result, /lost response/);
+    else await result;
+    assert.deepEqual(calls, mode === 'launch' ? [approval] :
+      [requestLink(code), 'redeem', 'approve', 'disconnect', 'revoke', 'logout']);
+  }
+});

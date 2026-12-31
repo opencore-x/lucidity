@@ -1,0 +1,72 @@
+// Same loopback CDP transport as apps/desktop/scripts/smoke.mjs. Never
+// forward browser output, page exceptions, request URLs or screenshots.
+import { spawn } from 'node:child_process';
+import { readFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+
+export async function until(check, ms = 45_000) {
+  const deadline = Date.now() + ms;
+  do {
+    const value = await check();
+    if (value) return value;
+    await pause(300);
+  } while (Date.now() < deadline);
+  throw Error('Timed out');
+}
+
+export async function page(binary, args, profile, url, cleanup) {
+  await mkdir(profile, { mode: 0o700 });
+  const { HOME, PATH, USER, TMPDIR, LANG } = process.env;
+  const child = spawn(binary, ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', ...args], {
+    stdio: 'ignore', env: { HOME, PATH, USER, TMPDIR, LANG, LUCIDITY_CODE_DATA: profile },
+  });
+  let failed = false;
+  child.once('error', () => { failed = true; });
+  cleanup.push(async () => {
+    if (child.pid && child.exitCode === null && !child.signalCode) {
+      child.kill();
+      await until(() => child.exitCode !== null || child.signalCode, 5000);
+    }
+  });
+  const target = await until(async () => {
+    if (failed || child.exitCode !== null || child.signalCode) throw Error('Launch failed');
+    const port = await readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '');
+    const number = Number(port.split('\n')[0]);
+    if (!number) return;
+    const pages = await fetch('http://127.0.0.1:' + number + '/json/list', {
+      redirect: 'error', signal: AbortSignal.timeout(3000),
+    }).then(r => r.json()).catch(() => []);
+    const address = pages.find(p => p.type === 'page' && p.url === url)?.webSocketDebuggerUrl;
+    if (address?.startsWith('ws://127.0.0.1:' + number + '/devtools/page/')) return address;
+  });
+  const socket = new WebSocket(target);
+  cleanup.push(() => socket.close());
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let id = 0;
+  async function send(method, params) {
+    // Calls to this page are serialized.
+    const request = ++id;
+    let timer;
+    try {
+      return await new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(Error('Browser timeout')), 30_000);
+        socket.onmessage = ({ data }) => {
+          const message = JSON.parse(data);
+          if (message.id !== request) return;
+          if (message.error || message.result.exceptionDetails) reject(Error('Browser operation failed'));
+          else resolve(message.result);
+        };
+        socket.send(JSON.stringify({ id: request, method, params }));
+      });
+    } finally { clearTimeout(timer); }
+  }
+  return {
+    navigate: url => send('Page.navigate', { url }),
+    async evaluate(fn, ...args) {
+      const expression = '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')';
+      const { result } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      return result.value;
+    },
+  };
+}

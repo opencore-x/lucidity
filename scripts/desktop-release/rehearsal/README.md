@@ -1,0 +1,13 @@
+# Apple Silicon 0.7.0 rehearsal
+
+This is a diagnostic for [the historical 0.7.0 DMG](https://github.com/opencore-x/lucidity-releases/releases/tag/desktop-v0.7.0) at source `05d54ea15c3f7c5eb7d647d21e2f90b1ee3aa700`. It emits no release receipt. The ordinary PR job checks the pinned DMG, installed app and signed-out production Clerk page. It never clicks Sign in.
+
+The protected job clicks Sign in. Desktop opens the default browser. The driver reads the same pending code shown in Desktop and opens its [normal approval link](https://github.com/opencore-x/lucidity/blob/05d54ea15c3f7c5eb7d647d21e2f90b1ee3aa700/apps/desktop/src/auth.ts#L161-L163) in a separate disposable Chrome profile. It checks that page's user, account, empty computer list and displayed code before clicking approval. The installed app handles Use this computer and daemon startup. The driver checks the local identity, managed 0.19.0 connection and workspace.
+
+## Operator setup
+
+1. Reserve an isolated production test user with no personal data, linked devices, work or other sessions. Restrict the GitHub environment `desktop-mac-rehearsal` to branch `dev`, require the release reviewer's approval and disable bypass. Set environment variables `DESKTOP_REHEARSAL_CLERK_USER` (Clerk user ID) and `DESKTOP_REHEARSAL_ACCOUNT` (Lucidity account UUID). Keep these settings and the ticket out of repository and organization secrets.
+2. After merge, dispatch **Desktop Apple Silicon rehearsal** from dev with only the reviewed full dev SHA in `revision`. Verify the pending run, SHA, workflow and reviewer settings. With debug logging off, immediately before approval, provision the environment secret `DESKTOP_REHEARSAL_TICKET` with only the raw single-use [Clerk sign-in token](https://clerk.com/docs/reference/backend/sign-in-tokens/create-sign-in-token) minted off-runner for that user. Set `expiresInSeconds` to 600 or less. The driver requires JWT iat and exp in seconds. Keep the issuing key off Actions. Never paste the ticket into a dispatch, URL, command argument, chat or log.
+3. Approve only that job. Remove the secret once the job has started. The driver requests disconnect for the verified test computer, revokes the Desktop credential, checks the empty list, signs out of Clerk and removes both profiles. GitHub discards the hosted VM with its managed service and default browser. Check the test account after every attempt. On failure or cancellation revoke any outstanding ticket, sessions and test connections before a fresh dispatch. A ticket's expiry does not end a session.
+
+Run `node --test .github/desktop-mac-rehearsal.test.mjs` for credential-free contract tests.
