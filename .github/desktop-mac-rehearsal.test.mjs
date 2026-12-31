@@ -6,7 +6,7 @@ import { approval, approve, credentials, paired, redeem, requestLink, run } from
 
 const user = 'user_fixture', account = 'aaaaaaaa-abcd-abcd-abcd-123456789abc';
 const code = '1234567890ABCDEF12345678';
-const ticket = exp => 'test.' + Buffer.from(JSON.stringify({ iat: 100, exp })).toString('base64url') + '.test';
+const ticket = 'fixture.' + Buffer.from(JSON.stringify({ sub: user })).toString('base64url') + '.fixture';
 
 test('ordinary launch has no ticket and only a reviewed dev dispatch can request the protected job', () => {
   const workflow = readFileSync(new URL('workflows/desktop-mac-rehearsal.yml', import.meta.url), 'utf8');
@@ -22,11 +22,15 @@ test('ordinary launch has no ticket and only a reviewed dev dispatch can request
 });
 
 test('short-lived ticket and two independent account identifiers are required', () => {
-  const env = { CLERK_TICKET: ticket(700), EXPECTED_CLERK_USER: user, EXPECTED_ACCOUNT: account };
-  assert.equal(credentials(env, 101).account, account);
+  const input = { ticket, userId: user, issuedAt: 100, expiresAt: 700 };
+  const env = { CLERK_TICKET: JSON.stringify(input), EXPECTED_CLERK_USER: user, EXPECTED_ACCOUNT: account };
+  assert.deepEqual(credentials(env, 101), { user, account, ticket });
   for (const now of [99, 700]) assert.throws(() => credentials(env, now));
   for (const key of Object.keys(env)) assert.throws(() => credentials({ ...env, [key]: '' }, 101));
-  assert.throws(() => credentials({ ...env, CLERK_TICKET: ticket(701) }, 101));
+  for (const override of [{ expiresAt: 701 }, { issuedAt: undefined }, { userId: 'user_other' }, { ticket: 'bad' }]) {
+    assert.throws(() => credentials({ ...env, CLERK_TICKET: JSON.stringify({ ...input, ...override }) }, 101));
+  }
+  assert.throws(() => credentials({ ...env, CLERK_TICKET: ticket }, 101));
   assert.equal(requestLink(code), approval + '#code=' + code + '&from=desktop');
   assert.throws(() => requestLink(code + '&computer=extra'));
 });
