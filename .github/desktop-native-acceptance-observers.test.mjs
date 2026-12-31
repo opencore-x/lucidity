@@ -57,7 +57,8 @@ test('managed readiness observes the account and both on-disk identities', async
 });
 
 test('observers pair once, reopen the retained profile for upgrade, and clean up on failure', async t => {
-  for (const mode of ['fresh', 'upgrade', 'rejected-upgrade', 'installer-failed', 'foreign-device']) await t.test(mode, async t => {
+  for (const mode of ['fresh', 'upgrade', 'rejected-upgrade', 'installer-failed', 'foreign-device',
+    'retention-failed', 'retention-cleanup-failed']) await t.test(mode, async t => {
     const installed = await fixture(t);
     let current = { auth: 'signed-out' };
     let daemon = mode === 'fresh' ? '0.20.0' : '0.19.0';
@@ -84,28 +85,51 @@ test('observers pair once, reopen the retained profile for upgrade, and clean up
       if (String(fn).includes('Clerk.signOut')) calls.push('browser sign-out');
       return true;
     } };
-    const observers = desktopAcceptanceObservers({ browser, identity, daemon: '0.20.0', baselineDaemon: '0.19.0',
+    const retention = mode.startsWith('retention-') || mode === 'upgrade' ? {
+      async prepare(page, scope) {
+        assert.equal(page, app);
+        assert.equal(scope.daemon, '0.19.0');
+        calls.push('prepare retention');
+      },
+      async verify(page, scope) {
+        assert.equal(page, app);
+        assert.equal(scope.daemon, '0.20.0');
+        calls.push('verify retention');
+        if (mode === 'retention-failed') throw Error('Retention observation failed');
+      },
+      async cleanup(page, scope) {
+        assert.equal(page, app);
+        assert.equal(scope.computer, computer);
+        calls.push('restore retention');
+        if (mode === 'retention-cleanup-failed') throw Error('Retention cleanup failed');
+      },
+    } : undefined;
+    const observers = desktopAcceptanceObservers({ browser, identity, daemon: '0.20.0', baselineDaemon: '0.19.0', retention,
       stage: () => {}, wait: once, async openDesktop(context, reopen) {
         assert.deepEqual(context, installed);
         calls.push(reopen ? 'reopen' : 'open');
         if (reopen) current = { ...current, presence: { ...current.presence,
           runtime: { managedUpdates: 1, appVersion: '0.20.0' } } };
         if (reopen && mode === 'foreign-device') current = { ...current, device: { id: computer } };
-        return { app, close: async () => { calls.push('close'); } };
+        return { app, close: async saveDrafts => { calls.push(saveDrafts ? 'close preserving drafts' : 'close'); } };
       } });
     try {
       if (mode === 'fresh') await observers.candidate(installed);
       else {
         assert.deepEqual(await observers.baseline(installed), { profile: ['desktop-device-id'], daemonData: ['computer-id'] });
-        if (mode === 'upgrade') await observers.candidate(installed);
+        if (mode === 'upgrade' || mode === 'retention-cleanup-failed') await observers.candidate(installed);
+        if (mode === 'retention-failed') await assert.rejects(observers.candidate(installed), /observation failed/);
         if (mode === 'rejected-upgrade') await assert.rejects(observers.candidate({ ...installed, profile: 'other' }), /original/);
         if (mode === 'foreign-device') await assert.rejects(observers.candidate(installed), /pairing changed/);
       }
     } finally {
       if (mode === 'foreign-device') await assert.rejects(observers.finish(), /different Desktop profile/);
+      else if (mode === 'retention-cleanup-failed') await assert.rejects(observers.finish(), /cleanup failed/);
       else await observers.finish();
     }
-    const reopen = mode === 'fresh' ? [] : ['close', 'reopen'];
+    const reopen = mode === 'fresh' ? [] : retention
+      ? ['prepare retention', 'close preserving drafts', 'reopen', 'verify retention', 'restore retention']
+      : ['close', 'reopen'];
     const revoke = mode === 'foreign-device' ? [] : ['disconnect', 'revoke'];
     assert.deepEqual(calls, ['open', 'sign-in', 'redeem', 'setup', ...reopen, ...revoke, 'browser sign-out', 'close']);
   });
