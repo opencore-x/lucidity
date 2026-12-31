@@ -4,14 +4,16 @@ import { until } from './page.mjs';
 export const approval = 'https://lucidity.build/connect-computer';
 
 export function credentials(env, now = Date.now() / 1000) {
-  const { EXPECTED_CLERK_USER: user, EXPECTED_ACCOUNT: account, CLERK_TICKET: ticket } = env;
+  const { EXPECTED_CLERK_USER: user, EXPECTED_ACCOUNT: account, CLERK_TICKET: input } = env;
   assert.match(user, /^user_[A-Za-z0-9]+$/);
   assert.match(account, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
-  // Reject stale or long-lived input before submission. Clerk authenticates
-  // the ticket. Never use decoded claims to authorize a pairing.
-  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(ticket)) throw Error('Expected a ticket');
-  const { iat, exp } = JSON.parse(Buffer.from(ticket.split('.')[1], 'base64url'));
-  assert(Number.isSafeInteger(iat) && Number.isSafeInteger(exp) && iat <= now && exp > now && exp - iat <= 600);
+  // The protected operator input carries the Backend API issuance time and
+  // requested lifetime. Clerk verifies the ticket and enforces its expiry.
+  assert(typeof input === 'string' && input.length <= 16 * 1024);
+  const { ticket, userId, issuedAt, expiresAt } = JSON.parse(input);
+  assert(typeof ticket === 'string' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(ticket) && userId === user);
+  assert(Number.isSafeInteger(issuedAt) && Number.isSafeInteger(expiresAt) &&
+    issuedAt <= now && now < expiresAt && expiresAt - issuedAt <= 600);
   return { user, account, ticket };
 }
 
