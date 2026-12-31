@@ -1,0 +1,55 @@
+name: Desktop Apple Silicon rehearsal
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - .github/workflows/desktop-mac-rehearsal.yml
+      - .github/desktop-mac-rehearsal.test.mjs
+      - scripts/desktop-release/rehearsal/**
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Reviewed dev commit (full SHA)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    if: github.event.repository.private == false && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+      - run: node --test .github/desktop-mac-rehearsal.test.mjs
+      - run: bash scripts/desktop-release/rehearsal/install.sh
+      - run: node scripts/desktop-release/rehearsal/mac.mjs launch
+
+  pair:
+    if: github.event.repository.private == false && github.repository == 'opencore-x/lucidity' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && github.sha == inputs.revision
+    runs-on: macos-26
+    timeout-minutes: 15
+    environment: desktop-mac-rehearsal
+    concurrency: desktop-mac-rehearsal
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+      - run: bash scripts/desktop-release/rehearsal/install.sh
+      - run: node scripts/desktop-release/rehearsal/mac.mjs pair
+        env:
+          CLERK_TICKET: ${{ secrets.DESKTOP_REHEARSAL_TICKET }}
+          EXPECTED_CLERK_USER: ${{ vars.DESKTOP_REHEARSAL_CLERK_USER }}
+          EXPECTED_ACCOUNT: ${{ vars.DESKTOP_REHEARSAL_ACCOUNT }}
+          REVIEWED_SHA: ${{ inputs.revision }}
