@@ -72,13 +72,14 @@ ${windowsTaskNormalization}
  $definitions = @{}
  $expected = @{}
  foreach ($version in @('previous', 'candidate')) {
+  if ($version -eq 'candidate' -and -not $inputData.candidate) { continue }
   $definition = $scheduler.NewTask(0)
   $definition.XmlText = Xml-Text ([string]$inputData.$version)
   $definition.RegistrationInfo.URI = $taskPath
   $definitions[$version] = $definition
   $expected[$version] = Normalize $definition
  }
- if ($expected.previous -ceq $expected.candidate) { throw 'Ambiguous definitions' }
+ if ($expected.ContainsKey('candidate') -and $expected.previous -ceq $expected.candidate) { throw 'Ambiguous definitions' }
  function Inspect {
   $tasks = @($folder.GetTasks(1) | Where-Object { $_.Path -ieq $taskPath })
   $instances = @($scheduler.GetRunningTasks(1) | Where-Object { $_.Path -ieq $taskPath })
@@ -131,16 +132,18 @@ ${windowsTaskNormalization}
  * Same-account or administrator edits are outside this boundary's isolation.
  * start only acknowledges the scheduler request; authenticate readiness separately.
  */
-export function windowsTaskRegistration(options: {
-  sid: string; name: string; systemRoot: string; previous: string; candidate: string;
+type TaskOwner = {
+  sid: string; name: string; systemRoot: string; previous: string;
   withStoppedOwnership<T>(operation: () => Promise<T>): Promise<T>;
-}, run: Execute = execute) {
+};
+
+function taskCommands(options: TaskOwner & { candidate?: string }, run: Execute) {
   if (!/^S-1-5-(?:\d+-)+\d+$/.test(options.sid) ||
     !(options.name === `Lucidity-Updater-${options.sid}` || new RegExp(`^Lucidity-Updater-${options.sid}-Acceptance-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$`).test(options.name)))
     throw Error('Invalid Windows updater identity');
   if (!win32.isAbsolute(options.systemRoot) || /[\0\r\n]/.test(options.systemRoot)) throw Error('Invalid Windows system path');
   const { previous, candidate, sid, name } = options;
-  for (const value of [previous, candidate])
+  for (const value of candidate === undefined ? [previous] : [previous, candidate])
     if (!value || Buffer.byteLength(value) > 65_536) throw Error('Invalid Windows task definition');
   const powershell = win32.join(options.systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
   async function call(action: 'inspect' | 'register' | 'detach' | 'start', version?: Version) {
@@ -152,4 +155,15 @@ export function windowsTaskRegistration(options: {
     detach: (version: Version) => options.withStoppedOwnership(() => call('detach', version)),
     start: (version: Version) => call('start', version),
   };
+}
+
+export function windowsTaskRegistration(options: TaskOwner & { candidate: string }, run: Execute = execute) {
+  if (!options.candidate) throw Error('Require the candidate task definition');
+  return taskCommands(options, run);
+}
+
+/** Inspect and detach one verified definition without registering or starting a task. */
+export function windowsTaskTeardown(options: TaskOwner, run: Execute = execute) {
+  const { inspect, detach } = taskCommands(options, run);
+  return { inspect, detach: () => detach('previous') };
 }

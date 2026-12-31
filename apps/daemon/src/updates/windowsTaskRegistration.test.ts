@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { windowsReplacementOperations } from './windowsReplacement.js';
 import { controlledReplacement } from './replacementControl.js';
-import { windowsTaskRegistration } from './windowsTaskRegistration.js';
+import { windowsTaskRegistration, windowsTaskTeardown } from './windowsTaskRegistration.js';
 import { windowsUpdateServicePlan } from './windowsService.js';
 import { windowsTaskState } from './windowsBootstrapService.js';
 import { registerUpdateService } from './registerService.js';
@@ -42,6 +42,29 @@ test('malformed scheduler evidence cannot be accepted', async () => {
     const adapter = windowsTaskRegistration(base, async () => output);
     await assert.rejects(adapter.inspect());
   }
+});
+
+test('single-definition teardown exposes only inspection and a guarded detach', async () => {
+  const { candidate: _candidate, ...owner } = base;
+  let held = false;
+  const teardown = windowsTaskTeardown({ ...owner, async withStoppedOwnership(operation) {
+    held = true;
+    try { return await operation(); } finally { held = false; }
+  } }, async (_powershell, _script, input) => {
+    const request = JSON.parse(input);
+    assert.equal(request.candidate, undefined);
+    assert.equal(request.previous, owner.previous);
+    if (request.action === 'inspect') assert.equal(held, false);
+    else {
+      assert.equal(request.action, 'detach');
+      assert.equal(request.version, 'previous');
+      assert.equal(held, true);
+    }
+    return JSON.stringify({ version: held ? 'absent' : 'previous', running: false });
+  });
+  assert.deepEqual(Object.keys(teardown), ['inspect', 'detach']);
+  assert.equal((await teardown.inspect()).version, 'previous');
+  assert.equal((await teardown.detach()).version, 'absent');
 });
 
 test('native Windows registers, starts, refuses running/foreign tasks and restores previous registration', {
@@ -101,7 +124,10 @@ test('native Windows registers, starts, refuses running/foreign tasks and restor
     await stopped();
     assert.equal(await readFile(marker, 'utf8'), 'previous');
     await rm(marker);
-    await adapter.detach('previous');
+    const { candidate: _candidate, ...owner } = options;
+    const teardown = windowsTaskTeardown(owner);
+    await assert.rejects(windowsTaskTeardown({ ...owner, previous: options.candidate }).detach());
+    assert.equal((await teardown.detach()).version, 'absent');
     await adapter.register('previous'); await adapter.register('previous');
     await assert.rejects(adapter.register('candidate'));
     await assert.rejects(windowsTaskRegistration({ ...options, previous: options.previous.replace('Lucidity background computer agent', 'Unexpected description') }).inspect());
