@@ -11,6 +11,8 @@ const ticket = exp => 'test.' + Buffer.from(JSON.stringify({ iat: 100, exp })).t
 test('ordinary launch has no ticket and only a reviewed dev dispatch can request the protected job', () => {
   const workflow = readFileSync(new URL('workflows/desktop-mac-rehearsal.yml', import.meta.url), 'utf8');
   const [launch, pair] = workflow.split('\n  pair:\n');
+  for (const job of [launch, pair])
+    assert.match(job, /uses: actions\/setup-node@[a-f0-9]{40}\n        with:\n          node-version: 22\n          package-manager-cache: false/);
   assert.doesNotMatch(workflow, /write|upload-artifact|pull_request_target|id-token/);
   assert.match(launch, /github.event_name == 'pull_request'/);
   assert.doesNotMatch(launch, /secrets\.|environment:|mac.mjs pair/);

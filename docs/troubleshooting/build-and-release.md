@@ -4,6 +4,10 @@ Use the [hosted release workflow](../development-workflow.md) and the component 
 
 ## CI and npm
 
+### A Node-only job fails to locate pnpm before its first script runs
+
+In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.
+
 ### Brand PNGs can differ slightly when regenerated on macOS and Linux.
 
 The first
