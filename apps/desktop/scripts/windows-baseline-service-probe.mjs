@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFile, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
+import { desktopProcessEnv, windowsSchedulerMachineKeys } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
 
 const launchBlocked = 'Baseline probe stopped before the Windows task launch';
 const feedUrl = 'https://api.lucidity.my/computer-releases/catalogs/internal.json';
@@ -203,7 +203,7 @@ async function inspectScheduler(scope, env, command, args, mode = 'timed') {
 const osGroups = new Map([
   ['login', ['USERNAME', 'USERDOMAIN', 'USERDOMAIN_ROAMINGPROFILE', 'USERDNSDOMAIN', 'LOGONSERVER']],
   ['session', ['SESSIONNAME', 'HOMEDRIVE', 'HOMEPATH']],
-  ['machine', ['COMPUTERNAME', 'OS', 'PROCESSOR_ARCHITECTURE', 'windir', 'SystemDrive', 'ProgramData', 'ALLUSERSPROFILE', 'PUBLIC']],
+  ['machine', windowsSchedulerMachineKeys],
 ]);
 
 const groupLabel = groups => groups.join('+') || 'canonical';
@@ -220,30 +220,25 @@ export function windowsProbeEnvironment(base, selection, source = process.env) {
   return env;
 }
 
-export async function selectStockSchedulerEnvironment(inspect) {
+export async function verifyStockSchedulerEnvironment(inspect) {
   const all = [...osGroups.keys()];
-  const candidates = new Set();
   const canonicalPassed = await inspect('system-modules', 'canonical', 'timed');
   await inspect('system-modules-explicit-utility', 'canonical', 'utility');
-  if (canonicalPassed) candidates.add('canonical');
+  let narrowed;
   if (await inspect('os-groups-full', groupLabel(all), 'timed')) {
-    let narrowed = all;
+    narrowed = all;
     for (const group of all) {
       const remaining = narrowed.filter(candidate => candidate !== group);
       const label = groupLabel(remaining);
       const passed = remaining.length ? await inspect('os-groups-' + label, label, 'timed') : canonicalPassed;
       if (passed) narrowed = remaining;
     }
-    candidates.add(groupLabel(narrowed));
-    candidates.add(groupLabel(all));
   }
   // The standard runner environment is a read-only reference, never a candidate.
   await inspect('runner-default', null, 'timed');
-  if (!candidates.size) candidates.add('canonical');
-  for (const label of candidates) {
-    if (await inspect('stock-' + label, label, 'stock')) return label;
-  }
-  throw Error('The unmodified read-only inspection did not establish task absence');
+  const stockPassed = await inspect('stock-machine', 'machine', 'stock');
+  assert(stockPassed, 'The unmodified read-only inspection did not establish task absence');
+  return narrowed && groupLabel(narrowed);
 }
 
 function classify(message) {
@@ -269,8 +264,8 @@ async function run(diagnoseOnly) {
   const home = await realpath(homedir());
   console.log(home === homedir() ? 'runner-home-canonical' : 'runner-home-canonicalized');
   const apiUrl = 'http://127.0.0.1:1';
-  const canonicalEnv = { ...desktopProcessEnv(), USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
-  const env = diagnoseOnly ? canonicalEnv : windowsProbeEnvironment(canonicalEnv, process.env.BASELINE_OS_GROUPS);
+  const env = { ...desktopProcessEnv(process.env, { includeMachine: !diagnoseOnly }),
+    USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
   const powershell = join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const sid = execFileSync(powershell,
     ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
@@ -278,8 +273,8 @@ async function run(diagnoseOnly) {
   const task = `Lucidity-Updater-${sid}`;
 
   if (diagnoseOnly) {
-    const selection = await selectStockSchedulerEnvironment(async (scope, label, mode) => {
-      const inspectionEnv = label === null ? undefined : windowsProbeEnvironment(canonicalEnv, label);
+    const narrowed = await verifyStockSchedulerEnvironment(async (scope, label, mode) => {
+      const inspectionEnv = label === null ? undefined : windowsProbeEnvironment(env, label);
       try {
         await assertWindowsTaskAbsent(powershell, task,
           (command, args) => inspectScheduler(scope, inspectionEnv, command, args, mode));
@@ -290,8 +285,8 @@ async function run(diagnoseOnly) {
         return false;
       }
     });
-    console.log(`stock-launcher-selected ${selection}`);
-    await appendFile(process.env.GITHUB_OUTPUT, `os-groups=${selection}\n`);
+    if (narrowed) console.log(`timed-os-groups-narrowed ${narrowed}`);
+    console.log('stock-launcher-verified machine');
     return;
   }
 

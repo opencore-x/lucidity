@@ -3,9 +3,14 @@ import { win32 } from 'node:path';
 
 const launchKeys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
   'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
+export const windowsSchedulerMachineKeys = ['COMPUTERNAME', 'OS', 'PROCESSOR_ARCHITECTURE', 'windir',
+  'SystemDrive', 'ProgramData', 'ALLUSERSPROFILE', 'PUBLIC'];
 
-export function desktopProcessEnv(source = process.env, platform = process.platform, resolve = realpathSync.native) {
-  const env = Object.fromEntries(launchKeys.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
+export function desktopProcessEnv(source = process.env, {
+  platform = process.platform, resolve = realpathSync.native, includeMachine = true,
+} = {}) {
+  const keys = platform === 'win32' && includeMachine ? [...launchKeys, ...windowsSchedulerMachineKeys] : launchKeys;
+  const env = Object.fromEntries(keys.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
   if (platform !== 'win32') return env;
 
   const root = env.SystemRoot;

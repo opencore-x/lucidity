@@ -3,33 +3,41 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
 import { baselinePreload, schedulerInspectionsCompleted, safeProbeTrace, safeSchedulerPhaseTrace,
-  selectStockSchedulerEnvironment, timedSchedulerArguments, windowsProbeEnvironment } from './windows-baseline-service-probe.mjs';
+  verifyStockSchedulerEnvironment, timedSchedulerArguments, windowsProbeEnvironment } from './windows-baseline-service-probe.mjs';
 
 test('the shared launcher supplies only the canonical Windows PowerShell system path', () => {
   const SystemRoot = 'D:\\Windows';
+  const machine = { COMPUTERNAME: 'test-machine', OS: 'test-os', PROCESSOR_ARCHITECTURE: 'test-arch',
+    windir: 'test-windows', SystemDrive: 'test-drive', ProgramData: 'test-program-data',
+    ALLUSERSPROFILE: 'test-all-users', PUBLIC: 'test-public' };
   const source = { HOME: 'test-home', SystemRoot, TEMP: 'test-temp', USERDOMAIN: 'test-domain',
-    USERNAME: 'test-user', WINDIR: 'test-windows', PSModulePath: 'D:\\workspace\\modules;D:\\user\\modules',
+    USERNAME: 'test-user', SESSIONNAME: 'test-session', ...machine, PSModulePath: 'D:\\workspace\\modules;D:\\user\\modules',
     GITHUB_TOKEN: 'fixture' };
   const base = { HOME: 'test-home', SystemRoot, TEMP: 'test-temp' };
-  assert.deepEqual(desktopProcessEnv(source, 'darwin'), base);
+  assert.deepEqual(desktopProcessEnv(source, { platform: 'darwin' }), base);
   const PSModulePath = 'D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules';
   const resolved = PSModulePath.toLowerCase();
-  assert.deepEqual(desktopProcessEnv(source, 'win32', path => {
+  const resolve = path => {
     assert.equal(path, PSModulePath);
     return resolved;
-  }), { ...base, PSModulePath: resolved });
+  };
+  const canonical = desktopProcessEnv(source, { platform: 'win32', resolve, includeMachine: false });
+  assert.deepEqual(canonical, { ...base, PSModulePath: resolved });
+  const launcher = desktopProcessEnv(source, { platform: 'win32', resolve });
+  assert.deepEqual(launcher, { ...base, ...machine, PSModulePath: resolved });
+  assert.deepEqual(launcher, windowsProbeEnvironment(canonical, 'machine', source));
 });
 
 test('the shared launcher rejects ambiguous SystemRoot and redirected modules', () => {
   for (const SystemRoot of [undefined, 'C:Windows', '\\Windows', '\\\\host\\Windows',
     'C:\\Windows;D:\\workspace', 'C:\\Windows\\..\\workspace', 'C:\\%Windows%']) {
-    assert.throws(() => desktopProcessEnv({ SystemRoot }, 'win32', () => assert.fail('Unexpected path lookup')),
+    assert.throws(() => desktopProcessEnv({ SystemRoot }, { platform: 'win32', resolve: () => assert.fail('Unexpected path lookup') }),
       /Expected a canonical Windows SystemRoot/);
   }
   const env = { SystemRoot: 'C:\\Windows' };
-  assert.throws(() => desktopProcessEnv(env, 'win32', () => 'C:\\workspace\\modules'),
+  assert.throws(() => desktopProcessEnv(env, { platform: 'win32', resolve: () => 'C:\\workspace\\modules' }),
     /resolved outside their expected path/);
-  assert.throws(() => desktopProcessEnv(env, 'win32', () => { throw Error('private path'); }),
+  assert.throws(() => desktopProcessEnv(env, { platform: 'win32', resolve: () => { throw Error('private path'); } }),
     error => error.message === 'Windows PowerShell system modules are unavailable');
 });
 
@@ -46,15 +54,14 @@ test('the Windows probe accepts only reviewed group names and preserves its cano
   }
 });
 
-test('the Windows probe narrows candidate groups and requires stock task absence', async () => {
+test('the Windows probe narrows candidate groups and requires stock task absence with the real launcher', async () => {
   const calls = [];
-  const result = await selectStockSchedulerEnvironment(async (scope, groups, mode) => {
+  const result = await verifyStockSchedulerEnvironment(async (scope, groups, mode) => {
     calls.push([scope, groups, mode]);
     if (mode === 'utility' || groups === null) return true;
-    if (mode === 'stock') return groups === 'login+session+machine';
     return groups.includes('machine');
   });
-  assert.equal(result, 'login+session+machine');
+  assert.equal(result, 'machine');
   assert.deepEqual(calls, [
     ['system-modules', 'canonical', 'timed'],
     ['system-modules-explicit-utility', 'canonical', 'utility'],
@@ -63,9 +70,8 @@ test('the Windows probe narrows candidate groups and requires stock task absence
     ['os-groups-machine', 'machine', 'timed'],
     ['runner-default', null, 'timed'],
     ['stock-machine', 'machine', 'stock'],
-    ['stock-login+session+machine', 'login+session+machine', 'stock'],
   ]);
-  await assert.rejects(selectStockSchedulerEnvironment(async (_, groups, mode) => mode === 'utility' || groups === null),
+  await assert.rejects(verifyStockSchedulerEnvironment(async (_, groups, mode) => mode !== 'stock' || groups === 'canonical'),
     /unmodified read-only inspection did not establish task absence/);
 });
 
