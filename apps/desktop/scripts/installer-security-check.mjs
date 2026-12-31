@@ -55,31 +55,36 @@ app.whenReady().then(() => {
   app.quit();
 });`,
 );
-const config = installerConfig({
+const packageOutput = path.join(output, 'package');
+const newInstallerConfig = () => installerConfig({
   desktop,
   application: stage,
-  output: path.join(output, 'package'),
+  output: packageOutput,
   electronVersion: require('electron/package.json').version,
   platform: process.platform,
   arch: process.arch,
   unsignedTest: true,
 });
-const packageOutput = path.join(output, 'package');
+const config = newInstallerConfig();
 const executable = testUpgrade ? 'Lucidity Security Fixture' : config.executableName;
 const windowsTarget = testUpgrade ? 'nsis' : 'dir';
-const fixtureConfig = {
-  ...config,
-  executableName: executable,
-  productName: 'Lucidity Security Fixture',
-  appId: 'my.lucidity.security-fixture',
-  mac: { ...config.mac, target: ['dir'] },
-  win: { ...config.win, target: [windowsTarget] },
-  ...(testUpgrade ? { artifactName: 'Lucidity-Fixture-${version}.${ext}',
-    nsis: { ...config.nsis, shortcutName: executable, uninstallDisplayName: executable, runAfterFinish: false } } : {}),
-};
+// electron-builder normalizes nested file lists in place on each build.
+function fixtureConfig() {
+  const fresh = newInstallerConfig();
+  return {
+    ...fresh,
+    executableName: executable,
+    productName: 'Lucidity Security Fixture',
+    appId: 'my.lucidity.security-fixture',
+    mac: { ...fresh.mac, target: ['dir'] },
+    win: { ...fresh.win, target: [windowsTarget] },
+    ...(testUpgrade ? { artifactName: 'Lucidity-Fixture-${version}.${ext}',
+      nsis: { ...fresh.nsis, shortcutName: executable, uninstallDisplayName: executable, runAfterFinish: false } } : {}),
+  };
+}
 await build({
   projectDir: desktop,
-  config: fixtureConfig,
+  config: fixtureConfig(),
   targets: (process.platform === 'darwin'
     ? Platform.MAC
     : Platform.WINDOWS
@@ -266,7 +271,7 @@ if (testUpgrade) {
     for (const marker of markers) await fs.writeFile(marker, 'disposable upgrade marker', { flag: 'wx' });
     const version = '0.0.1';
     await fs.writeFile(path.join(stage, 'package.json'), JSON.stringify({ ...fixtureManifest, version }));
-    await build({ projectDir: desktop, config: fixtureConfig,
+    await build({ projectDir: desktop, config: fixtureConfig(),
       targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64), publish: 'never' });
     assert.notEqual(await install(version), previous, 'Expected the new app bytes after upgrading in place');
     for (const marker of markers) assert.equal(await fs.readFile(marker, 'utf8'), 'disposable upgrade marker');
