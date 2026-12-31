@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -177,12 +177,13 @@ export function safeSchedulerPhaseTrace(stderr) {
     /^scheduler-phase (startup|utility-import|com-create|com-connect|folder-tasks|running-tasks|json) (start|ok) \d{1,8}$/.test(line));
 }
 
-async function inspectScheduler(scope, env, command, args, importUtility = false) {
+async function inspectScheduler(scope, env, command, args, mode = 'timed') {
   const started = performance.now();
   let stderr = '';
   let outcome = 'inspection-failed';
   try {
-    const result = await promisify(execFile)(command, timedSchedulerArguments(args, importUtility),
+    const commandArgs = mode === 'stock' ? args : timedSchedulerArguments(args, mode === 'utility');
+    const result = await promisify(execFile)(command, commandArgs,
       { env, timeout: schedulerTimeoutMs, maxBuffer: 16_384, windowsHide: true });
     stderr = result.stderr;
     outcome = 'inspection-ok';
@@ -195,6 +196,54 @@ async function inspectScheduler(scope, env, command, args, importUtility = false
     for (const line of safeSchedulerPhaseTrace(stderr)) console.log(`${scope} ${line}`);
     console.log(`${scope} ${outcome} ${Math.round(performance.now() - started)}`);
   }
+}
+
+// These are fixed OS-provided values on the disposable hosted Windows runner.
+// The shared launcher still constructs PSModulePath independently.
+const osGroups = new Map([
+  ['login', ['USERNAME', 'USERDOMAIN', 'USERDOMAIN_ROAMINGPROFILE', 'USERDNSDOMAIN', 'LOGONSERVER']],
+  ['session', ['SESSIONNAME', 'HOMEDRIVE', 'HOMEPATH']],
+  ['machine', ['COMPUTERNAME', 'OS', 'PROCESSOR_ARCHITECTURE', 'windir', 'SystemDrive', 'ProgramData', 'ALLUSERSPROFILE', 'PUBLIC']],
+]);
+
+const groupLabel = groups => groups.join('+') || 'canonical';
+
+export function windowsProbeEnvironment(base, selection, source = process.env) {
+  assert(typeof selection === 'string', 'Missing Windows preflight environment selection');
+  const groups = selection === 'canonical' ? [] : selection.split('+');
+  assert(new Set(groups).size === groups.length && groups.every(group => osGroups.has(group)),
+    'Invalid Windows preflight environment selection');
+  const env = { ...base };
+  for (const key of groups.flatMap(group => osGroups.get(group))) {
+    if (source[key] !== undefined) env[key] = source[key];
+  }
+  return env;
+}
+
+export async function selectStockSchedulerEnvironment(inspect) {
+  const all = [...osGroups.keys()];
+  const candidates = new Set();
+  const canonicalPassed = await inspect('system-modules', 'canonical', 'timed');
+  await inspect('system-modules-explicit-utility', 'canonical', 'utility');
+  if (canonicalPassed) candidates.add('canonical');
+  if (await inspect('os-groups-full', groupLabel(all), 'timed')) {
+    let narrowed = all;
+    for (const group of all) {
+      const remaining = narrowed.filter(candidate => candidate !== group);
+      const label = groupLabel(remaining);
+      const passed = remaining.length ? await inspect('os-groups-' + label, label, 'timed') : canonicalPassed;
+      if (passed) narrowed = remaining;
+    }
+    candidates.add(groupLabel(narrowed));
+    candidates.add(groupLabel(all));
+  }
+  // The standard runner environment is a read-only reference, never a candidate.
+  await inspect('runner-default', null, 'timed');
+  if (!candidates.size) candidates.add('canonical');
+  for (const label of candidates) {
+    if (await inspect('stock-' + label, label, 'stock')) return label;
+  }
+  throw Error('The unmodified read-only inspection did not establish task absence');
 }
 
 function classify(message) {
@@ -220,7 +269,8 @@ async function run(diagnoseOnly) {
   const home = await realpath(homedir());
   console.log(home === homedir() ? 'runner-home-canonical' : 'runner-home-canonicalized');
   const apiUrl = 'http://127.0.0.1:1';
-  const env = { ...desktopProcessEnv(), USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
+  const canonicalEnv = { ...desktopProcessEnv(), USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
+  const env = diagnoseOnly ? canonicalEnv : windowsProbeEnvironment(canonicalEnv, process.env.BASELINE_OS_GROUPS);
   const powershell = join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const sid = execFileSync(powershell,
     ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
@@ -228,32 +278,20 @@ async function run(diagnoseOnly) {
   const task = `Lucidity-Updater-${sid}`;
 
   if (diagnoseOnly) {
-    // The standard environment is used only for this read-only comparison in
-    // the unprotected PR job. It is never given to the installed CLI.
-    let systemVerified = false;
-    for (const [scope, inspectionEnv] of [['system-modules', env], ['runner-default', undefined]]) {
+    const selection = await selectStockSchedulerEnvironment(async (scope, label, mode) => {
+      const inspectionEnv = label === null ? undefined : windowsProbeEnvironment(canonicalEnv, label);
       try {
         await assertWindowsTaskAbsent(powershell, task,
-          (command, args) => inspectScheduler(scope, inspectionEnv, command, args));
-        if (scope === 'system-modules') systemVerified = true;
+          (command, args) => inspectScheduler(scope, inspectionEnv, command, args, mode));
         console.log(`${scope} task-absence-verified`);
+        return true;
       } catch {
         console.log(`${scope} task-absence-unverified`);
+        return false;
       }
-    }
-    if (!systemVerified) {
-      // Separate Utility loading from New-Object without accepting this
-      // diagnostic as the required stock launcher task-absence proof.
-      const scope = 'system-modules-explicit-utility';
-      try {
-        await assertWindowsTaskAbsent(powershell, task,
-          (command, args) => inspectScheduler(scope, env, command, args, true));
-        console.log(`${scope} task-absence-verified`);
-      } catch {
-        console.log(`${scope} task-absence-unverified`);
-      }
-      throw Error('The sanitized read-only inspection did not establish task absence');
-    }
+    });
+    console.log(`stock-launcher-selected ${selection}`);
+    await appendFile(process.env.GITHUB_OUTPUT, `os-groups=${selection}\n`);
     return;
   }
 
@@ -275,7 +313,8 @@ async function run(diagnoseOnly) {
   delete base.PSModulePath;
   schedulerControl(process.execPath, 'runner-control baseline', base);
   const runnerControlPassed = schedulerControl(process.execPath, 'runner-control system-modules', env);
-  await assertWindowsTaskAbsent(powershell, task, (command, args) => inspectScheduler('pinned-preflight', env, command, args));
+  await assertWindowsTaskAbsent(powershell, task, (command, args) =>
+    inspectScheduler('pinned-preflight', env, command, args, 'stock'));
   console.log('pinned-preflight task-absence-verified');
 
   await mkdir(directory);

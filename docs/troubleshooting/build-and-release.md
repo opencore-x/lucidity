@@ -22,6 +22,8 @@ The shared Windows launcher sets `PSModulePath` to the canonical Windows PowerSh
 
 If startup stops before the pinned CLI opens, check the hosted read-only preflight first. It times the existing encoded task-absence command under the standard runner environment and the shared launcher environment. Phase markers cover script entry, COM object creation and connection, folder and registered-task enumeration, running-task enumeration, and JSON output. Module autoload time appears in the command that triggers it. A timeout leaves the last started phase visible. The probe still requires a positive task-absence check in the sanitized environment before it can register anything.
 
+If COM creation stalls, compare explicit import of the stock Utility module with the stock command in the same hosted job. The diagnostic also tries fixed Windows login, session, and machine variable groups while preserving the system-only module path. Only group names pass to the pinned probe. Before installing the Tester and again before using its CLI, the job requires the original unmodified task-absence command to succeed with that selection. The standard runner environment is used only for the read-only comparison.
+
 ### A Node-only job fails to locate pnpm before its first script runs
 
 In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.

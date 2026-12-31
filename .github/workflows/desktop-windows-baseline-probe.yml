@@ -30,10 +30,13 @@ jobs:
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
       - run: pnpm --filter '@lucidity/desktop^...' build
       - name: Time the read-only Windows task preflight
+        id: scheduler-preflight
         run: pnpm --filter @lucidity/desktop exec node --import tsx scripts/windows-baseline-service-probe.mjs --diagnose-preflight
       - name: Install the pinned Windows Tester
         env:
           REHEARSAL_TARGET: win32-x64
         run: ./scripts/desktop-release/rehearsal/install-windows.ps1
       - name: Compare scheduler environments and probe the pinned setup CLI
+        env:
+          BASELINE_OS_GROUPS: ${{ steps.scheduler-preflight.outputs.os-groups }}
         run: pnpm --filter @lucidity/desktop exec node --import tsx scripts/windows-baseline-service-probe.mjs

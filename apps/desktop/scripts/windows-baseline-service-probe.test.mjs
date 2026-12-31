@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
 import { baselinePreload, schedulerInspectionsCompleted, safeProbeTrace, safeSchedulerPhaseTrace,
-  timedSchedulerArguments } from './windows-baseline-service-probe.mjs';
+  selectStockSchedulerEnvironment, timedSchedulerArguments, windowsProbeEnvironment } from './windows-baseline-service-probe.mjs';
 
 test('the shared launcher supplies only the canonical Windows PowerShell system path', () => {
   const SystemRoot = 'D:\\Windows';
@@ -31,6 +31,42 @@ test('the shared launcher rejects ambiguous SystemRoot and redirected modules', 
     /resolved outside their expected path/);
   assert.throws(() => desktopProcessEnv(env, 'win32', () => { throw Error('private path'); }),
     error => error.message === 'Windows PowerShell system modules are unavailable');
+});
+
+test('the Windows probe accepts only reviewed group names and preserves its canonical module path', () => {
+  const base = { PSModulePath: 'stock-modules', USERPROFILE: 'canonical-home' };
+  const source = { USERDOMAIN: 'fixture-domain', SESSIONNAME: 'fixture-session', COMPUTERNAME: 'fixture-machine',
+    PSModulePath: 'unreviewed-modules', USERPROFILE: 'unreviewed-home', GITHUB_TOKEN: 'fixture-token' };
+  assert.deepEqual(windowsProbeEnvironment(base, 'login+session', source),
+    { ...base, USERDOMAIN: 'fixture-domain', SESSIONNAME: 'fixture-session' });
+  assert.deepEqual(windowsProbeEnvironment(base, 'machine', source), { ...base, COMPUTERNAME: 'fixture-machine' });
+  assert.deepEqual(windowsProbeEnvironment(base, 'canonical', source), base);
+  for (const bad of [undefined, '', 'PSModulePath', 'login+login', 'login\nos-groups=machine']) {
+    assert.throws(() => windowsProbeEnvironment(base, bad, source));
+  }
+});
+
+test('the Windows probe narrows candidate groups and requires stock task absence', async () => {
+  const calls = [];
+  const result = await selectStockSchedulerEnvironment(async (scope, groups, mode) => {
+    calls.push([scope, groups, mode]);
+    if (mode === 'utility' || groups === null) return true;
+    if (mode === 'stock') return groups === 'login+session+machine';
+    return groups.includes('machine');
+  });
+  assert.equal(result, 'login+session+machine');
+  assert.deepEqual(calls, [
+    ['system-modules', 'canonical', 'timed'],
+    ['system-modules-explicit-utility', 'canonical', 'utility'],
+    ['os-groups-full', 'login+session+machine', 'timed'],
+    ['os-groups-session+machine', 'session+machine', 'timed'],
+    ['os-groups-machine', 'machine', 'timed'],
+    ['runner-default', null, 'timed'],
+    ['stock-machine', 'machine', 'stock'],
+    ['stock-login+session+machine', 'login+session+machine', 'stock'],
+  ]);
+  await assert.rejects(selectStockSchedulerEnvironment(async (_, groups, mode) => mode === 'utility' || groups === null),
+    /unmodified read-only inspection did not establish task absence/);
 });
 
 test('the scheduler probe requires each expected inspection to succeed within the native command deadline', () => {
