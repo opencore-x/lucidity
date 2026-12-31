@@ -29,8 +29,11 @@ jobs:
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
       - run: pnpm --filter '@lucidity/desktop^...' build
       - name: Check the synthetic startup control on this Windows runner
+        id: synthetic-start
+        continue-on-error: true
         env:
           LUCIDITY_WINDOWS_START_FIXTURE: '1'
+          LUCIDITY_WINDOWS_CLEAN_CONTROL: '1'
         run: pnpm --filter @lucidity/daemon exec node --import tsx --test --test-name-pattern 'native Windows starts background setup' src/updates/bootstrap.integration.ts
       - name: Install the pinned Windows Tester
         env:
@@ -38,3 +41,6 @@ jobs:
         run: ./scripts/desktop-release/rehearsal/install-windows.ps1
       - name: Probe the published setup CLI up to native task launch
         run: pnpm --filter @lucidity/desktop exec node --import tsx scripts/windows-baseline-service-probe.mjs
+      - name: Require the synthetic startup control
+        if: ${{ always() && steps.synthetic-start.outcome == 'failure' }}
+        run: exit 1

@@ -32,6 +32,7 @@ async function run() {
   const { home, config, accepted, rejected, restored } = JSON.parse(await readFile(process.argv[2], 'utf8'));
   assert.equal(homedir(), home);
   assert.equal(CONFIG_DIR, join(home, '.lucidity'));
+  console.log('fixture-home-verified');
   const seed = UpdateBootstrapSchema.parse(config);
   assert(seed.bundledRuntime);
   const apiUrl = 'https://setup.example.com';
@@ -43,9 +44,16 @@ async function run() {
   const userSid = execFileSync(powershell,
     ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
     { encoding: 'utf8', timeout: 10_000, windowsHide: true }).trim();
+  console.log('fixture-identity-read');
   const task = `Lucidity-Updater-${userSid}`;
   // This job owns a disposable VM. Refuse to touch any existing registration.
-  await assertWindowsTaskAbsent(powershell, task);
+  const inspectionStarted = performance.now();
+  try { await assertWindowsTaskAbsent(powershell, task); }
+  catch (error) {
+    const timedOut = error?.code === 'ETIMEDOUT' || (error?.killed && performance.now() - inspectionStarted >= 14_950);
+    console.log(timedOut ? 'fixture-inspection-timeout' : 'fixture-inspection-failed');
+    throw error;
+  }
 
   const realFetch = globalThis.fetch;
   let catalog = accepted;

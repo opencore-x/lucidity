@@ -154,17 +154,19 @@ test('native Windows starts background setup and restores an empty scheduler slo
   const keys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
     'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
   const inherited = Object.fromEntries(keys.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
+  const cleanControl = process.env.LUCIDITY_WINDOWS_CLEAN_CONTROL === '1';
   const result = spawnSync(process.execPath, [script, input], {
-    env: { ...inherited, USERPROFILE: home, RUNNER_ENVIRONMENT: 'github-hosted', LUCIDITY_WINDOWS_START_FIXTURE: '1' },
+    env: { ...(cleanControl ? inherited : { ...process.env, HOME: home }), USERPROFILE: home,
+      RUNNER_ENVIRONMENT: 'github-hosted', LUCIDITY_WINDOWS_START_FIXTURE: '1' },
     encoding: 'utf8', timeout: 160_000, windowsHide: true,
   });
-  const milestones = ['prepare', 'bootstrap-prepared', 'setup-listening', 'catalog-rejected', 'retry',
+  const milestones = ['fixture-home-verified', 'fixture-identity-read', 'prepare', 'bootstrap-prepared', 'setup-listening', 'catalog-rejected', 'retry',
     'supervisor-started', 'scheduler-restored'];
   const failureCodes = ['scheduler-register-failed', 'scheduler-start-failed', 'scheduler-definition-mismatch',
     'catalog-rejected-on-retry', 'start-background-rejected', 'start-background-transport-failed',
     'setup-session-rejected', 'setup-host-rejected', 'setup-config-missing', 'unexpected-start',
     'fixture-eacces', 'fixture-eperm', 'fixture-enoent', 'fixture-einval', 'fixture-err_sqlite_error',
-    'fixture-bundle-path', 'fixture-installation-path'];
+    'fixture-bundle-path', 'fixture-installation-path', 'fixture-inspection-timeout', 'fixture-inspection-failed'];
   const allowed = new Set([...milestones, ...failureCodes]);
   const output = (result.stdout ?? '').split(/\r?\n/).filter(line => allowed.has(line));
   assert.equal(result.status, 0, `Windows fixture stopped after: ${output.join(', ')}`);
