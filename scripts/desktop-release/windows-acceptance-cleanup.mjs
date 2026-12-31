@@ -6,6 +6,7 @@ import { win32 as path } from 'node:path';
 import { windowsTesterProduct } from '../../apps/desktop/scripts/installer-config.mjs';
 import { installWindows } from './install-windows.mjs';
 import { fileDigest } from './runtime-artifacts.mjs';
+import { inventoryInspection, inventoryObservations, inventoryPhases } from './windows-acceptance-inventory.mjs';
 import { parseWindowsRegistryInventory, registryInspection, registryPhases, testerKey }
   from './windows-acceptance-registry.mjs';
 import { shortcutInspection, shortcutObservations, shortcutPhases } from './windows-acceptance-shortcuts.mjs';
@@ -146,7 +147,6 @@ function boundedPowerShell(script) {
 const cleanupModules = {
   utility: 'Microsoft.PowerShell.Utility',
   management: 'Microsoft.PowerShell.Management',
-  cim: 'CimCmdlets',
 };
 
 function modulePhases(module) {
@@ -305,6 +305,13 @@ async function rejectLinks(root) {
   }
 }
 
+export async function assertWindowsAcceptanceTree(directory, expected) {
+  const { assertPrivateControlPath } = await import('../../apps/daemon/dist/updates/privateControlPath.js');
+  const actual = await assertPrivateControlPath(directory, true, true);
+  assert(expected && actual.dev === expected.dev && actual.ino === expected.ino, 'Windows acceptance root identity changed');
+  await rejectLinks(directory);
+}
+
 /** Use a disposable hosted login. Only a protected acceptance scenario may
  * supply approved installer inputs and perform authenticated observations. */
 export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = {}) {
@@ -336,23 +343,9 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = 
 
   const assertTaskAbsent = () => assertWindowsTaskAbsent(ps, task, (binary, args) =>
     runPowerShell('updater task absence', binary, args, undefined, { modules: ['utility'] }));
-  const assertProcessesExited = async (launcher = '', daemon = paths.daemon) => {
-    await command('process and service inspection', String.raw`
-function Scoped([string]$value) {
-  return $value.IndexOf($scope.root, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-    ($scope.daemon -ne '' -and $value.IndexOf($scope.daemon, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
-    ($scope.launcher -ne '' -and $value.Contains($scope.launcher))
-}
-foreach ($process in (Get-CimInstance Win32_Process -OperationTimeoutSec 10)) {
-  if ($process.ProcessId -ne $PID -and ((Scoped $process.ExecutablePath) -or (Scoped $process.CommandLine))) {
-    throw 'A process still uses the Windows acceptance scope'
-  }
-}
-foreach ($service in (Get-CimInstance Win32_Service -OperationTimeoutSec 10)) {
-  if (Scoped $service.PathName) { throw 'Unexpected service registration' }
-}
-`, { root: paths.root, daemon, launcher }, { timeout: 25_000, modules: ['cim'] });
-  };
+  const assertProcessesExited = (launcher = '', daemon = paths.daemon) =>
+    command('process and service inspection', inventoryInspection, { root: paths.root, daemon, launcher },
+      { timeout: 25_000, phases: inventoryPhases, observations: inventoryObservations });
   const registry = async () => parseWindowsRegistryInventory(
     await command('installer registration inspection', registryInspection, {}, { phases: registryPhases }));
   const assertShortcuts = (target = '') => command('Tester shortcut inspection', shortcutInspection,
@@ -407,9 +400,7 @@ foreach ($service in (Get-CimInstance Win32_Service -OperationTimeoutSec 10)) {
         report('scoped directory ownership');
         for (const [directory, expected] of [[paths.root, rootIdentity], [paths.daemon, daemonIdentity]]) {
           if (!await existing(directory) && directory === paths.daemon && !expected) continue;
-          const actual = await assertPrivateControlPath(directory, true, true);
-          assert(expected && actual.dev === expected.dev && actual.ino === expected.ino, 'Windows acceptance root identity changed');
-          await rejectLinks(directory);
+          await assertWindowsAcceptanceTree(directory, expected);
         }
       },
       async uninstall(installed) {

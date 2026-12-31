@@ -4,12 +4,13 @@ import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs
 import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
-import { assertTesterRegistration, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
+import { assertTesterRegistration, assertWindowsAcceptanceTree, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
   windowsAcceptanceModuleArgs, windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, withWindowsAcceptanceCleanup }
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 import { parseWindowsRegistryInventory, registryInspection, registryPhases }
   from '../../../scripts/desktop-release/windows-acceptance-registry.mjs';
 import { inspectShortcut, shortcutInspection, shortcutPhases } from '../../../scripts/desktop-release/windows-acceptance-shortcuts.mjs';
+import { inventoryFunctions, inventoryInspection, inventoryPhases } from '../../../scripts/desktop-release/windows-acceptance-inventory.mjs';
 
 const temp = 'D:\\Runner scratch';
 const home = 'C:\\Users\\Runner';
@@ -140,6 +141,15 @@ test('shortcut preflight checks configured paths and only classifies missing ent
   assert.match(inspectShortcut, /catch \[IO.FileNotFoundException\], \[IO.DirectoryNotFoundException\] \{ return \$null \}/);
   assert.doesNotMatch(inspectShortcut, /Test-Path|\.Exists\(|catch \{/);
   assert.deepEqual(shortcutPhases.slice(-2), ['Programs attribute inspection', 'Programs shortcut inspection complete']);
+});
+
+test('inventory requires both local WMI queries and checks every scoped path field', () => {
+  assert.match(inventoryInspection, /SELECT ProcessId, ExecutablePath, CommandLine FROM Win32_Process/);
+  assert.match(inventoryInspection, /SELECT PathName FROM Win32_Service/);
+  assert.match(inventoryInspection, /Scoped \$executable\) -or \(Scoped \$commandLine/);
+  assert.match(inventoryInspection, /Scoped \(\$service.GetPropertyValue\('PathName'\)\)/);
+  assert.doesNotMatch(inventoryInspection, /catch|SilentlyContinue|Import-Module/);
+  assert.match(inventoryInspection, /Assert-ProcessInventory\nAssert-ServiceInventory\n$/);
 });
 
 const registrySlots = ['CurrentUser', 'LocalMachine'].flatMap(hive =>
@@ -285,21 +295,26 @@ test('a partial install or unverified detach can never pass cleanup', async () =
 const hostedWindows = process.platform === 'win32' && process.arch === 'x64' &&
   process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 
-test('hosted Windows shortcut inspection distinguishes absence, reparse points and exact link targets', {
-  skip: !hostedWindows, timeout: 120_000,
-}, async () => {
+async function hostedPowerShell() {
   const systemRoot = await realpath(process.env.SystemRoot);
   const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const env = await windowsAcceptancePowerShellEnv(process.env, systemRoot);
+  const run = (args, timeout = 15_000) => spawnSync(powershell, args, {
+    env, encoding: 'utf8', windowsHide: true, timeout, maxBuffer: 16_384, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return { systemRoot, env, run };
+}
+
+test('hosted Windows shortcut inspection distinguishes absence, reparse points and exact link targets', {
+  skip: !hostedWindows, timeout: 120_000,
+}, async () => {
+  const { systemRoot, run } = await hostedPowerShell();
   const home = await mkdtemp(join(await realpath(process.env.RUNNER_TEMP), 'windows-shortcuts-'));
   const folder = join(home, 'shortcuts');
   const name = 'fixture.lnk';
   const target = join(systemRoot, 'System32', 'cmd.exe');
-  const run = (script, scope) => spawnSync(powershell, windowsAcceptanceScopeArgs(script, scope), {
-    env, encoding: 'utf8', windowsHide: true, timeout: 15_000, maxBuffer: 16_384, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const inspect = (parent, target = '') => run(`${inspectShortcut}\nAssert-TesterShortcut $scope.parent 'Desktop'`,
-    { home, parent, name, target });
+  const inspect = (parent, target = '') => run(windowsAcceptanceScopeArgs(
+    `${inspectShortcut}\nAssert-TesterShortcut $scope.parent 'Desktop'`, { home, parent, name, target }));
   const check = (result, status, message) => {
     assert.equal(result.error?.code, undefined);
     assert.equal(result.status, status);
@@ -318,19 +333,136 @@ test('hosted Windows shortcut inspection distinguishes absence, reparse points a
     await mkdir(entry);
     check(inspect(folder, target), 1, /Unexpected Tester shortcut/);
     await rm(entry, { recursive: true });
-    const create = run(String.raw`
+    const create = run(windowsAcceptanceScopeArgs(String.raw`
 $shell = [Activator]::CreateInstance([type]::GetTypeFromProgID('WScript.Shell', $true))
 $link = $shell.CreateShortcut($scope.entry)
 $link.TargetPath = $scope.target
 $link.Save()
 [Console]::WriteLine('fixture shortcut saved')
-`, { entry, target });
+`, { entry, target }));
     check(create, 0, /fixture shortcut saved/);
     check(inspect(folder), 1, /Unexpected Tester shortcut/);
     check(inspect(folder, entry), 1, /Unexpected Tester shortcut target/);
     check(inspect(folder, target), 0, /Desktop link validation/);
   } finally {
     await rm(home, { recursive: true });
+  }
+});
+
+test('hosted Windows classifies the previous stock CIM import failure', { skip: !hostedWindows, timeout: 20_000 }, async t => {
+  const { env, run } = await hostedPowerShell();
+  const result = run(windowsAcceptanceScopeArgs(String.raw`
+$stockModules = [IO.Path]::Combine($PSHOME, 'Modules')
+if ($stockModules -ine $scope.modules) { throw 'Unexpected system modules location' }
+$env:PSModulePath = $stockModules
+$PSModuleAutoLoadingPreference = 'None'
+[Console]::WriteLine('resolve stock CIM manifest')
+$directory = [IO.Path]::Combine($stockModules, 'CimCmdlets')
+$manifest = [IO.Path]::Combine($directory, 'CimCmdlets.psd1')
+try {
+  $directoryAttributes = [IO.File]::GetAttributes($directory)
+  $manifestAttributes = [IO.File]::GetAttributes($manifest)
+} catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+  [Console]::WriteLine('stock CIM manifest missing')
+  return
+} catch {
+  [Console]::WriteLine('stock CIM manifest unavailable')
+  return
+}
+if (($directoryAttributes -band [IO.FileAttributes]::ReparsePoint) -or
+    ($manifestAttributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory))) {
+  [Console]::WriteLine('stock CIM manifest unsafe')
+  return
+}
+[Console]::WriteLine('import stock CIM manifest')
+try {
+  Import-Module -Name $manifest -ErrorAction Stop
+  [Console]::WriteLine('stock CIM imported')
+} catch {
+  switch ($_.CategoryInfo.Category.ToString()) {
+    'ObjectNotFound' { [Console]::WriteLine('stock CIM import missing dependency') }
+    'PermissionDenied' { [Console]::WriteLine('stock CIM import denied') }
+    'SecurityError' { [Console]::WriteLine('stock CIM import denied') }
+    default { [Console]::WriteLine('stock CIM import failed') }
+  }
+}
+`, { modules: env.PSModulePath }));
+  const phase = result.stdout.trim().split(/\r?\n/).at(-1);
+  if (result.error?.code === 'ETIMEDOUT' && ['resolve stock CIM manifest', 'import stock CIM manifest'].includes(phase)) {
+    t.diagnostic(`${phase} timed out`);
+  } else {
+    assert.equal(result.error?.code, undefined);
+    assert.equal(result.status, 0);
+    assert(['stock CIM manifest missing', 'stock CIM manifest unavailable', 'stock CIM manifest unsafe', 'stock CIM imported',
+      'stock CIM import missing dependency', 'stock CIM import denied', 'stock CIM import failed'].includes(phase),
+    'Expected a classified stock CIM probe outcome');
+    t.diagnostic(phase);
+  }
+});
+
+test('hosted Windows checks both native inventories independently of teardown', { skip: !hostedWindows, timeout: 120_000 }, async t => {
+  const { run } = await hostedPowerShell();
+  const root = await mkdtemp(join(await realpath(process.env.RUNNER_TEMP), 'windows-inventory-'));
+  const invoke = (script, extra = {}) => run(windowsAcceptanceScopeArgs(`${inventoryFunctions}\n${script}`,
+    { root, daemon: '', launcher: '', ...extra }), 25_000);
+  const requireOutcome = (test, result, expectedStatus, expectedPhase) => {
+    for (const line of result.stdout.split(/\r?\n/)) {
+      if (inventoryPhases.includes(line) || line === expectedPhase) test.diagnostic(line);
+    }
+    assert.equal(result.error?.code, undefined);
+    assert.equal(result.status, expectedStatus);
+    assert(result.stdout.trim().endsWith(expectedPhase), `Expected ${expectedPhase}`);
+  };
+  try {
+    await t.test('process query completes and detects a known process command line', test => {
+      requireOutcome(test, invoke('Assert-ProcessInventory'), 0, 'Windows process inventory verified');
+      const result = invoke(String.raw`
+$witness = [System.Management.ManagementObject]::new($namespace,
+  [System.Management.ManagementPath]::new('Win32_Process.Handle="' + $scope.pid + '"'), $null)
+$witness.Get()
+$scope.launcher = $witness.GetPropertyValue('CommandLine')
+if (-not $scope.launcher) { throw 'Missing process fixture command line' }
+Assert-ProcessInventory
+`, { pid: String(process.pid) });
+      requireOutcome(test, result, 1, 'process uses acceptance scope');
+    });
+    await t.test('service query completes and detects a known service registration path', test => {
+      requireOutcome(test, invoke('Assert-ServiceInventory'), 0, 'Windows service inventory verified');
+      const result = invoke(String.raw`
+$witness = [System.Management.ManagementObject]::new($namespace,
+  [System.Management.ManagementPath]::new('Win32_Service.Name="Winmgmt"'), $null)
+$witness.Get()
+$scope.launcher = $witness.GetPropertyValue('PathName')
+if (-not $scope.launcher) { throw 'Missing service fixture registration path' }
+Assert-ServiceInventory
+`);
+      requireOutcome(test, result, 1, 'service uses acceptance scope');
+    });
+  } finally {
+    await rm(root, { recursive: true });
+  }
+});
+
+test('hosted Windows verifies ownership and removes an isolated fixture profile', {
+  skip: !hostedWindows, timeout: 120_000,
+}, async () => {
+  const { run } = await hostedPowerShell();
+  const root = await mkdtemp(join(await realpath(process.env.RUNNER_TEMP), 'windows-profile-'));
+  const profile = join(root, 'profile');
+  try {
+    const identity = await lstat(root);
+    const sid = run(windowsAcceptanceScopeArgs('[Console]::WriteLine([System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)', {}));
+    assert.equal(sid.status, 0);
+    const secure = run(windowsAcceptanceScratchArgs(root, sid.stdout.trim().split(/\r?\n/).at(-1)));
+    assert.equal(secure.status, 0);
+    assert(secure.stdout.trim().endsWith('scratch ACL verified'));
+    await mkdir(profile);
+    await writeFile(join(profile, 'fixture.txt'), 'disposable profile');
+    await assertWindowsAcceptanceTree(root, identity);
+    await rm(root, { recursive: true });
+    await assert.rejects(lstat(profile), { code: 'ENOENT' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
