@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/desktop-mac-rehearsal.yml
       - .github/desktop-mac-rehearsal.test.mjs
+      - scripts/desktop-release/install-mac.mjs
       - scripts/desktop-release/rehearsal/**
   workflow_dispatch:
     inputs:
