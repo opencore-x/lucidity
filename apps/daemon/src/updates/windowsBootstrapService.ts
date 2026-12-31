@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { windowsSchedulerUtilityImport, windowsTaskNormalization } from './windowsTaskRegistration.js';
+import { windowsSchedulerModuleImport, windowsTaskNormalization } from './windowsTaskRegistration.js';
 import { windowsUpdateServicePlan } from './windowsService.js';
 import type { upgradeBootstrap } from './bootstrapUpgrade.js';
 
@@ -25,7 +25,7 @@ export async function windowsTaskState(powershell: string, taskName: string, def
   if (!/^Lucidity-Updater-S-1-5-(?:\d+-)+\d+(?:-Acceptance-[a-f0-9-]+)?$/.test(taskName))
     throw Error('Unexpected Lucidity task identity');
   const script = `$ErrorActionPreference = 'Stop'
-${windowsSchedulerUtilityImport}
+${windowsSchedulerModuleImport('Utility')}
 $scheduler = New-Object -ComObject 'Schedule.Service'
 $scheduler.Connect()
 $taskPath = ${ps(`\\${taskName}`)}
@@ -33,6 +33,7 @@ $tasks = @($scheduler.GetFolder('\\').GetTasks(1) | Where-Object { $_.Path -ieq 
 $registered = $tasks.Count -eq 1
 $running = @($scheduler.GetRunningTasks(1) | Where-Object { $_.Path -ieq $taskPath }).Count -gt 0
 ${definition ? `if ($registered) {
+${windowsSchedulerModuleImport('Management')}
   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 ${windowsTaskNormalization}
   $expected = $scheduler.NewTask(0)

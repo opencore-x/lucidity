@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assertWindowsTaskAbsent, windowsBootstrapService } from './windowsBootstrapService.js';
+import { assertWindowsTaskAbsent, windowsBootstrapService, windowsTaskState } from './windowsBootstrapService.js';
 
 const sid = 'S-1-5-21-123-456-789-1001';
 const taskName = `Lucidity-Updater-${sid}`;
@@ -16,12 +16,25 @@ test('Windows migration rejects registered, disabled and orphaned running tasks'
     assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
     const script = Buffer.from(args[3]!, 'base64').toString('utf16le');
     assert.match(script, /\[IO\.Path\]::Combine\(\$PSHOME, 'Modules', 'Microsoft\.PowerShell\.Utility', 'Microsoft\.PowerShell\.Utility\.psd1'\)/);
-    assert.match(script, /Import-Module -Name \$utilityManifest -ErrorAction Stop[\s\S]*New-Object -ComObject/);
+    assert.match(script, /Import-Module -Name \$moduleManifest -ErrorAction Stop[\s\S]*New-Object -ComObject/);
+    assert.doesNotMatch(script, /Microsoft\.PowerShell\.Management/);
     assert.ok(script.includes('GetTasks(1)') && script.includes('GetRunningTasks(1)'));
     assert.ok(script.includes(`\\${taskName}`));
     assert.doesNotMatch(script, /DeleteTask|Stop-ScheduledTask|RegisterTask|\.Stop\(/);
     return '{"registered":false,"running":false}';
   });
+});
+
+test('Windows definition readback imports stock Management before reading the saved XML', async () => {
+  const xml = 'C:\\Fixture\\registration.xml';
+  const state = { registered: true, running: false, matches: true, enabled: true };
+  assert.deepEqual(await windowsTaskState(powershell, taskName, xml, async (_command, args) => {
+    const script = Buffer.from(args[3]!, 'base64').toString('utf16le');
+    assert.match(script, /if \(\$registered\) \{[\s\S]*\[IO\.Path\]::Combine\(\$PSHOME, 'Modules', 'Microsoft\.PowerShell\.Management', 'Microsoft\.PowerShell\.Management\.psd1'\)/);
+    assert.match(script, /Import-Module -Name \$moduleManifest -ErrorAction Stop[\s\S]*Get-Content -LiteralPath/);
+    assert.ok(script.includes(`Get-Content -LiteralPath '${xml}' -Raw`));
+    return JSON.stringify(state);
+  }), state);
 });
 
 test('Windows inspection fails closed on scheduler failure, invalid identity or malformed output', async () => {
