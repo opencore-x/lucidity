@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import { lstat, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { windowsTesterProduct } from './installer-config.mjs';
+import { assertTesterRegistration, runWindowsAcceptanceScope, windowsAcceptancePaths, withWindowsAcceptanceCleanup }
+  from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
+
+const temp = 'D:\\Runner scratch';
+const home = 'C:\\Users\\Runner';
+const root = temp + '\\windows-acceptance-fixture';
+const paths = windowsAcceptancePaths(temp, home, root);
+const tester = '672c4d75-c14f-5fad-841b-2676ea5f1800';
+const version = '0.8.0';
+const input = { directory: temp, installer: { name: 'tester.exe', size: 1, sha512: 'fixture' } };
+const registry = version => {
+  const command = `"${paths.uninstaller}" /currentuser`;
+  return [
+    { kind: 'install', app: tester, user: true, location: paths.app, shortcut: windowsTesterProduct },
+    { kind: 'uninstall', app: tester, user: true, name: windowsTesterProduct, version, command, quiet: command + ' /S' },
+  ];
+};
+
+function fixture() {
+  const events = [];
+  const dirs = new Set([paths.root]);
+  const state = { rows: [], digest: 'owned', task: 'absent', running: false, process: false, linked: false };
+  const ops = {
+    registry: async () => state.rows,
+    exists: async path => dirs.has(path),
+    async assertTaskAbsent() { assert.equal(state.task, 'absent', 'existing updater task'); },
+    async assertShortcuts() { assert(!state.foreignShortcut, 'foreign Tester shortcut'); },
+    async assertAppExited() { assert(!state.process, 'app is still using the scope'); },
+    async assertProcessesExited() { assert(!state.process, 'process is still using the scope'); },
+    async assertOwnedTrees() { assert(!state.linked, 'unsafe acceptance root'); },
+    async install({ installer }) {
+      events.push('install');
+      dirs.add(paths.app);
+      dirs.add(paths.profile);
+      state.rows = registry(installer.name === 'baseline.exe' ? '0.7.0' : version);
+      return paths.executable;
+    },
+    installerDigest: async () => state.digest,
+    async ownedUpdater() {
+      return {
+        async inspect() {
+          assert.notEqual(state.task, 'foreign', 'foreign updater task');
+          return { version: state.task, running: state.running };
+        },
+        async detach() { events.push('detach'); state.task = 'absent'; },
+      };
+    },
+    async uninstall() { events.push('uninstall'); dirs.delete(paths.app); state.rows = []; },
+    async remove(root) {
+      events.push(root === paths.daemon ? 'daemon' : 'scratch');
+      if (root === paths.root) dirs.delete(paths.profile);
+      dirs.delete(root);
+    },
+  };
+  const pair = async scope => {
+    dirs.add(paths.daemon);
+    state.task = 'previous';
+    await scope.recordUpdater({ daemon: '0.20.0', seal: 'f'.repeat(64) });
+  };
+  return { ops, state, dirs, events, pair };
+}
+
+test('checks exact per-user Tester registration and isolated Windows roots', () => {
+  assertTesterRegistration(registry(version), paths, version);
+  for (const [index, change] of [
+    [0, { location: paths.app + '2' }], [0, { user: false }], [0, { menu: '..' }],
+    [1, { quiet: `"${paths.uninstaller}" /allusers /S` }],
+    [1, { command: `"${paths.uninstaller}" /currentuser /S` }],
+    [1, { version: '0.7.0' }], [1, { app: 'other' }],
+  ]) {
+    const rows = registry(version);
+    Object.assign(rows[index], change);
+    assert.throws(() => assertTesterRegistration(rows, paths, version), /registration/);
+  }
+  for (const foreign of [root + '\\child', root.replace('windows-acceptance-', ''), temp + '\\..\\windows-acceptance-fixture']) {
+    assert.throws(() => windowsAcceptancePaths(temp, home, foreign));
+  }
+});
+
+test('tears down an owned in-place upgrade after success or scenario failure', async t => {
+  for (const failure of [false, true]) await t.test(failure ? 'scenario failure' : 'successful upgrade', async () => {
+    const f = fixture();
+    const scenario = runWindowsAcceptanceScope(paths, f.ops, async scope => {
+      assert.equal(await scope.install({ ...input, installer: { ...input.installer, name: 'baseline.exe' } }, '0.7.0'), paths.executable);
+      await f.pair(scope);
+      assert.equal(await scope.install(input, version), paths.executable);
+      if (failure) throw Error('observation failed');
+      return 'observed';
+    });
+    if (failure) await assert.rejects(scenario, /observation failed/);
+    else assert.equal(await scenario, 'observed');
+    assert.deepEqual(f.events, ['install', 'install', 'detach', 'uninstall', 'daemon', 'scratch']);
+    assert.equal(f.dirs.size, 0);
+  });
+});
+
+test('refuses a dirty login before calling the scenario', async t => {
+  for (const [name, change] of [
+    ['installer', f => { f.state.rows = registry(version); }],
+    ['task', f => { f.state.task = 'foreign'; }],
+    ['profile', f => { f.dirs.add(paths.profile); }],
+    ['standalone data', f => { f.dirs.add(paths.daemon); }],
+    ['process', f => { f.state.process = true; }],
+  ]) await t.test(name, async () => {
+    const f = fixture();
+    change(f);
+    await assert.rejects(runWindowsAcceptanceScope(paths, f.ops, () => assert.fail('must refuse preflight')),
+      /disposable|existing updater|process/);
+    assert.deepEqual(f.events, []);
+  });
+});
+
+test('leaves active, replaced or unverified state untouched', async t => {
+  for (const [name, change, failure] of [
+    ['foreign definition', f => { f.state.task = 'foreign'; }, /foreign updater/],
+    ['active task', f => { f.state.running = true; }, /still active/],
+    ['orphan process', f => { f.state.process = true; }, /process is still/],
+    ['replaced uninstaller', f => { f.state.digest = 'changed'; }, /uninstaller changed/],
+    ['redirected data root', f => { f.state.linked = true; }, /unsafe acceptance root/],
+    ['replaced shortcut', f => { f.state.foreignShortcut = true; }, /foreign Tester shortcut/],
+  ]) await t.test(name, async () => {
+    const f = fixture();
+    await assert.rejects(runWindowsAcceptanceScope(paths, f.ops, async scope => {
+      await scope.install(input, version);
+      await f.pair(scope);
+      change(f);
+    }), failure);
+    assert.deepEqual(f.events, ['install']);
+  });
+});
+
+test('a partial install or unverified detach can never pass cleanup', async () => {
+  const f = fixture();
+  await assert.rejects(runWindowsAcceptanceScope(paths, f.ops, async () => {
+    f.dirs.add(paths.app);
+    throw Error('install was interrupted');
+  }), /unobserved Windows installation/);
+  assert.deepEqual(f.events, []);
+  const g = fixture();
+  const original = g.ops.ownedUpdater;
+  g.ops.ownedUpdater = async (...args) => ({ ...await original(...args), detach: async () => {} });
+  await assert.rejects(runWindowsAcceptanceScope(paths, g.ops, async scope => {
+    await scope.install(input, version);
+    await g.pair(scope);
+  }), /existing updater task/);
+  assert.deepEqual(g.events, ['install']);
+});
+
+const hostedWindows = process.platform === 'win32' && process.arch === 'x64' &&
+  process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+
+test('hosted Windows inspects the real clean login and removes a private fixture profile', {
+  skip: !hostedWindows, timeout: 120_000,
+}, async () => {
+  let profile;
+  const value = await withWindowsAcceptanceCleanup(async scope => {
+    profile = scope.profile;
+    await mkdir(profile);
+    await writeFile(join(profile, 'fixture.txt'), 'disposable profile');
+    return 'fixture';
+  });
+  assert.equal(value, 'fixture');
+  await assert.rejects(lstat(profile), { code: 'ENOENT' });
+});
