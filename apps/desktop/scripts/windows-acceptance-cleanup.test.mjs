@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs
 import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
+import { runWindowsFreshScenario } from '../../../scripts/desktop-release/native-acceptance-windows.mjs';
 import { assertTesterRegistration, assertWindowsAcceptanceTree, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
   windowsAcceptanceModuleArgs, windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, withWindowsAcceptanceCleanup }
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
@@ -294,6 +295,109 @@ test('a partial install or unverified detach can never pass cleanup', async () =
 
 const hostedWindows = process.platform === 'win32' && process.arch === 'x64' &&
   process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+
+function freshScenario(failure) {
+  const f = fixture();
+  const seal = 'f'.repeat(64);
+  const identity = { account: 'account', user: 'user', ticket: 'fixture' };
+  const observed = { account: identity.account, computer: 'computer', device: 'device', pairedAt: 'paired' };
+  const source = { version, daemon: '0.20.0' };
+  const candidate = {
+    path: temp + '\\tester.exe', installer: { path: 'tester.exe', sha512: 'A'.repeat(86) + '==' }, daemonSetupSha256: seal,
+    async verifyInstalled(resources) {
+      assert.equal(resources, paths.app + '\\resources');
+      f.events.push('seal');
+      return failure === 'seal' ? 'e'.repeat(64) : seal;
+    },
+  };
+  const app = { async closeWindow() { f.events.push('close app'); if (failure === 'close') throw Error('close'); } };
+  const browser = {};
+  const install = f.ops.install;
+  f.ops.install = async input => {
+    assert.deepEqual(input, { directory: temp, installer: { name: 'tester.exe', size: 10, sha512: candidate.installer.sha512 } });
+    return install(input);
+  };
+  const own = f.ops.ownedUpdater;
+  f.ops.ownedUpdater = async release => {
+    f.events.push('updater ownership');
+    assert.deepEqual(release, { daemon: source.daemon, seal });
+    if (failure === 'ownership') throw Error('ownership');
+    return own(release);
+  };
+  const ops = {
+    withinScope: (run, { mayTeardown }) => runWindowsAcceptanceScope(paths, f.ops, run, mayTeardown),
+    stat: async input => { assert.equal(input, candidate.path); return { isFile: () => true, size: 10 }; },
+    async openSession(input) {
+      assert.deepEqual(input, { binary: paths.executable, root: paths.root, profile: paths.profile });
+      f.events.push('launch');
+      return { app, browser, async closeBrowser() {
+        f.events.push('close browser');
+        if (failure === 'browser') throw Error('browser');
+      } };
+    },
+    pair(actual, account, _stage, options) {
+      assert.equal(actual, browser);
+      assert.equal(account, identity);
+      assert.equal(options.daemon, source.daemon);
+      return {
+        async connect(desktop) {
+          assert.equal(desktop, app);
+          f.events.push('pair');
+          f.dirs.add(paths.daemon);
+          f.state.task = 'previous';
+        },
+        async cleanup(desktop, binding) {
+          assert.equal(desktop, app);
+          assert.equal(binding, observed);
+          f.events.push('disconnect and sign out');
+          if (failure === 'account') throw Error('account');
+        },
+      };
+    },
+    async observe(desktop, input) {
+      assert.equal(desktop, app);
+      assert.deepEqual(input, { account: identity.account, daemon: source.daemon, profile: paths.profile, daemonData: paths.daemon });
+      f.events.push('idle workbench');
+      return observed;
+    },
+    async stopManagedDaemon(input) {
+      assert.deepEqual(input, { observed, daemonData: paths.daemon, daemon: source.daemon, seal });
+      f.events.push('stop daemon');
+      if (failure === 'shutdown') throw Error('shutdown');
+    },
+  };
+  return { ...f, input: { source, candidate, identity }, ops };
+}
+
+test('fresh Windows observation binds the installed seal and paired updater through scoped teardown', async () => {
+  const f = freshScenario();
+  assert.equal(await runWindowsFreshScenario(f.input, f.ops), undefined);
+  assert.deepEqual(f.events, ['install', 'seal', 'launch', 'pair', 'idle workbench', 'updater ownership',
+    'disconnect and sign out', 'close app', 'close browser', 'stop daemon', 'detach', 'uninstall', 'daemon', 'scratch']);
+});
+
+test('fresh Windows observation fails closed when a release step or cleanup is unverified', async t => {
+  for (const failure of ['seal', 'ownership', 'account', 'close', 'browser', 'shutdown']) {
+    await t.test(failure, async () => {
+      const f = freshScenario(failure);
+      await assert.rejects(runWindowsFreshScenario(f.input, f.ops), new RegExp(failure));
+      if (failure === 'seal') {
+        assert.deepEqual(f.events, ['install', 'seal', 'uninstall', 'scratch']);
+      } else {
+        assert(f.events.includes('close browser'));
+        assert.equal(f.events.includes('stop daemon'), failure === 'shutdown');
+        assert(!f.events.some(event => ['detach', 'uninstall', 'daemon', 'scratch'].includes(event)));
+        assert(f.dirs.has(paths.daemon));
+      }
+    });
+  }
+  const f = freshScenario();
+  await assert.rejects(runWindowsFreshScenario(f.input, { ...f.ops, stopManagedDaemon: undefined }), /graceful managed shutdown/);
+  await assert.rejects(runWindowsFreshScenario({ ...f.input, candidate: {
+    ...f.input.candidate, path: temp + '\\replacement.exe',
+  } }, f.ops), /exact staged Windows installer/);
+  assert.deepEqual(f.events, []);
+});
 
 async function hostedPowerShell() {
   const systemRoot = await realpath(process.env.SystemRoot);

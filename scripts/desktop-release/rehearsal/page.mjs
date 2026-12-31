@@ -21,7 +21,7 @@ export function desktopRehearsalEnv(source = process.env) {
   return Object.fromEntries(keys.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
 }
 
-export async function page(binary, args, profile, url, cleanup, { reopen = false } = {}) {
+export async function page(binary, args, profile, url, cleanup, { reopen = false, forceClose = true } = {}) {
   if (reopen) {
     if (await realpath(profile) !== profile) throw Error('Expected the original disposable profile');
     // The old process has exited. Never connect through its stale port file.
@@ -34,6 +34,7 @@ export async function page(binary, args, profile, url, cleanup, { reopen = false
   child.once('error', () => { failed = true; });
   cleanup.push(async () => {
     if (child.pid && child.exitCode === null && !child.signalCode) {
+      if (!forceClose) throw Error('Native process did not exit gracefully');
       child.kill();
       await until(() => child.exitCode !== null || child.signalCode, 5000);
     }
@@ -70,6 +71,10 @@ export async function page(binary, args, profile, url, cleanup, { reopen = false
       });
     } finally { clearTimeout(timer); }
   }
+  async function requireCleanExit(message) {
+    await until(() => child.exitCode !== null || child.signalCode, 15_000);
+    if (child.exitCode !== 0) throw Error(message);
+  }
   return {
     navigate: url => send('Page.navigate', { url }),
     insertText: text => send('Input.insertText', { text }),
@@ -80,8 +85,12 @@ export async function page(binary, args, profile, url, cleanup, { reopen = false
     },
     async closeWindow() {
       await send('Runtime.evaluate', { expression: 'setTimeout(() => window.close(), 50)' });
-      await until(() => child.exitCode !== null || child.signalCode, 15_000);
-      if (child.exitCode !== 0) throw Error('Desktop did not close cleanly');
+      await requireCleanExit('Desktop did not close cleanly');
+    },
+    async closeBrowser() {
+      // The websocket can close with the browser before a reply is delivered.
+      socket.send(JSON.stringify({ id: ++id, method: 'Browser.close', params: {} }));
+      await requireCleanExit('Browser did not close cleanly');
     },
     async evaluate(fn, ...args) {
       const expression = '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')';

@@ -54,7 +54,7 @@ export function assertTesterRegistration(rows, paths, version) {
 
 // No receipt is made here. Account detach, idle-work verification and graceful
 // shutdown belong to the caller, before this scope removes native state.
-export async function runWindowsAcceptanceScope(paths, ops, run) {
+export async function runWindowsAcceptanceScope(paths, ops, run, mayTeardown = () => true) {
   assert.equal((await ops.registry()).length, 0, 'The disposable login already has a Lucidity installer registration');
   await ops.assertTaskAbsent();
   await ops.assertShortcuts();
@@ -87,9 +87,7 @@ export async function runWindowsAcceptanceScope(paths, ops, run) {
       updater = next;
     },
   };
-  try {
-    return await run(scope);
-  } finally {
+  async function teardown() {
     const rows = await ops.registry();
     const daemonExists = await ops.exists(paths.daemon);
     if (installed) {
@@ -120,6 +118,15 @@ export async function runWindowsAcceptanceScope(paths, ops, run) {
     await ops.remove(paths.root);
     await ops.assertTaskAbsent();
     assert(!await ops.exists(paths.daemon) && !await ops.exists(paths.root), 'Windows acceptance data remains after cleanup');
+  }
+  let completed = false;
+  try {
+    const result = await run(scope);
+    completed = true;
+    return result;
+  } finally {
+    if (mayTeardown()) await teardown();
+    else assert(!completed, 'Windows acceptance teardown did not have verified account and process cleanup');
   }
 }
 
@@ -314,7 +321,7 @@ export async function assertWindowsAcceptanceTree(directory, expected) {
 
 /** Use a disposable hosted login. Only a protected acceptance scenario may
  * supply approved installer inputs and perform authenticated observations. */
-export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = {}) {
+export async function withWindowsAcceptanceCleanup(run, { report = () => {}, mayTeardown } = {}) {
   const env = process.env;
   assert(process.platform === 'win32' && process.arch === 'x64' && env.GITHUB_ACTIONS === 'true' &&
     env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Windows' && env.RUNNER_ARCH === 'X64',
@@ -413,7 +420,7 @@ if ($process.ExitCode -ne 0) { throw 'Scoped Tester uninstall failed' }
 `, { exe: paths.uninstaller, root: paths.root }, { timeout: 120_000, modules: ['management'] });
       },
       remove: root => rm(root, { recursive: true }),
-    }, run);
+    }, run, mayTeardown);
   } finally {
     // Preflight can fail before the callback. Remove only an empty scratch in
     // that case and preserve any install state that refused verified cleanup.
