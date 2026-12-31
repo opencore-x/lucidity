@@ -142,6 +142,43 @@ function boundedPowerShell(script) {
   return args;
 }
 
+const cleanupModules = {
+  utility: 'Microsoft.PowerShell.Utility',
+  management: 'Microsoft.PowerShell.Management',
+  cim: 'CimCmdlets',
+};
+
+function modulePhases(module) {
+  return [`import stock PowerShell ${module}`, `stock PowerShell ${module} loaded`];
+}
+
+export function windowsAcceptanceModuleArgs(args, modules, systemModules) {
+  const flags = ['-NoProfile', '-NonInteractive', '-EncodedCommand'];
+  assert(args.length === 4 && flags.every((flag, index) => args[index] === flag),
+    'Expected a bounded Windows PowerShell script');
+  const script = Buffer.from(args[3], 'base64');
+  assert(script.length % 2 === 0 && script.toString('base64') === args[3], 'Invalid encoded Windows cleanup script');
+  assert(new Set(modules).size === modules.length &&
+    modules.every(module => Object.hasOwn(cleanupModules, module)), 'Unexpected Windows cleanup module');
+  const expected = Buffer.from(systemModules, 'utf8').toString('base64');
+  const imports = modules.map(module => {
+    const name = cleanupModules[module];
+    const [start, loaded] = modulePhases(module);
+    return `[Console]::WriteLine('${start}')
+Import-Module -Name ([IO.Path]::Combine($stockModules, '${name}', '${name}.psd1')) -ErrorAction Stop
+[Console]::WriteLine('${loaded}')`;
+  });
+  return boundedPowerShell(`$ErrorActionPreference = 'Stop'
+$stockModules = [IO.Path]::Combine($PSHOME, 'Modules')
+if ($stockModules -ine [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${expected}'))) {
+  throw 'Unexpected stock Windows PowerShell module path'
+}
+$env:PSModulePath = $stockModules
+$PSModuleAutoLoadingPreference = 'None'
+${imports.join('\n')}
+${script.toString('utf16le')}`);
+}
+
 const scopeInputPhase = 'cleanup input decoding';
 
 export function windowsAcceptanceScopeArgs(script, input) {
@@ -209,25 +246,29 @@ if ($actual.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -cne 
 }
 
 function powershellAt(binary, env, report) {
-  const run = (operation, executable, args, input, timeout = 15_000, phases = []) => new Promise((resolve, reject) => {
+  const run = (operation, executable, args, input, { timeout = 15_000, phases = [], modules = [] } = {}) => new Promise((resolve, reject) => {
     assert(same(executable, binary), 'Expected the system Windows PowerShell executable');
+    const commandArgs = modules.length ? windowsAcceptanceModuleArgs(args, modules, env.PSModulePath) : args;
+    const checkpoints = [...modules.flatMap(modulePhases), ...phases];
     report(operation);
-    const child = execFile(binary, args, { env, windowsHide: true, maxBuffer: 16_384, timeout }, (error, stdout) => {
+    const child = execFile(binary, commandArgs, { env, windowsHide: true, maxBuffer: 16_384, timeout }, (error, stdout) => {
       const lines = stdout.split(/\r?\n/);
-      const trace = phases.length === 0 ? [] : lines.filter(phase => phases.includes(phase));
+      const trace = lines.filter(phase => checkpoints.includes(phase));
       for (const phase of trace) report(phase);
       if (error) {
         const phase = trace.length ? ' at ' + trace.at(-1) : '';
         reject(new Error(`Windows acceptance ${operation} ${error.killed ? 'timed out' : 'failed'}${phase}`));
-      } else if (trace.length !== phases.length || trace.some((phase, index) => phase !== phases[index])) {
+      } else if (trace.length !== checkpoints.length || trace.some((phase, index) => phase !== checkpoints[index])) {
         reject(new Error(`Windows acceptance ${operation} did not complete its checkpoints`));
-      } else resolve(lines.filter(line => !phases.includes(line)).join('\n').trim());
+      } else resolve(lines.filter(line => !checkpoints.includes(line)).join('\n').trim());
     });
     child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
-  const command = (operation, script, input, timeout, phases = []) =>
-    run(operation, binary, windowsAcceptanceScopeArgs(script, input), undefined, timeout, [scopeInputPhase, ...phases]);
+  const command = (operation, script, input, { phases = [], ...options } = {}) =>
+    run(operation, binary, windowsAcceptanceScopeArgs(script, input), undefined, {
+      ...options, phases: [scopeInputPhase, ...phases],
+    });
   const login = () => {
     report('login identity (direct)');
     try {
@@ -239,7 +280,7 @@ function powershellAt(binary, env, report) {
     }
   };
   const secureScratch = (root, sid) =>
-    run('private scratch setup', binary, windowsAcceptanceScratchArgs(root, sid), undefined, 15_000, scratchPhases);
+    run('private scratch setup', binary, windowsAcceptanceScratchArgs(root, sid), undefined, { phases: scratchPhases });
   return { command, run, login, secureScratch };
 }
 
@@ -292,7 +333,7 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = 
   const created = await lstat(root);
 
   const assertTaskAbsent = () => assertWindowsTaskAbsent(ps, task, (binary, args) =>
-    runPowerShell('updater task absence', binary, args));
+    runPowerShell('updater task absence', binary, args, undefined, { modules: ['utility'] }));
   const assertProcessesExited = async (launcher = '', daemon = paths.daemon) => {
     await command('process and service inspection', String.raw`
 function Scoped([string]$value) {
@@ -308,10 +349,10 @@ foreach ($process in (Get-CimInstance Win32_Process -OperationTimeoutSec 10)) {
 foreach ($service in (Get-CimInstance Win32_Service -OperationTimeoutSec 10)) {
   if (Scoped $service.PathName) { throw 'Unexpected service registration' }
 }
-`, { root: paths.root, daemon, launcher }, 25_000);
+`, { root: paths.root, daemon, launcher }, { timeout: 25_000, modules: ['cim'] });
   };
   const registry = async () => parseWindowsRegistryInventory(
-    await command('installer registration inspection', registryInspection, {}, undefined, registryPhases));
+    await command('installer registration inspection', registryInspection, {}, { phases: registryPhases }));
   const assertShortcuts = (target = '') => command('Tester shortcut inspection', String.raw`
 $shell = $null
 foreach ($folder in @('Desktop', 'Programs')) {
@@ -369,7 +410,8 @@ foreach ($folder in @('Desktop', 'Programs')) {
           assertProcessesExited: () => assertProcessesExited(launcher) });
         daemonIdentity ??= await assertPrivateControlPath(paths.daemon, true, true);
         const teardown = windowsTaskTeardown({ sid, name: task, systemRoot, previous: plan.contents, withStoppedOwnership },
-          (binary, script, input) => runPowerShell('updater task ownership or detach', binary, encodedPowerShell(script), input));
+          (binary, script, input) => runPowerShell('updater task ownership or detach', binary, encodedPowerShell(script), input,
+            { modules: ['utility'] }));
         return { ...teardown, launcher };
       },
       async assertOwnedTrees() {
@@ -388,7 +430,7 @@ foreach ($folder in @('Desktop', 'Programs')) {
         await command('Tester uninstall', String.raw`
 $process = Start-Process -FilePath $scope.exe -WorkingDirectory $scope.root -ArgumentList '/currentuser', '/S' -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw 'Scoped Tester uninstall failed' }
-`, { exe: paths.uninstaller, root: paths.root }, 120_000);
+`, { exe: paths.uninstaller, root: paths.root }, { timeout: 120_000, modules: ['management'] });
       },
       remove: root => rm(root, { recursive: true }),
     }, run);

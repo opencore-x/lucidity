@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
 import { assertTesterRegistration, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
-  windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, withWindowsAcceptanceCleanup }
+  windowsAcceptanceModuleArgs, windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, withWindowsAcceptanceCleanup }
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 import { parseWindowsRegistryInventory, registryInspection, registryPhases }
   from '../../../scripts/desktop-release/windows-acceptance-registry.mjs';
@@ -98,6 +98,26 @@ test('PowerShell resolves only the canonical system modules and omits inherited 
   await assert.rejects(windowsAcceptancePowerShellEnv(source, systemRoot, async () => source.PSModulePath), /outside their expected path/);
   await assert.rejects(windowsAcceptancePowerShellEnv(source, systemRoot + ';' + source.PSModulePath,
     async () => assert.fail('must reject before resolving')), /canonical Windows SystemRoot/);
+});
+
+test('cleanup imports only named stock manifests before the original guarded script', () => {
+  const modules = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules';
+  const original = "$ErrorActionPreference = 'Stop'\n$scheduler.Connect()";
+  const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(original, 'utf16le').toString('base64')];
+  const updated = windowsAcceptanceModuleArgs(args, ['utility'], modules);
+  assert.deepEqual(updated.slice(0, -1), args.slice(0, -1));
+  const script = Buffer.from(updated.at(-1), 'base64').toString('utf16le');
+  assert.match(script, /\$stockModules = \[IO.Path\]::Combine\(\$PSHOME, 'Modules'\)/);
+  const pinned = script.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)?.[1];
+  assert.equal(Buffer.from(pinned, 'base64').toString('utf8'), modules);
+  assert.match(script, /\$env:PSModulePath = \$stockModules\n\$PSModuleAutoLoadingPreference = 'None'/);
+  assert.match(script, /Import-Module -Name \(\[IO.Path\]::Combine\(\$stockModules, 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Utility.psd1'\)\) -ErrorAction Stop/);
+  assert.match(script, /stock PowerShell utility loaded/);
+  assert(script.endsWith(original));
+  assert.doesNotMatch(script, /CimCmdlets|PowerShell.Management/);
+  assert.throws(() => windowsAcceptanceModuleArgs(args, ['../Utility'], modules), /Unexpected Windows cleanup module/);
+  assert.throws(() => windowsAcceptanceModuleArgs(args, ['utility', 'utility'], modules), /Unexpected Windows cleanup module/);
+  assert.throws(() => windowsAcceptanceModuleArgs(['-Command', original], ['utility'], modules), /bounded Windows PowerShell/);
 });
 
 test('scoped PowerShell arguments round-trip structured input without reading stdin', () => {
