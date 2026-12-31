@@ -29,6 +29,7 @@ export async function acceptBootstrapCatalog(config: UpdateBootstrap, journal: U
 /** Prepares only private files. Never starts, stops or replaces an installed OS service. */
 export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: typeof fetch; signal?: AbortSignal; now?: () => number } = {}) {
   const config = UpdateBootstrapSchema.parse(input);
+  const requestedPollSeconds = (input as Partial<UpdateBootstrap>).pollSeconds;
   assertBootstrapRuntime(config);
   if (!(await stat(config.npmCli)).isFile()) throw new Error('Bootstrap npm CLI is missing');
   const journal = new UpdateJournal(join(config.directory, 'journal'), {
@@ -41,7 +42,9 @@ export async function prepareUpdateBootstrap(input: unknown, options: { fetch?: 
     return await withInstallationStore(runtimes, 'managed', async lease => {
     try {
       const existing = UpdateBootstrapSchema.parse(JSON.parse(await readFile(configPath, 'utf8')));
-      if (!isDeepStrictEqual(existing, config)) throw new Error('An existing bootstrap cannot be overwritten; use its configuration');
+      // An omitted interval on retry inherits the saved value, including an older default.
+      const requested = { ...config, pollSeconds: requestedPollSeconds ?? existing.pollSeconds };
+      if (!isDeepStrictEqual(existing, requested)) throw new Error('An existing bootstrap cannot be overwritten; use its configuration');
       const runtime = await preparedDaemonRuntime(runtimes, config.release);
       await lease.inspect(config.release.version);
       if (!(await stat(join(runtime.cwd, 'dist/updateService.js'))).isFile()) throw new Error('Prepared package has no updater entry');

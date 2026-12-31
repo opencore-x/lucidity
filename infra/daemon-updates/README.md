@@ -7,6 +7,18 @@ at `https://downloads.lucidity.build`. Versions already in the catalog, up to th
 one shipped with Desktop 0.7.0, keep their API server URLs and files, because a
 published declaration cannot change.
 
+## Catalog checks
+
+The catalog is a signed policy file. It tells the managed daemon which releases
+are compatible, which versions are required or withdrawn, and where to download
+approved runtime archives. The internal catalog is served by DigitalOcean on
+both `api.lucidity.my` and `api.lucidity.build`.
+
+A running managed daemon checks the catalog once an hour by default, about 24
+routine requests per day for an always-on computer. Setup and updater startup
+check immediately. A newly observed authenticated client release can also trigger
+an earlier check. Existing bootstraps keep their saved polling interval.
+
 ## Runtime archives on R2
 
 The bucket is `lucidity-downloads`, with `downloads.lucidity.build` as its R2
