@@ -10,7 +10,7 @@ import { distributionWorkflow, extendCatalog, locateInputs, readCatalogs, readPl
   requireOwnerApproval, verifyPublicEvidence, verifyWindowsEvidence, waitForCatalogOrigin } from '../scripts/desktop-release/hosted-distribution.mjs';
 import { repository } from '../scripts/prerelease/verify.mjs';
 import { activationReceipt, nativeAcceptanceWorkflow, requireNativeAcceptanceWorkflow,
-  verifyPostCatalogAcceptance } from '../scripts/desktop-release/native-acceptance.mjs';
+  verifyNativeReadiness, verifyPostCatalogAcceptance } from '../scripts/desktop-release/native-acceptance.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), version: '0.8.0', daemon: '0.20.0' };
 const repo = { id: 7, full_name: repository };
@@ -35,6 +35,7 @@ const hash = 'a'.repeat(64);
 const digest = 'sha256:' + hash;
 const plan = {
   signingRun: 401, windowsRun: 402, prereleaseRun: 400, archiveVerificationRun: 403,
+  nativeReadinessRun: 419,
   keysSha256: hash, previousSha256: hash, compatibility, macNotes: 'Mac release', windowsNotes: 'Unsigned Windows tester',
   installerDigests: { mac: digest, windows: digest },
 };
@@ -47,6 +48,7 @@ test('the workflow keeps credentials and write access behind separate main-only 
   assert.doesNotMatch(preflight, /environment:|secrets\.|contents: write/);
   assert.match(catalog, /needs: preflight\n    if: inputs.phase == 'catalog'\n    environment: desktop-catalog/);
   assert.match(catalog, /secrets\.DESKTOP_CATALOG_SIGNING_KEY/);
+  assert.match(catalog, /CHECKED_READINESS_SHA256: \$\{\{ needs.preflight.outputs.readiness_sha256 \}\}/);
   assert.match(catalog, /desktop-catalog-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
   assert.doesNotMatch(catalog, /contents: write/);
   assert.match(publish, /needs: preflight\n    if: inputs.phase == 'publish'\n    environment: desktop-publication/);
@@ -125,7 +127,7 @@ function postCatalogFixture() {
   const jobs = nativeClients.map((client, i) => ({ ...catalogJob, id: 500 + i,
     name: `Native acceptance (${client.platform}-${client.arch})`, run_attempt: 2,
     started_at: '2026-01-25T00:11:00Z', completed_at: '2026-01-25T00:31:00Z',
-    labels: [i === 2 ? 'windows-latest' : 'macos-26'] }));
+    labels: [['macos-26', 'macos-26-intel', 'windows-latest'][i]] }));
   const artifact = (id, name, run) => ({ id, name, expired: false, digest, size_in_bytes: 1048,
     workflow_run: { id: run.id, head_branch: 'main', head_sha: source.commit, repository_id: repo.id, head_repository_id: repo.id } });
   const catalogArtifact = artifact(110, 'desktop-catalog-420-1', activation);
@@ -181,6 +183,7 @@ test('publication rejects missing, stale or mismatched native and catalog proof'
     [f => { f.routes['actions/runs/421'].path = distributionWorkflow; }, /exact main/],
     [f => { f.jobs[0].started_at = '2026-01-25T00:09:00Z'; }, /job chronology/],
     [f => { f.jobs[1].runner_group_name = 'Custom'; }, /Invalid hosted job/],
+    [f => { f.jobs[1].labels = ['macos-26']; }, /Invalid hosted job/],
     [f => { f.jobs[2].conclusion = 'skipped'; }, /Invalid hosted job/],
     [f => { f.nativeArtifacts[0].expired = true; }, /Artifact belongs/],
     [f => { f.routes['actions/artifacts/111'].created_at = '2026-01-25T00:09:00Z'; }, /outside its hosted job/],
@@ -195,6 +198,25 @@ test('publication rejects missing, stale or mismatched native and catalog proof'
     change(fixture);
     await assert.rejects(verifyPostCatalogAcceptance(fixture.input), failure);
   }
+});
+
+test('a workflow file alone cannot unlock catalog activation', async () => {
+  const { input, jobs, nativeArtifacts, records } = postCatalogFixture();
+  const readiness = { get: input.get, readProof: input.readProof, source, predecessor: hash, readinessRunId: 421 };
+  requireNativeAcceptanceWorkflow(input.get, source);
+  await assert.rejects(verifyNativeReadiness(readiness), /Expected one hosted job: Native readiness/);
+  for (const [i, job] of jobs.entries()) {
+    job.name = job.name.replace('Native acceptance', 'Native readiness');
+    nativeArtifacts[i].name = nativeArtifacts[i].name.replace('desktop-native-acceptance', 'desktop-native-readiness');
+    const prior = records.get(nativeArtifacts[i].id);
+    const { schema, source, run, attempt, target, platform, arch } = prior;
+    records.set(nativeArtifacts[i].id, { schema, source, catalogSha256: hash, run, attempt, job: job.id, target, platform, arch,
+      checks: { browserSignIn: true, pairedSupportedDaemon: true, cleanup: true } });
+  }
+  assert.deepEqual((await verifyNativeReadiness(readiness)).map(item => item.id), nativeArtifacts.map(item => item.id));
+  await assert.rejects(verifyNativeReadiness({ ...readiness, predecessor: source.tree }), /reviewed predecessor/);
+  records.get(113).checks.pairedSupportedDaemon = false;
+  await assert.rejects(verifyNativeReadiness(readiness), /windows-x64/);
 });
 
 test('installer handoffs require exact completed attempts and the reviewed ZIPs', () => {

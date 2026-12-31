@@ -99,10 +99,11 @@ including its unsigned warning, install instructions and historical links.
 
 **Current blocker.** The authenticated native driver and disposable-account
 provisioning are outstanding. The ordinary Desktop and Windows staging jobs
-exercise signed-out launch. The distribution preflight requires the trusted
-native acceptance workflow on the exact candidate. Verify the real runner and
-account path before dispatching catalog activation. A workflow file alone
-does not demonstrate usable authentication.
+exercise signed-out launch. The Windows Prerelease fixture also verifies
+checksum rejection, real NSIS installation and an in-place upgrade with
+disposable files retained. The fixture does not produce release evidence.
+Catalog activation requires successful authenticated readiness on all three
+hosted targets on the exact candidate and current catalog predecessor.
 
 Create a plan JSON file using these fields.
 
@@ -112,6 +113,7 @@ Create a plan JSON file using these fields.
 | `signingRun` | Successful Desktop hosted signing run ID |
 | `windowsRun` | Successful Desktop Windows tester staging run ID using that signing run |
 | `archiveVerificationRun` | Successful **Verify daemon archives** run ID from the hosted runtime publication handoff |
+| `nativeReadinessRun` | Successful authenticated readiness run on the exact candidate and reviewed predecessor |
 | `keysSha256` | Reviewed sorted public key map SHA-256 used for hosted signing |
 | `previousSha256` | SHA-256 of the exact currently served internal catalog bytes, including any trailing newline |
 | `compatibility` | Reviewed daemon `clientProtocols`, `serverProtocols` and `features` arrays for this release |
@@ -122,7 +124,8 @@ Create a plan JSON file using these fields.
 
 The catalog preflight binds the staged receipts and full public runtime
 verification to the exact promoted candidate. Review that evidence before
-approving `desktop-catalog`. The catalog job appends the exact release IDs,
+approving `desktop-catalog`. It also binds the immutable authenticated readiness
+receipts and checks them again after approval. The catalog job appends the exact release IDs,
 preserving existing clients, daemon declarations, URLs and rollout policy.
 A paused catalog blocks activation. Retirement, pause and rollback changes
 require separate approval and the existing catalog procedure.
@@ -140,17 +143,34 @@ the live envelope SHA-256, exact source, reviewed plan and staged ZIPs.
 ### Run hosted native acceptance
 
 The required producer is `.github/workflows/desktop-native-acceptance.yml`,
-manually dispatched on the same current `main` after the approved catalog job
-finishes. The gate expects three successful jobs named
+manually dispatched on the same current `main`. Before catalog activation,
+the gate expects `Native readiness (macos-arm64)`, `Native readiness
+(macos-x64)` and `Native readiness (windows-x64)`. Each job uses the real
+Desktop sign-in and browser pairing actions against a supported published
+baseline. It verifies the expected account, the paired daemon and test
+cleanup before uploading `desktop-native-readiness-<run>-<attempt>-<target>`.
+Its only file is `acceptance.json` with schema 1, `source`, the predecessor
+`catalogSha256`, `run`, `attempt`, `job`, `target`, `platform`, `arch`, and
+true `checks.browserSignIn`, `checks.pairedSupportedDaemon` and
+`checks.cleanup`. A workflow file alone cannot unlock catalog activation.
+
+After the approved catalog job finishes, the gate expects three successful jobs named
 `Native acceptance (macos-arm64)`, `Native acceptance (macos-x64)`, and
-`Native acceptance (windows-x64)` on GitHub-hosted runners. Both Mac jobs use
-`macos-26`, with Intel execution under Rosetta. Windows uses `windows-latest`.
+`Native acceptance (windows-x64)` on standard GitHub-hosted runners. Apple
+Silicon uses `macos-26`, Intel uses `macos-26-intel`, and Windows uses
+`windows-latest`. Mac signing still uses the existing Apple Silicon runner.
 
 An authorized operator must provision isolated test accounts with no real data
 and an approved path to supply short-lived, account-bound Clerk sign-in tickets
 to protected native jobs. Keep the production Clerk administration key and
 browser session state out of the runner inputs, logs and artifacts. Verify
 the expected account identity before approving the real browser pairing.
+Use a private browser handoff from the app's Sign in action to
+`/connect-computer`, then use the app's computer setup action and approve its
+pairing through the same browser session. Keep pairing links and tickets out
+of logs. Rendered signed-in state, connected daemon identity and retained data
+must be observed from the installed app and agent. The browser orchestration
+and private ticket delivery for this flow still need a real hosted proof.
 Use separate fresh and upgrade profiles and disposable agents. Pin the
 supported prior installer for each target. Revoke the test sessions, detach
 the disposable computers and clean up fixture data after the test.

@@ -53,6 +53,7 @@ jobs:
       artifacts: ${{ steps.check.outputs.artifacts }}
       clients: ${{ steps.check.outputs.clients }}
       evidence_sha256: ${{ steps.check.outputs.evidence_sha256 }}
+      readiness_sha256: ${{ steps.check.outputs.readiness_sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -93,6 +94,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHECKED_ARTIFACTS: ${{ needs.preflight.outputs.artifacts }}
           CHECKED_CLIENTS: ${{ needs.preflight.outputs.clients }}
+          CHECKED_READINESS_SHA256: ${{ needs.preflight.outputs.readiness_sha256 }}
           DESKTOP_CATALOG_KEY_ID: ${{ vars.DESKTOP_CATALOG_KEY_ID }}
           DESKTOP_CATALOG_ORIGIN: ${{ vars.DESKTOP_CATALOG_ORIGIN }}
           DESKTOP_CATALOG_KNOWN_HOSTS: ${{ vars.DESKTOP_CATALOG_KNOWN_HOSTS }}

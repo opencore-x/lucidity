@@ -14,8 +14,9 @@ test('Mac jobs use the standard hosted runner for the public repository', () => 
     for (const job of jobs.split(/\n(?= {2}[\w-]+:\s*\n)/)) {
       const labels = job.match(hostedMacLabel) ?? [];
       if (!labels.length) continue;
-      assert.ok(labels.every(label => label === 'macos-15' || label === 'macos-26'),
-        `${file}: use a standard ARM64 macOS image`);
+      assert.ok(labels.every(label => label === 'macos-15' || label === 'macos-26' ||
+        (file === 'desktop-native-acceptance.yml' && label === 'macos-26-intel')),
+        `${file}: use the approved standard macOS runner for this workflow`);
       assert.match(job, /^ {4}if:.*\bgithub\.event\.repository\.private == false\b/m,
         `${file}: hosted Mac jobs must require a public repository`);
     }
