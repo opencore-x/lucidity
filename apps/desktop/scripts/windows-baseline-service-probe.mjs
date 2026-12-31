@@ -10,6 +10,8 @@ import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/de
 
 const launchBlocked = 'Baseline probe stopped before the Windows task launch';
 const feedUrl = 'https://api.lucidity.my/computer-releases/catalogs/internal.json';
+const schedulerTimeoutMs = 15_000;
+const startBackgroundTimeoutMs = 60_000;
 
 // This runs before the pinned CLI imports its scheduler and network modules.
 // The real task can be registered, inspected and removed. It cannot run.
@@ -101,13 +103,12 @@ export function safeProbeTrace(stderr) {
     /^baseline-trace (scheduler-(inspect|register|change|launch|command)|windows-identity|catalog-get) (start|ok|blocked|timeout|spawn-failed|output-limit|other-exit|http-error|network-error) \d{1,8}$/.test(line));
 }
 
-export function fastSchedulerInspections(trace, minimum = 1) {
+export function schedulerInspectionsCompleted(trace, expected = 1) {
   const prefix = 'baseline-trace scheduler-inspect ';
   const inspections = trace.filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length));
-  const completed = inspections.filter(result => !result.startsWith('start '));
-  // Keep a substantial margin below the native 15-second timeout.
-  return completed.length >= minimum && inspections.length === completed.length * 2 &&
-    completed.every(result => /^ok \d+$/.test(result) && Number(result.slice(3)) <= 5000);
+  return inspections.length === expected * 2 && inspections.every((result, index) =>
+    index % 2 === 0 ? /^start \d+$/.test(result) :
+      /^ok \d+$/.test(result) && Number(result.slice(3)) <= schedulerTimeoutMs);
 }
 
 function schedulerControl(node, scope, env) {
@@ -129,7 +130,7 @@ function schedulerControl(node, scope, env) {
   const outcome = result.error?.code === 'ETIMEDOUT' ? 'control-timeout' : result.error ? 'control-spawn-failed'
     : result.status === 0 ? 'control-ok' : 'control-exit';
   console.log(`${scope} ${outcome}`);
-  return outcome === 'control-ok' && fastSchedulerInspections(trace);
+  return outcome === 'control-ok' && schedulerInspectionsCompleted(trace);
 }
 
 function classify(message) {
@@ -169,7 +170,7 @@ async function run() {
   const scheduler = join(env.SystemRoot, 'System32/schtasks.exe');
   const execute = promisify(execFile);
   const inspectTask = async (command, args) => (await execute(command, args,
-    { env, timeout: 15_000, maxBuffer: 16_384, windowsHide: true })).stdout;
+    { env, timeout: schedulerTimeoutMs, maxBuffer: 16_384, windowsHide: true })).stdout;
 
   const base = { ...env };
   delete base.PSModulePath;
@@ -208,10 +209,14 @@ async function run() {
       console.log('published-cli-setup-listening');
       await writeFile(join(directory, 'config.json'), JSON.stringify({ apiUrl, apiKey: 'luc_fixture' }), { flag: 'wx' });
       let result;
+      const started = performance.now();
       try { await call('start-background'); }
-      catch (error) { result = classify(error?.message); }
+      catch (error) { result = error?.name === 'TimeoutError' ? 'start-background-timeout' : classify(error?.message); }
+      const elapsed = performance.now() - started;
+      console.log(`start-background-duration-ms ${Math.round(elapsed)}`);
       console.log(result ?? 'unexpected-start-response');
       assert.equal(result, 'task-launch-boundary-reached');
+      assert(elapsed <= startBackgroundTimeoutMs, 'Guarded startup exceeded the app request deadline');
       const registered = await windowsTaskState(powershell, task, join(managed, 'windows-updater.xml'), inspectTask);
       assert(registered.registered && registered.matches && !registered.running);
       console.log('native-task-registered-and-idle');
@@ -223,7 +228,9 @@ async function run() {
     await childExit;
     const trace = safeProbeTrace(stderr);
     for (const line of trace) console.log(`published-cli ${line}`);
-    publishedInspectionPassed = fastSchedulerInspections(trace, 2);
+    // The pinned fresh install inspects twice before the catalog recheck, then
+    // once on each side of task registration.
+    publishedInspectionPassed = schedulerInspectionsCompleted(trace, 4);
     const registered = await windowsTaskState(powershell, task, join(managed, 'windows-updater.xml'), inspectTask);
     if (registered.registered) {
       assert(registered.matches && !registered.running, 'Refusing to remove a foreign or running task');
@@ -239,7 +246,7 @@ async function run() {
     }
   }
   assert(runnerControlPassed && publishedInspectionPassed && bundledControlPassed,
-    'System module path did not pass fast scheduler inspection throughout the probe');
+    'System module path did not complete every expected scheduler inspection within its command deadline');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

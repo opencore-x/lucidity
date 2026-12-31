@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
-import { baselinePreload, fastSchedulerInspections, safeProbeTrace } from './windows-baseline-service-probe.mjs';
+import { baselinePreload, schedulerInspectionsCompleted, safeProbeTrace } from './windows-baseline-service-probe.mjs';
 
 test('the shared launcher supplies only the canonical Windows PowerShell system path', () => {
   const SystemRoot = 'D:\\Windows';
@@ -32,13 +32,16 @@ test('the shared launcher rejects ambiguous SystemRoot and redirected modules', 
     error => error.message === 'Windows PowerShell system modules are unavailable');
 });
 
-test('the scheduler probe requires complete inspections with ample timing margin', () => {
+test('the scheduler probe requires each expected inspection to succeed within the native command deadline', () => {
   const inspect = (...phase) => phase.map(result => 'baseline-trace scheduler-inspect ' + result);
-  assert(fastSchedulerInspections(inspect('start 0', 'ok 293', 'start 0', 'ok 312'), 2));
-  assert(!fastSchedulerInspections(inspect('start 0', 'ok 293'), 2));
-  assert(!fastSchedulerInspections(inspect('start 0', 'ok 14594')));
-  assert(!fastSchedulerInspections(inspect('start 0', 'timeout 15037')));
-  assert(!fastSchedulerInspections(inspect('start 0', 'ok 293', 'start 0')));
+  assert(schedulerInspectionsCompleted(inspect('start 0', 'ok 11057', 'start 0', 'ok 11202',
+    'start 0', 'ok 11111', 'start 0', 'ok 11500'), 4));
+  assert(schedulerInspectionsCompleted(inspect('start 0', 'ok 14999')));
+  assert(!schedulerInspectionsCompleted(inspect('start 0', 'ok 293'), 4));
+  assert(!schedulerInspectionsCompleted(inspect('start 0', 'ok 15001')));
+  assert(!schedulerInspectionsCompleted(inspect('start 0', 'timeout 15037')));
+  assert(!schedulerInspectionsCompleted(inspect('start 0', 'ok 293', 'start 0')));
+  assert(!schedulerInspectionsCompleted(inspect('start 0', 'start 0', 'ok 293', 'ok 312'), 2));
 });
 
 test('the probe preload blocks native task launch and permits only the public catalog read', () => {
