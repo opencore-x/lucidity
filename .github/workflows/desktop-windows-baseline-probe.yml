@@ -29,6 +29,8 @@ jobs:
       - run: node --test apps/desktop/scripts/windows-baseline-service-probe.test.mjs
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
       - run: pnpm --filter '@lucidity/desktop^...' build
+      - name: Time the read-only Windows task preflight
+        run: pnpm --filter @lucidity/desktop exec node --import tsx scripts/windows-baseline-service-probe.mjs --diagnose-preflight
       - name: Install the pinned Windows Tester
         env:
           REHEARSAL_TARGET: win32-x64

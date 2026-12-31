@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
-import { baselinePreload, schedulerInspectionsCompleted, safeProbeTrace } from './windows-baseline-service-probe.mjs';
+import { baselinePreload, schedulerInspectionsCompleted, safeProbeTrace, safeSchedulerPhaseTrace,
+  timedSchedulerArguments } from './windows-baseline-service-probe.mjs';
 
 test('the shared launcher supplies only the canonical Windows PowerShell system path', () => {
   const SystemRoot = 'D:\\Windows';
@@ -42,6 +43,46 @@ test('the scheduler probe requires each expected inspection to succeed within th
   assert(!schedulerInspectionsCompleted(inspect('start 0', 'timeout 15037')));
   assert(!schedulerInspectionsCompleted(inspect('start 0', 'ok 293', 'start 0')));
   assert(!schedulerInspectionsCompleted(inspect('start 0', 'start 0', 'ok 293', 'ok 312'), 2));
+});
+
+test('scheduler phase timing preserves the inspection commands and writes only to stderr', () => {
+  const script = String.raw`$ErrorActionPreference = 'Stop'
+$scheduler = New-Object -ComObject 'Schedule.Service'
+$scheduler.Connect()
+$taskPath = '\Lucidity-Updater-fixture'
+$tasks = @($scheduler.GetFolder('\').GetTasks(1) | Where-Object { $_.Path -ieq $taskPath })
+$registered = $tasks.Count -eq 1
+$running = @($scheduler.GetRunningTasks(1) | Where-Object { $_.Path -ieq $taskPath }).Count -gt 0
+ConvertTo-Json -InputObject @{ registered = [bool]$registered; running = [bool]$running } -Compress`;
+  const flags = ['-NoProfile', '-NonInteractive', '-EncodedCommand'];
+  const encode = value => Buffer.from(value, 'utf16le').toString('base64');
+  const timed = timedSchedulerArguments([...flags, encode(script)]);
+  assert.deepEqual(timed.slice(0, 3), flags);
+  const decoded = Buffer.from(timed[3], 'base64').toString('utf16le');
+  assert.deepEqual([...decoded.matchAll(/scheduler-phase ([\w-]+) (?:start|ok) /g)].map(match => match[1]),
+    ['startup', 'com-create', 'com-create', 'com-connect', 'com-connect', 'folder-tasks', 'folder-tasks',
+      'running-tasks', 'running-tasks', 'json', 'json']);
+  assert.equal(decoded.split('\n').filter(line =>
+    !line.startsWith('[Console]::Error.WriteLine') && !line.includes('$__schedulerClock')).join('\n'), script);
+  assert.throws(() => timedSchedulerArguments([...flags, encode(script.replace('$scheduler.Connect()\n', ''))]));
+  assert.throws(() => timedSchedulerArguments(['-Command', 'unexpected']));
+});
+
+test('timed scheduler inspection emits only fixed markers from partial or failed commands', () => {
+  assert.deepEqual(safeSchedulerPhaseTrace([
+    'scheduler-phase startup ok 163',
+    'scheduler-phase com-create start 0',
+    'scheduler-phase com-create ok 11135',
+    'scheduler-phase com-connect start 0',
+    'unreviewed command output',
+    'scheduler-phase private ok 5',
+    'scheduler-phase folder-tasks ok 1 with private task data',
+  ].join('\r\n')), [
+    'scheduler-phase startup ok 163',
+    'scheduler-phase com-create start 0',
+    'scheduler-phase com-create ok 11135',
+    'scheduler-phase com-connect start 0',
+  ]);
 });
 
 test('the probe preload blocks native task launch and permits only the public catalog read', () => {

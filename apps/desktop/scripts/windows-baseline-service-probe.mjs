@@ -133,6 +133,61 @@ function schedulerControl(node, scope, env) {
   return outcome === 'control-ok' && schedulerInspectionsCompleted(trace);
 }
 
+const schedulerPhases = [
+  ['com-create', "$scheduler = New-Object -ComObject 'Schedule.Service'"],
+  ['com-connect', '$scheduler.Connect()'],
+  ['folder-tasks', "$tasks = @($scheduler.GetFolder("],
+  ['running-tasks', '$running = @($scheduler.GetRunningTasks('],
+  ['json', 'ConvertTo-Json -InputObject '],
+];
+
+export function timedSchedulerArguments(args) {
+  assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+  assert.equal(args.length, 4);
+  const script = Buffer.from(args[3], 'base64').toString('utf16le');
+  const found = [];
+  const instrumented = script.split(/\r?\n/).flatMap(line => {
+    const phase = schedulerPhases.find(([, prefix]) => line.startsWith(prefix))?.[0];
+    if (!phase) return [line];
+    found.push(phase);
+    return [
+      `[Console]::Error.WriteLine('scheduler-phase ${phase} start 0')`,
+      '$__schedulerClock.Restart()',
+      line,
+      `[Console]::Error.WriteLine('scheduler-phase ${phase} ok ' + $__schedulerClock.ElapsedMilliseconds)`,
+    ];
+  });
+  assert.deepEqual(found, schedulerPhases.map(([phase]) => phase));
+  const startup = "[Console]::Error.WriteLine('scheduler-phase startup ok ' + [long](([DateTime]::UtcNow - [Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime()).TotalMilliseconds))";
+  instrumented.unshift(startup, '$__schedulerClock = [Diagnostics.Stopwatch]::new()');
+  return [...args.slice(0, 3), Buffer.from(instrumented.join('\n'), 'utf16le').toString('base64')];
+}
+
+export function safeSchedulerPhaseTrace(stderr) {
+  return stderr.split(/\r?\n/).filter(line =>
+    /^scheduler-phase (startup|com-create|com-connect|folder-tasks|running-tasks|json) (start|ok) \d{1,8}$/.test(line));
+}
+
+async function inspectScheduler(scope, env, command, args) {
+  const started = performance.now();
+  let stderr = '';
+  let outcome = 'inspection-failed';
+  try {
+    const result = await promisify(execFile)(command, timedSchedulerArguments(args),
+      { env, timeout: schedulerTimeoutMs, maxBuffer: 16_384, windowsHide: true });
+    stderr = result.stderr;
+    outcome = 'inspection-ok';
+    return result.stdout;
+  } catch (error) {
+    stderr = typeof error?.stderr === 'string' ? error.stderr : '';
+    if (error?.killed && performance.now() - started >= schedulerTimeoutMs - 50) outcome = 'inspection-timeout';
+    throw error;
+  } finally {
+    for (const line of safeSchedulerPhaseTrace(stderr)) console.log(`${scope} ${line}`);
+    console.log(`${scope} ${outcome} ${Math.round(performance.now() - started)}`);
+  }
+}
+
 function classify(message) {
   const exact = new Map([
     [launchBlocked, 'task-launch-boundary-reached'],
@@ -149,13 +204,39 @@ function classify(message) {
   return 'setup-error-unclassified';
 }
 
-async function run() {
+async function run(diagnoseOnly) {
   assert(process.platform === 'win32' && process.arch === 'x64' && process.env.RUNNER_ENVIRONMENT === 'github-hosted' &&
     process.env.GITHUB_REPOSITORY === 'opencore-x/lucidity' && process.env.GITHUB_EVENT_NAME === 'pull_request');
-  const { DesktopDaemonSetup } = await import('../src/daemonSetup.ts');
   const { assertWindowsTaskAbsent, windowsTaskState } = await import('../../daemon/dist/updates/windowsBootstrapService.js');
   const home = await realpath(homedir());
   console.log(home === homedir() ? 'runner-home-canonical' : 'runner-home-canonicalized');
+  const apiUrl = 'http://127.0.0.1:1';
+  const env = { ...desktopProcessEnv(), USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
+  const powershell = join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const sid = execFileSync(powershell,
+    ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
+    { env, encoding: 'utf8', windowsHide: true, timeout: 10_000 }).trim();
+  const task = `Lucidity-Updater-${sid}`;
+
+  if (diagnoseOnly) {
+    // The standard environment is used only for this read-only comparison in
+    // the unprotected PR job. It is never given to the installed CLI.
+    let systemVerified = false;
+    for (const [scope, inspectionEnv] of [['system-modules', env], ['runner-default', undefined]]) {
+      try {
+        await assertWindowsTaskAbsent(powershell, task,
+          (command, args) => inspectScheduler(scope, inspectionEnv, command, args));
+        if (scope === 'system-modules') systemVerified = true;
+        console.log(`${scope} task-absence-verified`);
+      } catch {
+        console.log(`${scope} task-absence-unverified`);
+      }
+    }
+    assert(systemVerified, 'The sanitized read-only inspection did not establish task absence');
+    return;
+  }
+
+  const { DesktopDaemonSetup } = await import('../src/daemonSetup.ts');
   const directory = join(home, '.lucidity');
   const managed = join(directory, 'managed');
   const payload = join(process.env.RUNNER_TEMP, 'baseline', 'app', 'resources', 'daemon-setup');
@@ -164,9 +245,6 @@ async function run() {
     manifest.apiUrl === 'https://api.lucidity.build' && manifest.bootstrap.feedUrl === feedUrl);
   console.log('published-manifest-read');
 
-  const apiUrl = 'http://127.0.0.1:1';
-  const env = { ...desktopProcessEnv(), USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
-  const powershell = join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const scheduler = join(env.SystemRoot, 'System32/schtasks.exe');
   const execute = promisify(execFile);
   const inspectTask = async (command, args) => (await execute(command, args,
@@ -176,11 +254,8 @@ async function run() {
   delete base.PSModulePath;
   schedulerControl(process.execPath, 'runner-control baseline', base);
   const runnerControlPassed = schedulerControl(process.execPath, 'runner-control system-modules', env);
-  const sid = execFileSync(powershell,
-    ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
-    { env, encoding: 'utf8', windowsHide: true, timeout: 10_000 }).trim();
-  const task = `Lucidity-Updater-${sid}`;
-  await assertWindowsTaskAbsent(powershell, task, inspectTask);
+  await assertWindowsTaskAbsent(powershell, task, (command, args) => inspectScheduler('pinned-preflight', env, command, args));
+  console.log('pinned-preflight task-absence-verified');
 
   await mkdir(directory);
   let publishedNode;
@@ -252,5 +327,9 @@ async function run() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await run().catch(() => { console.error('Windows baseline service probe failed.'); process.exitCode = 1; });
+  const diagnoseOnly = process.argv[2] === '--diagnose-preflight';
+  await run(diagnoseOnly).catch(() => {
+    console.error(diagnoseOnly ? 'Windows task preflight diagnosis failed.' : 'Windows baseline service probe failed.');
+    process.exitCode = 1;
+  });
 }
