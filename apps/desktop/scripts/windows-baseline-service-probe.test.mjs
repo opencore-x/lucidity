@@ -2,54 +2,43 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
-import { baselinePreload, compareSchedulerEnvironment, safeProbeTrace } from './windows-baseline-service-probe.mjs';
+import { baselinePreload, fastSchedulerInspections, safeProbeTrace } from './windows-baseline-service-probe.mjs';
 
-test('the shared launcher passes only its explicit environment keys', () => {
-  const source = { HOME: 'test-home', SystemRoot: 'test-windows', TEMP: 'test-temp', USERDOMAIN: 'test-domain',
-    USERNAME: 'test-user', WINDIR: 'test-windows', PSModulePath: 'test-modules', GITHUB_TOKEN: 'fixture' };
-  const base = { HOME: 'test-home', SystemRoot: 'test-windows', TEMP: 'test-temp' };
+test('the shared launcher supplies only the canonical Windows PowerShell system path', () => {
+  const SystemRoot = 'D:\\Windows';
+  const source = { HOME: 'test-home', SystemRoot, TEMP: 'test-temp', USERDOMAIN: 'test-domain',
+    USERNAME: 'test-user', WINDIR: 'test-windows', PSModulePath: 'D:\\workspace\\modules;D:\\user\\modules',
+    GITHUB_TOKEN: 'fixture' };
+  const base = { HOME: 'test-home', SystemRoot, TEMP: 'test-temp' };
   assert.deepEqual(desktopProcessEnv(source, 'darwin'), base);
-  assert.deepEqual(desktopProcessEnv(source, 'win32'), { ...base, USERDOMAIN: 'test-domain' });
-  assert.deepEqual(desktopProcessEnv({ HOME: 'test-home' }, 'win32'), { HOME: 'test-home' });
+  const PSModulePath = 'D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules';
+  const resolved = PSModulePath.toLowerCase();
+  assert.deepEqual(desktopProcessEnv(source, 'win32', path => {
+    assert.equal(path, PSModulePath);
+    return resolved;
+  }), { ...base, PSModulePath: resolved });
 });
 
-const timeout = { ok: false, inspectionTimedOut: true };
-const success = { ok: true, inspectionTimedOut: false };
-
-test('the comparison proves a single Windows key and checks both spellings', () => {
-  const source = { windir: 'fixture', WINDIR: 'fixture', SystemDrive: 'fixture', GITHUB_TOKEN: 'fixture' };
-  const seen = [];
-  const result = compareSchedulerEnvironment(source, {}, (label, env) => {
-    seen.push(label);
-    assert.deepEqual(Object.keys(env), label === 'baseline' ? [] : [label]);
-    return label === 'WINDIR' ? success : timeout;
-  });
-  assert.deepEqual(result, ['WINDIR']);
-  assert.deepEqual(seen, ['baseline', 'windir', 'WINDIR']);
+test('the shared launcher rejects ambiguous SystemRoot and redirected modules', () => {
+  for (const SystemRoot of [undefined, 'C:Windows', '\\Windows', '\\\\host\\Windows',
+    'C:\\Windows;D:\\workspace', 'C:\\Windows\\..\\workspace', 'C:\\%Windows%']) {
+    assert.throws(() => desktopProcessEnv({ SystemRoot }, 'win32', () => assert.fail('Unexpected path lookup')),
+      /Expected a canonical Windows SystemRoot/);
+  }
+  const env = { SystemRoot: 'C:\\Windows' };
+  assert.throws(() => desktopProcessEnv(env, 'win32', () => 'C:\\workspace\\modules'),
+    /resolved outside their expected path/);
+  assert.throws(() => desktopProcessEnv(env, 'win32', () => { throw Error('private path'); }),
+    error => error.message === 'Windows PowerShell system modules are unavailable');
 });
 
-test('the comparison removes unnecessary OS keys and checks the remaining set', () => {
-  const source = { SystemDrive: 'fixture', ProgramData: 'fixture', USERNAME: 'fixture',
-    USERDOMAIN: 'fixture', PSModulePath: 'fixture', GITHUB_TOKEN: 'fixture' };
-  const scopes = new Set();
-  const result = compareSchedulerEnvironment(source, { TEMP: 'fixture' }, (label, env) => {
-    assert(!scopes.has(label));
-    scopes.add(label);
-    assert.equal(env.TEMP, 'fixture');
-    assert(!('GITHUB_TOKEN' in env));
-    return env.ProgramData && env.USERDOMAIN ? success : timeout;
-  });
-  assert.deepEqual(result, ['ProgramData', 'USERDOMAIN']);
-  assert(scopes.has('ProgramData') && scopes.has('USERDOMAIN'));
-  assert(![...scopes].some(label => label.includes('PSModulePath')));
-});
-
-test('the comparison rejects missing evidence and allows the unchanged baseline if it passes', () => {
-  assert.deepEqual(compareSchedulerEnvironment({}, {}, () => success), []);
-  assert.throws(() => compareSchedulerEnvironment({}, {}, () => ({ ok: false })),
-    /did not reproduce the scheduler inspection timeout/);
-  assert.throws(() => compareSchedulerEnvironment({}, {}, () => timeout),
-    /did not restore scheduler inspection/);
+test('the scheduler probe requires complete inspections with ample timing margin', () => {
+  const inspect = (...phase) => phase.map(result => 'baseline-trace scheduler-inspect ' + result);
+  assert(fastSchedulerInspections(inspect('start 0', 'ok 293', 'start 0', 'ok 312'), 2));
+  assert(!fastSchedulerInspections(inspect('start 0', 'ok 293'), 2));
+  assert(!fastSchedulerInspections(inspect('start 0', 'ok 14594')));
+  assert(!fastSchedulerInspections(inspect('start 0', 'timeout 15037')));
+  assert(!fastSchedulerInspections(inspect('start 0', 'ok 293', 'start 0')));
 });
 
 test('the probe preload blocks native task launch and permits only the public catalog read', () => {

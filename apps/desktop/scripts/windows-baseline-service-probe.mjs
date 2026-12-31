@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { desktopProcessEnv, windowsSchedulerKeys } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
+import { promisify } from 'node:util';
+import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
 
 const launchBlocked = 'Baseline probe stopped before the Windows task launch';
 const feedUrl = 'https://api.lucidity.my/computer-releases/catalogs/internal.json';
@@ -100,6 +101,15 @@ export function safeProbeTrace(stderr) {
     /^baseline-trace (scheduler-(inspect|register|change|launch|command)|windows-identity|catalog-get) (start|ok|blocked|timeout|spawn-failed|output-limit|other-exit|http-error|network-error) \d{1,8}$/.test(line));
 }
 
+export function fastSchedulerInspections(trace, minimum = 1) {
+  const prefix = 'baseline-trace scheduler-inspect ';
+  const inspections = trace.filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length));
+  const completed = inspections.filter(result => !result.startsWith('start '));
+  // Keep a substantial margin below the native 15-second timeout.
+  return completed.length >= minimum && inspections.length === completed.length * 2 &&
+    completed.every(result => /^ok \d+$/.test(result) && Number(result.slice(3)) <= 5000);
+}
+
 function schedulerControl(node, scope, env) {
   const module = new URL('../../daemon/dist/updates/windowsBootstrapService.js', import.meta.url).href;
   const program = `
@@ -119,49 +129,7 @@ function schedulerControl(node, scope, env) {
   const outcome = result.error?.code === 'ETIMEDOUT' ? 'control-timeout' : result.error ? 'control-spawn-failed'
     : result.status === 0 ? 'control-ok' : 'control-exit';
   console.log(`${scope} ${outcome}`);
-  return {
-    ok: outcome === 'control-ok' && trace.some(line => line.startsWith('baseline-trace scheduler-inspect ok ')),
-    inspectionTimedOut: trace.some(line => line.startsWith('baseline-trace scheduler-inspect timeout ')),
-  };
-}
-
-const windowsCandidates = ['windir', 'SystemDrive', 'ProgramData', 'USERNAME', 'USERDOMAIN'];
-
-export function compareSchedulerEnvironment(source, base, inspect) {
-  const results = new Map();
-  function check(keys) {
-    const label = keys.join('+') || 'baseline';
-    if (!results.has(label)) {
-      const additions = Object.fromEntries(keys.map(key => [key, source[key]]));
-      results.set(label, inspect(label, { ...base, ...additions }));
-    }
-    return results.get(label);
-  }
-
-  const baseline = check([]);
-  if (baseline.ok) return [];
-  assert(baseline.inspectionTimedOut, 'Baseline did not reproduce the scheduler inspection timeout');
-  if (source.windir !== undefined) {
-    const lower = check(['windir']);
-    const upper = check(['WINDIR']);
-    if (lower.ok || upper.ok) return [lower.ok ? 'windir' : 'WINDIR'];
-  }
-
-  let keys = windowsCandidates.filter(key => source[key] !== undefined);
-  if (!check(keys).ok && source.PSModulePath !== undefined) keys = [...keys, 'PSModulePath'];
-  assert(check(keys).ok, 'Reviewed Windows environment keys did not restore scheduler inspection');
-  // Remove one key at a time and reuse results. Each successful removal shortens
-  // the set. Check the remaining keys again after each change.
-  for (let i = 0; i < keys.length;) {
-    const remaining = keys.filter((_, index) => index !== i);
-    if (check(remaining).ok) {
-      keys = remaining;
-      i = 0;
-    } else {
-      i++;
-    }
-  }
-  return keys;
+  return outcome === 'control-ok' && fastSchedulerInspections(trace);
 }
 
 function classify(message) {
@@ -195,32 +163,28 @@ async function run() {
     manifest.apiUrl === 'https://api.lucidity.build' && manifest.bootstrap.feedUrl === feedUrl);
   console.log('published-manifest-read');
 
-  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
-  const powershell = join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  const scheduler = join(systemRoot, 'System32/schtasks.exe');
-  const sid = execFileSync(powershell,
-    ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
-    { encoding: 'utf8', windowsHide: true, timeout: 10_000 }).trim();
-  const task = `Lucidity-Updater-${sid}`;
-  await assertWindowsTaskAbsent(powershell, task);
-
   const apiUrl = 'http://127.0.0.1:1';
   const env = { ...desktopProcessEnv(), USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
+  const powershell = join(env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const scheduler = join(env.SystemRoot, 'System32/schtasks.exe');
+  const execute = promisify(execFile);
+  const inspectTask = async (command, args) => (await execute(command, args,
+    { env, timeout: 15_000, maxBuffer: 16_384, windowsHide: true })).stdout;
+
   const base = { ...env };
-  for (const key of windowsSchedulerKeys) delete base[key];
-  let comparisonFailed = false;
-  try {
-    const keys = compareSchedulerEnvironment(process.env, base,
-      (label, env) => schedulerControl(process.execPath, `runner-control ${label}`, env));
-    console.log(`scheduler-environment-selected ${keys.join('+') || 'baseline'}`);
-    assert(keys.every(key => windowsSchedulerKeys.includes(key)), 'The comparison needed a key outside the launcher allowlist');
-  } catch {
-    comparisonFailed = true;
-    console.log('scheduler-environment-unresolved');
-  }
+  delete base.PSModulePath;
+  schedulerControl(process.execPath, 'runner-control baseline', base);
+  const runnerControlPassed = schedulerControl(process.execPath, 'runner-control system-modules', env);
+  const sid = execFileSync(powershell,
+    ['-NoProfile', '-NonInteractive', '-Command', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
+    { env, encoding: 'utf8', windowsHide: true, timeout: 10_000 }).trim();
+  const task = `Lucidity-Updater-${sid}`;
+  await assertWindowsTaskAbsent(powershell, task, inspectTask);
+
   await mkdir(directory);
   let publishedNode;
   let bundledControlPassed = false;
+  let publishedInspectionPassed = false;
   let childExit;
   let stderr = '';
   const setup = new DesktopDaemonSetup({ payload, retained: join(directory, 'desktop-bootstrap'), managed,
@@ -248,7 +212,7 @@ async function run() {
       catch (error) { result = classify(error?.message); }
       console.log(result ?? 'unexpected-start-response');
       assert.equal(result, 'task-launch-boundary-reached');
-      const registered = await windowsTaskState(powershell, task, join(managed, 'windows-updater.xml'));
+      const registered = await windowsTaskState(powershell, task, join(managed, 'windows-updater.xml'), inspectTask);
       assert(registered.registered && registered.matches && !registered.running);
       console.log('native-task-registered-and-idle');
     });
@@ -257,13 +221,15 @@ async function run() {
     throw error;
   } finally {
     await childExit;
-    for (const line of safeProbeTrace(stderr)) console.log(`published-cli ${line}`);
-    const registered = await windowsTaskState(powershell, task, join(managed, 'windows-updater.xml'));
+    const trace = safeProbeTrace(stderr);
+    for (const line of trace) console.log(`published-cli ${line}`);
+    publishedInspectionPassed = fastSchedulerInspections(trace, 2);
+    const registered = await windowsTaskState(powershell, task, join(managed, 'windows-updater.xml'), inspectTask);
     if (registered.registered) {
       assert(registered.matches && !registered.running, 'Refusing to remove a foreign or running task');
-      execFileSync(scheduler, ['/Delete', '/TN', task, '/F'], { windowsHide: true, timeout: 10_000 });
+      execFileSync(scheduler, ['/Delete', '/TN', task, '/F'], { env, windowsHide: true, timeout: 10_000 });
     }
-    await assertWindowsTaskAbsent(powershell, task);
+    await assertWindowsTaskAbsent(powershell, task, inspectTask);
     try {
       // The pinned executable lives in the retained setup directory.
       if (publishedNode) bundledControlPassed = schedulerControl(publishedNode, 'published-node-control launcher', env).ok;
@@ -272,8 +238,8 @@ async function run() {
       console.log('native-task-and-profile-clean');
     }
   }
-  assert(!comparisonFailed, 'Scheduler comparison failed');
-  assert(bundledControlPassed, 'The launcher environment did not pass the bundled Node control');
+  assert(runnerControlPassed && publishedInspectionPassed && bundledControlPassed,
+    'System module path did not pass fast scheduler inspection throughout the probe');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
