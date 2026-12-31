@@ -9,7 +9,10 @@ const mode = process.argv[2];
 const cleanup = [];
 let stage = 'host and inputs';
 try {
-  assert(process.platform === 'darwin' && process.arch === 'arm64' && env.RUNNER_ENVIRONMENT === 'github-hosted');
+  const architecture = env.REHEARSAL_ARCH;
+  assert(process.platform === 'darwin' && env.RUNNER_OS === 'macOS' && env.RUNNER_ENVIRONMENT === 'github-hosted');
+  assert((architecture === 'arm64' && env.RUNNER_ARCH === 'ARM64') || (architecture === 'x64' && env.RUNNER_ARCH === 'X64'));
+  assert.equal(process.arch, architecture);
   assert(env.GITHUB_REPOSITORY === 'opencore-x/lucidity' &&
     env.GITHUB_WORKFLOW_REF === 'opencore-x/lucidity/.github/workflows/desktop-mac-rehearsal.yml@' + env.GITHUB_REF);
   if (mode === 'pair') {
@@ -21,7 +24,7 @@ try {
   delete env.CLERK_TICKET;
   const bundle = join(env.RUNNER_TEMP, 'baseline/Lucidity Build.app/Contents');
   const manifest = JSON.parse(await readFile(join(bundle, 'Resources/daemon-setup/manifest.json'), 'utf8'));
-  assert(manifest.platform === 'darwin-arm64' && manifest.bootstrap.release.version === '0.19.0');
+  assert(manifest.platform === `darwin-${architecture}` && manifest.bootstrap.release.version === '0.19.0');
   const root = await mkdtemp(join(env.RUNNER_TEMP, 'profiles-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   stage = 'Desktop launch';

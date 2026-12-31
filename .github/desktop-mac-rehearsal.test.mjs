@@ -19,6 +19,9 @@ test('ordinary launch has no ticket and only a reviewed dev dispatch can request
   assert.match(pair, /github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/dev' && github.sha == inputs.revision/);
   assert.match(pair, /environment: desktop-mac-rehearsal/);
   assert.deepEqual([...pair.matchAll(/secrets\.(\w+)/g)].map(m => m[1]), ['DESKTOP_REHEARSAL_TICKET']);
+  assert.match(launch, /architecture: arm64\s+runner: macos-26\s+- architecture: x64\s+runner: macos-26-intel/);
+  assert.match(pair, /inputs\.architecture == 'arm64' \|\| inputs\.architecture == 'x64'/);
+  assert.match(pair, /runs-on: \$\{\{ inputs\.architecture == 'x64' && 'macos-26-intel' \|\| 'macos-26' \}\}/);
 });
 
 test('short-lived ticket and two independent account identifiers are required', () => {
