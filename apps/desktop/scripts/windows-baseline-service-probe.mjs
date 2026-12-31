@@ -5,6 +5,7 @@ import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
 
 const launchBlocked = 'Baseline probe stopped before the Windows task launch';
 const feedUrl = 'https://api.lucidity.my/computer-releases/catalogs/internal.json';
@@ -113,10 +114,54 @@ function schedulerControl(node, scope, env) {
   const result = spawnSync(node, ['--import', baselinePreload(), '--input-type=module', '-e', program], {
     env, encoding: 'utf8', timeout: 32_000, windowsHide: true,
   });
-  for (const line of safeProbeTrace(result.stderr ?? '')) console.log(`${scope} ${line}`);
+  const trace = safeProbeTrace(result.stderr ?? '');
+  for (const line of trace) console.log(`${scope} ${line}`);
   const outcome = result.error?.code === 'ETIMEDOUT' ? 'control-timeout' : result.error ? 'control-spawn-failed'
     : result.status === 0 ? 'control-ok' : 'control-exit';
   console.log(`${scope} ${outcome}`);
+  return {
+    ok: outcome === 'control-ok' && trace.some(line => line.startsWith('baseline-trace scheduler-inspect ok ')),
+    inspectionTimedOut: trace.some(line => line.startsWith('baseline-trace scheduler-inspect timeout ')),
+  };
+}
+
+const windowsCandidates = ['windir', 'SystemDrive', 'ProgramData', 'USERNAME', 'USERDOMAIN'];
+
+export function compareSchedulerEnvironment(source, base, inspect) {
+  const results = new Map();
+  function check(keys) {
+    const label = keys.join('+') || 'baseline';
+    if (!results.has(label)) {
+      const additions = Object.fromEntries(keys.map(key => [key, source[key]]));
+      results.set(label, inspect(label, { ...base, ...additions }));
+    }
+    return results.get(label);
+  }
+
+  const baseline = check([]);
+  if (baseline.ok) return [];
+  assert(baseline.inspectionTimedOut, 'Baseline did not reproduce the scheduler inspection timeout');
+  if (source.windir !== undefined) {
+    const lower = check(['windir']);
+    const upper = check(['WINDIR']);
+    if (lower.ok || upper.ok) return [lower.ok ? 'windir' : 'WINDIR'];
+  }
+
+  let keys = windowsCandidates.filter(key => source[key] !== undefined);
+  if (!check(keys).ok && source.PSModulePath !== undefined) keys = [...keys, 'PSModulePath'];
+  assert(check(keys).ok, 'Reviewed Windows environment keys did not restore scheduler inspection');
+  // Remove one key at a time and reuse results. Each successful removal shortens
+  // the set. Check the remaining keys again after each change.
+  for (let i = 0; i < keys.length;) {
+    const remaining = keys.filter((_, index) => index !== i);
+    if (check(remaining).ok) {
+      keys = remaining;
+      i = 0;
+    } else {
+      i++;
+    }
+  }
+  return keys;
 }
 
 function classify(message) {
@@ -158,13 +203,21 @@ async function run() {
     { encoding: 'utf8', windowsHide: true, timeout: 10_000 }).trim();
   const task = `Lucidity-Updater-${sid}`;
   await assertWindowsTaskAbsent(powershell, task);
-  await mkdir(directory);
 
   const apiUrl = 'http://127.0.0.1:1';
-  const keys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
-    'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
-  const inherited = Object.fromEntries(keys.filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
-  const env = { ...inherited, USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
+  const base = { ...desktopProcessEnv(), USERPROFILE: home, LUCIDITY_API_URL: apiUrl };
+  let keys = [];
+  let comparisonFailed = false;
+  try {
+    keys = compareSchedulerEnvironment(process.env, base,
+      (label, env) => schedulerControl(process.execPath, `runner-control ${label}`, env));
+    console.log(`scheduler-environment-selected ${keys.join('+') || 'baseline'}`);
+  } catch {
+    comparisonFailed = true;
+    console.log('scheduler-environment-unresolved');
+  }
+  const env = { ...base, ...Object.fromEntries(keys.map(key => [key, process.env[key]])) };
+  await mkdir(directory);
   let publishedNode;
   let childExit;
   let stderr = '';
@@ -209,11 +262,12 @@ async function run() {
       execFileSync(scheduler, ['/Delete', '/TN', task, '/F'], { windowsHide: true, timeout: 10_000 });
     }
     await assertWindowsTaskAbsent(powershell, task);
-    schedulerControl(process.execPath, 'runner-control', env);
-    if (publishedNode) schedulerControl(publishedNode, 'published-node-control', env);
     await rm(directory, { recursive: true, force: true });
     console.log('native-task-and-profile-clean');
   }
+  assert(!comparisonFailed, 'Scheduler comparison failed');
+  assert(publishedNode && schedulerControl(publishedNode, 'published-node-control selected', env).ok,
+    'The selected environment did not pass the bundled Node control');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

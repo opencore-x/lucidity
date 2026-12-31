@@ -14,7 +14,9 @@ The [next Windows run](https://github.com/opencore-x/lucidity/actions/runs/53007
 
 The published Tester probe checks the pinned installer and uses its bundled CLI, public catalog, and the hosted runner’s user and paths. It prepares the runtime and inspects the native task after registration. The isolated probe blocks the task launch and permits only an unauthenticated read of the public catalog. `task-launch-boundary-reached` therefore verifies the startup path through registration. Native launch with the signed-in profile and daemon readiness still need protected acceptance.
 
-Compare the probe’s fixed `baseline-trace` phase, outcome, and elapsed milliseconds with the scheduler controls using the runner and bundled Node executables. The controls use the same allowlisted environment and canonical home as the packaged CLI. The synthetic startup control on the same runner uses its own disposable home and checks actual task execution and restoration.
+In the [pinned Tester probe](https://github.com/opencore-x/lucidity/actions/runs/53018777870/job/164166503563), catalog reads and identity lookup succeeded. The first Task Scheduler inspection timed out at 15,027 ms before registration. Runner and bundled Node reproduced the timeout using the same restricted environment and canonical home. The [ordinary Windows fixture](https://github.com/opencore-x/lucidity/actions/runs/53018778011/job/164166503957) reached supervisor launch and restored the scheduler slot under the default runner environment.
+
+Use the probe’s fixed phase, outcome and elapsed time to compare a restricted baseline with targeted Windows OS keys on the same runner. The probe gives the smallest set it verified to the pinned CLI, checks task registration and stops before task launch. It removes its task and profile before checking the bundled Node control. Use genuine signed-in acceptance to verify pairing and the workbench.
 
 ### A Node-only job fails to locate pnpm before its first script runs
 

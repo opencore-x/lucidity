@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/desktop-windows-baseline-probe.yml
       - apps/desktop/scripts/windows-baseline-service-probe*.mjs
+      - scripts/desktop-release/rehearsal/desktop-process-env.mjs
       - scripts/desktop-release/rehearsal/install-windows.ps1
 
 permissions:
@@ -15,7 +16,7 @@ jobs:
   probe:
     if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
@@ -28,19 +29,9 @@ jobs:
       - run: node --test apps/desktop/scripts/windows-baseline-service-probe.test.mjs
       - run: pnpm install --filter @lucidity/desktop... --frozen-lockfile
       - run: pnpm --filter '@lucidity/desktop^...' build
-      - name: Check the synthetic startup control on this Windows runner
-        id: synthetic-start
-        continue-on-error: true
-        env:
-          LUCIDITY_WINDOWS_START_FIXTURE: '1'
-          LUCIDITY_WINDOWS_CLEAN_CONTROL: '1'
-        run: pnpm --filter @lucidity/daemon exec node --import tsx --test --test-name-pattern 'native Windows starts background setup' src/updates/bootstrap.integration.ts
       - name: Install the pinned Windows Tester
         env:
           REHEARSAL_TARGET: win32-x64
         run: ./scripts/desktop-release/rehearsal/install-windows.ps1
-      - name: Probe the published setup CLI up to native task launch
+      - name: Compare scheduler environments and probe the pinned setup CLI
         run: pnpm --filter @lucidity/desktop exec node --import tsx scripts/windows-baseline-service-probe.mjs
-      - name: Require the synthetic startup control
-        if: ${{ always() && steps.synthetic-start.outcome == 'failure' }}
-        run: exit 1

@@ -1,7 +1,53 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { baselinePreload, safeProbeTrace } from './windows-baseline-service-probe.mjs';
+import { desktopProcessEnv } from '../../../scripts/desktop-release/rehearsal/desktop-process-env.mjs';
+import { baselinePreload, compareSchedulerEnvironment, safeProbeTrace } from './windows-baseline-service-probe.mjs';
+
+test('the shared launcher passes only its explicit environment keys', () => {
+  const base = desktopProcessEnv({ HOME: 'test-home', SystemRoot: 'test-windows', TEMP: 'test-temp',
+    WINDIR: 'test-windows', GITHUB_TOKEN: 'fixture' });
+  assert.deepEqual(base, { HOME: 'test-home', SystemRoot: 'test-windows', TEMP: 'test-temp' });
+});
+
+const timeout = { ok: false, inspectionTimedOut: true };
+const success = { ok: true, inspectionTimedOut: false };
+
+test('the comparison proves a single Windows key and checks both spellings', () => {
+  const source = { windir: 'fixture', WINDIR: 'fixture', SystemDrive: 'fixture', GITHUB_TOKEN: 'fixture' };
+  const seen = [];
+  const result = compareSchedulerEnvironment(source, {}, (label, env) => {
+    seen.push(label);
+    assert.deepEqual(Object.keys(env), label === 'baseline' ? [] : [label]);
+    return label === 'WINDIR' ? success : timeout;
+  });
+  assert.deepEqual(result, ['WINDIR']);
+  assert.deepEqual(seen, ['baseline', 'windir', 'WINDIR']);
+});
+
+test('the comparison removes unnecessary OS keys and checks the remaining set', () => {
+  const source = { SystemDrive: 'fixture', ProgramData: 'fixture', USERNAME: 'fixture',
+    USERDOMAIN: 'fixture', PSModulePath: 'fixture', GITHUB_TOKEN: 'fixture' };
+  const scopes = new Set();
+  const result = compareSchedulerEnvironment(source, { TEMP: 'fixture' }, (label, env) => {
+    assert(!scopes.has(label));
+    scopes.add(label);
+    assert.equal(env.TEMP, 'fixture');
+    assert(!('GITHUB_TOKEN' in env));
+    return env.ProgramData && env.USERDOMAIN ? success : timeout;
+  });
+  assert.deepEqual(result, ['ProgramData', 'USERDOMAIN']);
+  assert(scopes.has('ProgramData') && scopes.has('USERDOMAIN'));
+  assert(![...scopes].some(label => label.includes('PSModulePath')));
+});
+
+test('the comparison rejects missing evidence and allows the unchanged baseline if it passes', () => {
+  assert.deepEqual(compareSchedulerEnvironment({}, {}, () => success), []);
+  assert.throws(() => compareSchedulerEnvironment({}, {}, () => ({ ok: false })),
+    /did not reproduce the scheduler inspection timeout/);
+  assert.throws(() => compareSchedulerEnvironment({}, {}, () => timeout),
+    /did not restore scheduler inspection/);
+});
 
 test('the probe preload blocks native task launch and permits only the public catalog read', () => {
   const stub = `globalThis.fetch = async () => new Response('catalog-fixture');`;
