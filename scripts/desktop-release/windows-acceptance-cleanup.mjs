@@ -6,11 +6,9 @@ import { win32 as path } from 'node:path';
 import { windowsTesterProduct } from '../../apps/desktop/scripts/installer-config.mjs';
 import { installWindows } from './install-windows.mjs';
 import { fileDigest } from './runtime-artifacts.mjs';
+import { parseWindowsRegistryInventory, registryInspection, registryPhases, testerKey }
+  from './windows-acceptance-registry.mjs';
 
-// electron-builder 26.18.0 derives these NSIS keys from the two app IDs.
-const tester = '672c4d75-c14f-5fad-841b-2676ea5f1800';
-const stable = '38c2a03a-a9fd-5d42-a6ca-6265d5659d4d';
-const ids = [tester, stable];
 const versionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const localSid = /^S-1-5-21-(?:\d+-){3}\d+$/;
 const same = (left, right) => typeof left === 'string' && left.toLowerCase() === right.toLowerCase();
@@ -38,7 +36,7 @@ export function assertTesterRegistration(rows, paths, version) {
   assert.match(version, versionPattern);
   const installs = rows.filter(row => row.kind === 'install');
   const uninstalls = rows.filter(row => row.kind === 'uninstall');
-  assert(installs.length > 0 && uninstalls.length > 0 && rows.every(row => row.user === true && row.app === tester &&
+  assert(installs.length > 0 && uninstalls.length > 0 && rows.every(row => row.user === true && row.app === testerKey &&
     (row.kind === 'install' || row.kind === 'uninstall')), 'Expected only the per-user Tester registrations');
   for (const install of installs) {
     assert(same(install.location, paths.app) && install.shortcut === windowsTesterProduct && !install.menu,
@@ -144,12 +142,24 @@ function boundedPowerShell(script) {
   return args;
 }
 
+const scopeInputPhase = 'cleanup input decoding';
+
 export function windowsAcceptanceScopeArgs(script, input) {
   // The payload carries scoped paths and process markers. Keep it as data and
   // leave room for the executable and flags in the Windows command line.
-  const data = Buffer.from(JSON.stringify(input), 'utf8').toString('base64');
+  const names = new Set();
+  const entries = Object.entries(input).map(([name, value]) => {
+    assert(/^[a-z][a-z0-9]*$/i.test(name) && typeof value === 'string' && !names.has(name.toLowerCase()),
+      'Invalid Windows acceptance input field');
+    names.add(name.toLowerCase());
+    const data = Buffer.from(value, 'utf8').toString('base64');
+    return `  ${name} = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}'))`;
+  });
   return boundedPowerShell(`$ErrorActionPreference = 'Stop'
-$scope = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}')) | ConvertFrom-Json
+[Console]::WriteLine('${scopeInputPhase}')
+$scope = @{
+${entries.join('\n')}
+}
 ${script}`);
 }
 
@@ -203,20 +213,21 @@ function powershellAt(binary, env, report) {
     assert(same(executable, binary), 'Expected the system Windows PowerShell executable');
     report(operation);
     const child = execFile(binary, args, { env, windowsHide: true, maxBuffer: 16_384, timeout }, (error, stdout) => {
-      const trace = phases.length === 0 ? [] : stdout.split(/\r?\n/).filter(phase => phases.includes(phase));
+      const lines = stdout.split(/\r?\n/);
+      const trace = phases.length === 0 ? [] : lines.filter(phase => phases.includes(phase));
       for (const phase of trace) report(phase);
       if (error) {
         const phase = trace.length ? ' at ' + trace.at(-1) : '';
         reject(new Error(`Windows acceptance ${operation} ${error.killed ? 'timed out' : 'failed'}${phase}`));
       } else if (trace.length !== phases.length || trace.some((phase, index) => phase !== phases[index])) {
-        reject(new Error(`Windows acceptance ${operation} did not verify its ACL phases`));
-      } else resolve(stdout.trim());
+        reject(new Error(`Windows acceptance ${operation} did not complete its checkpoints`));
+      } else resolve(lines.filter(line => !phases.includes(line)).join('\n').trim());
     });
     child.stdin.on('error', () => {});
     child.stdin.end(input);
   });
-  const command = (operation, script, input, timeout) =>
-    run(operation, binary, windowsAcceptanceScopeArgs(script, input), undefined, timeout);
+  const command = (operation, script, input, timeout, phases = []) =>
+    run(operation, binary, windowsAcceptanceScopeArgs(script, input), undefined, timeout, [scopeInputPhase, ...phases]);
   const login = () => {
     report('login identity (direct)');
     try {
@@ -231,39 +242,6 @@ function powershellAt(binary, env, report) {
     run('private scratch setup', binary, windowsAcceptanceScratchArgs(root, sid), undefined, 15_000, scratchPhases);
   return { command, run, login, secureScratch };
 }
-
-const registrations = String.raw`
-$rows = @()
-function Value([string]$name) {
-  return $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-}
-$keys = @(
-  @{ kind = 'install'; path = 'Software\' },
-  @{ kind = 'uninstall'; path = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' }
-)
-foreach ($hive in @('CurrentUser', 'LocalMachine')) {
-  foreach ($view in @('Registry64', 'Registry32')) {
-    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
-    try {
-      foreach ($app in $scope.apps) {
-        foreach ($spec in $keys) {
-          $key = $base.OpenSubKey($spec.path + $app)
-          if ($null -eq $key) { continue }
-          try {
-            $rows += @{
-              app = $app; kind = $spec.kind; user = ($hive -eq 'CurrentUser')
-              location = Value 'InstallLocation'; shortcut = Value 'ShortcutName'; menu = Value 'MenuDirectory'
-              name = Value 'DisplayName'; version = Value 'DisplayVersion'
-              command = Value 'UninstallString'; quiet = Value 'QuietUninstallString'
-            }
-          } finally { $key.Dispose() }
-        }
-      }
-    } finally { $base.Dispose() }
-  }
-}
-ConvertTo-Json -InputObject @($rows) -Compress
-`;
 
 async function existing(path) {
   try { return await lstat(path); }
@@ -332,20 +310,21 @@ foreach ($service in (Get-CimInstance Win32_Service -OperationTimeoutSec 10)) {
 }
 `, { root: paths.root, daemon, launcher }, 25_000);
   };
-  const registry = async () => {
-    const rows = JSON.parse(await command('installer registration inspection', registrations, { apps: ids }));
-    assert(Array.isArray(rows), 'Invalid Windows installer inventory');
-    return rows;
-  };
+  const registry = async () => parseWindowsRegistryInventory(
+    await command('installer registration inspection', registryInspection, {}, undefined, registryPhases));
   const assertShortcuts = (target = '') => command('Tester shortcut inspection', String.raw`
-$shell = New-Object -ComObject WScript.Shell
+$shell = $null
 foreach ($folder in @('Desktop', 'Programs')) {
   $parent = [Environment]::GetFolderPath($folder)
   if (-not $parent) { throw 'Missing per-user shortcut location' }
-  $link = Join-Path $parent $scope.name
-  try { $item = Get-Item -LiteralPath $link -Force } catch [System.Management.Automation.ItemNotFoundException] { continue }
-  if ($scope.target -eq '' -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-      $shell.CreateShortcut($link).TargetPath -ine $scope.target) { throw 'Unexpected Tester shortcut' }
+  $link = [IO.Path]::Combine($parent, $scope.name)
+  try { $attributes = [IO.File]::GetAttributes($link) }
+  catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
+  if ($scope.target -eq '' -or ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint))) {
+    throw 'Unexpected Tester shortcut'
+  }
+  if ($null -eq $shell) { $shell = [Activator]::CreateInstance([type]::GetTypeFromProgID('WScript.Shell', $true)) }
+  if ($shell.CreateShortcut($link).TargetPath -ine $scope.target) { throw 'Unexpected Tester shortcut' }
 }
 `, { name: windowsTesterProduct + '.lnk', target });
   async function installerDigest() {

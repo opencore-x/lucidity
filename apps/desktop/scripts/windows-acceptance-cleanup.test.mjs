@@ -6,12 +6,15 @@ import { windowsTesterProduct } from './installer-config.mjs';
 import { assertTesterRegistration, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
   windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, withWindowsAcceptanceCleanup }
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
+import { parseWindowsRegistryInventory, registryInspection, registryPhases }
+  from '../../../scripts/desktop-release/windows-acceptance-registry.mjs';
 
 const temp = 'D:\\Runner scratch';
 const home = 'C:\\Users\\Runner';
 const root = temp + '\\windows-acceptance-fixture';
 const paths = windowsAcceptancePaths(temp, home, root);
 const tester = '672c4d75-c14f-5fad-841b-2676ea5f1800';
+const stable = '38c2a03a-a9fd-5d42-a6ca-6265d5659d4d';
 const version = '0.8.0';
 const input = { directory: temp, installer: { name: 'tester.exe', size: 1, sha512: 'fixture' } };
 const registry = version => {
@@ -98,14 +101,70 @@ test('PowerShell resolves only the canonical system modules and omits inherited 
 });
 
 test('scoped PowerShell arguments round-trip structured input without reading stdin', () => {
-  const input = { root: "D:\\É O'Brien & scratch\\windows-acceptance-fixture", values: ["'; throw 'injected", ''] };
+  const input = { root: "D:\\É O'Brien & scratch\\windows-acceptance-fixture", target: "'; throw 'injected", launcher: '' };
   const args = windowsAcceptanceScopeArgs('Write-Output $scope.root', input);
   assert.deepEqual(args.slice(0, -1), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
   const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
-  assert.doesNotMatch(script, /Console|ReadToEnd|injected/);
-  const payload = script.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/)?.[1];
-  assert.deepEqual(JSON.parse(Buffer.from(payload, 'base64').toString('utf8')), input);
+  assert.doesNotMatch(script, /ReadToEnd|ConvertFrom-Json|injected/);
+  const fields = [...script.matchAll(/(\w+) = \[Text.Encoding\]::UTF8.GetString\(\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]*)'\)\)/g)];
+  assert.deepEqual(Object.fromEntries(fields.map(([, name, data]) => [name, Buffer.from(data, 'base64').toString('utf8')])), input);
+  assert.throws(() => windowsAcceptanceScopeArgs('', { root: 'valid', Root: 'duplicate' }), /input field/);
+  assert.throws(() => windowsAcceptanceScopeArgs('', { 'root;fire': 'invalid' }), /input field/);
   assert.throws(() => windowsAcceptanceScopeArgs('', { root: 'a'.repeat(10_000) }), /exceeds its input limit/);
+});
+
+const registrySlots = ['CurrentUser', 'LocalMachine'].flatMap(hive =>
+  ['Registry64', 'Registry32'].flatMap(view =>
+    [tester, stable].flatMap(app => ['install', 'uninstall'].map(kind => `slot|${hive}|${view}|${app}|${kind}`))));
+const absentRegistry = () => registrySlots.map(slot => slot + '|absent');
+const registryRow = (index, values) =>
+  registrySlots[index] + '|present|' + values.map(value => value === null ? '-' : Buffer.from(value).toString('base64')).join('|');
+
+test('registry inspection preserves both hives and views and exact UTF-8 values', () => {
+  assert.doesNotMatch(registryInspection, /ConvertFrom-Json|ConvertTo-Json|New-Object/);
+  assert.deepEqual(registryPhases, [
+    'registry read CurrentUser Registry64', 'registry read CurrentUser Registry32',
+    'registry read LocalMachine Registry64', 'registry read LocalMachine Registry32', 'registry output',
+  ]);
+  assert.deepEqual(parseWindowsRegistryInventory(absentRegistry().join('\r\n')), []);
+  const rows = absentRegistry();
+  const installed = "D:\\É O'Brien | テスター\\🚀";
+  const display = '\uFEFFName with a pipe | and\r\na newline';
+  rows[0] = registryRow(0, [installed, display, null]);
+  rows[4] = registryRow(4, [installed, display, '']);
+  rows[15] = registryRow(15, [display, version, 'uninstall value', 'quiet value']);
+  const current = { kind: 'install', app: tester, user: true, location: installed, shortcut: display };
+  assert.deepEqual(parseWindowsRegistryInventory(rows.join('\r\n')), [
+    { ...current, menu: null },
+    { ...current, menu: '' },
+    { kind: 'uninstall', app: stable, user: false, name: display, version, command: 'uninstall value', quiet: 'quiet value' },
+  ]);
+  const owned = absentRegistry();
+  const command = `"${paths.uninstaller}" /currentuser`;
+  owned[0] = registryRow(0, [paths.app, windowsTesterProduct, null]);
+  owned[1] = registryRow(1, [windowsTesterProduct, version, command, command + ' /S']);
+  assertTesterRegistration(parseWindowsRegistryInventory(owned.join('\n')), paths, version);
+  owned[8] = registryRow(8, [paths.app, windowsTesterProduct, null]);
+  assert.throws(() => assertTesterRegistration(parseWindowsRegistryInventory(owned.join('\n')), paths, version),
+    /only the per-user Tester registrations/);
+});
+
+test('registry inspection refuses missing, duplicate, foreign or malformed slot output', () => {
+  assert.throws(() => parseWindowsRegistryInventory(absentRegistry().slice(0, -1).join('\n')), /Invalid Windows installer inventory/);
+  for (const replacement of [
+    registrySlots[1] + '|absent',
+    registrySlots[0].replace(tester, 'foreign') + '|absent',
+    registrySlots[0] + '|absent|extra',
+    registrySlots[0] + '|present|only-one',
+    registrySlots[0] + '|present|eA|eA==|-',
+    registrySlots[0] + '|present|/w==|eA==|-',
+    registryRow(0, [null, windowsTesterProduct, null]),
+    registryRow(0, ['a'.repeat(4097), windowsTesterProduct, null]),
+  ]) {
+    const rows = absentRegistry();
+    rows[0] = replacement;
+    assert.throws(() => parseWindowsRegistryInventory(rows.join('\n')), /Invalid Windows installer inventory/);
+  }
 });
 
 test('scratch setup uses literal data, direct ACL construction and fixed checkpoints', () => {
