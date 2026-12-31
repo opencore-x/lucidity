@@ -9,6 +9,8 @@ import { runTitle } from '../scripts/daemon-archives/verify.mjs';
 import { distributionWorkflow, extendCatalog, locateInputs, readCatalogs, readPlan, requireDistributionRun,
   requireOwnerApproval, verifyPublicEvidence, verifyWindowsEvidence, waitForCatalogOrigin } from '../scripts/desktop-release/hosted-distribution.mjs';
 import { repository } from '../scripts/prerelease/verify.mjs';
+import { activationReceipt, nativeAcceptanceWorkflow, requireNativeAcceptanceWorkflow,
+  verifyPostCatalogAcceptance } from '../scripts/desktop-release/native-acceptance.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), version: '0.8.0', daemon: '0.20.0' };
 const repo = { id: 7, full_name: repository };
@@ -34,7 +36,7 @@ const digest = 'sha256:' + hash;
 const plan = {
   signingRun: 401, windowsRun: 402, prereleaseRun: 400, archiveVerificationRun: 403,
   keysSha256: hash, previousSha256: hash, compatibility, macNotes: 'Mac release', windowsNotes: 'Unsigned Windows tester',
-  nativeAcceptance: { macDigest: digest, windowsDigest: digest, evidence: 'https://github.com/opencore-x/lucidity/actions/runs/404' },
+  installerDigests: { mac: digest, windows: digest },
 };
 
 test('the workflow keeps credentials and write access behind separate main-only approvals', async () => {
@@ -43,10 +45,12 @@ test('the workflow keeps credentials and write access behind separate main-only 
   assert.match(yaml, /^    if: .*github\.ref == 'refs\/heads\/main' && github\.sha == inputs\.commit$/m);
   const [preflight, catalog, publish] = yaml.split('\njobs:\n')[1].split(/\n(?=  [a-z]+:\n)/);
   assert.doesNotMatch(preflight, /environment:|secrets\.|contents: write/);
-  assert.match(catalog, /needs: preflight\n    environment: desktop-catalog/);
+  assert.match(catalog, /needs: preflight\n    if: inputs.phase == 'catalog'\n    environment: desktop-catalog/);
   assert.match(catalog, /secrets\.DESKTOP_CATALOG_SIGNING_KEY/);
+  assert.match(catalog, /desktop-catalog-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
   assert.doesNotMatch(catalog, /contents: write/);
-  assert.match(publish, /needs: \[preflight, catalog\]\n    environment: desktop-publication/);
+  assert.match(publish, /needs: preflight\n    if: inputs.phase == 'publish'\n    environment: desktop-publication/);
+  assert.match(publish, /CHECKED_EVIDENCE_SHA256: \$\{\{ needs.preflight.outputs.evidence_sha256 \}\}/);
   assert.match(publish, /contents: write/);
   assert.doesNotMatch(publish, /secrets\./);
   for (const job of [preflight, catalog, publish]) {
@@ -57,7 +61,8 @@ test('the workflow keeps credentials and write access behind separate main-only 
 
 test('release input pins reviewed bytes and exact main workflow identity', () => {
   assert.deepEqual(readPlan(JSON.stringify(plan)), plan);
-  assert.throws(() => readPlan(JSON.stringify({ ...plan, nativeAcceptance: { ...plan.nativeAcceptance, macDigest: '' } })));
+  assert.throws(() => readPlan(JSON.stringify({ ...plan, installerDigests: { ...plan.installerDigests, mac: '' } })));
+  assert.throws(() => readPlan(JSON.stringify({ ...plan, nativeAcceptance: { evidence: 'https://lucidity.build/task/test' } })));
   const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_OS: 'Linux',
     GITHUB_REPOSITORY: repository, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
     GITHUB_SHA: source.commit, RELEASE_COMMIT: source.commit, GITHUB_WORKFLOW_SHA: source.commit,
@@ -106,6 +111,92 @@ function workflowRun(id, path, head = source.commit) {
     run_attempt: 2, status: 'completed', conclusion: 'success', repository: repo, head_repository: repo };
 }
 
+function postCatalogFixture() {
+  const catalogRunId = 420, acceptanceRunId = 421;
+  const activation = { ...workflowRun(catalogRunId, distributionWorkflow), run_attempt: 1 };
+  const acceptance = workflowRun(acceptanceRunId, nativeAcceptanceWorkflow);
+  const catalogSha256 = 'c'.repeat(64);
+  const artifacts = { mac: { digest }, windows: { digest: 'sha256:' + 'b'.repeat(64) }, runtime: { digest } };
+  const catalogJob = { name: 'Sign and activate the internal catalog', run_attempt: 1, status: 'completed',
+    conclusion: 'success', labels: ['ubuntu-latest'], runner_group_name: 'GitHub Actions',
+    started_at: '2026-01-25T00:00:00Z', completed_at: '2026-01-25T00:10:00Z' };
+  const nativeClients = clients.map((client, i) => ({ ...client, arch: i === 0 ? 'arm64' : 'x64',
+    daemonSetupSha256: hash, files: [{ path: i === 2 ? 'installer.exe' : 'installer.dmg', sha512: 'installer-checksum' }] }));
+  const jobs = nativeClients.map((client, i) => ({ ...catalogJob, id: 500 + i,
+    name: `Native acceptance (${client.platform}-${client.arch})`, run_attempt: 2,
+    started_at: '2026-01-25T00:11:00Z', completed_at: '2026-01-25T00:31:00Z',
+    labels: [i === 2 ? 'windows-latest' : 'macos-26'] }));
+  const artifact = (id, name, run) => ({ id, name, expired: false, digest, size_in_bytes: 1048,
+    workflow_run: { id: run.id, head_branch: 'main', head_sha: source.commit, repository_id: repo.id, head_repository_id: repo.id } });
+  const catalogArtifact = artifact(110, 'desktop-catalog-420-1', activation);
+  const nativeArtifacts = nativeClients.map((client, i) =>
+    artifact(111 + i, `desktop-native-acceptance-421-2-${client.platform}-${client.arch}`, acceptance));
+  const records = new Map([[catalogArtifact.id, activationReceipt({ source, plan, artifacts, run: 420, catalogSha256 })]]);
+  for (const [i, client] of nativeClients.entries()) {
+    records.set(nativeArtifacts[i].id, {
+      schema: 1, source: structuredClone(source), catalogRun: 420, catalogSha256, run: 421, attempt: 2,
+      job: jobs[i].id, target: client.platform + '-' + client.arch, platform: i === 2 ? 'win32' : 'darwin',
+      arch: client.arch, installer: structuredClone(client.files[0]),
+      installerZipDigest: i === 2 ? artifacts.windows.digest : artifacts.mac.digest,
+      releaseId: client.releaseId, installedDaemonSeal: client.daemonSetupSha256,
+      checks: { freshPairedSetup: true, inPlaceUpgrade: true, profileRetained: true, daemonDataRetained: true },
+    });
+  }
+  const routes = {
+    [`contents/${nativeAcceptanceWorkflow}?ref=${source.commit}`]: { type: 'file', sha: source.tree },
+    'actions/runs/420': activation, 'actions/runs/421': acceptance,
+    'actions/runs/420/attempts/1/jobs?per_page=100': { jobs: [catalogJob] },
+    'actions/runs/421/attempts/2/jobs?per_page=100': { jobs },
+    'actions/runs/420/artifacts?per_page=100': { artifacts: [catalogArtifact] },
+    'actions/runs/421/artifacts?per_page=100': { artifacts: nativeArtifacts },
+    ...Object.fromEntries(nativeArtifacts.map(({ id }) => [`actions/artifacts/${id}`, { created_at: '2026-01-25T00:30:00Z' }])),
+  };
+  return { records, routes, jobs, nativeArtifacts, input: {
+    get: key => routes[key],
+    readProof: ({ id }, file) => {
+      assert.equal(file, id === catalogArtifact.id ? 'catalog.json' : 'acceptance.json');
+      return records.get(id);
+    },
+    verifyCatalogApproval: id => assert.equal(id, 420),
+    source, plan, artifacts, clients: nativeClients, catalogRunId, acceptanceRunId, catalogSha256,
+  } };
+}
+
+test('publication accepts three distinct native proofs after the exact approved catalog activation', async () => {
+  const { input, nativeArtifacts, routes } = postCatalogFixture();
+  const proof = await verifyPostCatalogAcceptance(input);
+  assert.equal(proof.catalog.id, 110);
+  assert.deepEqual(proof.native.map(item => item.id), nativeArtifacts.map(item => item.id));
+  delete routes[`contents/${nativeAcceptanceWorkflow}?ref=${source.commit}`];
+  assert.throws(() => requireNativeAcceptanceWorkflow(input.get, source), /no usable hosted/);
+});
+
+test('publication rejects missing, stale or mismatched native and catalog proof', async () => {
+  for (const [change, failure] of [
+    [f => { f.input.acceptanceRunId = ''; }, /ID/],
+    [f => { f.input.verifyCatalogApproval = () => { throw Error('missing owner approval'); }; }, /owner approval/],
+    [f => { f.input.catalogSha256 = 'b'.repeat(64); }, /Catalog receipt does not match/],
+    [f => { f.records.get(110).planSha256 = hash; }, /Catalog receipt does not match/],
+    [f => { f.routes['actions/runs/421'].head_sha = source.tree; }, /exact main/],
+    [f => { f.routes['actions/runs/421'].path = distributionWorkflow; }, /exact main/],
+    [f => { f.jobs[0].started_at = '2026-01-25T00:09:00Z'; }, /job chronology/],
+    [f => { f.jobs[1].runner_group_name = 'Custom'; }, /Invalid hosted job/],
+    [f => { f.jobs[2].conclusion = 'skipped'; }, /Invalid hosted job/],
+    [f => { f.nativeArtifacts[0].expired = true; }, /Artifact belongs/],
+    [f => { f.routes['actions/artifacts/111'].created_at = '2026-01-25T00:09:00Z'; }, /outside its hosted job/],
+    [f => { f.records.delete(111); }, /does not match macos-arm64/],
+    [f => { f.records.get(111).catalogSha256 = hash; }, /does not match macos-arm64/],
+    [f => { f.records.get(112).installer.sha512 = hash; }, /does not match macos-x64/],
+    [f => { f.records.get(113).installerZipDigest = digest; }, /does not match windows-x64/],
+    [f => { f.records.get(113).attempt = 1; }, /does not match windows-x64/],
+    [f => { f.records.get(113).checks.profileRetained = false; }, /does not match windows-x64/],
+  ]) {
+    const fixture = postCatalogFixture();
+    change(fixture);
+    await assert.rejects(verifyPostCatalogAcceptance(fixture.input), failure);
+  }
+});
+
 test('installer handoffs require exact completed attempts and the reviewed ZIPs', () => {
   const signing = workflowRun(401, '.github/workflows/desktop-hosted-signing.yml');
   const windows = workflowRun(402, '.github/workflows/desktop-windows-tester.yml');
@@ -135,7 +226,7 @@ test('installer handoffs require exact completed attempts and the reviewed ZIPs'
   assert.throws(() => locateInputs(get, source, plan), /Invalid artifact ZIP size/);
   runtime.size_in_bytes = artifacts.runtime.size;
   app.digest = 'sha256:' + 'b'.repeat(64);
-  assert.throws(() => locateInputs(get, source, plan), /reviewed native acceptance/);
+  assert.throws(() => locateInputs(get, source, plan), /reviewed installer digest/);
   windows.status = 'in_progress';
   assert.throws(() => locateInputs(get, source, plan), /successful/);
 });
