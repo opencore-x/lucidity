@@ -146,13 +146,13 @@ function installerEntries(entries) {
   return entries;
 }
 
-async function withArtifact(root, label, artifact, entries, inspect) {
+export async function withArtifact(root, label, artifact, entries, inspect) {
   const zip = join(root, label + '.zip');
   try { return await inspect(await openArtifact(artifact, zip, entries)); }
   finally { await rm(zip, { force: true }); }
 }
 
-async function installers({ root, source, artifacts, windows, plan }) {
+export async function installers({ root, source, artifacts, windows, plan }) {
   const { candidate, smallFile } = await import('./candidate.mjs');
   const { verifyHandoff } = await import('./publish.mjs');
   const dir = join(root, windows ? 'windows' : 'mac');
