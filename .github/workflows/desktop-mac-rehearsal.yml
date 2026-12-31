@@ -1,4 +1,4 @@
-name: Desktop macOS rehearsal
+name: Desktop native baseline rehearsal
 
 on:
   pull_request:
@@ -13,12 +13,12 @@ on:
         description: Reviewed dev commit (full SHA)
         required: true
         type: string
-      architecture:
-        description: Architecture of the published macOS installer
+      target:
+        description: Published installer to rehearse
         required: true
         type: choice
-        options: [arm64, x64]
-        default: arm64
+        options: [darwin-arm64, darwin-x64, win32-x64]
+        default: darwin-arm64
 
 permissions:
   contents: read
@@ -31,12 +31,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - architecture: arm64
+          - target: darwin-arm64
             runner: macos-26
-          - architecture: x64
+          - target: darwin-x64
             runner: macos-26-intel
+          - target: win32-x64
+            runner: windows-latest
     env:
-      REHEARSAL_ARCH: ${{ matrix.architecture }}
+      REHEARSAL_TARGET: ${{ matrix.target }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
@@ -48,13 +50,16 @@ jobs:
           package-manager-cache: false
       - run: node --test .github/desktop-mac-rehearsal.test.mjs
       - run: bash scripts/desktop-release/rehearsal/install.sh
-      - run: node scripts/desktop-release/rehearsal/mac.mjs launch
+        if: runner.os == 'macOS'
+      - run: ./scripts/desktop-release/rehearsal/install-windows.ps1
+        if: runner.os == 'Windows'
+      - run: node scripts/desktop-release/rehearsal/desktop.mjs launch
 
   pair:
-    if: github.event.repository.private == false && github.repository == 'opencore-x/lucidity' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && github.sha == inputs.revision && (inputs.architecture == 'arm64' || inputs.architecture == 'x64')
-    runs-on: ${{ inputs.architecture == 'x64' && 'macos-26-intel' || 'macos-26' }}
+    if: github.event.repository.private == false && github.repository == 'opencore-x/lucidity' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && github.sha == inputs.revision && (inputs.target == 'darwin-arm64' || inputs.target == 'darwin-x64' || inputs.target == 'win32-x64')
+    runs-on: ${{ inputs.target == 'win32-x64' && 'windows-latest' || inputs.target == 'darwin-x64' && 'macos-26-intel' || 'macos-26' }}
     env:
-      REHEARSAL_ARCH: ${{ inputs.architecture }}
+      REHEARSAL_TARGET: ${{ inputs.target }}
     timeout-minutes: 15
     environment: desktop-mac-rehearsal
     concurrency: desktop-mac-rehearsal
@@ -67,7 +72,10 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: bash scripts/desktop-release/rehearsal/install.sh
-      - run: node scripts/desktop-release/rehearsal/mac.mjs pair
+        if: runner.os == 'macOS'
+      - run: ./scripts/desktop-release/rehearsal/install-windows.ps1
+        if: runner.os == 'Windows'
+      - run: node scripts/desktop-release/rehearsal/desktop.mjs pair
         env:
           CLERK_TICKET: ${{ secrets.DESKTOP_REHEARSAL_TICKET }}
           EXPECTED_CLERK_USER: ${{ vars.DESKTOP_REHEARSAL_CLERK_USER }}
