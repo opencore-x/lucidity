@@ -74,7 +74,9 @@ export function requireDistributionRun(source, env) {
 }
 
 export function requireOwnerApproval(get, run, environment, owner) {
-  assert(audiences.includes(environment) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''), 'Set the release owner and protected environments');
+  const native = /^desktop-native-(?:readiness|fresh|upgrade)-macos-(?:arm64|x64)$/.test(environment);
+  assert((audiences.includes(environment) || native) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''),
+    'Set the release owner and protected environments');
   const policy = get(`environments/${environment}`);
   const reviewers = policy.protection_rules?.find(rule => rule.type === 'required_reviewers')?.reviewers;
   const reviewer = reviewers?.[0];
