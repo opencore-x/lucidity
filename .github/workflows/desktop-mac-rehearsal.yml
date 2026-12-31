@@ -29,6 +29,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
+          package-manager-cache: false
       - run: node --test .github/desktop-mac-rehearsal.test.mjs
       - run: bash scripts/desktop-release/rehearsal/install.sh
       - run: node scripts/desktop-release/rehearsal/mac.mjs launch
@@ -46,6 +47,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
+          package-manager-cache: false
       - run: bash scripts/desktop-release/rehearsal/install.sh
       - run: node scripts/desktop-release/rehearsal/mac.mjs pair
         env:
