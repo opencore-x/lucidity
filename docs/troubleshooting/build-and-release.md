@@ -8,6 +8,10 @@ Use the [hosted release workflow](../development-workflow.md) and the component 
 
 In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.
 
+### The Desktop baseline rehearsal times out while setup is still running
+
+The [Intel rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52987263613/job/164060748307) reported `computer-missing`, `preparing`, and `running` at its three-minute deadline. That deadline starts when Desktop opens local setup. It includes archive extraction, the installer's up-to-five-minute handoff, and Desktop's own registration wait. The rehearsal now gives the combined operation ten minutes within the 15-minute job. Verify managed daemon registration and account cleanup on the next protected run.
+
 ### Brand PNGs can differ slightly when regenerated on macOS and Linux.
 
 The first
