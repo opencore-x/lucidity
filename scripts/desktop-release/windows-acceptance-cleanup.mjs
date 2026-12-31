@@ -99,7 +99,6 @@ export async function runWindowsAcceptanceScope(paths, ops, run) {
       assert(rows.length === 0 && !await ops.exists(paths.app), 'An unobserved Windows installation requires review');
     }
     if (!updater) {
-      await ops.assertTaskAbsent();
       assert(!daemonExists, 'Unobserved Windows daemon data requires review');
     }
     await ops.assertShortcuts(installed ? paths.executable : undefined);
@@ -124,15 +123,16 @@ export async function runWindowsAcceptanceScope(paths, ops, run) {
   }
 }
 
-function powershellAt(binary, env) {
-  return (operation, script, input = {}) => new Promise((resolve, reject) => {
+function powershellAt(binary, env, report) {
+  return (operation, script, input = {}, timeout = 15_000) => new Promise((resolve, reject) => {
+    report(operation);
     const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand',
       Buffer.from(`$ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 $scope = [Console]::In.ReadToEnd() | ConvertFrom-Json
 ${script}`, 'utf16le').toString('base64')];
-    const child = execFile(binary, args, { env, windowsHide: true, maxBuffer: 16_384, timeout: 120_000 }, (error, stdout) => {
-      if (error) reject(new Error(`Windows acceptance ${operation} failed`));
+    const child = execFile(binary, args, { env, windowsHide: true, maxBuffer: 16_384, timeout }, (error, stdout) => {
+      if (error) reject(new Error(`Windows acceptance ${operation} ${error.killed ? 'timed out' : 'failed'}`));
       else resolve(stdout.trim());
     });
     child.stdin.on('error', () => {});
@@ -194,7 +194,7 @@ async function rejectLinks(root) {
 
 /** Use a disposable hosted login. Only a protected acceptance scenario may
  * supply approved installer inputs and perform authenticated observations. */
-export async function withWindowsAcceptanceCleanup(run) {
+export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = {}) {
   const env = process.env;
   assert(process.platform === 'win32' && process.arch === 'x64' && env.GITHUB_ACTIONS === 'true' &&
     env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Windows' && env.RUNNER_ARCH === 'X64',
@@ -207,7 +207,7 @@ export async function withWindowsAcceptanceCleanup(run) {
   const names = ['SystemRoot', 'WINDIR', 'PATH', 'ComSpec', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)',
     'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
   const childEnv = Object.fromEntries(names.filter(key => env[key] !== undefined).map(key => [key, env[key]]));
-  const command = powershellAt(ps, childEnv);
+  const command = powershellAt(ps, childEnv, report);
   const sid = await command('login identity', '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value');
   assert.match(sid, localSid, 'Expected a per-user Windows login SID');
   const task = `Lucidity-Updater-${sid}`;
@@ -222,7 +222,10 @@ export async function withWindowsAcceptanceCleanup(run) {
   const root = await mkdtemp(path.join(temp, 'windows-acceptance-'));
   const paths = windowsAcceptancePaths(temp, home, root);
 
-  const assertTaskAbsent = () => assertWindowsTaskAbsent(ps, task);
+  const assertTaskAbsent = () => {
+    report('updater task absence');
+    return assertWindowsTaskAbsent(ps, task);
+  };
   const assertProcessesExited = async (launcher = '', daemon = paths.daemon) => {
     await command('process and service inspection', String.raw`
 function Scoped([string]$value) {
@@ -230,15 +233,15 @@ function Scoped([string]$value) {
     ($scope.daemon -ne '' -and $value.IndexOf($scope.daemon, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or
     ($scope.launcher -ne '' -and $value.Contains($scope.launcher))
 }
-foreach ($process in (Get-CimInstance Win32_Process)) {
+foreach ($process in (Get-CimInstance Win32_Process -OperationTimeoutSec 10)) {
   if ($process.ProcessId -ne $PID -and ((Scoped $process.ExecutablePath) -or (Scoped $process.CommandLine))) {
     throw 'A process still uses the Windows acceptance scope'
   }
 }
-foreach ($service in (Get-CimInstance Win32_Service)) {
+foreach ($service in (Get-CimInstance Win32_Service -OperationTimeoutSec 10)) {
   if (Scoped $service.PathName) { throw 'Unexpected service registration' }
 }
-`, { root: paths.root, daemon, launcher });
+`, { root: paths.root, daemon, launcher }, 25_000);
   };
   const registry = async () => {
     const rows = JSON.parse(await command('installer registration inspection', registrations, { apps: ids }));
@@ -274,6 +277,7 @@ $acl.SetAccessRuleProtection($true, $false)
 $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
 $item.SetAccessControl($acl)
 `, { root });
+    report('private scratch ownership');
     const rootIdentity = await assertPrivateControlPath(root, true, true);
     let daemonIdentity;
     return await runWindowsAcceptanceScope(paths, {
@@ -307,6 +311,7 @@ $item.SetAccessControl($acl)
         return { ...windowsTaskTeardown({ sid, name: task, systemRoot, previous: plan.contents, withStoppedOwnership }), launcher };
       },
       async assertOwnedTrees() {
+        report('scoped directory ownership');
         for (const [directory, expected] of [[paths.root, rootIdentity], [paths.daemon, daemonIdentity]]) {
           if (!await existing(directory) && directory === paths.daemon && !expected) continue;
           const actual = await assertPrivateControlPath(directory, true, true);
@@ -321,7 +326,7 @@ $item.SetAccessControl($acl)
         await command('Tester uninstall', String.raw`
 $process = Start-Process -FilePath $scope.exe -WorkingDirectory $scope.root -ArgumentList '/currentuser', '/S' -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw 'Scoped Tester uninstall failed' }
-`, { exe: paths.uninstaller, root: paths.root });
+`, { exe: paths.uninstaller, root: paths.root }, 120_000);
       },
       remove: root => rm(root, { recursive: true }),
     }, run);

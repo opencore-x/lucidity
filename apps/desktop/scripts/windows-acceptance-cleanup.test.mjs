@@ -156,14 +156,14 @@ const hostedWindows = process.platform === 'win32' && process.arch === 'x64' &&
 
 test('hosted Windows inspects the real clean login and removes a private fixture profile', {
   skip: !hostedWindows, timeout: 120_000,
-}, async () => {
+}, async t => {
   let profile;
   const value = await withWindowsAcceptanceCleanup(async scope => {
     profile = scope.profile;
     await mkdir(profile);
     await writeFile(join(profile, 'fixture.txt'), 'disposable profile');
     return 'fixture';
-  });
+  }, { report: stage => t.diagnostic(stage) });
   assert.equal(value, 'fixture');
   await assert.rejects(lstat(profile), { code: 'ENOENT' });
 });
