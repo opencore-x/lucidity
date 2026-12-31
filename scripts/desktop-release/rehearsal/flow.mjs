@@ -94,7 +94,9 @@ export function approve(user, code, url) {
   return true;
 }
 
-export async function run(app, browser, identity, stage, { report = () => {}, registrationTimeoutMs = 180_000 } = {}) {
+// Measured from the setup click, this also covers archive extraction and the
+// installer's five-minute handoff before Desktop starts its registration wait.
+export async function run(app, browser, identity, stage, { report = () => {}, registrationTimeoutMs = 600_000 } = {}) {
   const request = (method, input) => app.evaluate((method, input) =>
     window.lucidityCode.request(method, input), method, input);
   const connection = () => request('connection');
