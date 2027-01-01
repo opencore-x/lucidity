@@ -61,20 +61,25 @@ node scripts/desktop-release/windows-baseline-source.mjs "$RELEASE_COMMIT" \
   4eca2e1634280c301a7db74407aba82b6f3c95ae
 ```
 
-The check binds the baseline commit and tree, matches the Desktop and daemon
-versions, and compares the Windows NSIS identity and profile selection with the
-0.8.0 release. Review the existing exact Prerelease receipt separately. The
-source branch is a build input. Current managed-input and Windows staging jobs
-require the build source to equal approved main. A hosted staging change must
-keep that policy for current releases and bind both the approved workflow
-commit and this pinned historical build source in the baseline evidence.
+After the workflow reaches approved `main`, run
+[Desktop Windows baseline staging](../.github/workflows/desktop-windows-baseline.yml)
+there with the exact Desktop Prerelease run ID and the reviewed catalog public
+key-map SHA-256. Use a fresh dispatch after failure. Only the first attempt can
+stage this build. Standard Windows x64 jobs bind both the approved workflow
+commit and tree and the pinned historical build commit and tree. They use a
+Windows-only daemon declaration. The existing Windows Tester workflow still
+requires its build source and signing run to match approved main.
 
-Stage the pinned daemon inputs and Windows x64 NSIS installer on standard
-GitHub-hosted runners. Keep the run and attempt, immutable artifact ID and ZIP
-digest, EXE byte count and digest, exact daemon declaration, and installed setup
-manifest seal together. Verify the installed product version, payload and
-signed-out launch before recording the staging receipt. The fixed runtime needs
-its own immutable archives and separate signed predecessor catalog approval.
+Review the successful build and verification jobs together. The
+`desktop-windows-baseline-<run>-1` ZIP contains the exact EXE, managed source
+archive, Windows runtime archive and build record. The separate
+`desktop-windows-baseline-evidence-<run>-1` artifact contains `receipt.json`
+with the ZIP ID and digest, EXE byte count and digests, exact daemon declaration,
+and the observed manifest and archive SHA-256 from the installed setup. The
+verification job checks the installed product version and signed-out launch.
+The PR rehearsal uses an ephemeral public key and uploads no staging receipts.
+The fixed runtime needs separate immutable archive publication and signed
+predecessor catalog approval.
 Pin the resulting Windows installer in the readiness and upgrade jobs after
 its staging receipt is reviewed. The readiness job proves paired startup and
 teardown. The upgrade job keeps the install directory, profile and daemon data
