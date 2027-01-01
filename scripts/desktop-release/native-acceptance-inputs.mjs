@@ -34,7 +34,7 @@ export async function verifyAcceptanceInstaller({ assets, checked }, target) {
   return { path, installer, client };
 }
 
-export async function verifyInstalledDaemon({ resources, target, expectedSeal, release, keys }) {
+export async function verifyInstalledDaemon({ resources, target, expectedSeal, archiveSha256, release, keys }) {
   assert(Object.hasOwn(targets, target), 'Unknown native acceptance target');
   assert(isAbsolute(resources), 'Use the installed app resource directory');
   assert.match(expectedSeal, /^[a-f0-9]{64}$/, 'Missing reviewed daemon setup seal');
@@ -42,7 +42,9 @@ export async function verifyInstalledDaemon({ resources, target, expectedSeal, r
   const setup = new DesktopDaemonSetup({ payload: join(resources, 'daemon-setup'), retained: '', managed: '',
     target: targets[target], apiUrl: 'https://api.lucidity.build',
     view: () => ({ auth: 'signed-out', connected: false, presence: null }) });
-  const { manifest, id } = await setup.verifyPayload('archive');
+  const seal = archiveSha256 === undefined ? undefined : { manifestSha256: expectedSeal, archiveSha256 };
+  if (seal) assert.match(seal.archiveSha256, /^[a-f0-9]{64}$/);
+  const { manifest, id } = await setup.verifyPayload('archive', seal);
   assert.equal(id, expectedSeal, 'Installed daemon setup seal differs from the staged receipt');
   assert.equal(manifest.bootstrap.channel, 'internal');
   assert.equal(manifest.bootstrap.feedUrl, feed);
