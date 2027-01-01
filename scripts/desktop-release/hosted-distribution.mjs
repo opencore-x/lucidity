@@ -262,7 +262,8 @@ export async function readCatalogs(get = fetch) {
       chunks.push(chunk);
     }
     assert.equal(response.headers.get('X-Lucidity-Catalog'), 'r2-v1', `Catalog route has not switched to R2 on ${origin}`);
-    assert.match(response.headers.get('Cache-Control') ?? '', /\bno-store\b/i, 'Catalog must bypass caching');
+    const directives = (response.headers.get('Cache-Control') ?? '').split(',');
+    assert(directives.some(directive => directive.trim().toLowerCase() === 'no-store'), 'Catalog must bypass caching');
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
   }));
   assert(feeds.every(raw => raw === feeds[0]), 'Public catalogs disagree with the R2 origin');
@@ -274,17 +275,35 @@ function historicCatalog(raw, keys, verify) {
   return verify(raw, { keys, channel: 'internal', now: Date.parse(payload.issuedAt) }).manifest;
 }
 
-export async function activateOrigin(expected, raw, env, checkRelease, send = fetch) {
+export async function activateOrigin(expected, raw, env, checkRelease, { verify, read = readCatalogs, send = fetch }) {
   const token = env.DESKTOP_CATALOG_WRITE_TOKEN;
   assert.match(token ?? '', /^[a-f0-9]{64}$/, 'Configure the protected catalog write token');
+  assert.equal(typeof verify, 'function', 'Require signed catalog validation');
+  const digest = sha256(raw);
+  assert.notEqual(expected, digest, 'Activation requires a new signed envelope');
+  const lostResponse = Symbol();
+  const inspect = 'Compare the Worker and both API hosts before requesting a new approval. Do not replay the POST.';
   checkRelease();
+  // Keep explicit HTTP responses distinct from a transport failure, including redirects.
   const response = await send(catalogOrigin + '/activate', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(30_000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
     body: JSON.stringify({ expected, raw }),
-  });
-  assert.equal(response.status, 200, 'Catalog activation unconfirmed. Compare the origin and both API hosts before retrying');
-  assert.equal(await response.text(), sha256(raw), 'Origin did not confirm the exact signed catalog');
+  }).catch(() => lostResponse);
+  if (response !== lostResponse) {
+    assert.equal(response.status, 200, `Catalog activation rejected (HTTP ${response.status}). ${inspect}`);
+    const confirmation = await response.text().catch(() => lostResponse);
+    if (confirmation !== lostResponse)
+      assert.equal(confirmation, digest, `Origin did not confirm the exact signed catalog. ${inspect}`);
+  }
+  try {
+    const live = await read();
+    assert.equal(live, raw, 'The exact signed catalog is not live on all three routes');
+    verify(live);
+    checkRelease();
+  } catch (error) {
+    throw new Error(`Catalog activation unconfirmed. ${error.message}. ${inspect}`, { cause: error });
+  }
 }
 
 async function main(mode, env) {
@@ -417,6 +436,7 @@ async function main(mode, env) {
       return;
     }
 
+    const verifySigned = value => verifyReleaseManifest(value, { keys, channel: 'internal' });
     let signed = raw;
     if (next.sequence !== current.sequence) {
       assert(env.DESKTOP_CATALOG_SIGNING_KEY && env.DESKTOP_CATALOG_KEY_ID, 'Configure the catalog signing identity');
@@ -425,10 +445,11 @@ async function main(mode, env) {
       await activateOrigin(plan.previousSha256, signed, env, () => {
         guard();
         requireOwnerApproval(api, env.GITHUB_RUN_ID, 'desktop-catalog', env.DESKTOP_RELEASE_OWNER);
-      });
+      }, { verify: verifySigned });
+    } else {
+      assert.equal(await readCatalogs(), signed, 'The signed envelope is not live on all three routes');
+      verifySigned(signed);
     }
-    assert.equal(await readCatalogs(), signed, 'The activated envelope is not live on both API hosts');
-    verifyReleaseManifest(signed, { keys, channel: 'internal' });
     const receipt = activationReceipt({ source, plan, artifacts, run: positiveId(env.GITHUB_RUN_ID), catalogSha256: sha256(signed) });
     await writeFile(join(env.RUNNER_TEMP, 'catalog.json'), JSON.stringify(receipt) + '\n', { flag: 'wx' });
     await appendFile(env.GITHUB_STEP_SUMMARY, `Verified live internal catalog sequence ${next.sequence} on both API hosts (SHA-256 ${sha256(signed)}).\n`);
