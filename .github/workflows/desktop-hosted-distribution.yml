@@ -21,8 +21,11 @@ on:
       catalog_run_id:
         description: Successful catalog activation run ID (publish only)
         type: string
-      native_acceptance_run_id:
-        description: Successful post-catalog hosted native acceptance run ID (publish only)
+      native_fresh_run_id:
+        description: Successful post-catalog native fresh run ID (publish only)
+        type: string
+      native_upgrade_run_id:
+        description: Successful post-catalog native upgrade run ID (publish only)
         type: string
 
 permissions:
@@ -38,7 +41,8 @@ env:
   RELEASE_COMMIT: ${{ inputs.commit }}
   RELEASE_PLAN: ${{ inputs.release }}
   CATALOG_RUN_ID: ${{ inputs.catalog_run_id }}
-  NATIVE_ACCEPTANCE_RUN_ID: ${{ inputs.native_acceptance_run_id }}
+  NATIVE_FRESH_RUN_ID: ${{ inputs.native_fresh_run_id }}
+  NATIVE_UPGRADE_RUN_ID: ${{ inputs.native_upgrade_run_id }}
   DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
   DESKTOP_RELEASE_OWNER: ${{ vars.DESKTOP_RELEASE_OWNER }}
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'

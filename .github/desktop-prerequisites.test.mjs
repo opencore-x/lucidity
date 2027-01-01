@@ -28,7 +28,7 @@ test('inspect all native environment policies and the current signed predecessor
     seen.add(path);
     return get(path);
   } });
-  assert.equal(seen.size, 22);
+  assert.equal(seen.size, 10);
   assert.deepEqual(result, { sequence: 6, sha256: sha256(raw) });
   for (const raw of [catalog({ distributionPaused: true }), catalog({ expiresAt: '2026-09-29' }),
     JSON.stringify({ ...JSON.parse(catalog()), signature: 'bad' })])
@@ -42,7 +42,7 @@ test('show every missing environment, wrong reviewer and unavailable feed in one
       if (path === 'environments/desktop-publication') return {};
       return get(path);
     } }), error => {
-    assert.equal(error.message.match(/desktop-native-/g).length, 9);
+    assert.equal(error.message.match(/desktop-native-/g).length, 3);
     assert.match(error.message, /desktop-publication.*sole reviewer/);
     assert.match(error.message, /catalog routes/);
     assert.doesNotMatch(error.message, /untrusted/);

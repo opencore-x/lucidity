@@ -11,8 +11,7 @@ import { nativeTargets } from './native-acceptance.mjs';
 export async function checkPrerequisites(env, { get = api, read = readCatalogs, now = Date.now() } = {}) {
   const issues = [];
   const environments = ['desktop-catalog', 'desktop-publication',
-    ...['readiness', 'fresh', 'upgrade'].flatMap(scenario =>
-      nativeTargets.map(([target]) => `desktop-native-${scenario}-${target}`))];
+    ...nativeTargets.map(([target]) => `desktop-native-${target}`)];
   const owner = env.DESKTOP_RELEASE_OWNER;
   if (!/^[a-zA-Z0-9-]+$/.test(owner ?? '')) issues.push('Configure DESKTOP_RELEASE_OWNER');
   else for (const name of environments) {
