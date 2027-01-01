@@ -43,7 +43,9 @@ This is a one-time, separately approved infrastructure change. Before promoting 
 4. Compare `https://catalog.lucidity.build/computer-releases/catalogs/internal.json` with both existing URLs. Install and validate [the Caddy fragment](../infra/daemon-updates/downloads.caddy) on both API hosts, then reload with operator approval. Bypass caches for these exact paths. Require HTTP 200 without redirects, `X-Lucidity-Catalog: r2-v1`, `Cache-Control: no-store`, and identical authenticated bytes at all three addresses. Verify private backup paths are inaccessible.
 5. Before the first write, a failed cutover can restore the saved route and previous writer after disabling Worker writes and verifying the original hash. After a write, freeze writes and recover using the latest verified bytes on every route. Restore the old serving path only with those bytes. Never serve an older sequence. A policy correction needs a separately approved higher signed sequence. The append-only endpoint cannot pause, retire or withdraw releases.
 
-If activation times out, compare all three responses before doing anything else. A lost response may follow a successful write. The Worker checks the expected SHA-256, saves a create-only backup, then conditionally replaces the live object using the ETag read with the predecessor. A racing update fails closed. The release job still verifies the published bytes. See [R2 conditional writes](https://developers.cloudflare.com/r2/reference/consistency/#conditional-writes).
+The Worker checks the expected SHA-256, saves a create-only backup, then conditionally replaces the live object using the predecessor ETag. A racing update fails closed. If the POST response or its body is lost in transit, the same approved job can finish after one bounded, read-only check of all three no-store routes. All bytes must match the exact signed envelope, its signature must verify, and main and the release approvals must still match. HTTP rejections and incorrect response digests stop the job. See [R2 conditional writes](https://developers.cloudflare.com/r2/reference/consistency/#conditional-writes).
+
+If confirmation fails or the job is terminated before recording its result, compare all three routes and the run evidence before requesting a new approval. Never replay the POST. A successful readback after job termination cannot recreate that job's receipt.
 
 `desktop-publication` uses the hosted job's repository token with
 `contents: write`. It does not need the origin, catalog signing, R2 or Apple
@@ -137,9 +139,12 @@ jq -n --arg commit "$MAIN_SHA" --arg release "$(jq -c . "$REVIEWED_PLAN")" \
 ```
 
 After approval the publisher rechecks the same evidence and active catalog.
-It verifies GitHub asset sizes and digests, marks the complete Mac draft
-Latest and switches the fixed Windows tester feed last. It then waits for
-`lucidity.build` to link to the expected two DMGs and tester EXE.
+It validates both channels and backs up the previous Windows feed before
+uploading. It verifies the Mac asset sizes and digests and confirms the Mac
+release is Latest before publishing Windows. It verifies the Windows assets
+and switches the fixed tester feed last. One bounded website check then waits
+for the same `lucidity.build` response to link to both exact DMGs and the
+exact tester EXE.
 
 If a job stops after a possible mutation, read back both catalogs, the Mac
 release and the Windows feed first. A new catalog dispatch requires new approval and
@@ -149,5 +154,8 @@ approval and the same successful proofs against the still-active catalog. Never 
 recovery. Use a new signed sequence for an approved pause or withdrawal.
 The Windows publisher tries to restore a verified previous feed if the switch
 leaves the feed missing. The workflow retains that backup as a seven-day
-Actions artifact. A website-link timeout after assets are published needs a
-separate link check as caches refresh.
+Actions artifact. If the website check times out after both GitHub channels
+are verified, confirm the Mac Latest tag and asset digests and read back the
+Windows tester feed and its target EXE. Then reload `https://lucidity.build/`
+and check all three exact links in the same page as caches refresh. This
+read-only follow-up needs no publication rerun.

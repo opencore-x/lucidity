@@ -8,7 +8,9 @@ Use the [hosted release workflow](../development-workflow.md) and the component 
 
 The [baseline job](https://github.com/opencore-x/lucidity/actions/runs/53126050322/job/164512452502) and [its retry](https://github.com/opencore-x/lucidity/actions/runs/53140805838/job/164558523498) both waited for temporary SSH access. The operator could not retrieve the fresh runner address from the logs API in time. A new runner gets a different address. Do not retry the same handoff or open SSH broadly.
 
-After the [Worker cutover](../desktop-hosted-distribution.md#internal-catalog-cutover), check for the R2 response marker and compare both API URLs and the Worker before requesting approval. If a write lost its response, compare signed bytes before retrying. The loopback test uses Caddy 2.6.2 with a fixture origin. Removing all upstream headers with `header_up -*` closed the connection on that version. The explicit credential header removal passed the same test.
+After the [Worker cutover](../desktop-hosted-distribution.md#internal-catalog-cutover), check for the R2 response marker and compare both API URLs and the Worker before requesting approval. A transport failure can occur after the Worker commits. Both activation jobs now read all three routes once and finish only if the signed bytes and current approvals match. The fixture covers response loss before headers and during body consumption, plus failed writes and inconsistent readback. If the job exits without confirmation, review the live bytes and job evidence before requesting a fresh approval.
+
+The loopback test uses Caddy 2.6.2 with a fixture origin. Removing all upstream headers with `header_up -*` closed the connection on that version. The explicit credential header removal passed the same test.
 
 ### The Windows baseline pairs a computer in the account but Desktop cannot verify it locally
 

@@ -1,14 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
-import { api, assertRelease, command, root } from '../prerelease/verify.mjs';
-import { candidate, checkCatalog, feed, identity, repo, smallFile, tester } from './candidate.mjs';
-import { requireDistributionRun, requireOwnerApproval } from './hosted-distribution.mjs';
+import { command } from '../prerelease/verify.mjs';
+import { feed, identity, repo, smallFile, tester } from './candidate.mjs';
 
 const matches = (asset, file) => asset?.state === 'uploaded' && asset.digest === file.digest && asset.size === file.size;
 const assetFor = (release, file) => release.assets.find(a => a.name === file.name);
@@ -50,23 +46,49 @@ async function upload(plan, file, ops, previous) {
   }
 }
 
-export async function publish(plan, ops) {
-  const windows = plan.tag === tester;
-  if (!ops.exists(plan.tag)) ops.create(plan);
-  const start = ops.view(plan.tag);
+function inspectStart(plan, ops, start) {
   inspect(start, plan);
-  if (!windows || start.isDraft) ops.verifyTarget(plan, start);
-  if (!windows && !start.isDraft) {
+  if (plan.tag !== tester || start.isDraft) ops.verifyTarget(plan, start);
+  if (plan.tag !== tester && !start.isDraft)
     assert.equal(ops.latest(), plan.tag, 'Already published Mac release is no longer Latest');
-    return;
-  }
+}
+
+async function previousWindowsFeed(plan, ops, release, metadata) {
+  const current = assetFor(release, metadata);
+  if (matches(current, metadata)) return;
+  if (release.isDraft) assert(!current || empty(current), 'Windows draft has different feed metadata');
+  else return ops.backup(current, plan.version);
+}
+
+async function prevalidate(plan, ops) {
+  await ops.guard();
+  const metadata = plan.files.find(file => file.name === feed);
+  if (plan.tag === tester) assert(metadata, 'Missing Windows feed');
+  if (!ops.exists(plan.tag)) return { exists: false };
+  const start = ops.view(plan.tag);
+  inspectStart(plan, ops, start);
+  const previous = plan.tag === tester ? await previousWindowsFeed(plan, ops, start, metadata) : undefined;
+  return { exists: true, isDraft: start.isDraft, previous };
+}
+
+export async function publish(plan, ops, prepared) {
+  const windows = plan.tag === tester;
+  const exists = ops.exists(plan.tag);
+  if (prepared) assert.equal(exists, prepared.exists, 'Desktop release appeared or disappeared after validation');
+  if (!exists) ops.create(plan);
+  const start = ops.view(plan.tag);
+  if (prepared?.exists) assert.equal(start.isDraft, prepared.isDraft, 'Desktop release visibility changed after validation');
+  inspectStart(plan, ops, start);
+  if (!windows && !start.isDraft) return;
   const metadata = plan.files.find(file => file.name === feed);
   if (windows) assert(metadata, 'Missing Windows feed');
   let previous;
-  if (windows && !matches(assetFor(start, metadata), metadata)) {
-    const current = assetFor(start, metadata);
-    if (start.isDraft) assert(!current || empty(current), 'Windows draft has different feed metadata');
-    else previous = await ops.backup(current, plan.version);
+  if (windows) {
+    if (!prepared || start.isDraft) previous = await previousWindowsFeed(plan, ops, start, metadata);
+    else if (!matches(assetFor(start, metadata), metadata)) {
+      previous = prepared.previous;
+      assert(previous && matches(assetFor(start, metadata), previous), 'Windows feed changed after validation');
+    }
   }
   for (const file of plan.files) if (file !== metadata) await upload(plan, file, ops);
   await ops.guard();
@@ -168,30 +190,62 @@ export function verifyReleaseVersion(plan, releases) {
   }
 }
 
-export function parseArgs(args) {
-  const [channel, folder, notesFile, keysFile, ...inputs] = args;
-  const apply = inputs.at(-1) === '--publish';
-  if (apply) inputs.pop();
-  const windows = channel === tester;
-  assert(['mac-only', tester].includes(channel) && inputs.length === (windows ? 1 : 2) && [folder, notesFile, keysFile, ...inputs].every(a => a && !a.startsWith('-')),
-    'Usage: node scripts/desktop-release/publish.mjs mac-only|windows-tester DIRECTORY NOTES PUBLIC_KEYS RECEIPT... [--publish]');
-  return { windows, folder, notesFile, keysFile, inputs, apply };
+function websiteUrls(mac, windows) {
+  assert.equal(mac.tag, 'desktop-v' + mac.version);
+  assert.equal(windows.tag, tester);
+  assert.equal(mac.version, windows.version, 'Desktop installer versions differ');
+  assert.equal(mac.commit, windows.commit, 'Desktop installer source commits differ');
+  const macFiles = mac.files.filter(file => file.name.endsWith('.dmg'));
+  const windowsFiles = windows.files.filter(file => file.name.endsWith('.exe'));
+  assert(macFiles.length === 2 && windowsFiles.length === 1, 'Expected two Mac DMGs and one Windows EXE');
+  const url = (tag, file) => `https://github.com/${repo}/releases/download/${tag}/${file.name}`;
+  const urls = [...macFiles.map(file => url(mac.tag, file)), url(windows.tag, windowsFiles[0])];
+  assert.equal(new Set(urls).size, 3, 'Expected three distinct installer URLs');
+  return urls;
 }
 
-export async function verifyWebsite(plan, get = fetch, wait = pause) {
-  const urls = plan.files.filter(f => /\.(exe|dmg)$/.test(f.name))
-    .map(f => `https://github.com/${repo}/releases/download/${plan.tag}/${f.name}`);
-  assert.equal(urls.length, plan.tag === tester ? 1 : 2);
+async function verifyWebsite(urls, get, wait) {
   for (let attempt = 0; attempt <= 11; attempt++) {
-    if (attempt) await wait(60000);
+    if (attempt) await wait(60_000);
     try {
-      const page = await get('https://lucidity.build/', { signal: AbortSignal.timeout(15000) });
+      const page = await get('https://lucidity.build/', { signal: AbortSignal.timeout(15_000) });
       if (!page.ok) continue;
       const html = await page.text();
-      if (urls.every(url => html.includes(url))) return;
+      const links = new Set([...html.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])(.*?)\1/gi)].map(match => match[2]));
+      if (urls.every(url => links.has(url))) return;
     } catch (error) { console.warn(error.message); }
   }
-  throw Error('GitHub publication succeeded. Website links still need verification.');
+  throw Error('Both GitHub channels were verified. Website links did not refresh together. Read back the Mac Latest release, Windows tester feed and lucidity.build without rerunning publication.');
+}
+
+export async function publishChannels(mac, windows, { get = fetch, wait = pause } = {}) {
+  const urls = websiteUrls(mac.plan, windows.plan);
+  const preparedMac = await prevalidate(mac.plan, mac.ops);
+  const preparedWindows = await prevalidate(windows.plan, windows.ops);
+  await mac.ops.guard();
+  await publish(mac.plan, mac.ops, preparedMac);
+  await windows.ops.guard();
+  await publish(windows.plan, windows.ops, preparedWindows);
+  console.log('Both GitHub channels verified. Checking all three website links together.');
+  await verifyWebsite(urls, get, wait);
+  console.log('Verified Desktop installer publication.');
+}
+
+export async function publishInstallers({ mac, windows, backupDir, guard }) {
+  assert(isAbsolute(backupDir), 'Use an absolute Windows feed backup directory');
+  await mkdir(backupDir, { mode: 0o700 });
+  function channel({ plan, notes }) {
+    const ops = github(notes, backupDir, async () => {
+      await guard();
+      verifyReleaseVersion(plan, plan.tag === tester ? [] : ops.releases());
+    });
+    return { plan, ops };
+  }
+  try { await publishChannels(channel(mac), channel(windows)); }
+  catch (error) {
+    console.error('Any previous Windows feed is retained for recovery in ' + backupDir);
+    throw error;
+  }
 }
 
 export function verifyHandoff(record, plan, source, runId) {
@@ -199,72 +253,4 @@ export function verifyHandoff(record, plan, source, runId) {
   assert(Number.isSafeInteger(runId) && runId > 0 && record.runId === runId, 'Wrong prerelease run');
   assert.deepEqual(record.source, source, 'Packaging source changed');
   assert.deepEqual([...record.releaseIds].sort(), plan.clients.map(c => c.releaseId).sort(), 'Wrong packaged installers');
-}
-
-async function run(args) {
-  const { windows, folder, notesFile, keysFile, inputs, apply } = parseArgs(args);
-  const commit = command('git', ['rev-parse', 'HEAD']);
-  const tree = command('git', ['rev-parse', 'HEAD^{tree}']);
-  const version = JSON.parse(await smallFile(join(root, 'apps/desktop/package.json'))).version;
-  const daemon = JSON.parse(await smallFile(join(root, 'npm/package.json'))).version;
-  const pinned = process.env.DESKTOP_EXPECTED_CATALOG_SHA256;
-  if (apply) {
-    requireDistributionRun({ commit }, process.env);
-    assert(process.env.GITHUB_JOB === 'publish' && process.env.RELEASE_PHASE === 'publish',
-      'Use the protected hosted distribution publication job');
-    assert.match(pinned ?? '', /^[a-f0-9]{64}$/, 'Pin the activated internal catalog SHA-256');
-  }
-  assert(notesFile.endsWith('.md'), 'Supply reviewed public release notes in Markdown');
-  const notes = await smallFile(notesFile);
-  assert(notes.trim() && !notes.includes('PRIVATE KEY---'), 'Invalid public release notes');
-  const plan = await candidate({ windows, version, commit, tree, directory: resolve(folder), receipts: inputs });
-  if (windows) assert(plan.files.some(f => f.name === 'Lucidity-Build-' + version + '-windows-x64.exe'),
-    'Website requires the Lucidity Build tester filename');
-  const keys = JSON.parse(await smallFile(keysFile));
-  const { verifyReleaseManifest } = await import('../../apps/daemon/dist/updates/releases.js');
-  async function guard() {
-    if (apply) requireOwnerApproval(api, process.env.GITHUB_RUN_ID, 'desktop-publication', process.env.DESKTOP_RELEASE_OWNER);
-    const approval = assertRelease('desktop');
-    assert.equal(approval.tree, tree);
-    const parents = command('git', ['show', '-s', '--format=%P', commit]).split(' ');
-    const record = JSON.parse(await smallFile(resolve(folder, '..', 'checked.json')));
-    verifyHandoff(record, plan, { commit, tree, parents, version, daemon }, approval.runId);
-    if (approval.pr === null) assert.equal(approval.commit, commit);
-    else assert.deepEqual(parents, [approval.base, approval.head]);
-    assert.equal(command('git', ['rev-parse', 'HEAD']), commit);
-    const feeds = await Promise.all(['build', 'my'].map(async domain => {
-      const url = 'https://api.lucidity.' + domain + '/computer-releases/catalogs/internal.json';
-      const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
-      assert.equal(response.status, 200);
-      return response.text();
-    }));
-    assert.equal(feeds[0], feeds[1], 'Public catalogs disagree');
-    if (pinned) assert.equal(createHash('sha256').update(feeds[0]).digest('hex'), pinned,
-      'Catalog changed after hosted activation');
-    const { manifest } = verifyReleaseManifest(feeds[0], { keys, channel: 'internal' });
-    checkCatalog(manifest, plan.clients, daemon);
-    verifyReleaseVersion(plan, windows ? [] : github(notes).releases());
-  }
-  await guard();
-  console.log(plan.tag, version, commit, plan.files.map(f => f.name));
-  if (!apply) return console.log('Checks passed. No files uploaded.');
-  const backup = windows && process.env.DESKTOP_WINDOWS_FEED_BACKUP;
-  if (backup) {
-    assert(isAbsolute(backup), 'Use an absolute Windows feed backup directory');
-    await mkdir(backup, { mode: 0o700 });
-  }
-  const scratch = backup || await mkdtemp(join(tmpdir(), 'lucidity-feed-'));
-  try { await publish(plan, github(notes, scratch, guard)); }
-  catch (error) {
-    console.error('Stopped. Retained any previous feed for recovery in ' + scratch);
-    throw error;
-  }
-  if (!backup) await rm(scratch, { recursive: true });
-  console.log('Verified GitHub release. Checking website links as caches refresh.');
-  await verifyWebsite(plan);
-  console.log('Verified publication of ' + plan.tag);
-}
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  run(process.argv.slice(2)).catch(error => { console.error(error.message); process.exitCode = 1; });
 }
