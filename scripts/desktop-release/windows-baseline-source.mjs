@@ -6,8 +6,8 @@ import { installerConfig } from '../../apps/desktop/scripts/installer-config.mjs
 import { command } from '../prerelease/verify.mjs';
 
 export const windowsBaseline = Object.freeze({
-  commit: '4eca2e1634280c301a7db74407aba82b6f3c95ae',
-  tree: 'cb54313082848a900783842bd48d6734b85b8c44',
+  commit: 'a7779c00f040cd1691e00ec7b97d1ac7f1c466a9',
+  tree: '801b259c12a30f47bdbac03facf0dc1fa259e4a5',
   version: '0.7.1',
   daemonVersion: '0.19.1',
 });

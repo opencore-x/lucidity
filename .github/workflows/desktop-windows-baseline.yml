@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  HISTORICAL_SHA: 4eca2e1634280c301a7db74407aba82b6f3c95ae
+  HISTORICAL_SHA: a7779c00f040cd1691e00ec7b97d1ac7f1c466a9
   BASELINE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
 
 jobs:
@@ -93,6 +93,10 @@ jobs:
         run: |
           pnpm install --frozen-lockfile --filter @lucidity/desktop...
           npm run pack:npm -- --managed
+      - name: Test the pinned legacy supervisor handover
+        if: github.event_name == 'pull_request'
+        working-directory: historical/apps/daemon
+        run: pnpm exec node --import tsx --test src/updates/windowsDesktopHandover.test.ts src/updates/handoverShutdown.test.ts src/updates/serviceLifetime.test.ts
       - name: Prepare and seal the Windows-only runtime
         working-directory: tooling/apps/desktop
         shell: bash
