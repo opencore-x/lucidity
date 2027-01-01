@@ -33,7 +33,7 @@ function baselineEntries(previous, build) {
   assert.equal(release.version, windowsBaseline.daemonVersion, 'Unexpected baseline daemon version');
   assert.deepEqual(release.platforms, [target], 'Require the Windows-only baseline daemon');
   assert.equal(build.releaseId, baselineReleaseId(build.seal), 'Unexpected Tester release identity');
-  // The pinned 0.7.0 source only backports the Windows scheduler changes.
+  // The scheduler and shutdown backports retain the published daemon compatibility.
   const published = previous.daemons.find(daemon => daemon.artifact.version === '0.19.0');
   assert(published?.artifact.platforms.includes(target) && published.clientProtocols.includes(1),
     'Missing compatible published Windows daemon declaration');
@@ -64,10 +64,23 @@ export function extendBaselineCatalog(previous, build, now) {
   return next;
 }
 
-export async function activateBaselineCatalog(env, { parseCatalog, catalogDaemonSupported, verifyManifest, signCatalog,
+export function baselineCatalogProof(source, plan, build, sequence) {
+  return sha256(JSON.stringify({ commit: source.commit, tree: source.tree, plan, releaseId: build.releaseId,
+    release: build.release, installer: build.installer, seal: build.seal, sequence }));
+}
+
+export function preflightBaselineCatalog(env, services) {
+  return baselineCatalog(env, services, true);
+}
+
+export function activateBaselineCatalog(env, services) {
+  return baselineCatalog(env, services, false);
+}
+
+async function baselineCatalog(env, { parseCatalog, catalogDaemonSupported, verifyManifest, signCatalog,
   get = api, readCheckout = checkout, checkMain = requireMain, checkApproval = verifyDesktopApproval,
-  readLive = readCatalogs, stageBaseline = stageVerifiedWindowsBaseline, activate = activateOrigin } = {}) {
-  assert.equal(env.GITHUB_JOB, 'catalog', 'Run the protected baseline catalog job');
+  readLive = readCatalogs, stageBaseline = stageVerifiedWindowsBaseline, activate = activateOrigin }, preflight) {
+  assert.equal(env.GITHUB_JOB, preflight ? 'preflight' : 'catalog', 'Run the matching baseline catalog job');
   const source = readCheckout();
   requireDistributionRun(source, env, baselineCatalogWorkflow);
   const plan = readBaselineCatalogPlan(env.BASELINE_CATALOG_PLAN);
@@ -75,7 +88,7 @@ export async function activateBaselineCatalog(env, { parseCatalog, catalogDaemon
     assert.deepEqual(readCheckout(), source, 'Baseline catalog checkout changed');
     checkMain(source);
     checkApproval(source, positiveId(plan.prereleaseRun));
-    requireOwnerApproval(get, positiveId(env.GITHUB_RUN_ID), environment, env.DESKTOP_RELEASE_OWNER);
+    requireOwnerApproval(get, preflight ? undefined : positiveId(env.GITHUB_RUN_ID), environment, env.DESKTOP_RELEASE_OWNER);
   };
   guard();
   const keys = trustedKeys(env.DESKTOP_CATALOG_PUBLIC_KEYS, plan.keysSha256);
@@ -97,6 +110,10 @@ export async function activateBaselineCatalog(env, { parseCatalog, catalogDaemon
 
     assert.equal(await readLive(), previousRaw, 'Live predecessor changed during baseline validation');
     guard();
+    const proof = baselineCatalogProof(source, plan, staged.build, next.sequence);
+    if (preflight) return { proof, releaseId: staged.build.releaseId, daemonVersion: staged.release.version,
+      previousSha256: plan.previousSha256, sequence: next.sequence, archiveVerificationRun: positiveId(plan.archiveVerificationRun) };
+    assert.equal(env.CHECKED_BASELINE, proof, 'Baseline evidence differs from the uncredentialed preflight');
     assert(env.DESKTOP_CATALOG_SIGNING_KEY && env.DESKTOP_CATALOG_KEY_ID, 'Configure the catalog signing identity');
     const signed = (await signCatalog(next, { keys, keyId: env.DESKTOP_CATALOG_KEY_ID,
       privateKey: env.DESKTOP_CATALOG_SIGNING_KEY, artifacts: staged.paths, previous: previousRaw })) + '\n';
@@ -112,15 +129,27 @@ export async function activateBaselineCatalog(env, { parseCatalog, catalogDaemon
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    assert.equal(process.argv.length, 2, 'The baseline catalog workflow accepts its reviewed plan through the environment');
+    const [mode, ...extra] = process.argv.slice(2);
+    assert(['preflight', 'activate'].includes(mode) && !extra.length, 'Choose the baseline catalog preflight or activation stage');
     const { ReleaseCatalogSchema, catalogDaemonSupported } = await import('../../packages/shared/dist/index.js');
     const { verifyReleaseManifest: verifyManifest } = await import('../../apps/daemon/dist/updates/releases.js');
-    const { signReleaseCatalog: signCatalog } = await import('../../apps/daemon/dist/updates/signCatalog.js');
-    const result = await activateBaselineCatalog(process.env,
-      { parseCatalog: value => ReleaseCatalogSchema.parse(value), catalogDaemonSupported, verifyManifest, signCatalog });
-    await appendFile(process.env.GITHUB_OUTPUT, `catalog_sha256=${result.catalogSha256}\n`);
-    await appendFile(process.env.GITHUB_STEP_SUMMARY,
-      `Verified baseline Tester ${result.releaseId} on both API hosts at catalog sequence ${result.sequence} (${result.catalogSha256}).\n`);
+    const checks = { parseCatalog: value => ReleaseCatalogSchema.parse(value), catalogDaemonSupported, verifyManifest };
+    if (mode === 'preflight') {
+      const result = await preflightBaselineCatalog(process.env, checks);
+      await appendFile(process.env.GITHUB_OUTPUT, `proof=${result.proof}\n`);
+      await appendFile(process.env.GITHUB_STEP_SUMMARY, [
+        `Append Tester \`${result.releaseId}\` and Windows daemon ${result.daemonVersion} at sequence ${result.sequence}.`,
+        `Reviewed live predecessor SHA-256 \`${result.previousSha256}\`.`,
+        `[Full public SHA-512 verification](https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${result.archiveVerificationRun}).`, '',
+        'An older Windows daemon that has recorded a failure for its recommended 0.19.0 can select the appended 0.19.1 as a fallback.',
+      ].join('\n\n'));
+    } else {
+      const { signReleaseCatalog: signCatalog } = await import('../../apps/daemon/dist/updates/signCatalog.js');
+      const result = await activateBaselineCatalog(process.env, { ...checks, signCatalog });
+      await appendFile(process.env.GITHUB_OUTPUT, `catalog_sha256=${result.catalogSha256}\n`);
+      await appendFile(process.env.GITHUB_STEP_SUMMARY,
+        `Verified baseline Tester ${result.releaseId} on both API hosts at catalog sequence ${result.sequence} (${result.catalogSha256}).\n`);
+    }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

@@ -18,6 +18,7 @@ on:
       - 'apps/desktop/scripts/hosted-windows-baseline.mts'
       - 'scripts/desktop-release/windows-baseline-*.mjs'
       - 'scripts/desktop-release/windows-baseline.test.mjs'
+      - 'scripts/desktop-release/windows-baseline-selection.test.mts'
       - 'scripts/desktop-release/install-windows.mjs'
 
 permissions:
@@ -93,6 +94,10 @@ jobs:
         run: |
           pnpm install --frozen-lockfile --filter @lucidity/desktop...
           npm run pack:npm -- --managed
+      - name: Check baseline catalog selection against current clients
+        if: github.event_name == 'pull_request'
+        working-directory: tooling/apps/desktop
+        run: pnpm exec node --import tsx --test ../../scripts/desktop-release/windows-baseline-selection.test.mts
       - name: Test the pinned legacy supervisor handover
         if: github.event_name == 'pull_request'
         working-directory: historical/apps/daemon

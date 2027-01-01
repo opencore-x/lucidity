@@ -105,7 +105,10 @@ After the exact public runtime passes full SHA-512 verification, the
 **Desktop Windows baseline catalog** workflow can append support for that
 Tester before authenticated readiness. It shares the `desktop-catalog`
 protected environment and catalog origin with normal Desktop distribution.
-The release owner approves this workflow separately on the exact approved
+An uncredentialed preflight shows the proposed append and public verifier run
+before the approval prompt. The protected job repeats the checks and compares
+the result with the preflight proof. The release owner approves the workflow
+separately on the exact approved
 `main` commit. Its `baseline` JSON takes `prereleaseRun`, `baselineRun`,
 `baselineArtifact`, `baselineEvidence`, `archiveVerificationRun`,
 `keysSha256` and `previousSha256`. Use the official baseline ZIP and
@@ -120,6 +123,10 @@ compatibility declaration. Existing catalog policy, releases and
 recommendations are preserved. The signed activation digest is the
 predecessor for baseline readiness. Normal Desktop 0.8.0 activation and
 installer publication keep their own workflows and approvals.
+
+Existing Windows clients keep their 0.19.0 recommendation. An older Windows
+daemon that has recorded a failure for 0.19.0 can select 0.19.1 as a fallback
+under the existing selector. Review that behavior before catalog approval.
 
 ## API server hosting
 
