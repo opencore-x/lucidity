@@ -19,9 +19,9 @@ export function runtimeReceipt(managed, toolchain, archive) {
   };
 }
 
-async function main([platform, runId, artifactId, output, ...extra]) {
-  assert(PLATFORMS.includes(platform) && runId && artifactId && output && isAbsolute(output) && !extra.length,
-    'Usage: hosted-runtime-inputs.mjs TARGET MANAGED_RUN_ID MANAGED_ARTIFACT_ID ABS_WORK_DIRECTORY');
+async function main([platform, runId, output, ...extra]) {
+  assert(PLATFORMS.includes(platform) && runId && output && isAbsolute(output) && !extra.length,
+    'Usage: hosted-runtime-inputs.mjs TARGET MANAGED_RUN_ID ABS_WORK_DIRECTORY');
   const source = checkout();
   requireMain(source);
   await mkdir(output, { mode: 0o700 });
@@ -29,7 +29,7 @@ async function main([platform, runId, artifactId, output, ...extra]) {
     const work = await realpath(output);
     const toolchain = await provisionHostedNode(platform, join(work, 'toolchain'));
     const managedDirectory = join(work, 'managed');
-    const config = fetchManagedInput({ runId, artifactId, npmCli: toolchain.npmCli, directory: managedDirectory });
+    const config = fetchManagedInput({ runId, npmCli: toolchain.npmCli, directory: managedDirectory });
     assert.deepEqual(config.release.platforms, PLATFORMS, 'The managed source must declare the complete Desktop runtime matrix');
     const toolchainFile = join(work, 'toolchain.json');
     await writeFile(toolchainFile, JSON.stringify(toolchain), { flag: 'wx', mode: 0o600 });

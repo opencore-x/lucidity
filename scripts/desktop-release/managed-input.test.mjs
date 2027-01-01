@@ -61,10 +61,12 @@ function fetchFixture(t) {
       id: run.id, head_sha: source.commit, head_branch: 'main', repository_id: 789, head_repository_id: 789,
     } };
   const args = { runId: String(run.id), artifactId: String(artifactId), npmCli: f.npmCli, directory: join(f.root, 'consumer') };
+  const listed = { total_count: 1, artifacts: [artifact] };
   const services = { readCheckout: () => source, checkMain: () => {},
     checkApproval: () => prereleaseRunId,
     get: endpoint => {
       if (endpoint === `actions/runs/${run.id}`) return run;
+      if (endpoint === `actions/runs/${run.id}/artifacts?per_page=100`) return listed;
       assert.equal(endpoint, `actions/artifacts/${artifactId}`);
       return artifact;
     },
@@ -75,7 +77,7 @@ function fetchFixture(t) {
     artifact.digest = sha256(replacement);
     services.download = () => replacement;
   };
-  return { ...f, artifact, args, services, receipt, zipped, replaceZip };
+  return { ...f, artifact, args, services, receipt, zipped, replaceZip, listed };
 }
 
 test('only the exact repository main workflow can stage a managed input', () => {
@@ -135,6 +137,30 @@ test('a different or failed run and a stale, expired or unrelated artifact stop 
       download: () => assert.fail('Must reject unauthenticated artifact metadata before downloading') }), /workflow run|artifact digest/);
   }
   assert.equal(existsSync(args.directory), false);
+});
+
+test('resolves only a unique managed artifact for the live attempt before downloading', (t) => {
+  const { args, services, artifact, listed, receipt } = fetchFixture(t);
+  const { artifactId, ...automatic } = args;
+  const stale = { ...artifact, id: 455, name: 'desktop-managed-input-123-1' };
+  for (const listing of [
+    { total_count: 2, artifacts: [artifact] },
+    { total_count: 1, artifacts: [stale] },
+    { total_count: 2, artifacts: [artifact, { ...artifact, id: 457 }] },
+    { total_count: 1, artifacts: [{ ...artifact, workflow_run: { ...artifact.workflow_run, head_sha: source.tree } }] },
+  ]) {
+    Object.assign(listed, listing);
+    assert.throws(() => fetchManagedInput(automatic, { ...services,
+      download: () => assert.fail('Must reject the listing before downloading') }), /Incomplete|one immutable|workflow run/);
+  }
+  Object.assign(listed, { total_count: 2, artifacts: [stale, artifact] });
+  const downloads = [];
+  fetchManagedInput(automatic, { ...services, download: id => {
+    downloads.push(id);
+    return services.download(id);
+  } });
+  assert.deepEqual(downloads, [Number(artifactId)]);
+  assert.deepEqual(JSON.parse(readFileSync(join(args.directory, 'source.json'), 'utf8')), receipt);
 });
 
 test('rejects a changed artifact ZIP, wrong approval, extra files, and a changed source receipt or payload', (t) => {
