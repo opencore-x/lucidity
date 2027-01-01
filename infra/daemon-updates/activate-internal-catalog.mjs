@@ -7,7 +7,7 @@ export const catalogOrigin = 'https://catalog.lucidity.build';
 export const limit = 128 * 1024;
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function envelope(raw, keys) {
+export function envelope(raw, keys) {
   assert(Buffer.byteLength(raw) <= limit, 'Oversized catalog');
   const { keyId, payload, signature } = JSON.parse(raw);
   assert(Object.hasOwn(keys, keyId), 'Unknown catalog key');

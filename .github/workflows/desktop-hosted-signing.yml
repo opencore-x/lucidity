@@ -37,6 +37,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+      - name: Check release policies and signed catalog before packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_RELEASE_OWNER: ${{ vars.DESKTOP_RELEASE_OWNER }}
+          DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+          DESKTOP_CATALOG_KEYS_SHA256: ${{ inputs.catalog_keys_sha256 }}
+        run: node scripts/desktop-release/check-prerequisites.mjs
       - id: inputs
         env:
           GH_TOKEN: ${{ github.token }}
