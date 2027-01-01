@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { installerConfig } from '../../apps/desktop/scripts/installer-config.mjs';
 import { command } from '../prerelease/verify.mjs';
@@ -24,23 +25,34 @@ function windowsIdentity(config) {
   return { appId, productName, executableName, target: win.target, nsis };
 }
 
+export function verifyHistoricalCheckout(directory, run = execFileSync) {
+  const git = (...args) => run('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim();
+  assert.equal(git('rev-parse', 'HEAD'), windowsBaseline.commit, 'Wrong historical checkout commit');
+  assert.equal(git('rev-parse', 'HEAD^{tree}'), windowsBaseline.tree, 'Wrong historical checkout tree');
+  assert.equal(git('status', '--porcelain'), '', 'Historical checkout is dirty');
+}
+
 // Run from the trusted tooling checkout before executing anything in the historical source.
-export async function verifyWindowsBaselineSource(releaseCommit, baselineCommit) {
+export async function verifyWindowsBaselineSource(releaseCommit, baselineCommit, directory) {
   assert.match(releaseCommit ?? '', /^[0-9a-f]{40}$/, 'Pin the full 0.8.0 release commit');
   assert.equal(baselineCommit, windowsBaseline.commit, 'Use the reviewed Windows baseline commit');
-  assert.equal(git('rev-parse', `${baselineCommit}^{tree}`), windowsBaseline.tree, 'Unexpected Windows baseline tree');
+  if (directory) verifyHistoricalCheckout(directory);
+  const baselineFile = path => directory
+    ? execFileSync('git', ['-C', directory, 'show', `${baselineCommit}:${path}`], { encoding: 'utf8' }).trim()
+    : file(baselineCommit, path);
+  if (!directory) assert.equal(git('rev-parse', `${baselineCommit}^{tree}`), windowsBaseline.tree, 'Unexpected Windows baseline tree');
   const releaseTree = git('rev-parse', `${releaseCommit}^{tree}`);
   assert.equal(version(releaseCommit, 'apps/desktop/package.json'), '0.8.0', 'Expected the Desktop 0.8.0 release');
   assert.equal(version(releaseCommit, 'npm/package.json'), '0.20.1', 'Expected the 0.8.0 managed daemon');
-  assert.equal(version(baselineCommit, 'apps/desktop/package.json'), windowsBaseline.version);
+  assert.equal(JSON.parse(baselineFile('apps/desktop/package.json')).version, windowsBaseline.version);
   for (const path of ['apps/daemon/package.json', 'npm/package.json'])
-    assert.equal(version(baselineCommit, path), windowsBaseline.daemonVersion);
+    assert.equal(JSON.parse(baselineFile(path)).version, windowsBaseline.daemonVersion);
 
   assert.equal(file(releaseCommit, installerPath), file('HEAD', installerPath),
     'Use the installer configuration from the release tooling checkout');
-  assert.equal(file(baselineCommit, identityPath), file(releaseCommit, identityPath),
+  assert.equal(baselineFile(identityPath), file(releaseCommit, identityPath),
     'The Windows Electron profile selection changed');
-  const config = Buffer.from(file(baselineCommit, installerPath)).toString('base64');
+  const config = Buffer.from(baselineFile(installerPath)).toString('base64');
   const baseline = await import(`data:text/javascript;base64,${config}`);
   const identity = windowsIdentity(baseline.installerConfig(tester));
   assert.deepEqual(identity, windowsIdentity(installerConfig(tester)), 'The Windows NSIS install identity changed');
@@ -52,9 +64,9 @@ export async function verifyWindowsBaselineSource(releaseCommit, baselineCommit)
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const [release, baseline, ...extra] = process.argv.slice(2);
-    assert(!extra.length, 'Usage: node windows-baseline-source.mjs RELEASE_COMMIT BASELINE_COMMIT');
-    console.log(JSON.stringify(await verifyWindowsBaselineSource(release, baseline), null, 2));
+    const [release, baseline, historical, ...extra] = process.argv.slice(2);
+    assert(!extra.length, 'Usage: node windows-baseline-source.mjs RELEASE_COMMIT BASELINE_COMMIT [HISTORICAL_CHECKOUT]');
+    console.log(JSON.stringify(await verifyWindowsBaselineSource(release, baseline, historical), null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
