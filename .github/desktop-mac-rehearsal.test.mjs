@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { waitForDevTools } from '../scripts/desktop-release/rehearsal/page.mjs';
 import { approval, approve, credentials, paired, redeem, requestLink, run } from '../scripts/desktop-release/rehearsal/flow.mjs';
 
 const user = 'user_fixture', account = 'aaaaaaaa-abcd-abcd-abcd-123456789abc';
@@ -13,6 +14,8 @@ test('ordinary launch has no ticket and only a reviewed dev dispatch can request
   const [launch, pair] = workflow.split('\n  pair:\n');
   for (const job of [launch, pair])
     assert.match(job, /uses: actions\/setup-node@[a-f0-9]{40}\n        with:\n          node-version: 22\n          package-manager-cache: false/);
+  for (const job of [launch, pair])
+    assert.match(job, /install-windows\.ps1\n        timeout-minutes: 8/);
   assert.doesNotMatch(workflow, /write|upload-artifact|pull_request_target|id-token/);
   assert.match(launch, /github.event_name == 'pull_request'/);
   assert.doesNotMatch(launch, /secrets\.|environment:|desktop\.mjs pair/);
@@ -146,4 +149,42 @@ test('exercise the driver with in-memory pages, including failure diagnostics an
     if (mode !== 'launch') expected.push(['account-cleanup', cleanupFails ? 'failed' : 'verified']);
     assert.deepEqual(diagnostics, expected);
   }
+});
+
+test('rehearsal bounds browser startup and clears listeners on timeout, close or error', async () => {
+  const socket = { readyState: WebSocket.CONNECTING };
+  await assert.rejects(waitForDevTools(socket, undefined, 5), /connection timed out/);
+  for (const event of ['onclose', 'onerror']) {
+    const result = waitForDevTools(socket);
+    socket[event]({ reason: 'private data' });
+    await assert.rejects(result, { message: 'Browser disconnected' });
+    assert.equal(socket[event], null);
+  }
+  const open = waitForDevTools(socket);
+  socket.readyState = WebSocket.OPEN;
+  socket.onopen();
+  await open;
+  assert.equal(socket.onopen, null);
+});
+
+test('browser operations match the request and fail immediately and privately on disconnect or bad replies', async () => {
+  const command = { id: 3, method: 'Runtime.evaluate' };
+  const socket = { readyState: WebSocket.OPEN, send: data => assert.deepEqual(JSON.parse(data), command) };
+  const response = waitForDevTools(socket, command);
+  socket.onmessage({ data: '{"id":2,"error":{}}' });
+  socket.onmessage({ data: '{"id":3,"result":{"value":7}}' });
+  assert.deepEqual(await response, { value: 7 });
+  assert.equal(socket.onmessage, null);
+  for (const [data, message] of [['private data', 'Invalid browser response'],
+    ['{"id":3,"error":"private data"}', 'Browser operation failed']]) {
+    const result = waitForDevTools(socket, command);
+    socket.onmessage({ data });
+    await assert.rejects(result, { message });
+  }
+  await assert.rejects(waitForDevTools(socket, command, 5), /command timed out/);
+  const closed = waitForDevTools(socket, command);
+  socket.onclose();
+  await assert.rejects(closed, /disconnected/);
+  socket.readyState = WebSocket.CLOSED;
+  await assert.rejects(waitForDevTools(socket, command), /disconnected/);
 });
