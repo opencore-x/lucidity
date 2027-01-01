@@ -51,7 +51,6 @@ jobs:
     name: ${{ inputs.phase == 'readiness' && format('Native readiness ({0})', matrix.target) || format('Native observation ({0}, {1})', matrix.target, inputs.phase) }}
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix:
         target: [macos-arm64, macos-x64, windows-x64]
     runs-on: ${{ matrix.target == 'macos-arm64' && 'macos-26' || matrix.target == 'macos-x64' && 'macos-26-intel' || 'windows-latest' }}

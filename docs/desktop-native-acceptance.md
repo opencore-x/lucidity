@@ -38,14 +38,19 @@ environment variables. The workflow reads the existing repository variable
 distinct Clerk users and three distinct Lucidity accounts.
 
 Run one phase at a time and wait for all its jobs to succeed before starting
-the next phase. The workflow serializes dispatches and starts at most one
-target job at a time. Review the waiting job and mint a new single-use Clerk
-sign-in ticket off-runner for its user, with an expiry of at most 600 seconds.
-Immediately before that job's approval, pass the JSON object through stdin to
-the environment secret `DESKTOP_NATIVE_TICKET`. Use `ticket` and `userId` from
-the issuance response, with `issuedAt` and `expiresAt` as Unix seconds. Each
-job needs its own approval and ticket. Remove the environment secret once the
-job starts.
+the next phase. The workflow serializes dispatches. The three isolated target
+jobs can run concurrently within a phase.
+
+To approve all three together, wait until all three environments are pending
+review and the reviewer is ready. For each target, confirm its distinct
+disposable identity and mint a separate single-use Clerk sign-in ticket
+off-runner, with an expiry of at most 600 seconds. Pass each ticket JSON
+through stdin to that environment's `DESKTOP_NATIVE_TICKET` secret. Use
+`ticket` and `userId` from the issuance response and Unix seconds for
+`issuedAt` and `expiresAt`. In [Review deployments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments),
+select the three prepared environments and approve promptly. The reviewer can
+also prepare and approve environments separately as they become ready. Remove
+each environment's ticket secret once its job starts.
 
 Queueing, preparation and installer work all count toward the time available
 for redemption. The driver checks expiry before requesting sign-in and before
