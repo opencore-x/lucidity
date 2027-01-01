@@ -9,7 +9,7 @@ import { windowsInstallerDeadline } from './install-windows.mjs';
 import { baselineHost, baselineInstallerEnv } from './windows-baseline-host.mjs';
 import { baselineArtifactName, baselineInstaller, baselineReleaseId, baselineWorkflow, verifyBaselineBuild, verifyBaselineInstaller,
   verifyBaselineReceipt } from './windows-baseline-receipt.mjs';
-import { verifyHistoricalCheckout, windowsBaseline } from './windows-baseline-source.mjs';
+import { requireUpgradeVersions, verifyHistoricalCheckout, windowsBaseline } from './windows-baseline-source.mjs';
 
 const hash = character => character.repeat(64);
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
@@ -118,4 +118,13 @@ test('installer digest binds the bytes even when a substitute has the same size'
   await verifyBaselineInstaller(file, installer);
   await writeFile(file, Buffer.alloc(exe.length));
   await assert.rejects(verifyBaselineInstaller(file, installer), /SHA-256/);
+});
+
+test('the approved candidate can advance independently of the pinned Tester baseline', () => {
+  requireUpgradeVersions('0.8.1', '0.20.2', '0.20.2');
+  requireUpgradeVersions('0.10.0', '0.21.0', '0.21.0');
+  assert.throws(() => requireUpgradeVersions('0.7.1', '0.20.2', '0.20.2'), /upgrade/);
+  assert.throws(() => requireUpgradeVersions('0.8.1', '0.19.1', '0.19.1'), /upgrade/);
+  assert.throws(() => requireUpgradeVersions('0.8.1', '0.20.2', '0.20.1'), /differ/);
+  assert.throws(() => requireUpgradeVersions('0.8.1-beta', '0.20.2', '0.20.2'), /stable/);
 });

@@ -72,14 +72,12 @@ jobs:
         if: github.event_name == 'pull_request'
         working-directory: tooling
         shell: bash
-        run: |
-          git fetch --no-tags --depth=1 origin bfd5a427ea460c868cde98756dac227ac71cadde
-          node --test scripts/desktop-release/windows-baseline.test.mjs
+        run: node --test scripts/desktop-release/windows-baseline.test.mjs
       - name: Verify historical source and Windows install identity
         working-directory: tooling
         shell: bash
         env:
-          RELEASE_COMMIT: ${{ github.event_name == 'pull_request' && 'bfd5a427ea460c868cde98756dac227ac71cadde' || github.sha }}
+          RELEASE_COMMIT: ${{ github.sha }}
         run: node scripts/desktop-release/windows-baseline-source.mjs "$RELEASE_COMMIT" "$HISTORICAL_SHA" "$GITHUB_WORKSPACE/historical"
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
         with:
