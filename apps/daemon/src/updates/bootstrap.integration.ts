@@ -10,7 +10,7 @@ import { create } from 'tar';
 import type { DaemonRelease, ReleaseCatalog } from '@lucidity/shared';
 import { prepareUpdateBootstrap, assertBootstrapRuntime } from './bootstrap.js';
 import { prepareDaemonRuntime } from './installer.js';
-import { UpdateBootstrapSchema } from './bootstrapConfig.js';
+import { readUpdateBootstrapInput, UpdateBootstrapSchema } from './bootstrapConfig.js';
 import { UpdateJournal } from './journal.js';
 import { upgradeBootstrap, rollbackBootstrap, assertPreparedBootstrap, prepareBootstrapUpgrade, bootstrapUpgradeOperations } from './bootstrapUpgrade.js';
 import { updateServicePlan } from './servicePlan.js';
@@ -126,6 +126,17 @@ test('bootstrap prepares a real locked package, persists policy, and safely resu
     assert.equal(journal.read().checkpoint?.sequence, 1);
     await assert.rejects(prepareUpdateBootstrap(config, { fetch }), /already running/);
   } finally { journal.close(); }
+}));
+
+test('a bootstrap retry without an interval preserves the saved five-minute setting', () => fixture(async ({ config, fetch }) => {
+  const result = await prepareUpdateBootstrap({ ...config, pollSeconds: 300 }, { fetch });
+  const saved = await readFile(result.configPath, 'utf8');
+  assert.equal(JSON.parse(saved).pollSeconds, 300);
+  const inputPath = join(config.directory, 'retry.json');
+  await writeFile(inputPath, JSON.stringify({ ...config, pollSeconds: undefined }));
+  assert.deepEqual(await prepareUpdateBootstrap(readUpdateBootstrapInput(inputPath), { fetch }), result);
+  await assert.rejects(prepareUpdateBootstrap({ ...config, pollSeconds: 3600 }, { fetch }), /cannot be overwritten/);
+  assert.equal(await readFile(result.configPath, 'utf8'), saved);
 }));
 
 test('bundled bootstrap copies the verified runtime without npm or an archive download and resumes without the bundle', () => fixture(async ({ config, fetch, calls, bundle }) => {
