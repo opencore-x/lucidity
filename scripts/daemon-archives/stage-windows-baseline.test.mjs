@@ -13,6 +13,7 @@ import { repository } from '../prerelease/verify.mjs';
 import { archiveUrl, PLATFORMS } from './plan.mjs';
 import { checkedArchives } from './publish.mjs';
 import { stagePublicationArchives } from './stage-hosted.mjs';
+import { stageVerifiedWindowsBaseline } from './stage-windows-baseline.mjs';
 import { archivesDigest, verifyArchives } from './verify.mjs';
 
 const hash = (algorithm, bytes, format = 'hex') => createHash(algorithm).update(bytes).digest(format);
@@ -110,6 +111,15 @@ test('stages only the exact Windows runtime from an independently verified offic
       assert.equal(url, archive.artifact.archiveUrl);
       return new Response(runtimeBytes);
     }, log: () => {} });
+});
+
+test('catalog staging retains the two authenticated inputs without the installer', async t => {
+  const { input, services, release } = await fixture(t);
+  const staged = await stageVerifiedWindowsBaseline(input, services);
+  assert.deepEqual(staged.release, release);
+  assert.deepEqual(await readFile(staged.paths[version]), sourceBytes);
+  assert.deepEqual(await readFile(staged.paths[`${version}:${target}`]), runtimeBytes);
+  assert.deepEqual((await readdir(input.directory)).sort(), [sourceArchive, runtimeArchive].sort());
 });
 
 test('rejects rehearsal, reruns, wrong artifacts, unsuccessful jobs and missing approval before download', async t => {

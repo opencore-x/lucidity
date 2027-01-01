@@ -36,8 +36,8 @@ async function extractArchive(reader, directory, name, declaration) {
   return file;
 }
 
-/** Prepare the publisher inputs without contacting R2, npm or the catalog. */
-export async function stageWindowsBaselineArchives({ main, baselineRunId, artifactId, evidenceArtifactId, prereleaseRunId, directory }, {
+/** Authenticate the official staging evidence and extract only its two declared archives. */
+export async function stageVerifiedWindowsBaseline({ main, baselineRunId, artifactId, evidenceArtifactId, prereleaseRunId, directory }, {
   get = api, readCheckout = checkout, checkMain = requireMain, checkApproval = verifyDesktopApproval, download,
 } = {}) {
   const source = readCheckout();
@@ -78,14 +78,28 @@ export async function stageWindowsBaselineArchives({ main, baselineRunId, artifa
     assert.deepEqual(reader.json('build.json'), build, 'Baseline ZIP build differs from the independent receipt');
     const managed = await extractArchive(reader, directory, sourceArchive, release);
     const runtime = await extractArchive(reader, directory, runtimeArchive, release.runtimeArchives[target]);
-    await rm(managed);
     await rm(assetZip);
-    const { version, runtimeArchives } = release;
-    await writeFile(join(directory, 'artifacts.json'), JSON.stringify({ [`${version}:${target}`]: runtime }),
-      { flag: 'wx', mode: 0o600 });
-    await writeFile(join(directory, 'release.json'), JSON.stringify(release), { flag: 'wx', mode: 0o600 });
     assert.deepEqual(readCheckout(), source, 'Source changed during baseline staging');
     checkMain(source);
+    return { source, build, release, paths: { [release.version]: managed, [`${release.version}:${target}`]: runtime } };
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** Prepare the publisher inputs without contacting R2, npm or the catalog. */
+export async function stageWindowsBaselineArchives(input, services = {}) {
+  const { directory } = input;
+  const { source, release, paths } = await stageVerifiedWindowsBaseline(input, services);
+  try {
+    const { version, runtimeArchives } = release;
+    await rm(paths[version]);
+    await writeFile(join(directory, 'artifacts.json'), JSON.stringify({ [`${version}:${target}`]: paths[`${version}:${target}`] }),
+      { flag: 'wx', mode: 0o600 });
+    await writeFile(join(directory, 'release.json'), JSON.stringify(release), { flag: 'wx', mode: 0o600 });
+    assert.deepEqual((services.readCheckout ?? checkout)(), source, 'Source changed during baseline staging');
+    (services.checkMain ?? requireMain)(source);
     return { version, digest: archivesDigest(runtimeArchives), archives: JSON.stringify(runtimeArchives) };
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
