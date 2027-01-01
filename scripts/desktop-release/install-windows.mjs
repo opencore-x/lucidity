@@ -9,6 +9,16 @@ export function windowsInstallerDeadline(baselineVerification = false) {
   return baselineVerification ? 180_000 : 120_000;
 }
 
+export function verifyWindowsProductVersion(binary, version, env, run = execFileSync) {
+  const powershell = path.win32.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const actual = run(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+    '[System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:LUCIDITY_TEST_BINARY).ProductVersion'], {
+    env: { ...env, LUCIDITY_TEST_BINARY: binary }, encoding: 'utf8', timeout: 30_000,
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 16_384,
+  }).trim();
+  assert(actual === version || actual === version + '.0', 'Installed Windows version differs');
+}
+
 async function filePresence(file) {
   const info = await lstat(file).catch(() => undefined);
   return info?.isFile() && info.size > 0 ? 'present' : 'absent';
@@ -41,14 +51,14 @@ export async function installWindows({ directory, installer, destination, execut
   const started = performance.now();
   report?.(`silent-install-start limit-ms=${timeout}`);
   try {
-    execFileSync(installerPath, ['/S', `/D=${destination}`], { timeout, stdio: 'inherit', env: childEnv });
+    execFileSync(installerPath, ['/S', `/D=${destination}`], { timeout, stdio: 'ignore', windowsHide: true, env: childEnv });
   } catch (error) {
     if (report) {
       const elapsed = Math.round(performance.now() - started);
       const outcome = error.code === 'ETIMEDOUT' ? 'timeout' : 'failed';
       const exe = await filePresence(binary);
       let resources = '';
-      if (baselineVerification && outcome === 'timeout') {
+      if (outcome === 'timeout') {
         const setup = path.join(destination, 'resources', 'daemon-setup');
         const [manifest, archive] = await Promise.all([
           filePresence(path.join(setup, 'manifest.json')), filePresence(path.join(setup, 'runtime.tgz')),

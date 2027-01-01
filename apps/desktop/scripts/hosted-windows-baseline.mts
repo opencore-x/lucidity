@@ -9,7 +9,8 @@ import { assembleDaemonRelease } from '../../daemon/dist/updates/assembleRelease
 import { archiveUrl } from '../../../scripts/daemon-archives/plan.mjs';
 import { provisionHostedNode } from '../../../scripts/desktop-release/hosted-node.mjs';
 import { inspectManagedPack, positiveId } from '../../../scripts/desktop-release/managed-input.mjs';
-import { installWindows } from '../../../scripts/desktop-release/install-windows.mjs';
+import { verifyWindowsProductVersion } from '../../../scripts/desktop-release/install-windows.mjs';
+import { withWindowsAcceptanceCleanup } from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 import { findArtifacts, fileDigest, openArtifact } from '../../../scripts/desktop-release/runtime-artifacts.mjs';
 import { baselineArtifactName, baselineEntries, baselineInstaller, baselineReleaseId, maxBaselineZip, runtimeArchive,
   sourceArchive, target, verifyBaselineBuild, verifyBaselineInstaller, verifyBaselineReceipt } from '../../../scripts/desktop-release/windows-baseline-receipt.mjs';
@@ -20,7 +21,6 @@ import { DesktopDaemonSetup } from '../src/daemonSetup.js';
 import { prepareDaemonSetup } from './daemon-setup-payload.js';
 import { finalizeDaemonSetup } from './finalize-daemon-payload.js';
 import { catalogTrust } from './hosted-runtime-setup.js';
-import { windowsTesterProduct } from './installer-config.mjs';
 import { verifyInstaller } from './release-assets.mjs';
 import { requireSpace } from './native-package-plan.mjs';
 
@@ -102,29 +102,25 @@ async function collect(work: string, historical: string, workflow: unknown) {
 async function observe(work: string, assets: string, build: ReturnType<typeof verifyBaselineBuild>) {
   await verifyBaselineInstaller(join(assets, baselineInstaller), build.installer);
   const env = baselineInstallerEnv();
-  const binary = await installWindows({ directory: assets, installer: build.installer, destination: join(work, 'installed'),
-    executable: `${windowsTesterProduct}.exe`, env, baselineVerification: true,
-    report: (phase: string) => console.log(`baseline-phase: ${phase}`) });
-  const powerShell = join(env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  const version = execFileSync(powerShell, ['-NoProfile', '-NonInteractive', '-Command',
-    '(Get-Item -LiteralPath $env:LUCIDITY_TEST_BINARY -ErrorAction Stop).VersionInfo.ProductVersion'], {
-    env: { ...env, LUCIDITY_TEST_BINARY: binary }, encoding: 'utf8', timeout: 30_000,
-  }).trim().replace(/^(\d+\.\d+\.\d+)\.0$/, '$1');
-  assert.equal(version, windowsBaseline.version, 'Installed baseline version differs');
-  console.log('baseline-phase: installed-version-verified');
-  const checked = await verifier(join(work, 'installed/resources/daemon-setup')).verifyPayload('archive', build.seal);
-  assert('archiveSha256' in checked);
-  const release = DaemonReleaseSchema.parse(checked.manifest.bootstrap.release);
-  assert.deepEqual(release, build.release, 'Installed baseline daemon declaration differs');
-  catalogTrust(JSON.stringify(checked.manifest.bootstrap.keys), build.catalogKeysSha256);
-  console.log('baseline-phase: installed-setup-seal-verified');
-  const smoke = join(work, 'smoke');
-  execFileSync(process.execPath, ['scripts/smoke.mjs', binary, smoke], { timeout: 180_000, env, stdio: 'inherit' });
-  const result = await read(join(smoke, 'result.json'));
-  assert(result.binary === binary && result.platform === 'win32' && result.arch === 'x64' &&
-    result.signInGate === true && result.connection?.auth === 'signed-out', 'Missing signed-out installed baseline smoke');
-  console.log('baseline-phase: signed-out-launch-verified');
-  return { version, seal: { manifestSha256: checked.id, archiveSha256: checked.archiveSha256 }, release, signedOut: true };
+  const version = windowsBaseline.version;
+  return withWindowsAcceptanceCleanup(async scope => {
+    const binary = await scope.install({ directory: assets, installer: build.installer, baselineVerification: true }, version);
+    verifyWindowsProductVersion(binary, version, env);
+    console.log('baseline-phase: installed-version-verified');
+    const checked = await verifier(join(scope.app, 'resources/daemon-setup')).verifyPayload('archive', build.seal);
+    assert('archiveSha256' in checked);
+    const release = DaemonReleaseSchema.parse(checked.manifest.bootstrap.release);
+    assert.deepEqual(release, build.release, 'Installed baseline daemon declaration differs');
+    catalogTrust(JSON.stringify(checked.manifest.bootstrap.keys), build.catalogKeysSha256);
+    console.log('baseline-phase: installed-setup-seal-verified');
+    const smoke = join(work, 'smoke');
+    execFileSync(process.execPath, ['scripts/smoke.mjs', binary, smoke], { timeout: 180_000, env, stdio: 'inherit' });
+    const result = await read(join(smoke, 'result.json'));
+    assert(result.binary === binary && result.platform === 'win32' && result.arch === 'x64' &&
+      result.signInGate === true && result.connection?.auth === 'signed-out', 'Missing signed-out installed baseline smoke');
+    console.log('baseline-phase: signed-out-launch-verified');
+    return { version, seal: { manifestSha256: checked.id, archiveSha256: checked.archiveSha256 }, release, signedOut: true };
+  }, { report: (phase: string) => console.log(`baseline-phase: ${phase}`) });
 }
 
 async function verify(work: string) {

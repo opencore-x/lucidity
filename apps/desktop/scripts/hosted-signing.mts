@@ -220,7 +220,8 @@ async function stageWindowsTester(plan: RuntimePlan, trust: Trust, work: string)
   const manifest = await read(join(directory, `tester-${plan.source.version}.json`));
   const installer = manifest.assets.find((asset: { name: string }) => asset.name === `Lucidity-Build-${plan.source.version}-windows-x64.exe`);
   assert(installer, 'The Windows tester manifest lacks its installer');
-  const binary = await installWindows({ directory, installer, destination: installed, executable: `${windowsTesterProduct}.exe` });
+  const binary = await installWindows({ directory, installer, destination: installed, executable: `${windowsTesterProduct}.exe`,
+    report: (phase: string) => console.log(`tester-phase: ${phase}`) });
   const env = { ...process.env };
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
