@@ -6,12 +6,18 @@ import { installerConfig } from './installer-config.mjs';
 import { promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { installWindows } from '../../../scripts/desktop-release/install-windows.mjs';
+import { fileDigest } from '../../../scripts/desktop-release/runtime-artifacts.mjs';
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const outputArg = process.argv[2];
+const testUpgrade = process.argv[3] === '--verify-windows-upgrade';
 if (!outputArg || !['darwin', 'win32'].includes(process.platform))
   throw Error(
     'Usage on macOS/Windows: node scripts/installer-security-check.mjs NEW_OUTPUT_DIRECTORY',
   );
+if (testUpgrade) assert(process.platform === 'win32' && process.arch === 'x64' &&
+  process.env.RUNNER_ENVIRONMENT === 'github-hosted' && process.env.GITHUB_ACTIONS === 'true',
+  'Use the Windows upgrade fixture on a disposable hosted runner');
 const output = path.resolve(outputArg);
 const require = createRequire(path.join(desktop, 'package.json'));
 const { build, Platform, Arch } = require('electron-builder');
@@ -27,42 +33,62 @@ await fs.mkdir(output);
 const stage = path.join(output, 'stage');
 await fs.mkdir(stage);
 await fs.mkdir(path.join(stage, 'dist-main'));
-await fs.writeFile(
-  path.join(stage, 'package.json'),
-  JSON.stringify({
-    name: 'lucidity-security-fixture',
-    version: '0.0.0',
-    main: 'dist-main/main.cjs',
-    description: 'Disposable native security acceptance',
-    author: 'OpenCore',
-  }),
-);
+const fixtureManifest = {
+  name: 'lucidity-security-fixture',
+  version: '0.0.0',
+  main: 'dist-main/main.cjs',
+  description: 'Disposable native security acceptance',
+  author: 'OpenCore',
+};
+await fs.writeFile(path.join(stage, 'package.json'), JSON.stringify(fixtureManifest));
 await fs.writeFile(
   path.join(stage, 'dist-main/main.cjs'),
-  'const {app}=require("electron"); app.whenReady().then(()=>{require("fs").writeFileSync(process.env.LUCIDITY_SECURITY_RESULT,"valid payload");app.quit();});',
+  `const { app } = require('electron');
+const fs = require('fs');
+const profile = process.env.LUCIDITY_FIXTURE_PROFILE;
+if (profile) {
+  fs.mkdirSync(profile, { recursive: true });
+  app.setPath('userData', profile);
+}
+app.whenReady().then(() => {
+  fs.writeFileSync(process.env.LUCIDITY_SECURITY_RESULT, 'valid payload');
+  app.quit();
+});`,
 );
-const config = installerConfig({
+const packageOutput = path.join(output, 'package');
+const newInstallerConfig = () => installerConfig({
   desktop,
   application: stage,
-  output: path.join(output, 'package'),
+  output: packageOutput,
   electronVersion: require('electron/package.json').version,
   platform: process.platform,
   arch: process.arch,
   unsignedTest: true,
 });
-await build({
-  projectDir: desktop,
-  config: {
-    ...config,
+const config = newInstallerConfig();
+const executable = testUpgrade ? 'Lucidity Security Fixture' : config.executableName;
+const windowsTarget = testUpgrade ? 'nsis' : 'dir';
+// electron-builder normalizes nested file lists in place on each build.
+function fixtureConfig() {
+  const fresh = newInstallerConfig();
+  return {
+    ...fresh,
+    executableName: executable,
     productName: 'Lucidity Security Fixture',
     appId: 'my.lucidity.security-fixture',
-    mac: { ...config.mac, target: ['dir'] },
-    win: { ...config.win, target: ['dir'] },
-  },
+    mac: { ...fresh.mac, target: ['dir'] },
+    win: { ...fresh.win, target: [windowsTarget] },
+    ...(testUpgrade ? { artifactName: 'Lucidity-Fixture-${version}.${ext}',
+      nsis: { ...fresh.nsis, shortcutName: executable, uninstallDisplayName: executable, runAfterFinish: false } } : {}),
+  };
+}
+await build({
+  projectDir: desktop,
+  config: fixtureConfig(),
   targets: (process.platform === 'darwin'
     ? Platform.MAC
     : Platform.WINDOWS
-  ).createTarget(['dir'], process.arch === 'arm64' ? Arch.arm64 : Arch.x64),
+  ).createTarget([process.platform === 'win32' ? windowsTarget : 'dir'], process.arch === 'arm64' ? Arch.arm64 : Arch.x64),
   publish: 'never',
 });
 const bundle =
@@ -81,7 +107,7 @@ const bundle =
 const binary =
   process.platform === 'darwin'
     ? path.join(bundle, 'Contents/MacOS', config.mac.executableName)
-    : path.join(bundle, `${config.executableName}.exe`);
+    : path.join(bundle, `${executable}.exe`);
 const resources = path.join(
   bundle,
   process.platform === 'darwin' ? 'Contents/Resources' : 'resources',
@@ -109,14 +135,15 @@ const exists = async (p) =>
     () => true,
     () => false,
   );
-async function launch(label) {
+async function launch(label, executablePath = binary, extraEnv = {}) {
   await fs.rm(result, { force: true });
-  const child = spawn(binary, ['--inspect=0'], {
+  const child = spawn(executablePath, ['--inspect=0'], {
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       NODE_OPTIONS: `--require ${JSON.stringify(preload)}`,
       LUCIDITY_SECURITY_RESULT: result,
+      ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -210,3 +237,44 @@ await fs.writeFile(
 console.log(
   'PASS: native security fuses, startup, injection, ASAR tampering and loose-app rejection',
 );
+
+if (testUpgrade) {
+  const scratch = await fs.mkdtemp(path.join(process.env.RUNNER_TEMP, 'windows-installer-fixture-'));
+  try {
+    const destination = path.join(scratch, 'installed');
+    const profile = path.join(scratch, 'profile'), daemon = path.join(scratch, 'daemon');
+    async function install(version) {
+      const name = `Lucidity-Fixture-${version}.exe`;
+      const artifact = path.join(packageOutput, name);
+      const { size } = await fs.stat(artifact);
+      const sha512 = await fileDigest(artifact, 'sha512', 'base64', size);
+      if (version === fixtureManifest.version) {
+        await assert.rejects(installWindows({ directory: packageOutput,
+          installer: { name, size, sha512: Buffer.alloc(64).toString('base64') },
+          destination, executable: `${executable}.exe` }), /checksum differs/);
+        await assert.rejects(fs.access(destination), { code: 'ENOENT' });
+      }
+      const installed = await installWindows({ directory: packageOutput, installer: { name, size, sha512 },
+        destination, executable: `${executable}.exe` });
+      const installedAsar = path.join(destination, 'resources', 'app.asar');
+      const bundleSize = (await fs.stat(asar)).size;
+      const checksum = await fileDigest(asar, 'sha256', 'hex', bundleSize);
+      assert.equal(await fileDigest(installedAsar, 'sha256', 'hex', bundleSize), checksum);
+      assert.equal((await launch(`installed-${version}`, installed, { LUCIDITY_FIXTURE_PROFILE: profile })).code, 0);
+      assert.equal(await fs.readFile(result, 'utf8'), 'valid payload');
+      return checksum;
+    }
+    const previous = await install(fixtureManifest.version);
+    await fs.mkdir(daemon);
+    await fs.mkdir(profile, { recursive: true });
+    const markers = [path.join(profile, 'fixture-draft'), path.join(daemon, 'fixture-data')];
+    for (const marker of markers) await fs.writeFile(marker, 'disposable upgrade marker', { flag: 'wx' });
+    const version = '0.0.1';
+    await fs.writeFile(path.join(stage, 'package.json'), JSON.stringify({ ...fixtureManifest, version }));
+    await build({ projectDir: desktop, config: fixtureConfig(),
+      targets: Platform.WINDOWS.createTarget(['nsis'], Arch.x64), publish: 'never' });
+    assert.notEqual(await install(version), previous, 'Expected the new app bytes after upgrading in place');
+    for (const marker of markers) assert.equal(await fs.readFile(marker, 'utf8'), 'disposable upgrade marker');
+    console.log('PASS: verified NSIS fixture installed, launched and upgraded in place with isolated fixture files retained');
+  } finally { await fs.rm(scratch, { force: true, recursive: true }); }
+}

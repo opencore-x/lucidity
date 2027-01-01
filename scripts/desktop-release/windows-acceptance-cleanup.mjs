@@ -396,8 +396,9 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {}, may
     return await runWindowsAcceptanceScope(paths, {
       registry, exists: existing, installerDigest, assertTaskAbsent, assertProcessesExited, assertShortcuts,
       assertAppExited: () => assertProcessesExited('', ''),
-      async install({ directory, installer }) {
+      async install({ directory, installer, baselineVerification }) {
         return installWindows({ directory, installer, destination: paths.app, executable: path.basename(paths.executable),
+          baselineVerification, report: baselineVerification ? report : undefined,
           env: { ...childEnv, GITHUB_ACTIONS: env.GITHUB_ACTIONS, RUNNER_ENVIRONMENT: env.RUNNER_ENVIRONMENT,
             RUNNER_OS: env.RUNNER_OS, RUNNER_TEMP: temp } });
       },

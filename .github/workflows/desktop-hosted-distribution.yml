@@ -3,6 +3,13 @@ name: Desktop hosted distribution
 on:
   workflow_dispatch:
     inputs:
+      phase:
+        description: Catalog activation or post-acceptance installer publication
+        required: true
+        type: choice
+        options:
+          - catalog
+          - publish
       commit:
         description: Full current main SHA with exact Desktop Prerelease approval
         required: true
@@ -10,6 +17,12 @@ on:
       release:
         description: Reviewed release plan JSON from the hosted distribution runbook
         required: true
+        type: string
+      catalog_run_id:
+        description: Successful catalog activation run ID (publish only)
+        type: string
+      native_acceptance_run_id:
+        description: Successful post-catalog hosted native acceptance run ID (publish only)
         type: string
 
 permissions:
@@ -21,8 +34,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  RELEASE_PHASE: ${{ inputs.phase }}
   RELEASE_COMMIT: ${{ inputs.commit }}
   RELEASE_PLAN: ${{ inputs.release }}
+  CATALOG_RUN_ID: ${{ inputs.catalog_run_id }}
+  NATIVE_ACCEPTANCE_RUN_ID: ${{ inputs.native_acceptance_run_id }}
   DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
   DESKTOP_RELEASE_OWNER: ${{ vars.DESKTOP_RELEASE_OWNER }}
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -30,13 +46,14 @@ env:
 jobs:
   preflight:
     if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.ref == 'refs/heads/main' && github.sha == inputs.commit
-    name: Verify staged installers and public runtimes
+    name: Verify the release phase and exact evidence
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       artifacts: ${{ steps.check.outputs.artifacts }}
       clients: ${{ steps.check.outputs.clients }}
-      clients_sha256: ${{ steps.check.outputs.clients_sha256 }}
+      evidence_sha256: ${{ steps.check.outputs.evidence_sha256 }}
+      readiness_sha256: ${{ steps.check.outputs.readiness_sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -57,11 +74,10 @@ jobs:
   catalog:
     name: Sign and activate the internal catalog
     needs: preflight
+    if: inputs.phase == 'catalog'
     environment: desktop-catalog
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    outputs:
-      catalog_sha256: ${{ steps.activate.outputs.catalog_sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -74,21 +90,28 @@ jobs:
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/desktop...
       - run: pnpm --filter '@lucidity/daemon...' build
-      - id: activate
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
           CHECKED_ARTIFACTS: ${{ needs.preflight.outputs.artifacts }}
           CHECKED_CLIENTS: ${{ needs.preflight.outputs.clients }}
+          CHECKED_READINESS_SHA256: ${{ needs.preflight.outputs.readiness_sha256 }}
           DESKTOP_CATALOG_KEY_ID: ${{ vars.DESKTOP_CATALOG_KEY_ID }}
           DESKTOP_CATALOG_ORIGIN: ${{ vars.DESKTOP_CATALOG_ORIGIN }}
           DESKTOP_CATALOG_KNOWN_HOSTS: ${{ vars.DESKTOP_CATALOG_KNOWN_HOSTS }}
           DESKTOP_CATALOG_SIGNING_KEY: ${{ secrets.DESKTOP_CATALOG_SIGNING_KEY }}
           DESKTOP_CATALOG_SSH_KEY: ${{ secrets.DESKTOP_CATALOG_SSH_KEY }}
         run: node scripts/desktop-release/hosted-distribution.mjs activate
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-catalog-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/catalog.json
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     name: Publish Desktop installers and verify website links
-    needs: [preflight, catalog]
+    needs: preflight
+    if: inputs.phase == 'publish'
     environment: desktop-publication
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -110,8 +133,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           CHECKED_ARTIFACTS: ${{ needs.preflight.outputs.artifacts }}
-          CHECKED_CLIENTS_SHA256: ${{ needs.preflight.outputs.clients_sha256 }}
-          ACTIVE_CATALOG_SHA256: ${{ needs.catalog.outputs.catalog_sha256 }}
+          CHECKED_EVIDENCE_SHA256: ${{ needs.preflight.outputs.evidence_sha256 }}
         run: node scripts/desktop-release/hosted-distribution.mjs publish
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()

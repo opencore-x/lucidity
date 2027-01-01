@@ -4,10 +4,11 @@ import { isAbsolute, join } from 'node:path';
 import { checkout, requireMain } from '../../apps/desktop/scripts/native-package-plan.mjs';
 import { sha256 } from '../../infra/daemon-updates/activate-internal-catalog.mjs';
 import { api } from '../prerelease/verify.mjs';
-import { distributionWorkflow, installers, locateStagedInputs, readCatalogs, requireOwnerApproval,
+import { installers, locateInputs, readCatalogs, requireOwnerApproval,
   trustedKeys, withArtifact } from './hosted-distribution.mjs';
-import { positiveId, verifyDesktopApproval, verifyInputRun } from './managed-input.mjs';
-import { fileDigest, findArtifacts } from './runtime-artifacts.mjs';
+import { positiveId, verifyDesktopApproval } from './managed-input.mjs';
+import { verifyCatalogActivation } from './native-acceptance.mjs';
+import { fileDigest } from './runtime-artifacts.mjs';
 
 const targets = {
   'macos-arm64': 'darwin-arm64',
@@ -15,11 +16,6 @@ const targets = {
   'windows-x64': 'win32-x64',
 };
 const feed = 'https://api.lucidity.my/computer-releases/catalogs/internal.json';
-
-export function activationReceipt({ source, plan, artifacts, run, catalogSha256 }) {
-  return { schema: 1, source, run, planSha256: sha256(JSON.stringify(plan)), catalogSha256,
-    macDigest: artifacts.mac.digest, windowsDigest: artifacts.windows.digest, runtimeDigest: artifacts.runtime.digest };
-}
 
 export async function verifyAcceptanceInstaller({ assets, checked }, target) {
   assert(Object.hasOwn(targets, target), 'Unknown native acceptance target');
@@ -38,7 +34,7 @@ export async function verifyAcceptanceInstaller({ assets, checked }, target) {
   return { path, installer, client };
 }
 
-export async function verifyInstalledDaemon({ resources, target, expectedSeal, release, keys }) {
+export async function verifyInstalledDaemon({ resources, target, expectedSeal, archiveSha256, release, keys }) {
   assert(Object.hasOwn(targets, target), 'Unknown native acceptance target');
   assert(isAbsolute(resources), 'Use the installed app resource directory');
   assert.match(expectedSeal, /^[a-f0-9]{64}$/, 'Missing reviewed daemon setup seal');
@@ -46,7 +42,9 @@ export async function verifyInstalledDaemon({ resources, target, expectedSeal, r
   const setup = new DesktopDaemonSetup({ payload: join(resources, 'daemon-setup'), retained: '', managed: '',
     target: targets[target], apiUrl: 'https://api.lucidity.build',
     view: () => ({ auth: 'signed-out', connected: false, presence: null }) });
-  const { manifest, id } = await setup.verifyPayload('archive');
+  const seal = archiveSha256 === undefined ? undefined : { manifestSha256: expectedSeal, archiveSha256 };
+  if (seal) assert.match(seal.archiveSha256, /^[a-f0-9]{64}$/);
+  const { manifest, id } = await setup.verifyPayload('archive', seal);
   assert.equal(id, expectedSeal, 'Installed daemon setup seal differs from the staged receipt');
   assert.equal(manifest.bootstrap.channel, 'internal');
   assert.equal(manifest.bootstrap.feedUrl, feed);
@@ -58,7 +56,7 @@ export async function verifyInstalledDaemon({ resources, target, expectedSeal, r
 // The caller runs the native observations inside inspect and waits for the
 // final catalog readback before using its result. This module emits no proof.
 export async function withNativeAcceptanceInputs({
-  directory, source, target, plan, catalogRun, catalogSha256, publicKeys, releaseOwner,
+  directory, source, target, plan, catalogRun, catalogSha256, publicKeys, releaseOwner, startedAt,
 }, inspect) {
   assert(isAbsolute(directory), 'Use a private absolute scratch directory');
   assert.equal(process.env.RUNNER_ENVIRONMENT, 'github-hosted', 'Use a GitHub-hosted native runner');
@@ -71,22 +69,17 @@ export async function withNativeAcceptanceInputs({
   };
   requireCurrent();
   verifyDesktopApproval(source, positiveId(plan.prereleaseRun));
-  const artifacts = locateStagedInputs(api, source, plan);
-  assert.equal(artifacts.mac.digest, plan.installerDigests.mac, 'Mac ZIP differs from the reviewed plan');
-  assert.equal(artifacts.windows.digest, plan.installerDigests.windows, 'Windows ZIP differs from the reviewed plan');
+  const artifacts = locateInputs(api, source, plan);
 
-  const run = positiveId(catalogRun);
-  const activation = verifyInputRun(api(`actions/runs/${run}`), run, source, distributionWorkflow);
-  assert.equal(activation.attempt, 1, 'Require the original catalog activation attempt');
-  requireOwnerApproval(api, run, 'desktop-catalog', releaseOwner);
-  const [proof] = findArtifacts(api, activation, source, [`desktop-catalog-${run}-1`], 128 * 1024);
-  const expected = activationReceipt({ source, plan, artifacts, run, catalogSha256 });
   const keys = trustedKeys(publicKeys, plan.keysSha256);
   const scratch = await mkdtemp(join(directory, 'desktop-acceptance-'));
   try {
-    await withArtifact(scratch, 'catalog', proof, ['catalog.json'], reader => {
-      assert.deepEqual(reader.json('catalog.json'), expected, 'Catalog activation differs from the reviewed candidate');
+    const { startedAt: activationStarted, finishedAt } = await verifyCatalogActivation({
+      get: api, source, plan, artifacts, catalogSha256, catalogRunId: catalogRun,
+      verifyCatalogApproval: id => requireOwnerApproval(api, id, 'desktop-catalog', releaseOwner),
+      readProof: (artifact, name) => withArtifact(scratch, 'catalog', artifact, [name], reader => reader.json(name)),
     });
+    assert(finishedAt < startedAt, 'Catalog activation must finish before native observation');
     const windows = target === 'windows-x64';
     const staged = await installers({ root: scratch, source, artifacts, windows, plan });
     const input = await verifyAcceptanceInstaller(staged, target);
@@ -99,14 +92,16 @@ export async function withNativeAcceptanceInputs({
       const { manifest } = verifyReleaseManifest(raw, { keys, channel: 'internal' });
       checkCatalog(manifest, [input.client], source.daemon);
       assert(catalogDaemonSupported(manifest, source.daemon), 'The active catalog does not support the candidate daemon');
-      return manifest.daemons.find(daemon => daemon.artifact.version === source.daemon).artifact;
+      return manifest;
     };
-    const release = await readCatalog();
+    const catalog = await readCatalog();
+    const release = catalog.daemons.find(daemon => daemon.artifact.version === source.daemon).artifact;
     requireCurrent();
     const result = await inspect({
       path: input.path, installer: input.installer, releaseId: input.client.releaseId,
       installerZipDigest: (windows ? artifacts.windows : artifacts.mac).digest,
       daemonSetupSha256: input.client.daemonSetupSha256,
+      activationStarted, activationFinished: finishedAt, catalog, keys,
       verifyInstalled: resources => verifyInstalledDaemon({
         resources, target, expectedSeal: input.client.daemonSetupSha256, release, keys,
       }),

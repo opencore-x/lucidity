@@ -75,12 +75,16 @@ that release. Mobile EAS builds only run when asked for in that message.
      the matching declaration digest before catalog signing. See the
      [R2 runtime archive runbook](../../../infra/daemon-updates/README.md#runtime-archives-on-r2).
    - Follow the [hosted distribution runbook](../../../docs/desktop-hosted-distribution.md#review-and-run)
-     with the exact signing and staging receipts, runtime verification, reviewed
-     native acceptance and public notes. The `desktop-catalog` approval gates
-     signing and activation. Verify both API hosts serve the same authenticated
-     envelope and complete the packaged fresh setup check before approving
-     `desktop-publication`. The publisher verifies asset sizes and digests, marks
-     the complete Mac release Latest, and switches the Windows tester feed last.
+     with the exact signing and staging receipts, runtime verification and public
+     notes. Stage the official Windows baseline, verify its public runtime and
+     obtain separate approval for the supported catalog predecessor. Complete
+     authenticated readiness on all three hosted targets before approving
+     `desktop-catalog` signing and activation. Verify both API hosts serve the same
+     authenticated envelope. Complete fresh paired setup and in-place upgrade
+     with profile and daemon data retention on both Mac architectures and
+     Windows before approving `desktop-publication`. The publisher verifies
+     asset sizes and digests, marks the complete Mac release Latest, and switches
+     the Windows tester feed last.
      Confirm the website links to the expected installers. Existing clients on
      the historical feed need a one-time manual in-place install.
    - Keep client retirement and archive cleanup as separately approved

@@ -2,7 +2,7 @@
   "license": "MIT",
   "name": "@lucidity/mobile",
   "main": "expo-router/entry",
-  "version": "0.25.1",
+  "version": "0.26.0",
   "scripts": {
     "brand:sync": "node scripts/sync-brand-assets.mjs",
     "brand:check": "node scripts/sync-brand-assets.mjs --check",

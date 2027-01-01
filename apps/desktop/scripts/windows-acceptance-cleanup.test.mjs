@@ -380,7 +380,8 @@ function windowsScenario(failure, scenario = 'fresh') {
     assert.equal(browserSession, 0, 'Chrome still uses installer scratch');
     const installingBaseline = input.installer.name === baseline?.installer.path;
     const installer = installingBaseline ? baseline.installer : candidate.installer;
-    assert.deepEqual(input, { directory: temp, installer: { name: installer.path, size: installer.size ?? 10, sha512: installer.sha512 } });
+    assert.deepEqual(input, { directory: temp, installer: { name: installer.path, size: installer.size ?? 10, sha512: installer.sha512 },
+      ...(installingBaseline && { baselineVerification: true }) });
     if (scenario === 'upgrade' && !installingBaseline) {
       f.events.push('replace');
       if (failure === 'task stopped') f.state.running = false;

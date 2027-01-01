@@ -58,7 +58,7 @@ jobs:
         run: ./apps/desktop/scripts/verify-store-package.test.ps1
       - name: Exercise Windows installer security on the disposable app
         if: runner.os == 'Windows'
-        run: node apps/desktop/scripts/installer-security-check.mjs .context/windows-installer-security
+        run: node apps/desktop/scripts/installer-security-check.mjs .context/windows-installer-security --verify-windows-upgrade
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:

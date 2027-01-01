@@ -24,6 +24,9 @@ on:
         description: Reviewed sorted catalog key map SHA-256
         required: true
         type: string
+      windows_baseline_run:
+        description: Original official Windows baseline staging run ID (readiness only)
+        type: string
       catalog_run:
         description: Original catalog activation run ID (acceptance only)
         type: string
@@ -41,16 +44,19 @@ concurrency:
 
 jobs:
   native:
-    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && (inputs.phase == 'readiness' || inputs.phase == 'acceptance')
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && github.run_attempt == '1' && (inputs.phase == 'readiness' || inputs.phase == 'acceptance')
     name: ${{ matrix.scenario == 'readiness' && format('Native readiness ({0})', matrix.target) || format('Native observation ({0}, {1})', matrix.target, matrix.scenario) }}
     strategy:
       fail-fast: false
       matrix:
-        target: [macos-arm64, macos-x64]
+        target: [macos-arm64, macos-x64, windows-x64]
         scenario: ${{ fromJSON(inputs.phase == 'readiness' && '["readiness"]' || '["fresh","upgrade"]') }}
-    runs-on: ${{ matrix.target == 'macos-arm64' && 'macos-26' || 'macos-26-intel' }}
+    runs-on: ${{ matrix.target == 'macos-arm64' && 'macos-26' || matrix.target == 'macos-x64' && 'macos-26-intel' || 'windows-latest' }}
     environment: desktop-native-${{ matrix.scenario }}-${{ matrix.target }}
     timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
@@ -74,6 +80,7 @@ jobs:
           PRERELEASE_RUN: ${{ inputs.prerelease_run }}
           CATALOG_SHA256: ${{ inputs.catalog_sha256 }}
           KEYS_SHA256: ${{ inputs.keys_sha256 }}
+          WINDOWS_BASELINE_RUN: ${{ matrix.target == 'windows-x64' && inputs.windows_baseline_run || '' }}
           CATALOG_RUN: ${{ inputs.catalog_run }}
           RELEASE_PLAN: ${{ inputs.release }}
           NATIVE_TARGET: ${{ matrix.target }}
@@ -103,15 +110,18 @@ jobs:
           retention-days: 7
 
   acceptance:
-    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && inputs.phase == 'acceptance'
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && github.run_attempt == '1' && inputs.phase == 'acceptance'
     name: Native acceptance (${{ matrix.target }})
     needs: native
     strategy:
       fail-fast: false
       matrix:
-        target: [macos-arm64, macos-x64]
-    runs-on: ${{ matrix.target == 'macos-arm64' && 'macos-26' || 'macos-26-intel' }}
+        target: [macos-arm64, macos-x64, windows-x64]
+    runs-on: ${{ matrix.target == 'macos-arm64' && 'macos-26' || matrix.target == 'macos-x64' && 'macos-26-intel' || 'windows-latest' }}
     timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
@@ -150,15 +160,3 @@ jobs:
           path: ${{ steps.assemble.outputs.receipt }}
           if-no-files-found: error
           retention-days: 7
-
-  windows:
-    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && (inputs.phase == 'readiness' || inputs.phase == 'acceptance')
-    name: ${{ inputs.phase == 'readiness' && 'Native readiness (windows-x64)' || 'Native acceptance (windows-x64)' }}
-    runs-on: windows-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require authenticated Windows service isolation
-        shell: bash
-        run: |
-          echo 'Windows native readiness and acceptance are blocked until startup and per-user teardown are verified.'
-          exit 1
