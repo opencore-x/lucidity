@@ -4,7 +4,6 @@ import { createReadStream } from 'node:fs';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DESKTOP_RELEASE_REPO } from '../../apps/desktop/scripts/installer-config.mjs';
-import { verifyInstaller } from '../../apps/desktop/scripts/release-assets.mjs';
 
 export const repo = DESKTOP_RELEASE_REPO;
 export const tester = 'windows-tester';
@@ -27,6 +26,7 @@ export async function identity(path) {
 // Use the original private build receipts to check the exact public files, even
 // when the unpacked native build directories have already been reclaimed.
 export async function candidate({ directory, receipts, windows, version, commit, tree }) {
+  const { verifyInstaller } = await import('../../apps/desktop/scripts/release-assets.mjs');
   const tag = windows ? tester : 'desktop-v' + version;
   const manifest = windows ? 'tester-' + version + '.json' : 'downloads.json';
   const sums = windows ? 'SHA512SUMS-' + version : 'SHA512SUMS';
