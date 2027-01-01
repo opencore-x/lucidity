@@ -44,6 +44,43 @@ once the job starts. A failed or canceled job requires checking that no
 session or pairing remains, revoking anything left over and using a new
 ticket with a fresh dispatch. Ticket expiry alone does not end a session.
 
+## Windows 0.7.1 Tester staging preflight
+
+The proposed Windows baseline source is `4eca2e1634280c301a7db74407aba82b6f3c95ae`
+on `desktop/windows-tester-0.7.1-source`. It starts at published 0.7.0
+(`05d54ea15c3f7c5eb7d647d21e2f90b1ee3aa700`), backports the two scheduler
+fixes from #1140 and sets Desktop to 0.7.1 and the bundled daemon to 0.19.1.
+It keeps the historical lockfile and Windows Tester install identity.
+
+From the trusted tooling checkout, fetch the baseline ref and run the
+credential-free source check before executing the historical build:
+
+```sh
+git fetch origin desktop/windows-tester-0.7.1-source
+node scripts/desktop-release/windows-baseline-source.mjs "$RELEASE_COMMIT" \
+  4eca2e1634280c301a7db74407aba82b6f3c95ae
+```
+
+The check binds the baseline commit and tree, matches the Desktop and daemon
+versions, and compares the Windows NSIS identity and profile selection with the
+0.8.0 release. Review the existing exact Prerelease receipt separately. The
+source branch is a build input. Current managed-input and Windows staging jobs
+require the build source to equal approved main. A hosted staging change must
+keep that policy for current releases and bind both the approved workflow
+commit and this pinned historical build source in the baseline evidence.
+
+Stage the pinned daemon inputs and Windows x64 NSIS installer on standard
+GitHub-hosted runners. Keep the run and attempt, immutable artifact ID and ZIP
+digest, EXE byte count and digest, exact daemon declaration, and installed setup
+manifest seal together. Verify the installed product version, payload and
+signed-out launch before recording the staging receipt. The fixed runtime needs
+its own immutable archives and separate signed predecessor catalog approval.
+Pin the resulting Windows installer in the readiness and upgrade jobs after
+its staging receipt is reviewed. The readiness job proves paired startup and
+teardown. The upgrade job keeps the install directory, profile and daemon data
+across replacement by the exact 0.8.0 Tester. The Mac baselines continue to use
+their existing reviewed pins.
+
 ## Reviewed inputs
 
 Use `commit`, `prerelease_run`, and `keys_sha256` for both phases. The first
