@@ -1,15 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import childProcess from 'node:child_process';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileDigest } from './runtime-artifacts.mjs';
 
-export function windowsInstallerDeadline(baselineVerification = false) {
-  assert.equal(typeof baselineVerification, 'boolean', 'Baseline verification must be an explicit opt-in');
-  return baselineVerification ? 180_000 : 120_000;
-}
-
-export function verifyWindowsProductVersion(binary, version, env, run = execFileSync) {
+export function verifyWindowsProductVersion(binary, version, env, run = childProcess.execFileSync) {
   const powershell = path.win32.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const actual = run(powershell, ['-NoProfile', '-NonInteractive', '-Command',
     '[System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:LUCIDITY_TEST_BINARY).ProductVersion'], {
@@ -25,7 +20,7 @@ async function filePresence(file) {
 }
 
 /** Install verified NSIS bytes on the disposable Windows job's user account. */
-export async function installWindows({ directory, installer, destination, executable, env = process.env, report, baselineVerification }) {
+export async function installWindows({ directory, installer, destination, executable, env = process.env, report }) {
   assert(process.platform === 'win32' && process.arch === 'x64' && env.GITHUB_ACTIONS === 'true' &&
     env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Windows', 'Require disposable hosted Windows x64');
   assert(path.isAbsolute(directory) && path.isAbsolute(destination));
@@ -47,11 +42,11 @@ export async function installWindows({ directory, installer, destination, execut
   delete childEnv.GH_TOKEN;
   delete childEnv.GITHUB_TOKEN;
   const binary = path.join(destination, executable);
-  const timeout = windowsInstallerDeadline(baselineVerification);
+  const timeout = 180_000;
   const started = performance.now();
   report?.(`silent-install-start limit-ms=${timeout}`);
   try {
-    execFileSync(installerPath, ['/S', `/D=${destination}`], { timeout, stdio: 'ignore', windowsHide: true, env: childEnv });
+    childProcess.execFileSync(installerPath, ['/S', `/D=${destination}`], { timeout, stdio: 'ignore', windowsHide: true, env: childEnv });
   } catch (error) {
     if (report) {
       const elapsed = Math.round(performance.now() - started);

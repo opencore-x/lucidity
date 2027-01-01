@@ -101,9 +101,10 @@ It runs the same isolated login, scheduler, registry, process and shortcut
 checks as signed-in acceptance. The receipt requires a verified uninstall
 and clean workspace. A partial install or unresolved ownership fails the job.
 Discard that VM and inspect the last reported phase before another attempt.
-The baseline verifier allows three minutes for silent NSIS completion. Its
-checks start after the installer exits successfully. The other Windows install
-paths keep their two-minute deadline.
+Baseline verification, Tester staging, readiness, fresh setup and in-place
+upgrades allow three minutes per silent NSIS install. Each installer must
+exit successfully before verification starts. A timeout fails the job even
+if the EXE and setup files are present. There is no automatic retry.
 The PR rehearsal uses an ephemeral public key and separately named
 `desktop-windows-baseline-rehearsal-*` artifacts. Its independent verifier
 installs the exact rehearsal ZIP and reports the same installed checks. These
