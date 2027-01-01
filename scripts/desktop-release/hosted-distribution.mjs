@@ -14,11 +14,14 @@ import { runTitle } from '../daemon-archives/verify.mjs';
 import { api, repository } from '../prerelease/verify.mjs';
 import { positiveId, verifyDesktopApproval, verifyInputRun } from './managed-input.mjs';
 import { fileDigest, findArtifacts, openArtifact } from './runtime-artifacts.mjs';
+import { activationReceipt, distributionWorkflow, verifyNativeReadiness,
+  verifyPostCatalogAcceptance } from './native-acceptance.mjs';
+
+export { distributionWorkflow };
 
 const signingWorkflow = '.github/workflows/desktop-hosted-signing.yml';
 const windowsWorkflow = '.github/workflows/desktop-windows-tester.yml';
 const verifyWorkflow = '.github/workflows/verify-daemon-archives.yml';
-export const distributionWorkflow = '.github/workflows/desktop-hosted-distribution.yml';
 const audiences = ['desktop-catalog', 'desktop-publication'];
 const maxZip = 3 * 1024 ** 3;
 const maxFile = 1024 ** 3;
@@ -36,18 +39,16 @@ export function readPlan(raw) {
   assert(typeof raw === 'string' && Buffer.byteLength(raw) <= 48_000, 'Missing or oversized release plan');
   const plan = JSON.parse(raw);
   assert.deepEqual(Object.keys(plan).sort(), [
-    'archiveVerificationRun', 'compatibility', 'keysSha256', 'macNotes', 'nativeAcceptance', 'prereleaseRun',
+    'archiveVerificationRun', 'compatibility', 'installerDigests', 'keysSha256', 'macNotes', 'nativeReadinessRun', 'prereleaseRun',
     'previousSha256', 'signingRun', 'windowsNotes', 'windowsRun',
   ]);
-  for (const key of ['archiveVerificationRun', 'signingRun', 'prereleaseRun', 'windowsRun']) positiveId(plan[key]);
+  for (const key of ['archiveVerificationRun', 'nativeReadinessRun', 'signingRun', 'prereleaseRun', 'windowsRun']) positiveId(plan[key]);
   for (const key of ['keysSha256', 'previousSha256']) assert.match(plan[key], hashPattern);
   assert.deepEqual(Object.keys(plan.compatibility).sort(), ['clientProtocols', 'features', 'serverProtocols']);
   notes(plan.macNotes);
   notes(plan.windowsNotes);
-  assert.deepEqual(Object.keys(plan.nativeAcceptance).sort(), ['evidence', 'macDigest', 'windowsDigest']);
-  assert.match(plan.nativeAcceptance.evidence, /^https:\/\/(github\.com\/opencore-x\/lucidity\/|lucidity\.build\/task\/)[A-Za-z0-9/#_.-]+$/,
-    'Supply the owner-reviewed native acceptance evidence link');
-  for (const key of ['macDigest', 'windowsDigest']) assert.match(plan.nativeAcceptance[key], /^sha256:[a-f0-9]{64}$/);
+  assert.deepEqual(Object.keys(plan.installerDigests).sort(), ['mac', 'windows']);
+  for (const digest of Object.values(plan.installerDigests)) assert.match(digest, /^sha256:[a-f0-9]{64}$/);
   return plan;
 }
 
@@ -73,7 +74,7 @@ export function requireDistributionRun(source, env, workflow = distributionWorkf
 }
 
 export function requireOwnerApproval(get, run, environment, owner) {
-  const native = /^desktop-native-(?:readiness|fresh|upgrade)-macos-(?:arm64|x64)$/.test(environment);
+  const native = /^desktop-native-(?:readiness|fresh|upgrade)-(?:macos-(?:arm64|x64)|windows-x64)$/.test(environment);
   assert((audiences.includes(environment) || native) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''),
     'Set the release owner and protected environments');
   const policy = get(`environments/${environment}`);
@@ -93,7 +94,7 @@ export function requireOwnerApproval(get, run, environment, owner) {
     `The release owner must approve ${environment}`);
 }
 
-export function locateStagedInputs(get, source, plan) {
+export function locateInputs(get, source, plan) {
   const id = positiveId(plan.signingRun);
   const run = verifyInputRun(get(`actions/runs/${id}`), id, source, signingWorkflow);
   const suffix = `-${id}-${run.attempt}`;
@@ -106,14 +107,9 @@ export function locateStagedInputs(get, source, plan) {
   const [windows, evidence] = findArtifacts(get, windowsRun, source, [
     'desktop-windows-tester-assets' + windowsSuffix, 'desktop-windows-tester-evidence' + windowsSuffix,
   ], maxZip);
+  assert.equal(mac.digest, plan.installerDigests.mac, 'Mac assets differ from the reviewed installer digest');
+  assert.equal(windows.digest, plan.installerDigests.windows, 'Windows assets differ from the reviewed installer digest');
   return { run, mac, runtime, windows, evidence };
-}
-
-export function locateInputs(get, source, plan) {
-  const artifacts = locateStagedInputs(get, source, plan);
-  assert.equal(artifacts.mac.digest, plan.nativeAcceptance.macDigest, 'Mac assets differ from the reviewed native acceptance');
-  assert.equal(artifacts.windows.digest, plan.nativeAcceptance.windowsDigest, 'Windows assets differ from the reviewed native acceptance');
-  return artifacts;
 }
 
 export function verifyPublicEvidence(get, source, id, release, { originalAttempt = false } = {}) {
@@ -330,6 +326,13 @@ export async function activateOrigin(root, expected, raw, env, checkRelease) {
 async function main(mode, env) {
   assert(['preflight', 'activate', 'publish'].includes(mode), 'Choose a hosted distribution stage');
   assert.equal(env.GITHUB_JOB, mode === 'activate' ? 'catalog' : mode, 'Run the matching hosted distribution job');
+  const publication = env.RELEASE_PHASE === 'publish';
+  assert(env.RELEASE_PHASE === 'catalog' || publication, 'Choose catalog or publication');
+  assert(mode === 'preflight' || (publication ? mode === 'publish' : mode === 'activate'), 'Run the matching release phase');
+  if (publication) {
+    positiveId(env.CATALOG_RUN_ID);
+    positiveId(env.NATIVE_ACCEPTANCE_RUN_ID);
+  } else assert(!env.CATALOG_RUN_ID && !env.NATIVE_ACCEPTANCE_RUN_ID, 'Catalog activation takes no post-catalog run IDs');
   const source = checkout();
   requireDistributionRun(source, env);
   const plan = readPlan(env.RELEASE_PLAN);
@@ -352,12 +355,25 @@ async function main(mode, env) {
   const { checkCatalog, tester } = await import('./candidate.mjs');
   const root = await mkdtemp(join(env.RUNNER_TEMP, 'desktop-distribution-'));
   try {
+    const readProof = (artifact, filename) => withArtifact(root, 'gate', artifact, [filename], reader => reader.json(filename));
+    const verifyBaseline = async (runId, before) => {
+      const { verifyWindowsBaseline } = await import('./native-windows-baseline.mjs');
+      return verifyWindowsBaseline({ get: api, readProof, source, runId, before,
+        prereleaseRun: plan.prereleaseRun, keysSha256: plan.keysSha256 });
+    };
+    const verifyWindowsApproval = id => requireOwnerApproval(api, id, 'desktop-native-readiness-windows-x64', env.DESKTOP_RELEASE_OWNER);
     const raw = await readCatalogs();
     const current = historicCatalog(raw, keys, verifyReleaseManifest);
-    if (mode === 'publish') {
-      assert.equal(sha256(raw), env.ACTIVE_CATALOG_SHA256, 'Catalog changed after activation');
+    if (publication) {
       verifyReleaseManifest(raw, { keys, channel: 'internal' });
     } else assert.equal(sha256(raw), plan.previousSha256, 'Public catalog changed since release review');
+    let readinessSha256;
+    if (!publication) {
+      const readiness = await verifyNativeReadiness({ get: api, readProof, source, predecessor: plan.previousSha256,
+        readinessRunId: plan.nativeReadinessRun, verifyBaseline, verifyWindowsApproval });
+      readinessSha256 = sha256(JSON.stringify(readiness));
+      if (mode === 'activate') assert.equal(readinessSha256, env.CHECKED_READINESS_SHA256, 'Native readiness changed after catalog preflight');
+    }
     let bundles;
     let clients;
     if (mode !== 'activate') {
@@ -366,10 +382,31 @@ async function main(mode, env) {
       clients = bundles.flatMap(bundle => bundle.checked.clients);
     } else clients = JSON.parse(env.CHECKED_CLIENTS);
 
-    if (mode === 'publish') {
+    if (publication) {
+      const catalogSha256 = sha256(raw);
+      const evidence = await verifyPostCatalogAcceptance({
+        get: api, source, plan, artifacts, clients, catalogSha256, catalogRunId: env.CATALOG_RUN_ID,
+        acceptanceRunId: env.NATIVE_ACCEPTANCE_RUN_ID,
+        verifyCatalogApproval: id => requireOwnerApproval(api, id, 'desktop-catalog', env.DESKTOP_RELEASE_OWNER),
+        readProof, verifyBaseline, verifyWindowsApproval,
+      });
       checkCatalog(current, clients, source.daemon);
       assert(catalogDaemonSupported(current, source.daemon), 'Catalog does not support this daemon');
-      assert.equal(sha256(JSON.stringify(clients)), env.CHECKED_CLIENTS_SHA256, 'Native installers changed after preflight');
+      const evidenceSha256 = sha256(JSON.stringify({ catalogSha256, evidence }));
+      guard();
+      if (mode === 'preflight') {
+        await appendFile(env.GITHUB_OUTPUT, `artifacts=${JSON.stringify(artifacts)}\nevidence_sha256=${evidenceSha256}\n`);
+        await appendFile(env.GITHUB_STEP_SUMMARY, [
+          '## Verified post-catalog native acceptance', '',
+          `- Candidate: \`${source.commit}\` (${source.tree})`,
+          `- Active catalog SHA-256: \`${catalogSha256}\``,
+          `- [Catalog approval and receipt](https://github.com/${repository}/actions/runs/${env.CATALOG_RUN_ID}): \`${evidence.catalog.digest}\``,
+          `- [Hosted acceptance](https://github.com/${repository}/actions/runs/${env.NATIVE_ACCEPTANCE_RUN_ID})`,
+          ...evidence.native.map(item => `- ${item.name}: \`${item.digest}\``), '',
+        ].join('\n'));
+        return;
+      }
+      assert.equal(evidenceSha256, env.CHECKED_EVIDENCE_SHA256, 'Native evidence changed after publication preflight');
       const keysPath = join(root, 'keys.json');
       await writeFile(keysPath, JSON.stringify(keys), { flag: 'wx' });
       const commands = [];
@@ -382,7 +419,7 @@ async function main(mode, env) {
       const publish = (args, apply = false) => execFileSync(process.execPath,
         ['scripts/desktop-release/publish.mjs', ...args, ...(apply ? ['--publish'] : [])], {
           stdio: 'inherit', env: { ...env, PRERELEASE_RUN_ID: String(plan.prereleaseRun),
-            DESKTOP_EXPECTED_CATALOG_SHA256: env.ACTIVE_CATALOG_SHA256,
+            DESKTOP_EXPECTED_CATALOG_SHA256: catalogSha256,
             DESKTOP_WINDOWS_FEED_BACKUP: join(env.RUNNER_TEMP, 'desktop-windows-feed-backup') },
         });
       for (const args of commands) publish(args);
@@ -397,14 +434,15 @@ async function main(mode, env) {
     assert(catalogDaemonSupported(next, source.daemon), 'The candidate daemon is below the catalog floor or incompatible with the server');
     if (mode === 'preflight') {
       guard();
-      await appendFile(env.GITHUB_OUTPUT, `artifacts=${JSON.stringify(artifacts)}\nclients=${JSON.stringify(clients)}\nclients_sha256=${sha256(JSON.stringify(clients))}\n`);
+      await appendFile(env.GITHUB_OUTPUT, `artifacts=${JSON.stringify(artifacts)}\nclients=${JSON.stringify(clients)}\nreadiness_sha256=${readinessSha256}\n`);
       await appendFile(env.GITHUB_STEP_SUMMARY, [
         '## Desktop distribution preflight', '', `- Source: \`${source.commit}\` (tree \`${source.tree}\`)`,
         `- Desktop ${source.version}, daemon ${release.version}, Prerelease run ${plan.prereleaseRun}`,
         `- Native release IDs: ${clients.map(client => client.releaseId).join(', ')}`,
         `- Verified artifact ZIP digests: ${[artifacts.mac, artifacts.windows, artifacts.runtime].map(item => item.digest).join(', ')}`,
         `- Complete public runtime SHA-512 for ${PLATFORMS.join(', ')}: [verifier run](https://github.com/${repository}/actions/runs/${plan.archiveVerificationRun})`,
-        `- [Native acceptance evidence](${plan.nativeAcceptance.evidence})`,
+        `- [Authenticated hosted readiness](https://github.com/${repository}/actions/runs/${plan.nativeReadinessRun}): \`${readinessSha256}\``,
+        '- Native pairing, upgrade and retention must pass after activation and before publication approval.',
         `- Reviewed catalog predecessor: \`${plan.previousSha256}\`, sequence ${current.sequence} → ${next.sequence}`, '',
       ].join('\n'));
       return;
@@ -422,7 +460,8 @@ async function main(mode, env) {
     }
     assert.equal(await readCatalogs(), signed, 'The activated envelope is not live on both API hosts');
     verifyReleaseManifest(signed, { keys, channel: 'internal' });
-    await appendFile(env.GITHUB_OUTPUT, `catalog_sha256=${sha256(signed)}\n`);
+    const receipt = activationReceipt({ source, plan, artifacts, run: positiveId(env.GITHUB_RUN_ID), catalogSha256: sha256(signed) });
+    await writeFile(join(env.RUNNER_TEMP, 'catalog.json'), JSON.stringify(receipt) + '\n', { flag: 'wx' });
     await appendFile(env.GITHUB_STEP_SUMMARY, `Verified live internal catalog sequence ${next.sequence} on both API hosts (SHA-256 ${sha256(signed)}).\n`);
   } finally { await rm(root, { recursive: true, force: true }); }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -37,6 +37,8 @@ test('installed daemon verification checks the real archive, catalog release, tr
   await pack();
   const inputs = { resources, target: 'windows-x64', expectedSeal: sha256(manifest), release, keys };
   assert.equal(await verifyInstalledDaemon(inputs), inputs.expectedSeal);
+  assert.equal(await verifyInstalledDaemon({ ...inputs, archiveSha256: sha256(await readFile(archive)) }), inputs.expectedSeal);
+  await assert.rejects(verifyInstalledDaemon({ ...inputs, archiveSha256: 'f'.repeat(64) }), /setup archive/i);
   await assert.rejects(verifyInstalledDaemon({ ...inputs, expectedSeal: 'f'.repeat(64) }), /seal differs/);
   await assert.rejects(verifyInstalledDaemon({ ...inputs, keys: {} }), /trust differs/);
   await assert.rejects(verifyInstalledDaemon({ ...inputs, release: { ...release, bytes: 101 } }), /declaration differs/);
