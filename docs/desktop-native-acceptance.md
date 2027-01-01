@@ -110,3 +110,11 @@ The ordinary Windows fixture inspects the real empty login and removes a
 private fixture profile. Local fixtures check partial install, active and
 foreign state and teardown failures. The release workflow still blocks
 Windows until an authenticated run proves both startup and teardown.
+
+The installed Windows x64 Desktop updater can publish the existing authenticated
+local handover only after checking its private paths, the bundled Node and
+supervisor bytes, and the matching enabled and running task for the login SID.
+An ordinary hosted fixture uses a synthetic scheduled supervisor and daemon to
+check discovery, acknowledgement, native process and task exit, and both
+released ownership leases. Older staged daemons lack the endpoint. The release
+observer still requires the signed installer and daemon built with this support.
