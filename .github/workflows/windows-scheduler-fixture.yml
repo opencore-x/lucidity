@@ -6,7 +6,16 @@ on:
     paths:
       - .github/workflows/windows-scheduler-fixture.yml
       - apps/daemon/scripts/windows-scheduler-fixture.mjs
+      - apps/daemon/scripts/windows-handover-fixture.mjs
+      - apps/daemon/src/updateService.ts
+      - apps/daemon/src/updates/bundledRuntime.ts
+      - apps/daemon/src/updates/handover*.ts
+      - apps/daemon/src/updates/privateControlPath.ts
+      - apps/daemon/src/updates/runner.ts
+      - apps/daemon/src/updates/serviceLifetime.ts
+      - apps/daemon/src/updates/stoppedOwnership.ts
       - apps/daemon/src/updates/windows*.ts
+      - scripts/desktop-release/windows-acceptance*.mjs
       - scripts/desktop-release/rehearsal/page.mjs
 
 permissions:
@@ -30,3 +39,6 @@ jobs:
       - run: pnpm --filter '@lucidity/daemon^...' build
       - name: Check scheduler registration under the rehearsal launcher allowlist
         run: pnpm --filter @lucidity/daemon exec node scripts/windows-scheduler-fixture.mjs
+      - run: pnpm --filter @lucidity/daemon exec tsc
+      - name: Verify authenticated Windows shutdown with a disposable scheduled supervisor
+        run: pnpm --filter @lucidity/daemon exec node scripts/windows-handover-fixture.mjs

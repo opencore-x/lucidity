@@ -33,7 +33,7 @@ async function bundledInventory(bundle: NonNullable<UpdateBootstrap['bundledRunt
   return manifest.files;
 }
 
-export async function retainedSupervisorNode(config: UpdateBootstrap) {
+export async function retainedSupervisorNode(config: UpdateBootstrap, supervisorEntry?: string) {
   if (!config.bundledRuntime) return process.execPath;
   const bundle = config.bundledRuntime;
   const files = await bundledInventory(bundle, config.release);
@@ -45,6 +45,15 @@ export async function retainedSupervisorNode(config: UpdateBootstrap) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(node)) hash.update(chunk);
   if (hash.digest('hex') !== files[relative]) throw Error('Retained supervisor Node failed desktop payload verification.');
+  if (supervisorEntry) {
+    const expected = files['lucidity/dist/updateService.js'];
+    const entry = await owned(supervisorEntry, false);
+    if (!expected || await realpath(supervisorEntry) !== supervisorEntry || entry.size > 16 * 1024 ** 2)
+      throw Error('Installed supervisor is missing from the verified desktop payload.');
+    const digest = createHash('sha256');
+    for await (const chunk of createReadStream(supervisorEntry)) digest.update(chunk);
+    if (digest.digest('hex') !== expected) throw Error('Installed supervisor failed desktop payload verification.');
+  }
   return node;
 }
 
