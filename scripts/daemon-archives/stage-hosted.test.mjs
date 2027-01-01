@@ -9,7 +9,7 @@ import { archiveTar } from '../desktop-release/archive-tools.mjs';
 import { repository } from '../prerelease/verify.mjs';
 import { archiveKey, archiveUrl, PLATFORMS } from './plan.mjs';
 import { checkedArchives } from './publish.mjs';
-import { stageHostedArchives } from './stage-hosted.mjs';
+import { stageHostedArchives, stagePublicationArchives } from './stage-hosted.mjs';
 import { archivesDigest } from './verify.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), daemon: '0.20.0' };
@@ -94,5 +94,14 @@ test('rejects an altered ZIP or incomplete runtime declaration and removes incom
   await assert.rejects(stageHostedArchives(input, services), /ZIP SHA-256/);
   artifact.digest = digest;
   await assert.rejects(stageHostedArchives(input, services), /one declaration for every Desktop runtime/);
+  await assert.rejects(readdir(input.directory), { code: 'ENOENT' });
+});
+
+test('desktop publication mode still refuses a Windows-only release declaration', async t => {
+  const { input, services } = await fixture(t, release => {
+    release.platforms = ['win32-x64'];
+    release.runtimeArchives = { 'win32-x64': release.runtimeArchives['win32-x64'] };
+  });
+  await assert.rejects(stagePublicationArchives({ ...input, mode: 'desktop' }, services), /Expected the Desktop runtime matrix/);
   await assert.rejects(readdir(input.directory), { code: 'ENOENT' });
 });
