@@ -145,10 +145,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
       - run: pnpm install --frozen-lockfile --filter @lucidity/desktop...
       - run: pnpm --filter '@lucidity/desktop^...' build
       - name: Verify the exact ZIP, install its EXE and check the setup seal
