@@ -22,9 +22,11 @@ async function checkedInstaller(release, stat, requireSize) {
   assert(file.isFile() && Number.isSafeInteger(file.size) && file.size > 0 && file.size <= 1024 ** 3,
     'Expected a bounded staged Windows installer');
   if (requireSize) assert.equal(file.size, release.installer.size, 'Windows baseline size differs from its reviewed receipt');
-  return { release, input: { directory: path.dirname(release.path), installer: {
-    name: release.installer.path, size: file.size, sha512: release.installer.sha512,
-  } } };
+  return { release, input: {
+    directory: path.dirname(release.path),
+    installer: { name: release.installer.path, size: file.size, sha512: release.installer.sha512 },
+    ...(requireSize && { baselineVerification: true }),
+  } };
 }
 
 async function install(scope, { release, input }) {

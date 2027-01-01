@@ -5,14 +5,17 @@ import { sha256 } from '../infra/daemon-updates/activate-internal-catalog.mjs';
 import { nativeInputs, nativeJob, observeReviewedCatalog } from '../scripts/desktop-release/native-acceptance-driver.mjs';
 import { nativeAcceptanceWorkflow } from '../scripts/desktop-release/native-acceptance.mjs';
 
-test('the exact-main native workflow gives each Mac scenario a separate protected job', () => {
+test('the exact-main native workflow gives each target scenario a separate protected job', () => {
   const workflow = readFileSync(new URL('../' + nativeAcceptanceWorkflow, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const [native, acceptance, windows] = workflow.split('\njobs:\n')[1].split(/\n(?= {2}[a-z]+:\n)/);
+  const [native, acceptance] = workflow.split('\njobs:\n')[1].split(/\n(?= {2}[a-z]+:\n)/);
   assert.match(workflow, /^on:\n  workflow_dispatch:\n/m);
   assert.match(workflow, /^permissions:\n  contents: read\n  actions: read$/m);
   assert.doesNotMatch(workflow, /contents: write|actions: write|id-token:|pull_request/);
-  for (const job of [native, acceptance, windows]) {
+  for (const job of [native, acceptance]) {
     assert.match(job, /github\.ref == 'refs\/heads\/main' && github\.sha == inputs\.commit/);
+    assert.match(job, /github\.run_attempt == '1'/);
+    assert.match(job, /target: \[macos-arm64, macos-x64, windows-x64\]/);
+    assert.match(job, /runs-on:.*'windows-latest'/);
   }
   assert.match(native, /format\('Native readiness \(\{0\}\)'/);
   assert.match(native, /scenario: .*\["readiness"\].*\["fresh","upgrade"\]/);
@@ -31,9 +34,8 @@ test('the exact-main native workflow gives each Mac scenario a separate protecte
   assert.match(acceptance, /name: desktop-native-acceptance-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}-\$\{\{ matrix.target \}\}/);
   assert.match(acceptance, /path: \$\{\{ steps.assemble.outputs.receipt \}\}\n          if-no-files-found: error/);
   assert.doesNotMatch(acceptance, /secrets\.|environment:|always\(\)|continue-on-error/);
-  assert.match(windows, /'Native readiness \(windows-x64\)'.*'Native acceptance \(windows-x64\)'/);
-  assert.match(windows, /exit 1/);
-  assert.doesNotMatch(windows, /secrets\.|environment:|upload-artifact/);
+  assert.match(observe, /WINDOWS_BASELINE_RUN:.*matrix\.target == 'windows-x64'.*inputs\.windows_baseline_run/);
+  assert.doesNotMatch(acceptance, /WINDOWS_BASELINE_RUN/);
 });
 
 const commit = 'a'.repeat(40);
@@ -59,6 +61,10 @@ test('readiness does not consume a post-activation plan and observations require
   assert.throws(() => nativeInputs({ ...upgrade, PRERELEASE_RUN: '43' }), /reviewed activation plan/);
   assert.throws(() => nativeInputs({ ...upgrade, KEYS_SHA256: catalog }), /reviewed activation plan/);
   assert.throws(() => nativeInputs({ ...upgrade, CATALOG_RUN: '' }), /numeric GitHub ID/);
+  const windowsReadiness = { ...env, NATIVE_TARGET: 'windows-x64' };
+  assert.throws(() => nativeInputs(windowsReadiness), /numeric GitHub ID/);
+  assert.equal(nativeInputs({ ...windowsReadiness, WINDOWS_BASELINE_RUN: '71' }).windowsBaselineRun, 71);
+  assert.throws(() => nativeInputs({ ...upgrade, WINDOWS_BASELINE_RUN: '71' }), /baseline bound to readiness/);
 });
 
 test('a live native job must match exact main, attempt, matrix runner and protected approval', () => {
@@ -100,6 +106,19 @@ test('a live native job must match exact main, attempt, matrix runner and protec
   const aggregate = { ...args, env: { ...env, GITHUB_JOB: 'acceptance' } };
   assert.equal(nativeJob({ commit }, 'aggregate', aggregate).repositoryId, repo.id);
   assert.throws(() => nativeJob({ commit }, 'aggregate', args), /exact main/);
+
+  const windowsEnvironment = 'desktop-native-upgrade-windows-x64';
+  job.name = 'Native observation (windows-x64, upgrade)';
+  job.labels = ['windows-latest'];
+  approval.state = 'approved';
+  approval.environments[0].name = windowsEnvironment;
+  responses[`environments/${windowsEnvironment}`] = responses[`environments/${environment}`];
+  responses[`environments/${windowsEnvironment}/deployment-branch-policies`] = responses[`environments/${environment}/deployment-branch-policies`];
+  const windows = { ...args, platform: 'win32', arch: 'x64', env: { ...env, NATIVE_TARGET: 'windows-x64', RUNNER_OS: 'Windows', RUNNER_ARCH: 'X64' } };
+  assert.equal(nativeJob({ commit }, 'upgrade', windows).job, 6);
+  assert.throws(() => nativeJob({ commit }, 'upgrade', { ...windows, arch: 'arm64' }), /supported native runner/);
+  approval.environments[0].name = 'desktop-native-fresh-windows-x64';
+  assert.throws(() => nativeJob({ commit }, 'upgrade', windows), /must approve/);
 });
 
 test('readiness rejects changed catalog bytes and failed observations before any result', async () => {

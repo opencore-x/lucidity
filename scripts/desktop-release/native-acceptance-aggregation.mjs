@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { sha256 } from '../../infra/daemon-updates/activate-internal-catalog.mjs';
 import { requireOwnerApproval } from './hosted-distribution.mjs';
 import { positiveId } from './managed-input.mjs';
+import { nativeTargets } from './native-acceptance.mjs';
 import { findArtifacts } from './runtime-artifacts.mjs';
 
 const scenarios = ['fresh', 'upgrade'];
-export const macRunners = { arm64: 'macos-26', x64: 'macos-26-intel' };
 const maxObservationZip = 128 * 1024;
 
 export function observationName({ run, attempt, target }, scenario) {
@@ -13,9 +13,11 @@ export function observationName({ run, attempt, target }, scenario) {
   return `desktop-native-observation-${run}-${attempt}-${target}-${scenario}`;
 }
 
-export function nativeObservation({ source, inputs, context, candidate }, scenario) {
+export function nativeObservation({ source, inputs, context, candidate, windowsBaseline }, scenario) {
   assert(scenarios.includes(scenario), 'Expected a fresh or upgrade observation');
   const { run, attempt, job, target, platform, arch } = context;
+  assert(Boolean(windowsBaseline) === (platform === 'win32' && scenario === 'upgrade'),
+    'Only Windows upgrade observations bind the reviewed baseline');
   const { installer, installerZipDigest, releaseId, daemonSetupSha256 } = candidate;
   assert.match(daemonSetupSha256, /^[a-f0-9]{64}$/, 'Require the staged daemon setup seal');
   const observed = scenario === 'fresh' ? { freshPairedSetup: true }
@@ -24,6 +26,7 @@ export function nativeObservation({ source, inputs, context, candidate }, scenar
     schema: 1, source, catalogRun: inputs.catalogRun, catalogSha256: inputs.catalogSha256,
     planSha256: sha256(JSON.stringify(inputs.plan)), run, attempt, job, target, platform, arch,
     installer, installerZipDigest, releaseId, installedDaemonSeal: daemonSetupSha256, scenario,
+    ...(windowsBaseline && { windowsBaseline }),
     checks: { ...observed, cleanup: true },
   };
 }
@@ -41,12 +44,13 @@ function completedStep(job, name) {
   return { ...completedInterval(matches[0], name), number: positiveId(matches[0].number) };
 }
 
-export async function verifyMacObservations({ get, readObservation, source, inputs, context, candidate, releaseOwner,
-  activationFinished }) {
+export async function verifyNativeObservations({ get, readObservation, source, inputs, context, candidate, releaseOwner,
+  activationFinished, windowsBaseline }) {
   const { run, attempt, job, target, platform, arch, repositoryId, startedAt } = context;
-  assert(attempt === 1 && platform === 'darwin' && Object.hasOwn(macRunners, arch) &&
-    target === 'macos-' + arch && Number.isFinite(startedAt) && Number.isFinite(activationFinished),
-  'Use the original hosted Mac aggregation job');
+  const runner = nativeTargets.find(([name, , os, cpu]) => name === target && os === platform && cpu === arch)?.[1];
+  assert(attempt === 1 && runner && Number.isFinite(startedAt) && Number.isFinite(activationFinished),
+    'Use the original hosted native aggregation job');
+  assert(Boolean(windowsBaseline) === (platform === 'win32'), 'Require the reviewed baseline for Windows aggregation');
   const { jobs } = get(`actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`);
   const usedJobs = new Set([job]);
   const usedArtifacts = new Set();
@@ -57,7 +61,7 @@ export async function verifyMacObservations({ get, readObservation, source, inpu
     const id = positiveId(observation.id);
     const interval = completedInterval(observation, `${scenario} observation job`);
     assert(!usedJobs.has(id) && observation.run_attempt === attempt &&
-      observation.runner_group_name === 'GitHub Actions' && observation.labels?.includes(macRunners[arch]) &&
+      observation.runner_group_name === 'GitHub Actions' && observation.labels?.includes(runner) &&
       interval.start > activationFinished && interval.end <= startedAt, 'Observation job has the wrong attempt, runner or chronology');
     usedJobs.add(id);
     requireOwnerApproval(get, run, `desktop-native-${scenario}-${target}`, releaseOwner);
@@ -74,7 +78,8 @@ export async function verifyMacObservations({ get, readObservation, source, inpu
     assert(!usedArtifacts.has(artifact.id) && created >= upload.start && created <= upload.end,
       'Observation artifact was reused or created outside its upload step');
     usedArtifacts.add(artifact.id);
-    const expected = nativeObservation({ source, inputs, context: { ...context, job: id }, candidate }, scenario);
+    const expected = nativeObservation({ source, inputs, context: { ...context, job: id }, candidate,
+      windowsBaseline: scenario === 'upgrade' ? windowsBaseline : undefined }, scenario);
     assert.deepEqual(await readObservation(artifact, 'observation.json'), expected,
       `The ${scenario} observation differs from the approved candidate, catalog or completed checks`);
   }

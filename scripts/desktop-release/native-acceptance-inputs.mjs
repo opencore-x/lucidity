@@ -74,7 +74,7 @@ export async function withNativeAcceptanceInputs({
   const keys = trustedKeys(publicKeys, plan.keysSha256);
   const scratch = await mkdtemp(join(directory, 'desktop-acceptance-'));
   try {
-    const { finishedAt } = await verifyCatalogActivation({
+    const { startedAt: activationStarted, finishedAt } = await verifyCatalogActivation({
       get: api, source, plan, artifacts, catalogSha256, catalogRunId: catalogRun,
       verifyCatalogApproval: id => requireOwnerApproval(api, id, 'desktop-catalog', releaseOwner),
       readProof: (artifact, name) => withArtifact(scratch, 'catalog', artifact, [name], reader => reader.json(name)),
@@ -92,15 +92,16 @@ export async function withNativeAcceptanceInputs({
       const { manifest } = verifyReleaseManifest(raw, { keys, channel: 'internal' });
       checkCatalog(manifest, [input.client], source.daemon);
       assert(catalogDaemonSupported(manifest, source.daemon), 'The active catalog does not support the candidate daemon');
-      return manifest.daemons.find(daemon => daemon.artifact.version === source.daemon).artifact;
+      return manifest;
     };
-    const release = await readCatalog();
+    const catalog = await readCatalog();
+    const release = catalog.daemons.find(daemon => daemon.artifact.version === source.daemon).artifact;
     requireCurrent();
     const result = await inspect({
       path: input.path, installer: input.installer, releaseId: input.client.releaseId,
       installerZipDigest: (windows ? artifacts.windows : artifacts.mac).digest,
       daemonSetupSha256: input.client.daemonSetupSha256,
-      activationFinished: finishedAt,
+      activationStarted, activationFinished: finishedAt, catalog, keys,
       verifyInstalled: resources => verifyInstalledDaemon({
         resources, target, expectedSeal: input.client.daemonSetupSha256, release, keys,
       }),

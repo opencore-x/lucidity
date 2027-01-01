@@ -33,6 +33,8 @@ const clients = [
 ];
 const hash = 'a'.repeat(64);
 const digest = 'sha256:' + hash;
+const windowsBaseline = { run: 418, artifactId: 106, artifactDigest: digest, evidenceId: 107, evidenceDigest: digest,
+  releaseId: 'baseline-fixture', seal: { manifestSha256: hash, archiveSha256: hash } };
 const plan = {
   signingRun: 401, windowsRun: 402, prereleaseRun: 400, archiveVerificationRun: 403,
   nativeReadinessRun: 419,
@@ -117,6 +119,7 @@ function postCatalogFixture() {
   const catalogRunId = 420, acceptanceRunId = 421;
   const activation = { ...workflowRun(catalogRunId, distributionWorkflow), run_attempt: 1 };
   const acceptance = { ...workflowRun(acceptanceRunId, nativeAcceptanceWorkflow), run_attempt: 1 };
+  const readiness = { ...workflowRun(plan.nativeReadinessRun, nativeAcceptanceWorkflow), run_attempt: 1 };
   const catalogSha256 = 'c'.repeat(64);
   const artifacts = { mac: { digest }, windows: { digest: 'sha256:' + 'b'.repeat(64) }, runtime: { digest } };
   const catalogJob = { name: 'Sign and activate the internal catalog', run_attempt: 1, status: 'completed',
@@ -133,7 +136,13 @@ function postCatalogFixture() {
   const catalogArtifact = artifact(110, 'desktop-catalog-420-1', activation);
   const nativeArtifacts = nativeClients.map((client, i) =>
     artifact(111 + i, `desktop-native-acceptance-421-1-${client.platform}-${client.arch}`, acceptance));
+  const readinessJob = { ...jobs[2], id: 503, name: 'Native readiness (windows-x64)',
+    started_at: '2026-01-24T22:00:00Z', completed_at: '2026-01-24T22:15:00Z' };
+  const readinessArtifact = artifact(114, 'desktop-native-readiness-419-1-windows-x64', readiness);
   const records = new Map([[catalogArtifact.id, activationReceipt({ source, plan, artifacts, run: 420, catalogSha256 })]]);
+  records.set(readinessArtifact.id, readinessReceipt({ source, catalogSha256: plan.previousSha256,
+    run: readiness.id, attempt: 1, job: readinessJob.id, target: 'windows-x64', platform: 'win32', arch: 'x64',
+    windowsBaseline: structuredClone(windowsBaseline) }));
   for (const [i, client] of nativeClients.entries()) {
     records.set(nativeArtifacts[i].id, {
       schema: 1, source: structuredClone(source), catalogRun: 420, catalogSha256, run: 421, attempt: 1,
@@ -141,26 +150,35 @@ function postCatalogFixture() {
       arch: client.arch, installer: structuredClone(client.files[0]),
       installerZipDigest: i === 2 ? artifacts.windows.digest : artifacts.mac.digest,
       releaseId: client.releaseId, installedDaemonSeal: client.daemonSetupSha256,
+      ...(i === 2 && { windowsBaseline: structuredClone(windowsBaseline) }),
       checks: { freshPairedSetup: true, inPlaceUpgrade: true, profileRetained: true, daemonDataRetained: true },
     });
   }
   const routes = {
     [`contents/${nativeAcceptanceWorkflow}?ref=${source.commit}`]: { type: 'file', sha: source.tree },
-    'actions/runs/420': activation, 'actions/runs/421': acceptance,
+    'actions/runs/419': readiness, 'actions/runs/420': activation, 'actions/runs/421': acceptance,
+    'actions/runs/419/attempts/1/jobs?per_page=100': { jobs: [readinessJob] },
     'actions/runs/420/attempts/1/jobs?per_page=100': { jobs: [catalogJob] },
     'actions/runs/421/attempts/1/jobs?per_page=100': { jobs },
     'actions/runs/420/artifacts?per_page=100': { artifacts: [catalogArtifact] },
     'actions/runs/421/artifacts?per_page=100': { artifacts: nativeArtifacts },
+    'actions/runs/419/artifacts?per_page=100': { artifacts: [readinessArtifact] },
+    'actions/artifacts/114': { created_at: '2026-01-24T22:10:00Z' },
     'actions/artifacts/110': { created_at: '2026-01-25T00:09:00Z' },
     ...Object.fromEntries(nativeArtifacts.map(({ id }) => [`actions/artifacts/${id}`, { created_at: '2026-01-25T00:30:00Z' }])),
   };
-  return { records, routes, jobs, nativeArtifacts, input: {
+  return { records, routes, jobs, nativeArtifacts, readinessJob, input: {
     get: key => routes[key],
     readProof: ({ id }, file) => {
       assert.equal(file, id === catalogArtifact.id ? 'catalog.json' : 'acceptance.json');
       return records.get(id);
     },
     verifyCatalogApproval: id => assert.equal(id, 420),
+    verifyWindowsApproval: id => assert([419, 421].includes(id)),
+    verifyBaseline: id => {
+      assert.equal(id, 418);
+      return { reference: structuredClone(windowsBaseline) };
+    },
     source, plan, artifacts, clients: nativeClients, catalogRunId, acceptanceRunId, catalogSha256,
   } };
 }
@@ -197,6 +215,11 @@ test('publication rejects missing, stale or mismatched native and catalog proof'
     [f => { f.records.get(113).installerZipDigest = digest; }, /does not match windows-x64/],
     [f => { f.records.get(113).attempt = 2; }, /does not match windows-x64/],
     [f => { f.records.get(113).checks.profileRetained = false; }, /does not match windows-x64/],
+    [f => { f.records.get(113).windowsBaseline.evidenceId++; }, /does not match windows-x64/],
+    [f => { delete f.records.get(114).windowsBaseline; }, /numeric GitHub ID/],
+    [f => { f.records.get(114).windowsBaseline.artifactId++; }, /reviewed predecessor/],
+    [f => { f.readinessJob.completed_at = '2026-01-25T00:00:01Z'; }, /must finish before catalog activation/],
+    [f => { f.input.verifyWindowsApproval = () => { throw Error('missing readiness approval'); }; }, /missing readiness approval/],
   ]) {
     const fixture = postCatalogFixture();
     change(fixture);
@@ -230,7 +253,7 @@ test('Mac producer receipts leave both release gates blocked without a successfu
 
 test('a workflow file alone cannot unlock catalog activation', async () => {
   const { input, jobs, nativeArtifacts, records } = postCatalogFixture();
-  const readiness = { get: input.get, readProof: input.readProof, source, predecessor: hash, readinessRunId: 421 };
+  const readiness = { ...input, predecessor: hash, readinessRunId: 421 };
   requireNativeAcceptanceWorkflow(input.get, source);
   await assert.rejects(verifyNativeReadiness(readiness), /Expected one hosted job: Native readiness/);
   for (const [i, job] of jobs.entries()) {
@@ -239,6 +262,7 @@ test('a workflow file alone cannot unlock catalog activation', async () => {
     const prior = records.get(nativeArtifacts[i].id);
     const { schema, source, run, attempt, target, platform, arch } = prior;
     records.set(nativeArtifacts[i].id, { schema, source, catalogSha256: hash, run, attempt, job: job.id, target, platform, arch,
+      ...(i === 2 && { windowsBaseline: prior.windowsBaseline }),
       checks: { browserSignIn: true, pairedSupportedDaemon: true, cleanup: true } });
   }
   assert.deepEqual((await verifyNativeReadiness(readiness)).map(item => item.id), nativeArtifacts.map(item => item.id));

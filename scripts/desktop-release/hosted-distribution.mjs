@@ -74,7 +74,7 @@ export function requireDistributionRun(source, env) {
 }
 
 export function requireOwnerApproval(get, run, environment, owner) {
-  const native = /^desktop-native-(?:readiness|fresh|upgrade)-macos-(?:arm64|x64)$/.test(environment);
+  const native = /^desktop-native-(?:readiness|fresh|upgrade)-(?:macos-(?:arm64|x64)|windows-x64)$/.test(environment);
   assert((audiences.includes(environment) || native) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''),
     'Set the release owner and protected environments');
   const policy = get(`environments/${environment}`);
@@ -355,6 +355,12 @@ async function main(mode, env) {
   const root = await mkdtemp(join(env.RUNNER_TEMP, 'desktop-distribution-'));
   try {
     const readProof = (artifact, filename) => withArtifact(root, 'gate', artifact, [filename], reader => reader.json(filename));
+    const verifyBaseline = async (runId, before) => {
+      const { verifyWindowsBaseline } = await import('./native-windows-baseline.mjs');
+      return verifyWindowsBaseline({ get: api, readProof, source, runId, before,
+        prereleaseRun: plan.prereleaseRun, keysSha256: plan.keysSha256 });
+    };
+    const verifyWindowsApproval = id => requireOwnerApproval(api, id, 'desktop-native-readiness-windows-x64', env.DESKTOP_RELEASE_OWNER);
     const raw = await readCatalogs();
     const current = historicCatalog(raw, keys, verifyReleaseManifest);
     if (publication) {
@@ -363,7 +369,7 @@ async function main(mode, env) {
     let readinessSha256;
     if (!publication) {
       const readiness = await verifyNativeReadiness({ get: api, readProof, source, predecessor: plan.previousSha256,
-        readinessRunId: plan.nativeReadinessRun });
+        readinessRunId: plan.nativeReadinessRun, verifyBaseline, verifyWindowsApproval });
       readinessSha256 = sha256(JSON.stringify(readiness));
       if (mode === 'activate') assert.equal(readinessSha256, env.CHECKED_READINESS_SHA256, 'Native readiness changed after catalog preflight');
     }
@@ -381,7 +387,7 @@ async function main(mode, env) {
         get: api, source, plan, artifacts, clients, catalogSha256, catalogRunId: env.CATALOG_RUN_ID,
         acceptanceRunId: env.NATIVE_ACCEPTANCE_RUN_ID,
         verifyCatalogApproval: id => requireOwnerApproval(api, id, 'desktop-catalog', env.DESKTOP_RELEASE_OWNER),
-        readProof,
+        readProof, verifyBaseline, verifyWindowsApproval,
       });
       checkCatalog(current, clients, source.daemon);
       assert(catalogDaemonSupported(current, source.daemon), 'Catalog does not support this daemon');
