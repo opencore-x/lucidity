@@ -170,3 +170,14 @@ check discovery, acknowledgement, native process and task exit, and both
 released ownership leases through the same shutdown adapter as the observer.
 Older staged daemons lack the endpoint. The release observer still requires the
 signed installer and daemon built with this support and a live authenticated run.
+
+The Windows baseline observer takes an installer and setup seal verified against
+the official staging receipt. Readiness requires the reviewed predecessor
+catalog to support that managed daemon. Upgrade uses the active candidate
+catalog and requires the baseline to reach paired, idle readiness before any
+daemon update makes its original runtime unavailable. Keep the baseline profile
+and install path, save an unsent task draft and a disposable daemon setting,
+then close Desktop and Chrome before replacement. Check the staged candidate
+seal before reopening Desktop, then verify the same pairing and both retained values.
+The recorded baseline supervisor owns shutdown even if the managed child has
+advanced. Both scenarios need verified native teardown before they can succeed.
