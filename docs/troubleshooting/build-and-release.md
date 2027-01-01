@@ -22,6 +22,12 @@ The published Windows 0.7.0 installer still contains its original scheduler scri
 
 If the EXE takes too long, check the elapsed time and presence of the binary, manifest and archive. A partial extraction cannot pass. If cleanup stalls, check the last reported phase. The current inventory uses System.Management directly. Repeating the obsolete CimCmdlets import cannot verify either process or service cleanup.
 
+### The Windows Tester still has registry entries after silent uninstall
+
+The [failed verifier](https://github.com/opencore-x/lucidity/actions/runs/53170601923/job/164655785620) passed signed-out launch, then saw four registry rows 1.23 seconds after starting uninstall. A [passing verifier](https://github.com/opencore-x/lucidity/actions/runs/53160649542/job/164623492687) finished the same registry check after 4.46 seconds. Those logs cannot distinguish an unfinished uninstall from permanent residue.
+
+[NSIS normally relaunches a temporary copy](https://nsis.sourceforge.io/Docs/Chapter3.html). Waiting for the original process can return before that copy finishes. The verifier now runs one digest-checked copy in private scratch outside the app directory. The final unquoted `_?=` argument pins the app directory and disables the relaunch. Check for `Tester uninstaller exited successfully` within the 120-second uninstall limit, then verify zero registrations, no shortcuts, app directory, scoped processes or updater task, and complete scoped cleanup. Any residue blocks the receipt. Discard the runner without retrying uninstall or deleting registry keys.
+
 ### A Node-only job fails to locate pnpm before its first script runs
 
 In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.

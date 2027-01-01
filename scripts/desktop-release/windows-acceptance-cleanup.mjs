@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
-import { lstat, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { constants } from 'node:fs';
+import { copyFile, lstat, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises';
 import { userInfo } from 'node:os';
-import { win32 as path } from 'node:path';
+import { join, win32 as path } from 'node:path';
 import { windowsTesterProduct } from '../../apps/desktop/scripts/installer-config.mjs';
 import { installWindows } from './install-windows.mjs';
 import { fileDigest } from './runtime-artifacts.mjs';
@@ -60,6 +62,33 @@ export function windowsAcceptanceUpdater(managed, { inspect, detach }, withStopp
       assertStopped: () => withStoppedOwnership(async () => {}),
     });
   } };
+}
+
+async function uninstallerDigest(file, assertPrivateControlPath) {
+  const { size } = await assertPrivateControlPath(file, false, true);
+  assert(size > 0 && size <= 64 * 1024 ** 2, 'Invalid scoped uninstaller size');
+  return fileDigest(file, 'sha256', 'hex', size);
+}
+
+// NSIS normally starts a temporary copy and exits. Run the verified copy
+// outside the app so it can remove the original. The final _?= argument
+// disables that handoff and must stay unquoted even when the path has spaces.
+export async function uninstallWindowsTester(paths, installed, {
+  env, report, assertPrivateControlPath, launch,
+}) {
+  assert.equal(paths.app, join(paths.root, 'app'), 'Unexpected Tester uninstall target');
+  const copy = join(paths.root, 'tester-uninstall.exe');
+  await copyFile(paths.uninstaller, copy, constants.COPYFILE_EXCL);
+  assert.equal(await uninstallerDigest(copy, assertPrivateControlPath), installed.digest, 'The uninstaller copy changed');
+  report('Tester uninstall');
+  const child = launch(copy, ['/currentuser', '/S', `_?=${paths.app}`], {
+    argv0: `"${copy}"`, windowsVerbatimArguments: true, windowsHide: true,
+    cwd: paths.root, env, stdio: 'ignore', timeout: 120_000,
+  });
+  const [code, signal] = await once(child, 'close');
+  assert(!child.killed, 'Scoped Tester uninstall timed out');
+  assert(signal === null && code === 0, 'Scoped Tester uninstall failed');
+  report('Tester uninstaller exited successfully');
 }
 
 // The caller verifies idle work and removes the exact account pairing before
@@ -136,6 +165,7 @@ export async function runWindowsAcceptanceScope(paths, ops, run, mayTeardown = (
     await ops.assertShortcuts();
     assert(!await ops.exists(paths.app), 'Tester installation directory remains after uninstall');
     await ops.assertProcessesExited(updater?.launcher);
+    await ops.assertTaskAbsent();
     await ops.assertOwnedTrees();
     if (daemonExists) await ops.remove(paths.daemon);
     await ops.remove(paths.root);
@@ -176,7 +206,6 @@ function boundedPowerShell(script) {
 
 const cleanupModules = {
   utility: 'Microsoft.PowerShell.Utility',
-  management: 'Microsoft.PowerShell.Management',
 };
 
 function modulePhases(module) {
@@ -390,9 +419,7 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {}, may
   async function installerDigest() {
     await assertPrivateControlPath(paths.app, true, true);
     await assertPrivateControlPath(paths.executable, false, true);
-    const executable = await assertPrivateControlPath(paths.uninstaller, false, true);
-    assert(executable.size > 0 && executable.size <= 64 * 1024 ** 2, 'Invalid scoped uninstaller size');
-    return fileDigest(paths.uninstaller, 'sha256', 'hex', executable.size);
+    return uninstallerDigest(paths.uninstaller, assertPrivateControlPath);
   }
   try {
     await secureScratch(root, sid);
@@ -445,10 +472,8 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {}, may
         assertTesterRegistration(await registry(), paths, installed.version);
         assert.equal(await installerDigest(), installed.digest, 'The observed uninstaller changed at cleanup');
         await assertShortcuts(paths.executable);
-        await command('Tester uninstall', String.raw`
-$process = Start-Process -FilePath $scope.exe -WorkingDirectory $scope.root -ArgumentList '/currentuser', '/S' -Wait -PassThru
-if ($process.ExitCode -ne 0) { throw 'Scoped Tester uninstall failed' }
-`, { exe: paths.uninstaller, root: paths.root }, { timeout: 120_000, modules: ['management'] });
+        await assertWindowsAcceptanceTree(paths.root, rootIdentity);
+        await uninstallWindowsTester(paths, installed, { env: childEnv, report, assertPrivateControlPath, launch: spawn });
       },
       remove: root => rm(root, { recursive: true }),
     }, run, mayTeardown);
