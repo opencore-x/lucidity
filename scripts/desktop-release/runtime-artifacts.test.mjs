@@ -5,13 +5,14 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { PLATFORMS } from '../daemon-archives/plan.mjs';
+import { archiveUrl, PLATFORMS } from '../daemon-archives/plan.mjs';
 import { repository } from '../prerelease/verify.mjs';
 import { archiveTar } from './archive-tools.mjs';
 import { nodeDistribution } from './hosted-node.mjs';
 import { runtimeReceipt } from './hosted-runtime-inputs.mjs';
 import { managedWorkflow } from './managed-input.mjs';
 import { fetchVerifiedRuntime, openArtifact, preflightRuntimeInputs } from './runtime-artifacts.mjs';
+import { fetchWindowsRuntime, windowsRuntimeReceipt } from './windows-tester.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), daemon: '0.19.0' };
 const runtimeWorkflow = '.github/workflows/desktop-runtime-inputs.yml';
@@ -105,6 +106,73 @@ test('authenticates all three runtime inputs before releasing a plan and binds a
   f.published[1] = { ...f.published[1], digest: 'sha256:' + '0'.repeat(64) };
   await assert.rejects(fetchVerifiedRuntime(plan, 'darwin-x64', join(f.root, 'changed'), f.services), /changed since preflight/);
   await assert.rejects(stat(join(f.root, 'changed')), { code: 'ENOENT' });
+});
+
+test('tester authenticates the signing plan and fetches only the Windows input', async t => {
+  const f = await fixture(t);
+  const plan = await preflightRuntimeInputs(42, f.root, f.services);
+  const signing = { ...runtimes, id: 43, run_attempt: 1 };
+  const run = { runId: signing.id, attempt: signing.run_attempt, repositoryId: host.id };
+  const target = 'win32-x64';
+  const catalogTrustSha256 = 'c'.repeat(64);
+  const bytes = Buffer.from('packed Windows runtime');
+  const declaration = { archiveUrl: archiveUrl(source.daemon, target), bytes: bytes.length,
+    integrity: 'sha512-' + createHash('sha512').update(bytes).digest('base64') };
+  await writeFile(join(f.root, 'runtime.tgz'), bytes);
+  await writeFile(join(f.root, 'runtime.json'), JSON.stringify(windowsRuntimeReceipt(plan, catalogTrustSha256, declaration)));
+  const zip = join(f.root, 'signed-windows.zip');
+  if (process.platform === 'win32') execFileSync(archiveTar, ['-acf', zip, 'runtime.json', 'runtime.tgz'], { cwd: f.root });
+  else execFileSync('zip', ['-q', zip, 'runtime.json', 'runtime.tgz'], { cwd: f.root });
+  const packed = artifact(signing, 53, 'desktop-windows-runtime-43-1', await readFile(zip));
+  const windowsJob = { head_sha: source.commit, started_at: '2027-01-01T00:00:00Z', completed_at: '2027-01-01T00:03:00Z' };
+  const services = {
+    get(endpoint) {
+      if (endpoint === 'actions/runs/43/artifacts?per_page=100') return { total_count: 1, artifacts: [packed] };
+      if (endpoint === 'actions/artifacts/53') return { created_at: '2027-01-01T00:02:00Z' };
+      return f.services.get(endpoint);
+    },
+    async download(item, file) {
+      assert.equal(item.id, 53);
+      f.downloads.push(item.id);
+      await copyFile(zip, file);
+    },
+  };
+  const args = { source, run, catalogTrustSha256, work: f.root, windowsJob };
+  f.downloads.length = 0;
+  await assert.rejects(fetchWindowsRuntime({ ...args, windowsJob: { ...windowsJob, head_sha: source.tree } }, services),
+    /outside the exact signing job/);
+  assert.deepEqual(f.downloads, []);
+  const digest = packed.digest;
+  packed.digest = 'sha256:' + '0'.repeat(64);
+  await assert.rejects(fetchWindowsRuntime(args, services), /ZIP SHA-256/);
+  packed.digest = digest;
+  await assert.rejects(fetchWindowsRuntime({ ...args, catalogTrustSha256: 'd'.repeat(64) }, services), /catalog trust/);
+  f.downloads.length = 0;
+  const verified = await fetchWindowsRuntime(args, services);
+  assert.deepEqual(verified.plan, plan);
+  assert.deepEqual(await readFile(verified.runtime.output), bytes);
+  const fetched = await fetchVerifiedRuntime(verified.plan, target, join(f.root, 'tester-input'), f.services);
+  assert.equal(await readFile(fetched.input, 'utf8'), 'test runtime win32-x64');
+  assert.deepEqual(f.downloads, [53, 52]);
+
+  for (const [index, change] of [
+    [0, { id: 70 }],
+    [1, { digest: 'sha256:' + '0'.repeat(64) }],
+    [2, { size_in_bytes: f.published[2].size_in_bytes + 1 }],
+  ]) {
+    const original = f.published[index];
+    f.published[index] = { ...original, ...change };
+    await assert.rejects(fetchVerifiedRuntime(verified.plan, target, join(f.root, 'substituted'), f.services),
+      /changed since preflight/);
+    f.published[index] = original;
+  }
+  await assert.rejects(fetchVerifiedRuntime(verified.plan, target, join(f.root, 'different-attempt'), {
+    ...f.services, get: endpoint => endpoint === 'actions/runs/42' ? { ...runtimes, run_attempt: 3 } : f.services.get(endpoint),
+  }), /one immutable artifact/);
+  await assert.rejects(fetchVerifiedRuntime(verified.plan, target, join(f.root, 'bad-approval'), {
+    ...f.services, checkApproval: () => 39,
+  }), /Desktop approval differs/);
+  assert.deepEqual(f.downloads, [53, 52]);
 });
 
 test('rejects failed or rerun workflows and invalid artifact metadata before downloading anything', async t => {

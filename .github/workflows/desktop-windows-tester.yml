@@ -7,10 +7,6 @@ on:
         description: Successful Desktop hosted signing run on the current approved main commit
         required: true
         type: string
-      runtime_run_id:
-        description: Successful Desktop runtime inputs run used by that signing run
-        required: true
-        type: string
       catalog_keys_sha256:
         description: Reviewed SHA-256 of the sorted compact catalog public key JSON
         required: true
@@ -43,21 +39,11 @@ jobs:
       - run: pnpm install --frozen-lockfile --filter @lucidity/desktop...
       - run: pnpm --filter '@lucidity/desktop^...' build
       - run: corepack pnpm --version
-      - name: Verify runtime input matrix
-        id: inputs
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUNTIME_RUN_ID: ${{ inputs.runtime_run_id }}
-        run: |
-          plan=$(node scripts/desktop-release/runtime-artifacts.mjs "$RUNTIME_RUN_ID" "$RUNNER_TEMP")
-          printf 'plan=%s\n' "$plan" >> "$GITHUB_OUTPUT"
       - name: Verify final runtime archives, package and launch the Windows tester
         shell: bash
         working-directory: apps/desktop
         env:
           GH_TOKEN: ${{ github.token }}
-          DESKTOP_RUNTIME_PLAN: ${{ steps.inputs.outputs.plan }}
           DESKTOP_SIGNING_RUN_ID: ${{ inputs.signing_run_id }}
           DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
           DESKTOP_CATALOG_KEYS_SHA256: ${{ inputs.catalog_keys_sha256 }}
