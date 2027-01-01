@@ -321,7 +321,7 @@ const hostedWindows = process.platform === 'win32' && process.arch === 'x64' &&
 function windowsScenario(failure, scenario = 'fresh') {
   const f = fixture();
   const seal = 'f'.repeat(64);
-  const identity = { account: 'account', user: 'user', ticket: 'fixture' };
+  const identity = { account: 'account', user: 'user', ticket: 'fixture', expiresAt: Math.floor(Date.now() / 1000) + 600 };
   const observed = { account: identity.account, computer: 'computer', device: 'device', pairedAt: 'paired' };
   const source = { version, daemon: '0.20.1' };
   const baseline = scenario === 'fresh' ? undefined : {

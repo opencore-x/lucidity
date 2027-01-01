@@ -14,7 +14,14 @@ export function credentials(env, now = Date.now() / 1000) {
   assert(typeof ticket === 'string' && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(ticket) && userId === user);
   assert(Number.isSafeInteger(issuedAt) && Number.isSafeInteger(expiresAt) &&
     issuedAt <= now && now < expiresAt && expiresAt - issuedAt <= 600);
-  return { user, account, ticket };
+  return { user, account, ticket, expiresAt };
+}
+
+function requireLiveTicket(identity, stage) {
+  if (!Number.isSafeInteger(identity.expiresAt) || identity.expiresAt <= Date.now() / 1000) {
+    stage('ticket expired before redemption, check cleanup and issue a fresh ticket');
+    throw Error('Expired sign-in ticket');
+  }
 }
 
 export function requestLink(code) {
@@ -126,6 +133,7 @@ async function connect(app, browser, identity, stage, { report, registrationTime
 
   let code;
   if (identity) {
+    requireLiveTicket(identity, stage);
     stage('Desktop sign-in request');
     markSignIn();
     assert(await click('.sign-in-screen button.primary-button', 'Sign in'));
@@ -141,6 +149,7 @@ async function connect(app, browser, identity, stage, { report, registrationTime
   if (!identity) return;
 
   const { ticket, user, account } = identity;
+  requireLiveTicket(identity, stage);
   stage('single-use Clerk sign-in');
   assert(await browser.evaluate(redeem, ticket, approval));
   await until(() => browser.evaluate(() => !!document.querySelector('#approve')));

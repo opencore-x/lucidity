@@ -43,7 +43,9 @@ Immediately before approving the job, pass the JSON object through stdin to
 the environment secret `DESKTOP_NATIVE_TICKET`. Use `ticket` and `userId` from
 the issuance response, with `issuedAt` and `expiresAt` as Unix seconds.
 The job must get through preparation and reach browser redemption before
-expiry. Each scenario gets its own job, disposable login and ticket. Keep
+expiry. The driver rechecks expiry before requesting sign-in and before
+sending the ticket to Clerk. If either check fails, inspect cleanup and use
+a fresh dispatch. Each scenario gets its own job, disposable login and ticket. Keep
 the issuing key off GitHub Actions and keep ticket values out of dispatch
 inputs, command arguments, logs and artifacts. Remove the environment secret
 once the job starts. A failed or canceled job requires checking that no

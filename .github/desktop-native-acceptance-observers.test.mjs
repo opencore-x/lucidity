@@ -12,7 +12,7 @@ const computer = 'e4ca1a9d-6a31-45ad-ae22-95bc9e3c414f';
 const device = '98d5a0d9-1167-4a03-931d-9842d18be819';
 const pairedAt = '2026-12-31T00:00:00Z';
 const code = '1234567890ABCDEF12345678';
-const identity = { user: 'user_fixture', account, ticket: 'fixture' };
+const identity = { user: 'user_fixture', account, ticket: 'fixture', expiresAt: Math.floor(Date.now() / 1000) + 600 };
 const view = { auth: 'signed-in', account: { id: account }, connected: true, workReady: true, localComputerId: computer,
   device: { id: device }, presence: { computer: { id: computer, pairedAt }, daemonConnected: true,
     runtime: { managedUpdates: 1, appVersion: '0.19.0' } } };
