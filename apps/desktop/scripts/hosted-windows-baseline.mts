@@ -99,7 +99,7 @@ async function collect(work: string, historical: string, workflow: unknown) {
   console.log('baseline-phase: packed-installer-and-seal-verified');
 }
 
-async function observe(work: string, assets: string, build: ReturnType<typeof verifyBaselineBuild>) {
+async function observe(assets: string, build: ReturnType<typeof verifyBaselineBuild>) {
   await verifyBaselineInstaller(join(assets, baselineInstaller), build.installer);
   const env = baselineInstallerEnv();
   const version = windowsBaseline.version;
@@ -113,7 +113,7 @@ async function observe(work: string, assets: string, build: ReturnType<typeof ve
     assert.deepEqual(release, build.release, 'Installed baseline daemon declaration differs');
     catalogTrust(JSON.stringify(checked.manifest.bootstrap.keys), build.catalogKeysSha256);
     console.log('baseline-phase: installed-setup-seal-verified');
-    const smoke = join(work, 'smoke');
+    const smoke = scope.profile;
     execFileSync(process.execPath, ['scripts/smoke.mjs', binary, smoke], { timeout: 180_000, env, stdio: 'inherit' });
     const result = await read(join(smoke, 'result.json'));
     assert(result.binary === binary && result.platform === 'win32' && result.arch === 'x64' &&
@@ -149,7 +149,7 @@ async function verify(work: string) {
       'Baseline daemon archive differs from the sealed declaration');
   }
   console.log('baseline-phase: immutable-zip-and-runtime-verified');
-  const installed = await observe(work, assets, build);
+  const installed = await observe(assets, build);
   const receipt = { schema: 1, build, artifact, verifyJobId, installed };
   verifyBaselineReceipt(receipt, { build, artifact, verifyJobId, installed });
   assert.deepEqual(baselineHost('verify'), host, 'Main or the original hosted job changed during verification');

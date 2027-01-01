@@ -704,16 +704,19 @@ test('hosted Windows verifies ownership and removes an isolated fixture profile'
   }
 });
 
-test('hosted Windows inspects the real clean login and removes a private fixture profile', {
+test('hosted Windows removes smoke output and its nested Electron profile before returning', {
   skip: !hostedWindows, timeout: 120_000,
 }, async t => {
-  let profile;
+  let smoke, profile;
   const value = await withWindowsAcceptanceCleanup(async scope => {
-    profile = scope.profile;
-    await mkdir(profile);
+    smoke = scope.profile;
+    await mkdir(smoke);
+    profile = await mkdtemp(join(smoke, 'profile-'));
+    await writeFile(join(smoke, 'result.json'), '{}');
     await writeFile(join(profile, 'fixture.txt'), 'disposable profile');
     return 'fixture';
   }, { report: stage => t.diagnostic(stage) });
   assert.equal(value, 'fixture');
   await assert.rejects(lstat(profile), { code: 'ENOENT' });
+  await assert.rejects(lstat(smoke), { code: 'ENOENT' });
 });
