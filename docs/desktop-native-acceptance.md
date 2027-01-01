@@ -48,19 +48,21 @@ ticket with a fresh dispatch. Ticket expiry alone does not end a session.
 
 ## Windows 0.7.1 Tester staging preflight
 
-The proposed Windows baseline source is `4eca2e1634280c301a7db74407aba82b6f3c95ae`
-on `desktop/windows-tester-0.7.1-source`. It starts at published 0.7.0
-(`05d54ea15c3f7c5eb7d647d21e2f90b1ee3aa700`), backports the two scheduler
-fixes from #1140 and sets Desktop to 0.7.1 and the bundled daemon to 0.19.1.
-It keeps the historical lockfile and Windows Tester install identity.
+The proposed Windows baseline source is `a7779c00f040cd1691e00ec7b97d1ac7f1c466a9`
+on `desktop/windows-tester-0.7.1-shutdown-source`. It adds verified supervisor
+shutdown directly over `4eca2e1634280c301a7db74407aba82b6f3c95ae`, which starts
+from published 0.7.0 and carries the scheduler fixes from #1140. It keeps Desktop
+0.7.1, bundled daemon 0.19.1, the lockfile and Windows Tester install identity.
+The original `desktop/windows-tester-0.7.1-source` ref remains available with
+its [earlier rehearsal](https://github.com/opencore-x/lucidity/actions/runs/53096159053).
 
 From the trusted tooling checkout, fetch the baseline ref and run the
 credential-free source check before executing the historical build:
 
 ```sh
-git fetch origin desktop/windows-tester-0.7.1-source
+git fetch origin desktop/windows-tester-0.7.1-shutdown-source
 node scripts/desktop-release/windows-baseline-source.mjs "$RELEASE_COMMIT" \
-  4eca2e1634280c301a7db74407aba82b6f3c95ae
+  a7779c00f040cd1691e00ec7b97d1ac7f1c466a9
 ```
 
 After the workflow reaches approved `main`, run
