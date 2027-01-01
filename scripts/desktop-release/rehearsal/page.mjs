@@ -1,7 +1,7 @@
 // Same loopback CDP transport as apps/desktop/scripts/smoke.mjs. Never
 // forward browser output, page exceptions, request URLs or screenshots.
 import { spawn } from 'node:child_process';
-import { readFile, mkdir } from 'node:fs/promises';
+import { readFile, mkdir, rm, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 
@@ -15,11 +15,20 @@ export async function until(check, ms = 45_000) {
   throw Error('Timed out');
 }
 
-export async function page(binary, args, profile, url, cleanup) {
-  await mkdir(profile, { mode: 0o700 });
-  const { HOME, PATH, USER, TMPDIR, LANG } = process.env;
+export function desktopRehearsalEnv(source = process.env) {
+  const keys = ['HOME', 'PATH', 'USER', 'TMPDIR', 'LANG', 'SystemRoot', 'ComSpec', 'ProgramFiles',
+    'ProgramFiles(x86)', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'];
+  return Object.fromEntries(keys.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
+}
+
+export async function page(binary, args, profile, url, cleanup, { reopen = false } = {}) {
+  if (reopen) {
+    if (await realpath(profile) !== profile) throw Error('Expected the original disposable profile');
+    // The old process has exited. Never connect through its stale port file.
+    await rm(join(profile, 'DevToolsActivePort'), { force: true });
+  } else await mkdir(profile, { mode: 0o700 });
   const child = spawn(binary, ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', ...args], {
-    stdio: 'ignore', env: { HOME, PATH, USER, TMPDIR, LANG, LUCIDITY_CODE_DATA: profile },
+    stdio: 'ignore', env: { ...desktopRehearsalEnv(), LUCIDITY_CODE_DATA: profile },
   });
   let failed = false;
   child.once('error', () => { failed = true; });
@@ -63,6 +72,17 @@ export async function page(binary, args, profile, url, cleanup) {
   }
   return {
     navigate: url => send('Page.navigate', { url }),
+    insertText: text => send('Input.insertText', { text }),
+    async eraseSelection() {
+      const key = { key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 };
+      await send('Input.dispatchKeyEvent', { ...key, type: 'keyDown' });
+      await send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+    },
+    async closeWindow() {
+      await send('Runtime.evaluate', { expression: 'setTimeout(() => window.close(), 50)' });
+      await until(() => child.exitCode !== null || child.signalCode, 15_000);
+      if (child.exitCode !== 0) throw Error('Desktop did not close cleanly');
+    },
     async evaluate(fn, ...args) {
       const expression = '(' + fn.toString() + ')(...' + JSON.stringify(args) + ')';
       const { result } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });

@@ -6,27 +6,37 @@ import { approval, approve, credentials, paired, redeem, requestLink, run } from
 
 const user = 'user_fixture', account = 'aaaaaaaa-abcd-abcd-abcd-123456789abc';
 const code = '1234567890ABCDEF12345678';
-const ticket = exp => 'test.' + Buffer.from(JSON.stringify({ iat: 100, exp })).toString('base64url') + '.test';
+const ticket = 'fixture.' + Buffer.from(JSON.stringify({ sub: user })).toString('base64url') + '.fixture';
 
 test('ordinary launch has no ticket and only a reviewed dev dispatch can request the protected job', () => {
-  const workflow = readFileSync(new URL('workflows/desktop-mac-rehearsal.yml', import.meta.url), 'utf8');
+  const workflow = readFileSync(new URL('workflows/desktop-mac-rehearsal.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const [launch, pair] = workflow.split('\n  pair:\n');
   for (const job of [launch, pair])
     assert.match(job, /uses: actions\/setup-node@[a-f0-9]{40}\n        with:\n          node-version: 22\n          package-manager-cache: false/);
   assert.doesNotMatch(workflow, /write|upload-artifact|pull_request_target|id-token/);
   assert.match(launch, /github.event_name == 'pull_request'/);
-  assert.doesNotMatch(launch, /secrets\.|environment:|mac.mjs pair/);
+  assert.doesNotMatch(launch, /secrets\.|environment:|desktop\.mjs pair/);
   assert.match(pair, /github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/dev' && github.sha == inputs.revision/);
   assert.match(pair, /environment: desktop-mac-rehearsal/);
   assert.deepEqual([...pair.matchAll(/secrets\.(\w+)/g)].map(m => m[1]), ['DESKTOP_REHEARSAL_TICKET']);
+  const targets = [['darwin-arm64', 'macos-26'], ['darwin-x64', 'macos-26-intel'], ['win32-x64', 'windows-latest']];
+  for (const [target, runner] of targets) {
+    assert.match(launch, new RegExp(`target: ${target}\\s+runner: ${runner}$`, 'm'));
+    assert.match(pair, new RegExp(`inputs\\.target == '${target}'`));
+  }
+  assert.match(pair, /runs-on: \$\{\{ inputs\.target == 'win32-x64' && 'windows-latest' \|\| inputs\.target == 'darwin-x64' && 'macos-26-intel' \|\| 'macos-26' \}\}/);
 });
 
 test('short-lived ticket and two independent account identifiers are required', () => {
-  const env = { CLERK_TICKET: ticket(700), EXPECTED_CLERK_USER: user, EXPECTED_ACCOUNT: account };
-  assert.equal(credentials(env, 101).account, account);
+  const input = { ticket, userId: user, issuedAt: 100, expiresAt: 700 };
+  const env = { CLERK_TICKET: JSON.stringify(input), EXPECTED_CLERK_USER: user, EXPECTED_ACCOUNT: account };
+  assert.deepEqual(credentials(env, 101), { user, account, ticket });
   for (const now of [99, 700]) assert.throws(() => credentials(env, now));
   for (const key of Object.keys(env)) assert.throws(() => credentials({ ...env, [key]: '' }, 101));
-  assert.throws(() => credentials({ ...env, CLERK_TICKET: ticket(701) }, 101));
+  for (const override of [{ expiresAt: 701 }, { issuedAt: undefined }, { userId: 'user_other' }, { ticket: 'bad' }]) {
+    assert.throws(() => credentials({ ...env, CLERK_TICKET: JSON.stringify({ ...input, ...override }) }, 101));
+  }
+  assert.throws(() => credentials({ ...env, CLERK_TICKET: ticket }, 101));
   assert.equal(requestLink(code), approval + '#code=' + code + '&from=desktop');
   assert.throws(() => requestLink(code + '&computer=extra'));
 });
@@ -62,26 +72,45 @@ const connected = {
 test('requires the right signed-in account, compatible managed runtime and matching local computer', () => {
   assert(paired(connected, account));
   assert(!paired(connected, 'other'));
-  for (const override of [{ localComputerId: 'remote' }, { workReady: false }, { auth: 'waiting' },
+  for (const override of [{ localComputerId: undefined }, { localComputerId: 'remote' }, { workReady: false }, { auth: 'waiting' },
     { presence: { ...connected.presence, runtime: { appVersion: '0.19.0' } } },
     { presence: { ...connected.presence, daemonConnected: false } }])
     assert(!paired({ ...connected, ...override }, account));
 });
 
-test('exercise the driver with in-memory pages, including failure cleanup and signed-out PR isolation', async () => {
-  for (const mode of ['launch', 'pair', 'failure']) {
+test('exercise the driver with in-memory pages, including failure diagnostics and signed-out PR isolation', async () => {
+  const modes = ['launch', 'pair', 'failure', 'registration-timeout', 'registration-local-missing',
+    'registration-and-cleanup-failure', 'cleanup-failure'];
+  for (const mode of modes) {
     const calls = [];
+    const diagnostics = [];
     const views = [{ auth: 'signed-out' }, { approvalCode: code }, { approvalCode: code },
       { ...connected, presence: { computer: null } }, connected, connected];
+    const registrationFails = mode.startsWith('registration');
+    const cleanupFails = mode.endsWith('cleanup-failure');
+    const localMissing = mode === 'registration-local-missing';
+    const privateValue = 'fixture-private-data';
+    if (mode === 'registration-timeout') views[4] = { ...connected, presence: { ...connected.presence,
+      runtime: { ...connected.presence.runtime, appVersion: privateValue } } };
+    if (localMissing) views[4] = { ...connected, localComputerId: undefined,
+      presence: { ...connected.presence, daemonConnected: false } };
+    if (mode === 'registration-and-cleanup-failure') views[4] = { ...connected, localComputerId: privateValue };
     const app = { evaluate: async (fn, method, input) => {
       if (method === 'connection') return views.shift();
-      if (method === 'computerSetupInfo') return { verifiedLocal: true, computerId: 'local' };
+      if (method === 'computerSetupInfo') return { verifiedLocal: true, computerId: 'local',
+        status: cleanupFails ? privateValue : 'failed',
+        message: localMissing ? 'Lucidity couldn’t start its background service. Try again.' : privateValue };
+      if (method === 'daemonSetupState') return { available: true, running: false, message: privateValue };
       if (method === 'disconnectComputer') {
         assert.deepEqual(input, { expectedComputerId: 'local', expectedPairedAt: 'time' });
         calls.push('disconnect');
         return { status: 'disconnected' };
       }
-      if (method === 'signOut') { calls.push('revoke'); return { auth: 'signed-out' }; }
+      if (method === 'signOut') {
+        calls.push('revoke');
+        if (cleanupFails) throw Error(privateValue);
+        return { auth: 'signed-out' };
+      }
       if (input === 'Use this computer' && mode === 'failure') {
         views.shift();
         throw Error('lost response');
@@ -93,10 +122,28 @@ test('exercise the driver with in-memory pages, including failure cleanup and si
       if (String(fn).includes('Clerk.signOut')) calls.push('logout');
       return true;
     } };
-    const result = run(app, browser, mode === 'launch' ? undefined : { user, account, ticket: 'fixture' }, () => {});
+    const result = run(app, browser, mode === 'launch' ? undefined : { user, account, ticket: 'fixture' }, () => {}, {
+      report: (phase, status) => diagnostics.push([phase, status]), registrationTimeoutMs: 0,
+    });
     if (mode === 'failure') await assert.rejects(result, /lost response/);
+    else if (registrationFails) await assert.rejects(result, /^Error: Timed out$/);
+    else if (cleanupFails) await assert.rejects(result, /^Error: fixture-private-data$/);
     else await result;
     assert.deepEqual(calls, mode === 'launch' ? [approval] :
       [requestLink(code), 'redeem', 'approve', 'disconnect', 'revoke', 'logout']);
+    const expected = [];
+    if (registrationFails) {
+      const registration = {
+        'registration-timeout': 'runtime-version-mismatch',
+        'registration-local-missing': 'local-computer-missing',
+        'registration-and-cleanup-failure': 'local-computer-mismatch',
+      };
+      expected.push(['registration', registration[mode]], ['daemon-connection', localMissing ? 'offline' : 'online'],
+        ['computer-setup', cleanupFails ? 'unknown' : 'failed'],
+        ['computer-setup-reason', localMissing ? 'background-start-failed' : 'unknown'],
+        ['saved-local-identity', 'verified'], ['daemon-setup', 'idle']);
+    }
+    if (mode !== 'launch') expected.push(['account-cleanup', cleanupFails ? 'failed' : 'verified']);
+    assert.deepEqual(diagnostics, expected);
   }
 });

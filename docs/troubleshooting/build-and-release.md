@@ -4,9 +4,23 @@ Use the [hosted release workflow](../development-workflow.md) and the component 
 
 ## CI and npm
 
+### The Windows baseline pairs a computer in the account but Desktop cannot verify it locally
+
+The [Windows 0.7.0 Tester rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52993160503/job/164080621936) completed sign-in, then timed out with `local-computer-mismatch`, `computer-setup: failed`, and `daemon-setup: idle`. Intel passed on the same rehearsal revision. Desktop setup verifies the saved `computer-id` and config owner, while the connection view gets its local identity from the daemon’s loopback editor endpoint. A paired account record can appear before the Windows scheduled task starts the daemon and publishes that endpoint.
+
+Check `registration` for a missing versus different local identity and compare it with `saved-local-identity`, `daemon-connection`, and `computer-setup-reason`. `background-start-failed` points to the installer’s service start request, while `background-registration-timeout` means setup returned from service start and waited for the daemon. The original Windows run did not record these signals, so the underlying failure remains open. Keep the exact identity check and verify account cleanup separately.
+
+The [timed scheduler probe](https://github.com/opencore-x/lucidity/actions/runs/53037293842/job/164227979994) isolated a Windows 0.7.0 startup failure to the `New-Object` step during automatic module discovery. Explicitly importing the stock Utility manifest let the same read-only inspection finish in 2.179 seconds. The current Windows scheduler inspection and registration scripts import that manifest from the Windows PowerShell executable’s module directory before using its commands. The hosted scheduler fixture checks the exact shared rehearsal allowlist against real task inspection, registration, identity refusal and cleanup.
+
+The published 0.7.0 installer still contains its original scheduler script. For genuine baseline evidence, use the checksum-pinned installer through the normal sign-in and setup flow in an approved Windows session where its stock task-absence inspection passes within the existing deadline. Keep credentials in the approved sign-in handoff. If the original installer repeatedly times out under the approved launcher environment, qualify a separately approved Tester build containing the fix and record its new checksum and baseline evidence.
+
 ### A Node-only job fails to locate pnpm before its first script runs
 
 In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.
+
+### The Desktop baseline rehearsal times out while setup is still running
+
+The [Intel rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52987263613/job/164060748307) reported `computer-missing`, `preparing`, and `running` at its three-minute deadline. That deadline starts when Desktop opens local setup. It includes archive extraction, the installer's up-to-five-minute handoff, and Desktop's own registration wait. The rehearsal now gives the combined operation ten minutes within the 15-minute job. Verify managed daemon registration and account cleanup on the next protected run.
 
 ### Brand PNGs can differ slightly when regenerated on macOS and Linux.
 

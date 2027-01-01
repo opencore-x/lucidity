@@ -73,7 +73,9 @@ export function requireDistributionRun(source, env) {
 }
 
 export function requireOwnerApproval(get, run, environment, owner) {
-  assert(audiences.includes(environment) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''), 'Set the release owner and protected environments');
+  const native = /^desktop-native-(?:readiness|fresh|upgrade)-macos-(?:arm64|x64)$/.test(environment);
+  assert((audiences.includes(environment) || native) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''),
+    'Set the release owner and protected environments');
   const policy = get(`environments/${environment}`);
   const reviewers = policy.protection_rules?.find(rule => rule.type === 'required_reviewers')?.reviewers;
   const reviewer = reviewers?.[0];
@@ -91,7 +93,7 @@ export function requireOwnerApproval(get, run, environment, owner) {
     `The release owner must approve ${environment}`);
 }
 
-export function locateInputs(get, source, plan) {
+export function locateStagedInputs(get, source, plan) {
   const id = positiveId(plan.signingRun);
   const run = verifyInputRun(get(`actions/runs/${id}`), id, source, signingWorkflow);
   const suffix = `-${id}-${run.attempt}`;
@@ -104,9 +106,14 @@ export function locateInputs(get, source, plan) {
   const [windows, evidence] = findArtifacts(get, windowsRun, source, [
     'desktop-windows-tester-assets' + windowsSuffix, 'desktop-windows-tester-evidence' + windowsSuffix,
   ], maxZip);
-  assert.equal(mac.digest, plan.nativeAcceptance.macDigest, 'Mac assets differ from the reviewed native acceptance');
-  assert.equal(windows.digest, plan.nativeAcceptance.windowsDigest, 'Windows assets differ from the reviewed native acceptance');
   return { run, mac, runtime, windows, evidence };
+}
+
+export function locateInputs(get, source, plan) {
+  const artifacts = locateStagedInputs(get, source, plan);
+  assert.equal(artifacts.mac.digest, plan.nativeAcceptance.macDigest, 'Mac assets differ from the reviewed native acceptance');
+  assert.equal(artifacts.windows.digest, plan.nativeAcceptance.windowsDigest, 'Windows assets differ from the reviewed native acceptance');
+  return artifacts;
 }
 
 export function verifyPublicEvidence(get, source, id, release) {
@@ -145,13 +152,13 @@ function installerEntries(entries) {
   return entries;
 }
 
-async function withArtifact(root, label, artifact, entries, inspect) {
+export async function withArtifact(root, label, artifact, entries, inspect) {
   const zip = join(root, label + '.zip');
   try { return await inspect(await openArtifact(artifact, zip, entries)); }
   finally { await rm(zip, { force: true }); }
 }
 
-async function installers({ root, source, artifacts, windows, plan }) {
+export async function installers({ root, source, artifacts, windows, plan }) {
   const { candidate, smallFile } = await import('./candidate.mjs');
   const { verifyHandoff } = await import('./publish.mjs');
   const dir = join(root, windows ? 'windows' : 'mac');
