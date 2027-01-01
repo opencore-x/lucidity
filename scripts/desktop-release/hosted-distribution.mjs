@@ -11,7 +11,7 @@ import { runTitle } from '../daemon-archives/verify.mjs';
 import { api, repository } from '../prerelease/verify.mjs';
 import { positiveId, verifyDesktopApproval, verifyInputRun } from './managed-input.mjs';
 import { fileDigest, findArtifacts, openArtifact } from './runtime-artifacts.mjs';
-import { activationReceipt, distributionWorkflow, verifyNativeReadiness,
+import { activationReceipt, distributionWorkflow, nativeEnvironment, verifyNativeReadiness,
   verifyPostCatalogAcceptance } from './native-acceptance.mjs';
 
 export { distributionWorkflow };
@@ -71,7 +71,7 @@ export function requireDistributionRun(source, env, workflow = distributionWorkf
 }
 
 export function requireOwnerApproval(get, run, environment, owner) {
-  const native = /^desktop-native-(?:readiness|fresh|upgrade)-(?:macos-(?:arm64|x64)|windows-x64)$/.test(environment);
+  const native = /^desktop-native-(?:macos-(?:arm64|x64)|windows-x64)$/.test(environment);
   assert((audiences.includes(environment) || native) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''),
     'Set the release owner and protected environments');
   const policy = get(`environments/${environment}`);
@@ -295,8 +295,12 @@ async function main(mode, env) {
   assert(mode === 'preflight' || (publication ? mode === 'publish' : mode === 'activate'), 'Run the matching release phase');
   if (publication) {
     positiveId(env.CATALOG_RUN_ID);
-    positiveId(env.NATIVE_ACCEPTANCE_RUN_ID);
-  } else assert(!env.CATALOG_RUN_ID && !env.NATIVE_ACCEPTANCE_RUN_ID, 'Catalog activation takes no post-catalog run IDs');
+    positiveId(env.NATIVE_FRESH_RUN_ID);
+    positiveId(env.NATIVE_UPGRADE_RUN_ID);
+  } else {
+    assert(!env.CATALOG_RUN_ID && !env.NATIVE_FRESH_RUN_ID && !env.NATIVE_UPGRADE_RUN_ID,
+      'Catalog activation takes no post-catalog run IDs');
+  }
   const source = checkout();
   requireDistributionRun(source, env);
   const plan = readPlan(env.RELEASE_PLAN);
@@ -325,7 +329,7 @@ async function main(mode, env) {
       return verifyWindowsBaseline({ get: api, readProof, source, runId, before,
         prereleaseRun: plan.prereleaseRun, keysSha256: plan.keysSha256 });
     };
-    const verifyWindowsApproval = id => requireOwnerApproval(api, id, 'desktop-native-readiness-windows-x64', env.DESKTOP_RELEASE_OWNER);
+    const verifyNativeApproval = (id, target) => requireOwnerApproval(api, id, nativeEnvironment(target), env.DESKTOP_RELEASE_OWNER);
     const raw = await readCatalogs();
     const current = historicCatalog(raw, keys, verifyReleaseManifest);
     if (publication) {
@@ -334,7 +338,7 @@ async function main(mode, env) {
     let readinessSha256;
     if (!publication) {
       const readiness = await verifyNativeReadiness({ get: api, readProof, source, predecessor: plan.previousSha256,
-        readinessRunId: plan.nativeReadinessRun, verifyBaseline, verifyWindowsApproval });
+        readinessRunId: plan.nativeReadinessRun, verifyBaseline, verifyNativeApproval });
       readinessSha256 = sha256(JSON.stringify(readiness));
       if (mode === 'activate') assert.equal(readinessSha256, env.CHECKED_READINESS_SHA256, 'Native readiness changed after catalog preflight');
     }
@@ -350,9 +354,9 @@ async function main(mode, env) {
       const catalogSha256 = sha256(raw);
       const evidence = await verifyPostCatalogAcceptance({
         get: api, source, plan, artifacts, clients, catalogSha256, catalogRunId: env.CATALOG_RUN_ID,
-        acceptanceRunId: env.NATIVE_ACCEPTANCE_RUN_ID,
+        freshRunId: env.NATIVE_FRESH_RUN_ID, upgradeRunId: env.NATIVE_UPGRADE_RUN_ID,
         verifyCatalogApproval: id => requireOwnerApproval(api, id, 'desktop-catalog', env.DESKTOP_RELEASE_OWNER),
-        readProof, verifyBaseline, verifyWindowsApproval,
+        readProof, verifyBaseline, verifyNativeApproval,
       });
       checkCatalog(current, clients, source.daemon);
       assert(catalogDaemonSupported(current, source.daemon), 'Catalog does not support this daemon');
@@ -365,7 +369,8 @@ async function main(mode, env) {
           `- Candidate: \`${source.commit}\` (${source.tree})`,
           `- Active catalog SHA-256: \`${catalogSha256}\``,
           `- [Catalog approval and receipt](https://github.com/${repository}/actions/runs/${env.CATALOG_RUN_ID}): \`${evidence.catalog.digest}\``,
-          `- [Hosted acceptance](https://github.com/${repository}/actions/runs/${env.NATIVE_ACCEPTANCE_RUN_ID})`,
+          `- [Hosted fresh installs](https://github.com/${repository}/actions/runs/${env.NATIVE_FRESH_RUN_ID})`,
+          `- [Hosted upgrades](https://github.com/${repository}/actions/runs/${env.NATIVE_UPGRADE_RUN_ID})`,
           ...evidence.native.map(item => `- ${item.name}: \`${item.digest}\``), '',
         ].join('\n'));
         return;

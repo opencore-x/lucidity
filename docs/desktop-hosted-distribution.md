@@ -101,79 +101,38 @@ the live envelope SHA-256, exact source, reviewed plan and staged ZIPs.
 
 ### Run hosted native acceptance
 
-Dispatch [Desktop native acceptance](desktop-native-acceptance.md) on the same
-current `main`. Use the original attempt for readiness and acceptance. Start
-a fresh dispatch after any failed observation or cleanup. Before catalog activation,
-the gate expects `Native readiness (macos-arm64)`, `Native readiness
-(macos-x64)` and `Native readiness (windows-x64)`. Each job uses the real
-Desktop sign-in and browser pairing actions against a supported baseline.
-Windows uses the [official staged Tester baseline](desktop-native-acceptance.md).
-It verifies the expected account, the paired daemon and test
-cleanup before uploading `desktop-native-readiness-<run>-<attempt>-<target>`.
-Its only file is `acceptance.json` with schema 1, `source`, the predecessor
-`catalogSha256`, `run`, `attempt`, `job`, `target`, `platform`, `arch`, and
-true `checks.browserSignIn`, `checks.pairedSupportedDaemon` and
-`checks.cleanup`. The Windows receipt also binds the official `windowsBaseline`.
-A workflow file alone cannot unlock catalog activation.
+On the current approved `main`, dispatch [Desktop native acceptance](desktop-native-acceptance.md)
+in this order.
 
-After the approved catalog job finishes, the gate expects three successful jobs named
-`Native acceptance (macos-arm64)`, `Native acceptance (macos-x64)`, and
-`Native acceptance (windows-x64)` on standard GitHub-hosted runners. Apple
-Silicon uses `macos-26`, Intel uses `macos-26-intel`, and Windows uses
-`windows-latest`. Mac signing still uses the existing Apple Silicon runner.
-Each target verifies both observations and cleanup from the same attempt
-before assembling its receipt. Windows must also prove authenticated service
-startup and per-user cleanup. Both release gates require Windows to pass.
+1. Run `readiness` before catalog activation. All three disposable identities
+   must pair with their supported baselines and complete cleanup. Windows
+   uses the official staged Tester baseline. Supply this run ID as
+   `nativeReadinessRun` in the activation plan.
+2. After catalog activation, run `fresh` against its exact envelope digest and
+   reviewed plan. Each platform installs and pairs the staged candidate.
+3. After all three fresh jobs succeed, run `upgrade` with the same catalog
+   inputs and the successful `fresh_run` ID. Each target verifies its fresh
+   receipt and cleanup before attempting another sign-in. It then upgrades
+   from the supported baseline and verifies retained profile and daemon data.
 
-An authorized operator must provision isolated test accounts with no real data
-and an approved path to supply short-lived, account-bound Clerk sign-in tickets
-to protected native jobs. Keep the production Clerk administration key and
-browser session state out of the runner inputs, logs and artifacts. Verify
-the expected account identity before approving the real browser pairing.
-Use a private browser handoff from the app's Sign in action to
-`/connect-computer`, then use the app's computer setup action and approve its
-pairing through the same browser session. Keep pairing links and tickets out
-of logs. Rendered signed-in state, connected daemon identity and retained data
-must be observed from the installed app and agent. The browser orchestration
-and private ticket delivery for this flow still need a real hosted proof.
-Use separate fresh and upgrade profiles and disposable agents. Pin the
-supported prior installer for each target. Revoke the test sessions, detach
-the disposable computers and clean up fixture data after the test.
-
-The producer must verify the active signed catalog on both hosts before and
-after the test, install the exact staged DMG or EXE, verify fresh paired setup,
-then verify an in-place upgrade from the supported prior version with the
-profile and daemon data retained. Upload one immutable
-`desktop-native-acceptance-<run>-<attempt>-<target>` ZIP per job with only
-`acceptance.json`. The receipt records:
-
-- `schema: 1`, `source` (commit, tree, parents, Desktop version and daemon
-  version), `catalogRun`, `catalogSha256`, `run`, `attempt` and `job`.
-- `target`, the actual Node `platform` and `arch`, `installer` (its receipt
-  `path` and `sha512`), `installerZipDigest`, `releaseId` and
-  `installedDaemonSeal`. The Windows receipt also binds the `windowsBaseline`
-  from approved readiness.
-- `checks` with `freshPairedSetup`, `inPlaceUpgrade`, `profileRetained` and
-  `daemonDataRetained` all true from observations of the installed candidate.
-
-The native producer and publication preflight use the same plan and activation
-receipt verifier. It checks the original catalog job's owner approval and
-requires the catalog artifact to have been created during that job. The named
-native workflow, hosted job, timing, source, run attempt, immutable ZIP,
-candidate inventory and exact current catalog are all checked. A signed-out
-smoke, manual link or an older candidate's evidence cannot qualify.
+All phases use the same three platform environments. Review and approve
+each job separately with a new single-use ticket. Each observation uses a
+clean GitHub-hosted runner and an isolated profile. After a failed or canceled
+job, check for residual sessions, pairing or data before issuing another
+ticket. Start any retry as a fresh dispatch.
 
 ### Approve installer publication
 
-Dispatch again with the same reviewed plan and the two successful run IDs.
-The publication preflight verifies the catalog receipt, the catalog owner's
-approval history and the three native proofs before the publication approval
-appears. Approve `desktop-publication` only after reviewing those results.
+Use the exact reviewed plan, the successful catalog activation, and the
+successful fresh and upgrade runs. The publication preflight verifies all six
+observations, their owner approvals, and the active catalog before requesting
+the separate `desktop-publication` approval.
 
 ```sh
 jq -n --arg commit "$MAIN_SHA" --arg release "$(jq -c . "$REVIEWED_PLAN")" \
-  --arg catalog_run_id "$CATALOG_RUN_ID" --arg native_acceptance_run_id "$NATIVE_ACCEPTANCE_RUN_ID" \
-  '{phase: "publish", commit: $commit, release: $release, catalog_run_id: $catalog_run_id, native_acceptance_run_id: $native_acceptance_run_id}' |
+  --arg catalog_run_id "$CATALOG_RUN_ID" --arg native_fresh_run_id "$NATIVE_FRESH_RUN_ID" \
+  --arg native_upgrade_run_id "$NATIVE_UPGRADE_RUN_ID" \
+  '{phase: "publish", commit: $commit, release: $release, catalog_run_id: $catalog_run_id, native_fresh_run_id: $native_fresh_run_id, native_upgrade_run_id: $native_upgrade_run_id}' |
   gh workflow run desktop-hosted-distribution.yml --repo opencore-x/lucidity --ref main --json
 ```
 

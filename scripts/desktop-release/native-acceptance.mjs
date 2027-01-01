@@ -11,6 +11,18 @@ export const nativeTargets = [
   ['windows-x64', 'windows-latest', 'win32', 'x64'],
 ];
 const maxProofZip = 128 * 1024;
+const digest = /^[a-f0-9]{64}$/;
+export const nativeEnvironment = target => `desktop-native-${target}`;
+
+export function nativeIdentity({ user, account }) {
+  return { clerkSha256: sha256(user), accountSha256: sha256(account) };
+}
+
+function checkIdentity(identity) {
+  assert(digest.test(identity?.clerkSha256 ?? '') && digest.test(identity?.accountSha256 ?? ''),
+    'Require the observed disposable identity');
+  return { clerkSha256: identity.clerkSha256, accountSha256: identity.accountSha256 };
+}
 
 export function requireNativeAcceptanceWorkflow(get, source) {
   let workflow;
@@ -25,18 +37,34 @@ export function activationReceipt({ source, plan, artifacts, run, catalogSha256 
     macDigest: artifacts.mac.digest, windowsDigest: artifacts.windows.digest, runtimeDigest: artifacts.runtime.digest };
 }
 
-export function readinessReceipt({ source, catalogSha256, run, attempt, job, target, platform, arch, windowsBaseline }) {
-  return { schema: 1, source, catalogSha256, run, attempt, job, target, platform, arch,
+export function readinessReceipt({ source, catalogSha256, run, attempt, job, target, platform, arch, identity, windowsBaseline }) {
+  return { schema: 2, source, catalogSha256, run, attempt, job, target, platform, arch, identity: checkIdentity(identity),
     ...(windowsBaseline && { windowsBaseline }),
     checks: { browserSignIn: true, pairedSupportedDaemon: true, cleanup: true } };
 }
 
-export function acceptanceReceipt({ source, catalogRun, catalogSha256, run, attempt, job, target, platform, arch,
-  installer, installerZipDigest, releaseId, installedDaemonSeal, windowsBaseline }) {
-  return { schema: 1, source, catalogRun, catalogSha256, run, attempt, job, target, platform, arch,
-    installer, installerZipDigest, releaseId, installedDaemonSeal,
-    ...(windowsBaseline && { windowsBaseline }),
-    checks: { freshPairedSetup: true, inPlaceUpgrade: true, profileRetained: true, daemonDataRetained: true } };
+export function observationName({ run, attempt, target }, scenario) {
+  assert(scenario === 'fresh' || scenario === 'upgrade');
+  return `desktop-native-observation-${run}-${attempt}-${target}-${scenario}`;
+}
+
+export function nativeObservation({ source, inputs, context, candidate, identity, windowsBaseline, fresh }, scenario) {
+  assert(scenario === 'fresh' || scenario === 'upgrade');
+  assert(Boolean(fresh) === (scenario === 'upgrade'), 'Upgrade must bind the verified fresh observation');
+  const { run, attempt, job, target, platform, arch } = context;
+  assert(Boolean(windowsBaseline) === (platform === 'win32' && scenario === 'upgrade'),
+    'Only Windows upgrade observations bind the reviewed baseline');
+  const { installer, installerZipDigest, releaseId, daemonSetupSha256 } = candidate;
+  assert.match(daemonSetupSha256, digest, 'Require the staged daemon setup seal');
+  const observed = scenario === 'fresh' ? { freshPairedSetup: true }
+    : { inPlaceUpgrade: true, profileRetained: true, daemonDataRetained: true };
+  return {
+    schema: 2, source, catalogRun: inputs.catalogRun, catalogSha256: inputs.catalogSha256,
+    planSha256: sha256(JSON.stringify(inputs.plan)), run, attempt, job, target, platform, arch,
+    identity: checkIdentity(identity), installer, installerZipDigest, releaseId, installedDaemonSeal: daemonSetupSha256, scenario,
+    ...(windowsBaseline && { windowsBaseline }), ...(fresh && { fresh }),
+    checks: { ...observed, cleanup: true },
+  };
 }
 
 function completedJob(get, run, name, label, after) {
@@ -52,10 +80,10 @@ function completedJob(get, run, name, label, after) {
   return job;
 }
 
-async function jobProof(get, readProof, run, source, name, job, file) {
+async function jobProof(get, readProof, run, source, name, interval, file) {
   const [artifact] = findArtifacts(get, run, source, [name], maxProofZip);
   const created = Date.parse(get(`actions/artifacts/${artifact.id}`).created_at);
-  assert(created >= Date.parse(job.started_at) && created <= Date.parse(job.completed_at),
+  assert(created >= Date.parse(interval.started_at) && created <= Date.parse(interval.completed_at),
     'Evidence was created outside its hosted job');
   return { artifact, receipt: await readProof(artifact, file) };
 }
@@ -67,7 +95,7 @@ function originalNativeRun(get, source, id) {
   return run;
 }
 
-async function verifyReadinessJob({ get, readProof, source, predecessor, verifyBaseline, verifyWindowsApproval, before }, run,
+async function verifyReadinessJob({ get, readProof, source, predecessor, verifyBaseline, verifyNativeApproval, before }, run,
   [target, label, platform, arch]) {
   const id = run.runId;
   const job = completedJob(get, run, `Native readiness (${target})`, label, 0);
@@ -75,31 +103,45 @@ async function verifyReadinessJob({ get, readProof, source, predecessor, verifyB
   if (before !== undefined) assert(finished < before, 'Native readiness must finish before catalog activation');
   const { artifact, receipt } = await jobProof(get, readProof, run, source,
     `desktop-native-readiness-${id}-${run.attempt}-${target}`, job, 'acceptance.json');
+  verifyNativeApproval(id, target);
+  const identity = checkIdentity(receipt?.identity);
   let baseline;
   if (platform === 'win32') {
-    verifyWindowsApproval(id);
     baseline = await verifyBaseline(positiveId(receipt.windowsBaseline?.run), Date.parse(job.started_at));
     assert(baseline?.reference, 'Require the verified Windows baseline bound to readiness');
   }
   assert.deepEqual(receipt, readinessReceipt({ source, catalogSha256: predecessor, run: id, attempt: run.attempt,
-    job: job.id, target, platform, arch, windowsBaseline: baseline?.reference }),
+    job: positiveId(job.id), target, platform, arch, identity, windowsBaseline: baseline?.reference }),
   `Authenticated native readiness does not match ${target} and the reviewed predecessor`);
-  return { artifact, baseline };
+  return { artifact, baseline, identity };
 }
 
-export function verifyWindowsReadiness(input) {
+export function verifyTargetReadiness(input, target) {
   const run = originalNativeRun(input.get, input.source, positiveId(input.readinessRunId));
-  return verifyReadinessJob(input, run, nativeTargets.find(([target]) => target === 'windows-x64'));
+  const platform = nativeTargets.find(([name]) => name === target);
+  assert(platform, 'Unknown native readiness target');
+  return verifyReadinessJob(input, run, platform);
+}
+
+async function verifiedReadiness(input) {
+  const run = originalNativeRun(input.get, input.source, positiveId(input.readinessRunId));
+  const verified = new Map();
+  const clerk = new Set(), accounts = new Set(), artifacts = new Set();
+  for (const platform of nativeTargets) {
+    const result = await verifyReadinessJob(input, run, platform);
+    const { clerkSha256, accountSha256 } = result.identity;
+    assert(!clerk.has(clerkSha256) && !accounts.has(accountSha256) && !artifacts.has(result.artifact.id),
+      'Require separate disposable identities and readiness artifacts for every target');
+    clerk.add(clerkSha256);
+    accounts.add(accountSha256);
+    artifacts.add(result.artifact.id);
+    verified.set(platform[0], result);
+  }
+  return verified;
 }
 
 export async function verifyNativeReadiness(input) {
-  const run = originalNativeRun(input.get, input.source, positiveId(input.readinessRunId));
-  const verified = [];
-  for (const target of nativeTargets) {
-    const { artifact } = await verifyReadinessJob(input, run, target);
-    verified.push(artifact);
-  }
-  return verified;
+  return [...(await verifiedReadiness(input)).values()].map(({ artifact }) => artifact);
 }
 
 export async function verifyCatalogActivation({
@@ -118,36 +160,92 @@ export async function verifyCatalogActivation({
   return { artifact, startedAt: Date.parse(catalogJob.started_at), finishedAt: Date.parse(catalogJob.completed_at) };
 }
 
+function completedStep(job, name) {
+  const matches = (job.steps ?? []).filter(step => step.name === name);
+  assert.equal(matches.length, 1, `Expected one ${name} step`);
+  const [step] = matches;
+  const start = Date.parse(step.started_at), end = Date.parse(step.completed_at);
+  assert(step.status === 'completed' && step.conclusion === 'success' &&
+    Number.isFinite(start) && Number.isFinite(end) && start <= end, `Require successful ${name}`);
+  return { step, start, end, number: positiveId(step.number) };
+}
+
+function freshReference(run, artifact) {
+  return { run: run.runId, id: artifact.id, digest: artifact.digest };
+}
+
+async function verifyObservation({ get, readProof, source, inputs, candidate, identity, verifyNativeApproval,
+  target, after, before, windowsBaseline, fresh }, run, scenario) {
+  const platformInfo = nativeTargets.find(([name]) => name === target);
+  assert(platformInfo, 'Unknown native observation target');
+  const [, label, platform, arch] = platformInfo;
+  const job = completedJob(get, run, `Native observation (${target}, ${scenario})`, label, after + 1);
+  const end = Date.parse(job.completed_at);
+  assert(before === undefined || end < before, 'Fresh observation must finish before upgrade starts');
+  verifyNativeApproval(run.runId, target);
+
+  const observed = completedStep(job, 'Observe real Desktop pairing and clean up');
+  const upload = completedStep(job, 'Upload the completed native observation');
+  assert(observed.number < upload.number && Date.parse(job.started_at) <= observed.start &&
+    observed.end <= upload.start && upload.end <= end, 'Observation upload must follow the real observation and cleanup');
+  const context = { run: run.runId, attempt: run.attempt, job: positiveId(job.id), target, platform, arch };
+  const { artifact, receipt } = await jobProof(get, readProof, run, source, observationName(context, scenario),
+    upload.step, 'observation.json');
+  assert.deepEqual(receipt, nativeObservation({ source, inputs, context, candidate, identity, windowsBaseline, fresh }, scenario),
+    `The ${scenario} observation differs from the approved candidate, catalog, identity or completed checks`);
+  return { artifact, end, job: context.job };
+}
+
+export async function verifyFreshObservation(input, runId) {
+  const run = originalNativeRun(input.get, input.source, positiveId(runId));
+  const { artifact } = await verifyObservation(input, run, 'fresh');
+  return freshReference(run, artifact);
+}
+
 export async function verifyPostCatalogAcceptance({
-  get, readProof, verifyCatalogApproval, source, plan, artifacts, clients, catalogSha256, catalogRunId, acceptanceRunId,
-  verifyBaseline, verifyWindowsApproval,
+  get, readProof, verifyCatalogApproval, source, plan, artifacts, clients, catalogSha256, catalogRunId,
+  freshRunId, upgradeRunId, verifyBaseline, verifyNativeApproval,
 }) {
-  const id = positiveId(acceptanceRunId);
-  const acceptance = originalNativeRun(get, source, id);
   const catalogId = positiveId(catalogRunId);
+  const fresh = originalNativeRun(get, source, positiveId(freshRunId));
+  const upgrade = originalNativeRun(get, source, positiveId(upgradeRunId));
+  assert(new Set([catalogId, positiveId(plan.nativeReadinessRun), fresh.runId, upgrade.runId]).size === 4,
+    'Require separate completed readiness, activation, fresh and upgrade runs');
   const { artifact: catalogArtifact, startedAt: activationStarted, finishedAt: activationFinished } = await verifyCatalogActivation({
     get, readProof, verifyCatalogApproval, source, plan, artifacts, catalogSha256, catalogRunId: catalogId,
   });
+  const readiness = await verifiedReadiness({ get, readProof, source, predecessor: plan.previousSha256,
+    readinessRunId: plan.nativeReadinessRun, verifyBaseline, verifyNativeApproval, before: activationStarted });
   const native = [];
-  for (const [target, label, platform, arch] of nativeTargets) {
-    const job = completedJob(get, acceptance, `Native acceptance (${target})`, label, activationFinished + 1);
-    const { artifact, receipt } = await jobProof(get, readProof, acceptance, source,
-      `desktop-native-acceptance-${id}-${acceptance.attempt}-${target}`, job, 'acceptance.json');
+  const used = new Set([catalogArtifact.id, ...[...readiness.values()].map(({ artifact }) => artifact.id)]);
+  const jobs = new Set();
+  const candidates = nativeTargets.map(([target, , platform]) => {
     const client = clients.find(item => item.platform + '-' + item.arch === target);
-    const installer = client?.files.find(file => /\.(dmg|exe)$/.test(file.path));
-    assert(installer && client.daemonSetupSha256, `Missing verified installer for ${target}`);
-    const windowsBaseline = platform === 'win32' ? (await verifyWindowsReadiness({
-      get, readProof, source, predecessor: plan.previousSha256, readinessRunId: plan.nativeReadinessRun,
-      verifyBaseline, verifyWindowsApproval, before: activationStarted,
-    })).baseline.reference : undefined;
-    const expected = acceptanceReceipt({
-      source, catalogRun: catalogId, catalogSha256, run: id, attempt: acceptance.attempt,
-      job: job.id, target, platform, arch, installer,
-      installerZipDigest: (platform === 'win32' ? artifacts.windows : artifacts.mac).digest,
-      releaseId: client.releaseId, installedDaemonSeal: client.daemonSetupSha256, windowsBaseline,
-    });
-    assert.deepEqual(receipt, expected, `Native acceptance does not match ${target}, the candidate or active catalog`);
+    const files = client?.files.filter(file => file.path.endsWith(platform === 'win32' ? '.exe' : '.dmg'));
+    assert(files?.length === 1 && client.daemonSetupSha256, `Missing verified installer for ${target}`);
+    const candidate = { installer: files[0], installerZipDigest: (platform === 'win32' ? artifacts.windows : artifacts.mac).digest,
+      releaseId: client.releaseId, daemonSetupSha256: client.daemonSetupSha256 };
+    return { target, candidate, ...readiness.get(target) };
+  });
+  function remember({ artifact, job }) {
+    assert(!used.has(artifact.id) && !jobs.has(job), 'A native job or artifact was reused');
+    used.add(artifact.id);
+    jobs.add(job);
     native.push(artifact);
   }
-  return { catalog: catalogArtifact, native };
+
+  const input = { get, readProof, source, inputs: { plan, catalogRun: catalogId, catalogSha256 }, verifyNativeApproval };
+  const freshProofs = new Map();
+  for (const { target, candidate, identity } of candidates) {
+    const result = await verifyObservation({ ...input, target, candidate, identity, after: activationFinished }, fresh, 'fresh');
+    remember(result);
+    freshProofs.set(target, result);
+  }
+  const after = Math.max(...[...freshProofs.values()].map(proof => proof.end));
+  for (const { target, candidate, identity, baseline } of candidates) {
+    const freshProof = freshReference(fresh, freshProofs.get(target).artifact);
+    remember(await verifyObservation({ ...input, target, candidate, identity, after,
+      windowsBaseline: baseline?.reference, fresh: freshProof }, upgrade, 'upgrade'));
+  }
+  return { catalog: catalogArtifact, readiness: [...readiness.values()].map(({ artifact }) => artifact), native };
 }

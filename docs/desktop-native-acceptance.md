@@ -5,52 +5,57 @@ runs only on the exact approved `main` candidate. It reads the catalog,
 staged installer artifacts, and GitHub approval records. It does not activate
 the catalog or publish installers.
 
-Each target can assemble its receipt only after both live post-activation jobs
-and their cleanup pass in the same original run attempt. The
-[distribution gate](https://github.com/opencore-x/lucidity/pull/1124) requires all
-three targets. Windows also requires the official Tester baseline staging tools
-and receipt from [the baseline rollout](https://github.com/opencore-x/lucidity/pull/1141).
-Ordinary test jobs produce no native receipts.
+Run readiness, fresh setup and upgrade in three separate dispatches. Each
+dispatch runs the three targets on clean hosted runners. The
+[distribution gate](https://github.com/opencore-x/lucidity/pull/1124) checks
+every target, its real observation, and cleanup from the original run attempts.
+Windows also needs the official Tester baseline receipt. Ordinary PR jobs
+produce no native receipts.
 
 ## Before packaging
 
 Official Windows baseline staging and Desktop hosted signing start with the same read-only [prerequisite check](../scripts/desktop-release/check-prerequisites.mjs). It lists missing or misconfigured catalog, publication and native environment policies together. It also checks the approved key map, signature, validity, pause state and equality of the R2 and client responses. The PR baseline rehearsal stays isolated from production.
 
-A green check cannot prove that credentials work. Before dispatch, confirm all nine disposable identities, availability of the off-runner ticket issuer and the release reviewer, and the signing and runtime publication environments. Keep ticket creation until each protected job is ready. Use a fresh candidate daemon version if rebuilding would change any already public archive. Never overwrite an existing version.
+A green check cannot prove that credentials work. Before dispatch, confirm the three disposable identities, availability of the off-runner ticket issuer and the release reviewer, and the signing and runtime publication environments. Keep ticket creation until each protected job is ready. Use a fresh candidate daemon version if rebuilding would change any already public archive. Never overwrite an existing version.
 
 ## Protected account and ticket setup
 
-Reserve a different disposable account for each target and scenario. Each
-account must start with no real data, active work, other sessions or paired
-computers. Use these environment names.
+Reserve one isolated Clerk user and Lucidity account for each platform. Use the
+same identity for that platform's three scenarios. Each account must start
+empty of real data, active work, other sessions and paired computers.
 
-| Scenario | Apple Silicon | Intel Mac | Windows x64 |
-| --- | --- | --- | --- |
-| Readiness | `desktop-native-readiness-macos-arm64` | `desktop-native-readiness-macos-x64` | `desktop-native-readiness-windows-x64` |
-| Fresh candidate | `desktop-native-fresh-macos-arm64` | `desktop-native-fresh-macos-x64` | `desktop-native-fresh-windows-x64` |
-| Upgrade | `desktop-native-upgrade-macos-arm64` | `desktop-native-upgrade-macos-x64` | `desktop-native-upgrade-windows-x64` |
+| Platform | Environment |
+| --- | --- |
+| Apple Silicon | `desktop-native-macos-arm64` |
+| Intel Mac | `desktop-native-macos-x64` |
+| Windows x64 | `desktop-native-windows-x64` |
 
-Restrict each environment to the `main` branch, make the exact account in
+Restrict each environment to the `main` branch, make the account in
 `DESKTOP_RELEASE_OWNER` its sole required reviewer, and disable administrator
-bypass. The job verifies its exact runner, attempt, branch policy and recorded
-owner approval. Use the existing repository variable
-`DESKTOP_CATALOG_PUBLIC_KEYS`. Set `DESKTOP_NATIVE_CLERK_USER` and
-`DESKTOP_NATIVE_ACCOUNT` as environment variables.
+bypass. Set `DESKTOP_NATIVE_CLERK_USER` and `DESKTOP_NATIVE_ACCOUNT` as
+environment variables. The workflow reads the existing repository variable
+`DESKTOP_CATALOG_PUBLIC_KEYS`. The complete readiness proof requires three
+distinct Clerk users and three distinct Lucidity accounts.
 
-Only after reviewing the waiting job, mint a single-use Clerk sign-in ticket
-off-runner for that environment's user, with an expiry of at most 600 seconds.
-Immediately before approving the job, pass the JSON object through stdin to
+Run one phase at a time and wait for all its jobs to succeed before starting
+the next phase. The workflow serializes dispatches and starts at most one
+target job at a time. Review the waiting job and mint a new single-use Clerk
+sign-in ticket off-runner for its user, with an expiry of at most 600 seconds.
+Immediately before that job's approval, pass the JSON object through stdin to
 the environment secret `DESKTOP_NATIVE_TICKET`. Use `ticket` and `userId` from
-the issuance response, with `issuedAt` and `expiresAt` as Unix seconds.
-The job must get through preparation and reach browser redemption before
-expiry. The driver rechecks expiry before requesting sign-in and before
-sending the ticket to Clerk. If either check fails, inspect cleanup and use
-a fresh dispatch. Each scenario gets its own job, disposable login and ticket. Keep
-the issuing key off GitHub Actions and keep ticket values out of dispatch
-inputs, command arguments, logs and artifacts. Remove the environment secret
-once the job starts. A failed or canceled job requires checking that no
-session or pairing remains, revoking anything left over and using a new
-ticket with a fresh dispatch. Ticket expiry alone does not end a session.
+the issuance response, with `issuedAt` and `expiresAt` as Unix seconds. Each
+job needs its own approval and ticket. Remove the environment secret once the
+job starts.
+
+Queueing, preparation and installer work all count toward the time available
+for redemption. The driver checks expiry before requesting sign-in and before
+sending the ticket to Clerk. It rechecks that the expected account is unpaired
+before approving the browser pairing. Readiness, fresh and upgrade receipts
+bind the same account through digests, with the ticket and user identifiers
+kept out of logs, arguments, artifacts and dispatch inputs. Keep the issuing
+key off GitHub Actions. After a failed or canceled job, verify the account has
+no session or pairing left, revoke anything still present, then use a new
+ticket and dispatch. Ticket expiry alone does not end a session.
 
 ## Windows 0.7.1 Tester staging preflight
 
@@ -108,10 +113,10 @@ their existing reviewed pins.
 
 ## Reviewed inputs
 
-Use `commit`, `prerelease_run`, and `keys_sha256` for both phases. The first
+Use `commit`, `prerelease_run`, and `keys_sha256` for all three phases. The first
 two bind to the approved Desktop source. The key digest binds to the exact
 reviewed catalog key map. For `readiness`, pin `catalog_sha256` to the current
-signed predecessor bytes and leave `catalog_run` and `release` empty. The Mac
+signed predecessor bytes and leave `catalog_run`, `release` and `fresh_run` empty. The Mac
 baseline download pins the published 0.7.0 installers by architecture
 and expects the supported 0.19.0 managed daemon. Set `windows_baseline_run` to
 the original successful official staging run for this source and approval.
@@ -121,27 +126,24 @@ seal digests. The signed predecessor must support that exact Tester client and
 the same authenticated catalog before and after real browser pairing, daemon
 readiness and scoped cleanup.
 
-For `acceptance`, use the active catalog envelope digest, the original
-successful activation run, and the exact activation plan JSON. Leave
-`windows_baseline_run` empty. Windows upgrade and aggregation recover the same
-baseline from the plan's approved, pre-activation readiness run. The
-fresh job installs the verified staged candidate. The upgrade job installs
-the pinned baseline, pairs it, then replaces the app at the same path and
-reopens the original profile. Both use the reviewed packaged seal and check
-the active signed catalog again after observation and cleanup. Each job then
-uploads one immutable `desktop-native-observation-<run>-<attempt>-<target>-<scenario>`
-ZIP containing only `observation.json`. The record pins the approved source,
-plan, catalog, installer and daemon seal, plus the actual job and scenario.
+After catalog activation, dispatch `fresh` with the active catalog envelope
+digest, the original successful `catalog_run`, and the exact activation plan
+in `release`. Leave `windows_baseline_run` and `fresh_run` empty. Fresh installs
+the verified staged candidate. After all three fresh jobs succeed, dispatch
+`upgrade` with the same inputs and set `fresh_run` to that successful run ID.
+Each upgrade job verifies fresh setup and cleanup for its target before
+attempting sign-in. It installs the pinned baseline, pairs it, and replaces the
+app at the same path before reopening the original profile. Windows recovers
+its baseline from the plan's approved readiness run.
 
-The credential-free `Native acceptance (<target>)` job rechecks the staged
-installer and signed catalog. It verifies the fresh and upgrade jobs' protected
-approvals, completed observation and upload steps, artifact digests and
-creation times. Both observations must match the rechecked target and every
-required result, including cleanup. It verifies the live catalog once more
-before uploading `desktop-native-acceptance-<run>-<attempt>-<target>` with only
-`acceptance.json`. The distribution gate separately requires the original
-complete successful run and all three target receipts. Use a new dispatch
-if any job or cleanup fails. Rerun attempts cannot reuse an observation.
+Both phases verify the packaged seal and read back the active signed catalog
+after observation and cleanup. Each job uploads one immutable
+`desktop-native-observation-<run>-<attempt>-<target>-<scenario>` ZIP with
+`observation.json`. An upgrade receipt also pins its verified fresh run,
+artifact ID and digest. Publication checks both runs' original attempts,
+per-target owner approvals, the observation and upload steps, chronology,
+receipts, and the exact candidate and catalog. It requires all six observations
+and verifies the evidence again after publication approval.
 
 The upgrade observer types a unique unsent task draft through the Tasks UI
 and saves a unique Batch mode instruction through the existing Computer

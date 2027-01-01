@@ -7,10 +7,10 @@ import { sha256 } from '../../infra/daemon-updates/activate-internal-catalog.mjs
 import { api, repository } from '../prerelease/verify.mjs';
 import { readCatalogs, readPlan, requireOwnerApproval, trustedKeys, withArtifact } from './hosted-distribution.mjs';
 import { positiveId, verifyDesktopApproval } from './managed-input.mjs';
-import { acceptanceReceipt, nativeAcceptanceWorkflow, nativeTargets, readinessReceipt, verifyWindowsReadiness } from './native-acceptance.mjs';
+import { nativeAcceptanceWorkflow, nativeEnvironment, nativeIdentity, nativeObservation, nativeTargets, readinessReceipt,
+  verifyFreshObservation, verifyTargetReadiness } from './native-acceptance.mjs';
 import { withNativeAcceptanceInputs } from './native-acceptance-inputs.mjs';
 import { observeMacAcceptance, observeMacReadiness } from './native-acceptance-mac.mjs';
-import { nativeObservation, verifyNativeObservations } from './native-acceptance-aggregation.mjs';
 import { observeWindowsFreshAcceptance, observeWindowsReadiness, observeWindowsUpgradeAcceptance } from './native-acceptance-windows.mjs';
 import { verifyWindowsBaseline, withWindowsBaselineInstaller } from './native-windows-baseline.mjs';
 import { credentials } from './rehearsal/flow.mjs';
@@ -18,7 +18,7 @@ import { downloadMacBaseline } from './rehearsal/mac-baseline.mjs';
 
 const main = 'refs/heads/main';
 const sha = /^[a-f0-9]{64}$/;
-const scenarios = ['readiness', 'fresh', 'upgrade', 'aggregate'];
+const scenarios = ['readiness', 'fresh', 'upgrade'];
 
 export function nativeInputs(env) {
   const scenario = env.NATIVE_SCENARIO;
@@ -27,7 +27,7 @@ export function nativeInputs(env) {
   assert(sha.test(catalogSha256 ?? '') && sha.test(keysSha256 ?? ''), 'Pin the reviewed catalog bytes and key map');
   const prereleaseRun = positiveId(env.PRERELEASE_RUN);
   if (scenario === 'readiness') {
-    assert(!env.CATALOG_RUN && !env.RELEASE_PLAN, 'Readiness runs before catalog activation');
+    assert(!env.CATALOG_RUN && !env.RELEASE_PLAN && !env.FRESH_RUN, 'Readiness runs before catalog activation');
     const windows = env.NATIVE_TARGET === 'windows-x64';
     assert(windows || !env.WINDOWS_BASELINE_RUN, 'Only Windows readiness uses an explicit official staging run');
     return { scenario, catalogSha256, keysSha256, prereleaseRun,
@@ -38,19 +38,21 @@ export function nativeInputs(env) {
   const plan = readPlan(env.RELEASE_PLAN);
   assert(positiveId(plan.prereleaseRun) === prereleaseRun && plan.keysSha256 === keysSha256,
     'Inputs differ from the reviewed activation plan');
-  return { scenario, catalogSha256, keysSha256, prereleaseRun, catalogRun, plan };
+  const inputs = { scenario, catalogSha256, keysSha256, prereleaseRun, catalogRun, plan };
+  if (scenario === 'upgrade') return { ...inputs, freshRun: positiveId(env.FRESH_RUN) };
+  assert(!env.FRESH_RUN, 'Only upgrade may name a verified fresh run');
+  return inputs;
 }
 
 export function nativeJob(source, scenario, { env = process.env, get = api,
   platform = process.platform, arch = process.arch } = {}) {
   const target = env.NATIVE_TARGET;
-  const aggregate = scenario === 'aggregate';
   const runner = nativeTargets.find(([name, , os, cpu]) => name === target && os === platform && cpu === arch)?.[1];
   assert(runner && env.RUNNER_OS === (platform === 'win32' ? 'Windows' : 'macOS') &&
     env.RUNNER_ARCH === (arch === 'arm64' ? 'ARM64' : 'X64') &&
     scenarios.includes(scenario), 'This scenario requires a supported native runner');
   assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' &&
-    env.GITHUB_JOB === (aggregate ? 'acceptance' : 'native') &&
+    env.GITHUB_JOB === 'native' &&
     env.GITHUB_REPOSITORY === repository && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
     env.GITHUB_REF === main && env.GITHUB_SHA === source.commit && env.RELEASE_COMMIT === source.commit &&
     env.GITHUB_WORKFLOW_SHA === source.commit && env.GITHUB_WORKFLOW_REF === `${repository}/${nativeAcceptanceWorkflow}@${main}` &&
@@ -62,14 +64,14 @@ export function nativeJob(source, scenario, { env = process.env, get = api,
     live.event === 'workflow_dispatch' && live.head_branch === 'main' && live.head_sha === source.commit &&
     live.repository?.full_name === repository && live.head_repository?.full_name === repository &&
     live.repository.id === live.head_repository.id, 'The live native run differs from the reviewed candidate');
-  const name = aggregate ? `Native acceptance (${target})` : scenario === 'readiness'
+  const name = scenario === 'readiness'
     ? `Native readiness (${target})` : `Native observation (${target}, ${scenario})`;
   const matching = jobs.filter(item => item.name === name);
   assert.equal(matching.length, 1, 'Expected one live native job for this scenario');
   const [job] = matching;
   assert(job.run_attempt === 1 && job.status === 'in_progress' && job.runner_group_name === 'GitHub Actions' &&
     job.labels?.includes(runner) && Number.isFinite(Date.parse(job.started_at)), 'Unexpected hosted native job');
-  if (!aggregate) requireOwnerApproval(get, run, `desktop-native-${scenario}-${target}`, env.DESKTOP_RELEASE_OWNER);
+  requireOwnerApproval(get, run, nativeEnvironment(target), env.DESKTOP_RELEASE_OWNER);
   return { run, attempt: 1, job: positiveId(job.id), target, platform, arch, startedAt: Date.parse(job.started_at),
     repositoryId: positiveId(live.repository.id) };
 }
@@ -105,10 +107,9 @@ async function mainDriver(setStage) {
   requireMain(source);
   const context = nativeJob(source, inputs.scenario);
   verifyDesktopApproval(source, inputs.prereleaseRun);
-  const aggregate = inputs.scenario === 'aggregate';
-  if (aggregate) assert(!ticket, 'The aggregation job must not receive a sign-in ticket');
-  if (!aggregate) setStage('disposable account and unexpired ticket');
-  const identity = aggregate ? undefined : credentials({ ...env, CLERK_TICKET: ticket });
+  setStage('disposable account and unexpired ticket');
+  const identity = credentials({ ...env, CLERK_TICKET: ticket });
+  const identityProof = nativeIdentity(identity);
   const notes = { stage: setStage, report: (phase, status) => console.log(`${phase}: ${status}`) };
   const directory = env.RUNNER_TEMP;
   const { startedAt } = context;
@@ -116,7 +117,7 @@ async function mainDriver(setStage) {
   const readProof = (artifact, name) => readNativeProof(directory, artifact, name);
   const verifyBaseline = (runId, before) => verifyWindowsBaseline({ get: api, readProof, source, runId, before,
     prereleaseRun: inputs.prereleaseRun, keysSha256: inputs.keysSha256 });
-  const verifyWindowsApproval = id => requireOwnerApproval(api, id, 'desktop-native-readiness-windows-x64', env.DESKTOP_RELEASE_OWNER);
+  const verifyNativeApproval = (id, target) => requireOwnerApproval(api, id, nativeEnvironment(target), env.DESKTOP_RELEASE_OWNER);
 
   if (inputs.scenario === 'readiness') {
     const keys = trustedKeys(env.DESKTOP_CATALOG_PUBLIC_KEYS, inputs.keysSha256);
@@ -147,7 +148,7 @@ async function mainDriver(setStage) {
     requireMain(source);
     assert.deepEqual(nativeJob(source, inputs.scenario), context);
     await writeResult(directory, context, 'readiness', 'acceptance.json',
-      readinessReceipt({ source, catalogSha256: inputs.catalogSha256, ...context, windowsBaseline }));
+      readinessReceipt({ source, catalogSha256: inputs.catalogSha256, ...context, identity: identityProof, windowsBaseline }));
     return;
   }
 
@@ -155,25 +156,22 @@ async function mainDriver(setStage) {
   const result = await withNativeAcceptanceInputs({ directory, source, target: context.target, publicKeys: env.DESKTOP_CATALOG_PUBLIC_KEYS,
     plan: inputs.plan, catalogRun: inputs.catalogRun, catalogSha256: inputs.catalogSha256,
     releaseOwner: env.DESKTOP_RELEASE_OWNER, startedAt }, async candidate => {
-    let stage;
-    if (windows && inputs.scenario !== 'fresh') {
-      setStage('Windows readiness baseline bound to the reviewed predecessor');
-      ({ baseline: stage } = await verifyWindowsReadiness({ get: api, readProof, source,
-        predecessor: inputs.plan.previousSha256, readinessRunId: inputs.plan.nativeReadinessRun,
-        before: candidate.activationStarted, verifyBaseline, verifyWindowsApproval,
-      }));
+    setStage('verified readiness and disposable identity');
+    const readiness = await verifyTargetReadiness({ get: api, readProof, source,
+      predecessor: inputs.plan.previousSha256, readinessRunId: inputs.plan.nativeReadinessRun,
+      before: candidate.activationStarted, verifyBaseline, verifyNativeApproval,
+    }, context.target);
+    assert.deepEqual(identityProof, readiness.identity, 'Use the same disposable identity from approved readiness');
+    const upgrading = inputs.scenario === 'upgrade';
+    let fresh;
+    if (upgrading) {
+      setStage('verified fresh setup and cleanup before upgrade');
+      fresh = await verifyFreshObservation({ get: api, readProof, source, inputs, candidate,
+        identity: identityProof, verifyNativeApproval, target: context.target,
+        after: candidate.activationFinished, before: startedAt }, inputs.freshRun);
     }
+    const stage = upgrading ? readiness.baseline : undefined;
     const windowsBaseline = stage?.reference;
-    if (aggregate) {
-      setStage('verify both completed native observations');
-      await verifyNativeObservations({ get: api, source, inputs, context, candidate, activationFinished: candidate.activationFinished,
-        releaseOwner: env.DESKTOP_RELEASE_OWNER, readObservation: readProof, windowsBaseline });
-      return acceptanceReceipt({
-        source, catalogRun: inputs.catalogRun, catalogSha256: inputs.catalogSha256, ...context,
-        installer: candidate.installer, installerZipDigest: candidate.installerZipDigest, releaseId: candidate.releaseId,
-        installedDaemonSeal: candidate.daemonSetupSha256, windowsBaseline,
-      });
-    }
     if (windows) {
       if (stage) {
         const { catalogDaemonSupported } = await import('../../packages/shared/dist/index.js');
@@ -185,11 +183,11 @@ async function mainDriver(setStage) {
       const installedSeal = await observeMacAcceptance({ source, candidate, baseline, identity, ...notes });
       assert.equal(installedSeal, candidate.daemonSetupSha256, 'The observed daemon seal differs from the verified installer');
     }
-    return nativeObservation({ source, inputs, context, candidate, windowsBaseline }, inputs.scenario);
+    return nativeObservation({ source, inputs, context, candidate, identity: identityProof, windowsBaseline, fresh }, inputs.scenario);
   });
-  setStage(aggregate ? 'acceptance receipt' : 'observation record');
+  setStage('observation record');
   assert.deepEqual(nativeJob(source, inputs.scenario), context);
-  await writeResult(directory, context, inputs.scenario, aggregate ? 'acceptance.json' : 'observation.json', result);
+  await writeResult(directory, context, inputs.scenario, 'observation.json', result);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

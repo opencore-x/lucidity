@@ -8,8 +8,8 @@ import { runTitle } from '../scripts/daemon-archives/verify.mjs';
 import { distributionWorkflow, extendCatalog, locateInputs, readCatalogs, readPlan, requireDistributionRun,
   requireOwnerApproval, verifyPublicEvidence, verifyWindowsEvidence, activateOrigin } from '../scripts/desktop-release/hosted-distribution.mjs';
 import { repository } from '../scripts/prerelease/verify.mjs';
-import { acceptanceReceipt, activationReceipt, nativeAcceptanceWorkflow, readinessReceipt, requireNativeAcceptanceWorkflow,
-  verifyNativeReadiness, verifyPostCatalogAcceptance } from '../scripts/desktop-release/native-acceptance.mjs';
+import { activationReceipt, nativeAcceptanceWorkflow, nativeIdentity, nativeObservation, nativeTargets, observationName,
+  readinessReceipt, requireNativeAcceptanceWorkflow, verifyFreshObservation, verifyNativeReadiness, verifyPostCatalogAcceptance } from '../scripts/desktop-release/native-acceptance.mjs';
 
 const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), version: '0.8.0', daemon: '0.20.0' };
 const repo = { id: 7, full_name: repository };
@@ -44,6 +44,8 @@ const plan = {
 test('the workflow keeps credentials and write access behind separate main-only approvals', async () => {
   const yaml = (await readFile(new URL('workflows/desktop-hosted-distribution.yml', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
   assert.match(yaml, /^on:\n  workflow_dispatch:/m);
+  assert.match(yaml, /NATIVE_FRESH_RUN_ID: \$\{\{ inputs.native_fresh_run_id \}\}/);
+  assert.match(yaml, /NATIVE_UPGRADE_RUN_ID: \$\{\{ inputs.native_upgrade_run_id \}\}/);
   assert.match(yaml, /^    if: .*github\.ref == 'refs\/heads\/main' && github\.sha == inputs\.commit$/m);
   const [preflight, catalog, publish] = yaml.split('\njobs:\n')[1].split(/\n(?=  [a-z]+:\n)/);
   assert.doesNotMatch(preflight, /environment:|secrets\.|contents: write/);
@@ -117,159 +119,167 @@ function workflowRun(id, path, head = source.commit) {
 }
 
 function postCatalogFixture() {
-  const catalogRunId = 420, acceptanceRunId = 421;
+  const catalogRunId = 420, freshRunId = 421, upgradeRunId = 422;
   const activation = { ...workflowRun(catalogRunId, distributionWorkflow), run_attempt: 1 };
-  const acceptance = { ...workflowRun(acceptanceRunId, nativeAcceptanceWorkflow), run_attempt: 1 };
-  const readiness = { ...workflowRun(plan.nativeReadinessRun, nativeAcceptanceWorkflow), run_attempt: 1 };
-  const catalogSha256 = 'c'.repeat(64);
-  const artifacts = { mac: { digest }, windows: { digest: 'sha256:' + 'b'.repeat(64) }, runtime: { digest } };
-  const catalogJob = { name: 'Sign and activate the internal catalog', run_attempt: 1, status: 'completed',
-    conclusion: 'success', labels: ['ubuntu-latest'], runner_group_name: 'GitHub Actions',
-    started_at: '2026-01-25T00:00:00Z', completed_at: '2026-01-25T00:10:00Z' };
-  const nativeClients = clients.map((client, i) => ({ ...client, arch: i === 0 ? 'arm64' : 'x64',
-    daemonSetupSha256: hash, files: [{ path: i === 2 ? 'installer.exe' : 'installer.dmg', sha512: 'installer-checksum' }] }));
-  const jobs = nativeClients.map((client, i) => ({ ...catalogJob, id: 500 + i,
-    name: `Native acceptance (${client.platform}-${client.arch})`, run_attempt: 1,
-    started_at: '2026-01-25T00:11:00Z', completed_at: '2026-01-25T00:31:00Z',
-    labels: [['macos-26', 'macos-26-intel', 'windows-latest'][i]] }));
+  const runs = [plan.nativeReadinessRun, freshRunId, upgradeRunId].map(id => ({
+    ...workflowRun(id, nativeAcceptanceWorkflow), run_attempt: 1,
+  }));
+  const at = minute => new Date(now + minute * 60_000).toISOString();
+  const job = (id, name, label, start, end) => ({ id, name, run_attempt: 1, status: 'completed',
+    conclusion: 'success', labels: [label], runner_group_name: 'GitHub Actions', started_at: at(start), completed_at: at(end) });
   const artifact = (id, name, run) => ({ id, name, expired: false, digest, size_in_bytes: 1048,
     workflow_run: { id: run.id, head_branch: 'main', head_sha: source.commit, repository_id: repo.id, head_repository_id: repo.id } });
+  const catalogSha256 = 'c'.repeat(64);
+  const artifacts = { mac: { digest }, windows: { digest: 'sha256:' + 'b'.repeat(64) }, runtime: { digest } };
   const catalogArtifact = artifact(110, 'desktop-catalog-420-1', activation);
-  const nativeArtifacts = nativeClients.map((client, i) =>
-    artifact(111 + i, `desktop-native-acceptance-421-1-${client.platform}-${client.arch}`, acceptance));
-  const readinessJob = { ...jobs[2], id: 503, name: 'Native readiness (windows-x64)',
-    started_at: '2026-01-24T22:00:00Z', completed_at: '2026-01-24T22:15:00Z' };
-  const readinessArtifact = artifact(114, 'desktop-native-readiness-419-1-windows-x64', readiness);
-  const records = new Map([[catalogArtifact.id, activationReceipt({ source, plan, artifacts, run: 420, catalogSha256 })]]);
-  records.set(readinessArtifact.id, readinessReceipt({ source, catalogSha256: plan.previousSha256,
-    run: readiness.id, attempt: 1, job: readinessJob.id, target: 'windows-x64', platform: 'win32', arch: 'x64',
-    windowsBaseline: structuredClone(windowsBaseline) }));
-  for (const [i, client] of nativeClients.entries()) {
-    records.set(nativeArtifacts[i].id, {
-      schema: 1, source: structuredClone(source), catalogRun: 420, catalogSha256, run: 421, attempt: 1,
-      job: jobs[i].id, target: client.platform + '-' + client.arch, platform: i === 2 ? 'win32' : 'darwin',
-      arch: client.arch, installer: structuredClone(client.files[0]),
-      installerZipDigest: i === 2 ? artifacts.windows.digest : artifacts.mac.digest,
-      releaseId: client.releaseId, installedDaemonSeal: client.daemonSetupSha256,
-      ...(i === 2 && { windowsBaseline: structuredClone(windowsBaseline) }),
-      checks: { freshPairedSetup: true, inPlaceUpgrade: true, profileRetained: true, daemonDataRetained: true },
-    });
-  }
+  const records = new Map([[110, activationReceipt({ source, plan, artifacts, run: 420, catalogSha256 })]]);
   const routes = {
     [`contents/${nativeAcceptanceWorkflow}?ref=${source.commit}`]: { type: 'file', sha: source.tree },
-    'actions/runs/419': readiness, 'actions/runs/420': activation, 'actions/runs/421': acceptance,
-    'actions/runs/419/attempts/1/jobs?per_page=100': { jobs: [readinessJob] },
-    'actions/runs/420/attempts/1/jobs?per_page=100': { jobs: [catalogJob] },
-    'actions/runs/421/attempts/1/jobs?per_page=100': { jobs },
+    'actions/runs/420': activation,
+    'actions/runs/420/attempts/1/jobs?per_page=100': { jobs: [job(490, 'Sign and activate the internal catalog', 'ubuntu-latest', 0, 10)] },
     'actions/runs/420/artifacts?per_page=100': { artifacts: [catalogArtifact] },
-    'actions/runs/421/artifacts?per_page=100': { artifacts: nativeArtifacts },
-    'actions/runs/419/artifacts?per_page=100': { artifacts: [readinessArtifact] },
-    'actions/artifacts/114': { created_at: '2026-01-24T22:10:00Z' },
-    'actions/artifacts/110': { created_at: '2026-01-25T00:09:00Z' },
-    ...Object.fromEntries(nativeArtifacts.map(({ id }) => [`actions/artifacts/${id}`, { created_at: '2026-01-25T00:30:00Z' }])),
+    'actions/artifacts/110': { created_at: at(9) },
   };
-  return { records, routes, jobs, nativeArtifacts, readinessJob, input: {
+  const targets = nativeTargets.map(([target, label, platform, arch], i) => {
+    const identity = nativeIdentity({ user: `user_${target}`, account: `account-${target}` });
+    const client = { ...clients[i], arch, daemonSetupSha256: hash,
+      files: [{ path: i === 2 ? 'installer.exe' : 'installer.dmg', sha512: 'installer-checksum' }] };
+    const candidate = { installer: client.files[0], installerZipDigest: (i === 2 ? artifacts.windows : artifacts.mac).digest,
+      releaseId: client.releaseId, daemonSetupSha256: client.daemonSetupSha256 };
+    return { target, label, platform, arch, identity, client, candidate };
+  });
+  const phases = ['readiness', 'fresh', 'upgrade'].map((phase, phaseIndex) => {
+    const run = runs[phaseIndex];
+    const start = [-50, 11, 52][phaseIndex];
+    const jobs = [], uploaded = [];
+    for (const [i, { target, label, platform, arch, identity, candidate }] of targets.entries()) {
+      const first = start + i * 10;
+      const isReadiness = phase === 'readiness';
+      const item = job(500 + phaseIndex * 10 + i, isReadiness ? `Native readiness (${target})` :
+        `Native observation (${target}, ${phase})`, label, first, first + 9);
+      if (!isReadiness) item.steps = [
+        { ...job(1, 'Observe real Desktop pairing and clean up', label, first + 1, first + 6), number: 7 },
+        { ...job(2, 'Upload the completed native observation', label, first + 7, first + 8), number: 8 },
+      ];
+      jobs.push(item);
+      const context = { run: run.id, attempt: 1, job: item.id, target, platform, arch };
+      const id = 111 + phaseIndex * 10 + i;
+      const name = isReadiness ? `desktop-native-readiness-${run.id}-1-${target}` : observationName(context, phase);
+      uploaded.push(artifact(id, name, run));
+      const baseline = platform === 'win32' ? structuredClone(windowsBaseline) : undefined;
+      const inputs = { plan, catalogRun: catalogRunId, catalogSha256 };
+      records.set(id, isReadiness
+        ? readinessReceipt({ source, catalogSha256: plan.previousSha256, ...context, identity, windowsBaseline: baseline })
+        : nativeObservation({ source, inputs, context, candidate: structuredClone(candidate), identity,
+          ...(phase === 'upgrade' && { windowsBaseline: baseline, fresh: { run: freshRunId, id: 121 + i, digest } }),
+        }, phase));
+      routes[`actions/artifacts/${id}`] = { created_at: at(first + 7) };
+    }
+    routes[`actions/runs/${run.id}`] = run;
+    routes[`actions/runs/${run.id}/attempts/1/jobs?per_page=100`] = { jobs };
+    routes[`actions/runs/${run.id}/artifacts?per_page=100`] = { artifacts: uploaded };
+    return { jobs, uploaded };
+  });
+  const [readiness, fresh, upgrade] = phases;
+  const approvals = [];
+  const input = {
     get: key => routes[key],
     readProof: ({ id }, file) => {
-      assert.equal(file, id === catalogArtifact.id ? 'catalog.json' : 'acceptance.json');
+      assert.equal(file, id === 110 ? 'catalog.json' : id < 120 ? 'acceptance.json' : 'observation.json');
       return records.get(id);
     },
     verifyCatalogApproval: id => assert.equal(id, 420),
-    verifyWindowsApproval: id => assert([419, 421].includes(id)),
+    verifyNativeApproval: (id, target) => approvals.push([id, target]),
     verifyBaseline: id => {
       assert.equal(id, 418);
       return { reference: structuredClone(windowsBaseline) };
     },
-    source, plan, artifacts, clients: nativeClients, catalogRunId, acceptanceRunId, catalogSha256,
-  } };
+    source, plan, artifacts, clients: targets.map(item => item.client), catalogRunId, freshRunId, upgradeRunId, catalogSha256,
+  };
+  return { records, routes, readiness, fresh, upgrade, input, targets, approvals, at };
 }
 
-test('publication accepts three distinct native proofs after the exact approved catalog activation', async () => {
-  const { input, nativeArtifacts, routes } = postCatalogFixture();
+test('publication verifies all six observations and independent approvals after activation', async () => {
+  const { input, approvals, routes } = postCatalogFixture();
   const proof = await verifyPostCatalogAcceptance(input);
   assert.equal(proof.catalog.id, 110);
-  assert.deepEqual(proof.native.map(item => item.id), nativeArtifacts.map(item => item.id));
+  assert.deepEqual(proof.readiness.map(item => item.id), [111, 112, 113]);
+  assert.deepEqual(proof.native.map(item => item.id), [121, 122, 123, 131, 132, 133]);
+  assert.deepEqual(approvals, [419, 421, 422].flatMap(id => nativeTargets.map(([target]) => [id, target])));
   delete routes[`contents/${nativeAcceptanceWorkflow}?ref=${source.commit}`];
   assert.throws(() => requireNativeAcceptanceWorkflow(input.get, source), /no usable hosted/);
 });
 
-test('publication rejects missing, stale or mismatched native and catalog proof', async () => {
-  for (const [change, failure] of [
-    [f => { f.input.acceptanceRunId = ''; }, /ID/],
-    [f => { f.input.verifyCatalogApproval = () => { throw Error('missing owner approval'); }; }, /owner approval/],
-    [f => { f.input.catalogSha256 = 'b'.repeat(64); }, /Catalog receipt does not match/],
-    [f => { f.records.get(110).planSha256 = hash; }, /Catalog receipt does not match/],
-    [f => { f.routes['actions/artifacts/110'].created_at = '2026-01-25T00:10:01Z'; }, /outside its hosted job/],
-    [f => { f.routes['actions/runs/420'].run_attempt = 2; }, /original catalog activation/],
-    [f => { f.routes['actions/runs/421'].run_attempt = 2; }, /original Desktop native run/],
-    [f => { f.routes['actions/runs/421'].head_sha = source.tree; }, /exact main/],
-    [f => { f.routes['actions/runs/421'].path = distributionWorkflow; }, /exact main/],
-    [f => { f.jobs[0].started_at = '2026-01-25T00:09:00Z'; }, /job chronology/],
-    [f => { f.jobs[1].runner_group_name = 'Custom'; }, /Invalid hosted job/],
-    [f => { f.jobs[1].labels = ['macos-26']; }, /Invalid hosted job/],
-    [f => { f.jobs[2].conclusion = 'skipped'; }, /Invalid hosted job/],
-    [f => { f.nativeArtifacts[0].expired = true; }, /Artifact belongs/],
-    [f => { f.routes['actions/artifacts/111'].created_at = '2026-01-25T00:09:00Z'; }, /outside its hosted job/],
-    [f => { f.records.delete(111); }, /does not match macos-arm64/],
-    [f => { f.records.get(111).catalogSha256 = hash; }, /does not match macos-arm64/],
-    [f => { f.records.get(112).installer.sha512 = hash; }, /does not match macos-x64/],
-    [f => { f.records.get(113).installerZipDigest = digest; }, /does not match windows-x64/],
-    [f => { f.records.get(113).attempt = 2; }, /does not match windows-x64/],
-    [f => { f.records.get(113).checks.profileRetained = false; }, /does not match windows-x64/],
-    [f => { f.records.get(113).windowsBaseline.evidenceId++; }, /does not match windows-x64/],
-    [f => { delete f.records.get(114).windowsBaseline; }, /numeric GitHub ID/],
-    [f => { f.records.get(114).windowsBaseline.artifactId++; }, /reviewed predecessor/],
-    [f => { f.readinessJob.completed_at = '2026-01-25T00:00:01Z'; }, /must finish before catalog activation/],
-    [f => { f.input.verifyWindowsApproval = () => { throw Error('missing readiness approval'); }; }, /missing readiness approval/],
-  ]) {
+test('upgrade can verify its own completed fresh proof before attempting another sign-in', async () => {
+  const { input, targets: [platform], fresh, at } = postCatalogFixture();
+  const options = { ...input, ...platform, after: now + 10 * 60_000, before: Date.parse(at(52)),
+    inputs: { plan, catalogRun: input.catalogRunId, catalogSha256: input.catalogSha256 } };
+  assert.deepEqual(await verifyFreshObservation(options, 421), { run: 421, id: 121, digest });
+  await assert.rejects(verifyFreshObservation({ ...options, before: Date.parse(at(20)) }, 421), /finish before upgrade/);
+  fresh.jobs[0].steps[0].conclusion = 'failure';
+  await assert.rejects(verifyFreshObservation(options, 421), /successful Observe/);
+});
+
+test('publication rejects missing, replayed, unordered or mismatched evidence', async t => {
+  for (const [label, change, failure] of [
+    ['missing fresh run', f => { f.input.freshRunId = ''; }, /ID/],
+    ['same fresh and upgrade run', f => { f.input.upgradeRunId = 421; }, /separate completed/],
+    ['catalog approval', f => { f.input.verifyCatalogApproval = () => { throw Error('missing owner approval'); }; }, /owner approval/],
+    ['catalog digest', f => { f.input.catalogSha256 = 'b'.repeat(64); }, /Catalog receipt does not match/],
+    ['old plan', f => { f.records.get(110).planSha256 = hash; }, /Catalog receipt does not match/],
+    ['late catalog receipt', f => { f.routes['actions/artifacts/110'].created_at = f.at(11); }, /outside its hosted job/],
+    ['catalog retry', f => { f.routes['actions/runs/420'].run_attempt = 2; }, /original catalog activation/],
+    ['fresh retry', f => { f.routes['actions/runs/421'].run_attempt = 2; }, /original Desktop native run/],
+    ['different candidate', f => { f.routes['actions/runs/421'].head_sha = source.tree; }, /exact main/],
+    ['different workflow', f => { f.routes['actions/runs/421'].path = distributionWorkflow; }, /exact main/],
+    ['fresh before activation', f => { f.fresh.jobs[0].started_at = f.at(9); }, /job chronology/],
+    ['upgrade while fresh runs', f => { f.upgrade.jobs[0].started_at = f.at(32); }, /job chronology/],
+    ['custom runner', f => { f.fresh.jobs[1].runner_group_name = 'Custom'; }, /Invalid hosted job/],
+    ['wrong runner', f => { f.fresh.jobs[1].labels = ['macos-26']; }, /Invalid hosted job/],
+    ['skipped upgrade', f => { f.upgrade.jobs[2].conclusion = 'skipped'; }, /Invalid hosted job/],
+    ['missing Windows upgrade', f => { f.upgrade.jobs.pop(); }, /Expected one hosted job: Native observation/],
+    ['duplicate job', f => { f.upgrade.jobs[0].id = f.fresh.jobs[0].id; f.records.get(131).job = f.upgrade.jobs[0].id; }, /job or artifact was reused/],
+    ['failed cleanup', f => { f.records.get(121).checks.cleanup = false; }, /fresh observation differs/],
+    ['observation step failed', f => { f.fresh.jobs[0].steps[0].conclusion = 'failure'; }, /successful Observe/],
+    ['upload before cleanup', f => { f.fresh.jobs[0].steps[1].started_at = f.at(12); }, /upload must follow/],
+    ['expired ZIP', f => { f.fresh.uploaded[0].expired = true; }, /Artifact belongs/],
+    ['ZIP after upload', f => { f.routes['actions/artifacts/121'].created_at = f.at(20); }, /outside its hosted job/],
+    ['missing receipt', f => { f.records.delete(121); }, /fresh observation differs/],
+    ['mixed catalog', f => { f.records.get(121).catalogSha256 = hash; }, /fresh observation differs/],
+    ['changed installer', f => { f.records.get(122).installer.sha512 = hash; }, /fresh observation differs/],
+    ['wrong ZIP', f => { f.records.get(123).installerZipDigest = digest; }, /fresh observation differs/],
+    ['mixed attempt', f => { f.records.get(123).attempt = 2; }, /fresh observation differs/],
+    ['mixed fresh run', f => { f.records.get(133).fresh.run = 499; }, /upgrade observation differs/],
+    ['mixed fresh artifact', f => { f.records.get(133).fresh.id = 122; }, /upgrade observation differs/],
+    ['fresh digest changed', f => { f.fresh.uploaded[2].digest = 'sha256:' + 'd'.repeat(64); }, /upgrade observation differs/],
+    ['changed disposable identity', f => { f.records.get(131).identity = f.records.get(122).identity; }, /upgrade observation differs/],
+    ['retention failed', f => { f.records.get(133).checks.profileRetained = false; }, /upgrade observation differs/],
+    ['wrong upgrade baseline', f => { f.records.get(133).windowsBaseline.evidenceId++; }, /upgrade observation differs/],
+    ['readiness baseline missing', f => { delete f.records.get(113).windowsBaseline; }, /numeric GitHub ID/],
+    ['readiness baseline substituted', f => { f.records.get(113).windowsBaseline.artifactId++; }, /reviewed predecessor/],
+    ['readiness too late', f => { f.readiness.jobs[2].completed_at = f.at(1); }, /finish before catalog activation/],
+    ['approval belongs to another phase', f => { f.input.verifyNativeApproval = id => assert.notEqual(id, 422, 'missing upgrade approval'); }, /missing upgrade approval/],
+  ]) await t.test(label, async () => {
     const fixture = postCatalogFixture();
     change(fixture);
     await assert.rejects(verifyPostCatalogAcceptance(fixture.input), failure);
-  }
+  });
 });
 
-test('Mac producer receipts leave both release gates blocked without a successful Windows job', async () => {
-  const { input, jobs, nativeArtifacts, records, routes } = postCatalogFixture();
-  for (const { id } of nativeArtifacts.slice(0, 2)) {
-    records.set(id, acceptanceReceipt({ ...records.get(id), repositoryId: repo.id, startedAt: now }));
-  }
-  await verifyPostCatalogAcceptance(input);
-  delete jobs[2].conclusion;
-  await assert.rejects(verifyPostCatalogAcceptance(input), /Invalid hosted job or job chronology: Native acceptance \(windows-x64\)/);
-  routes['actions/runs/421'].conclusion = 'failure';
-  await assert.rejects(verifyPostCatalogAcceptance(input), /Expected a successful .* on this exact main commit/);
-  routes['actions/runs/421'].conclusion = 'success';
-  jobs.pop();
-  for (const [i, job] of jobs.entries()) {
-    job.name = job.name.replace('Native acceptance', 'Native readiness');
-    const artifact = nativeArtifacts[i];
-    artifact.name = artifact.name.replace('desktop-native-acceptance', 'desktop-native-readiness');
-    records.set(artifact.id, readinessReceipt({ ...records.get(artifact.id), catalogSha256: hash }));
-  }
-  const readiness = { get: input.get, readProof: input.readProof, source, predecessor: hash, readinessRunId: 421 };
-  await assert.rejects(verifyNativeReadiness(readiness), /Expected one hosted job: Native readiness \(windows-x64\)/);
-  routes['actions/runs/421'].run_attempt = 2;
-  await assert.rejects(verifyNativeReadiness(readiness), /original Desktop native run/);
-});
-
-test('a workflow file alone cannot unlock catalog activation', async () => {
-  const { input, jobs, nativeArtifacts, records } = postCatalogFixture();
-  const readiness = { ...input, predecessor: hash, readinessRunId: 421 };
-  requireNativeAcceptanceWorkflow(input.get, source);
-  await assert.rejects(verifyNativeReadiness(readiness), /Expected one hosted job: Native readiness/);
-  for (const [i, job] of jobs.entries()) {
-    job.name = job.name.replace('Native acceptance', 'Native readiness');
-    nativeArtifacts[i].name = nativeArtifacts[i].name.replace('desktop-native-acceptance', 'desktop-native-readiness');
-    const prior = records.get(nativeArtifacts[i].id);
-    const { schema, source, run, attempt, target, platform, arch } = prior;
-    records.set(nativeArtifacts[i].id, { schema, source, catalogSha256: hash, run, attempt, job: job.id, target, platform, arch,
-      ...(i === 2 && { windowsBaseline: prior.windowsBaseline }),
-      checks: { browserSignIn: true, pairedSupportedDaemon: true, cleanup: true } });
-  }
-  assert.deepEqual((await verifyNativeReadiness(readiness)).map(item => item.id), nativeArtifacts.map(item => item.id));
+test('readiness requires all three approved, separate and cleaned-up disposable accounts', async () => {
+  const f = postCatalogFixture();
+  const readiness = { ...f.input, predecessor: hash, readinessRunId: 419 };
+  assert.deepEqual((await verifyNativeReadiness(readiness)).map(item => item.id), [111, 112, 113]);
+  await assert.rejects(verifyNativeReadiness({ ...readiness, readinessRunId: 421 }), /Expected one hosted job: Native readiness/);
   await assert.rejects(verifyNativeReadiness({ ...readiness, predecessor: source.tree }), /reviewed predecessor/);
-  records.get(113).checks.pairedSupportedDaemon = false;
+  const windows = f.records.get(113);
+  windows.checks.cleanup = false;
   await assert.rejects(verifyNativeReadiness(readiness), /windows-x64/);
+  windows.checks.cleanup = true;
+  windows.identity.accountSha256 = f.records.get(112).identity.accountSha256;
+  await assert.rejects(verifyNativeReadiness(readiness), /separate disposable identities/);
+  f.readiness.jobs.pop();
+  await assert.rejects(verifyNativeReadiness(readiness), /Expected one hosted job: Native readiness/);
 });
 
 test('installer handoffs require exact completed attempts and the reviewed ZIPs', () => {
