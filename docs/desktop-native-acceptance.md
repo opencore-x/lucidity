@@ -12,6 +12,12 @@ three targets. Windows also requires the official Tester baseline staging tools
 and receipt from [the baseline rollout](https://github.com/opencore-x/lucidity/pull/1141).
 Ordinary test jobs produce no native receipts.
 
+## Before packaging
+
+Official Windows baseline staging and Desktop hosted signing start with the same read-only [prerequisite check](../scripts/desktop-release/check-prerequisites.mjs). It lists missing or misconfigured catalog, publication and native environment policies together. It also checks the approved key map, signature, validity, pause state and equality of the R2 and client responses. The PR baseline rehearsal stays isolated from production.
+
+A green check cannot prove that credentials work. Before dispatch, confirm all nine disposable identities, availability of the off-runner ticket issuer and the release reviewer, and the signing and runtime publication environments. Keep ticket creation until each protected job is ready. Use a fresh candidate daemon version if rebuilding would change any already public archive. Never overwrite an existing version.
+
 ## Protected account and ticket setup
 
 Reserve a different disposable account for each target and scenario. Each

@@ -68,6 +68,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE_RUN_ID: ${{ inputs.prerelease_run_id }}
         run: node scripts/desktop-release/windows-baseline-host.mjs > "$RUNNER_TEMP/baseline-workflow.json"
+      - name: Check release policies and signed catalog before packaging
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: tooling
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_RELEASE_OWNER: ${{ vars.DESKTOP_RELEASE_OWNER }}
+          DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+          DESKTOP_CATALOG_KEYS_SHA256: ${{ inputs.catalog_keys_sha256 }}
+        run: node scripts/desktop-release/check-prerequisites.mjs
       - name: Prepare isolated PR rehearsal
         if: github.event_name == 'pull_request'
         working-directory: tooling
