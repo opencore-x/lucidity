@@ -19,6 +19,7 @@ import { enableWindowsDesktopHandover } from '../dist/updates/windowsDesktopHand
 import { stopWindowsManagedSupervisor } from '../dist/updates/windowsManagedShutdown.js';
 import { windowsUpdateServicePlan } from '../dist/updates/windowsService.js';
 import { windowsTaskTeardown } from '../dist/updates/windowsTaskRegistration.js';
+import { desktopRehearsalEnv } from '../../../scripts/desktop-release/rehearsal/page.mjs';
 import { windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs } from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 import { inventoryInspection } from '../../../scripts/desktop-release/windows-acceptance-inventory.mjs';
 import { fileDigest } from '../../../scripts/desktop-release/runtime-artifacts.mjs';
@@ -90,9 +91,11 @@ async function prepareFixture(home) {
   await mkdir(join(runtime, 'bin'));
   const contents = `import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-await writeFile(join(dirname(process.argv[2]), '${progressName}'), 'entry loaded');
+const probe = process.argv[3] === '--fixture-import-check';
+if (!probe) await writeFile(join(dirname(process.argv[2]), '${progressName}'), 'entry loaded');
 const { fixtureSupervisor } = await import(${JSON.stringify(import.meta.url)});
-await fixtureSupervisor(process.argv[2]);
+if (typeof fixtureSupervisor !== 'function') throw Error('Missing fixture supervisor');
+if (!probe) await fixtureSupervisor(process.argv[2]);
 `;
   await writeFile(entry, contents);
   await writeFile(join(runtime, 'dist', 'index.js'), '');
@@ -159,6 +162,12 @@ async function fixture() {
   await assertWindowsTaskAbsent(powershell, name);
   execFileSync(powershell, windowsAcceptanceScratchArgs(home, userSid), { timeout: 15_000, stdio: 'pipe' });
   const { daemonDirectory, managed, entry, node, logs, configPath } = await prepareFixture(home);
+  // Use the same retained Node and generated entry. This path only imports the
+  // module. The scheduler still has to launch, drain, exit and clean up normally.
+  const importVerified = await run(node, [entry, configPath, '--fixture-import-check'], {
+    cwd: home, env: desktopRehearsalEnv(), timeout: 15_000, windowsHide: true, maxBuffer: 4096,
+  }).then(() => true, () => false);
+  console.log(`Windows handover fixture standalone entry import ${importVerified ? 'verified' : 'failed'}`);
   const plan = windowsUpdateServicePlan({ home, node, supervisorEntry: entry, configPath, logs, userSid, systemRoot });
   const launcher = Buffer.from(plan.supportFiles[0].contents, 'utf16le').toString('base64');
   const withStoppedOwnership = () => stoppedOwnership({ directory: managed, daemonDirectory,
@@ -173,7 +182,7 @@ async function fixture() {
   const state = await task.inspect();
   assert.deepEqual(state, { version: 'previous', running: false });
   execFileSync(plan.start.command, plan.start.args, { timeout: 30_000, stdio: 'pipe' });
-  console.log('Windows handover fixture task started');
+  console.log('Windows handover fixture task start acknowledged');
   const control = join(managed, 'handover-control');
   try {
     await until(async () => {
