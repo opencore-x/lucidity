@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import worker, { activate } from '../infra/daemon-updates/catalog-worker.mjs';
-import { catalogPath, sha256 } from '../infra/daemon-updates/activate-internal-catalog.mjs';
+import { catalogOrigin, catalogPath, envelope, sha256 } from '../infra/daemon-updates/activate-internal-catalog.mjs';
 import { runTitle } from '../scripts/daemon-archives/verify.mjs';
 import { distributionWorkflow, extendCatalog, locateInputs, readCatalogs, readPlan, requireDistributionRun,
   requireOwnerApproval, verifyPublicEvidence, verifyWindowsEvidence, activateOrigin } from '../scripts/desktop-release/hosted-distribution.mjs';
 import { repository } from '../scripts/prerelease/verify.mjs';
+import { activateBaselineCatalog, baselineCatalogWorkflow, preflightBaselineCatalog } from '../scripts/desktop-release/windows-baseline-catalog.mjs';
+import { baselineReleaseId } from '../scripts/desktop-release/windows-baseline-receipt.mjs';
+import { windowsBaseline as baselineSource } from '../scripts/desktop-release/windows-baseline-source.mjs';
 import { activationReceipt, nativeAcceptanceWorkflow, nativeIdentity, nativeObservation, nativeTargets, observationName,
   readinessReceipt, requireNativeAcceptanceWorkflow, verifyFreshObservation, verifyNativeReadiness, verifyPostCatalogAcceptance } from '../scripts/desktop-release/native-acceptance.mjs';
 
@@ -428,7 +433,7 @@ test('R2 verifies signatures, preserves policy and backs up before conditional r
 
 const catalogResponse = raw => new Response(raw, { headers: { 'X-Lucidity-Catalog': 'r2-v1', 'Cache-Control': 'no-store' } });
 
-test('both public API hosts must serve identical direct bounded bytes', async () => {
+test('both public API hosts and the Worker must serve identical direct bounded bytes', async () => {
   const same = async () => catalogResponse('catalog');
   await assert.rejects(readCatalogs(async () => new Response('catalog')), /has not switched/);
   assert.equal(await readCatalogs(same), 'catalog');
@@ -437,9 +442,8 @@ test('both public API hosts must serve identical direct bounded bytes', async ()
   await assert.rejects(readCatalogs(async () => new Response('x'.repeat(129 * 1024))), /size limit/);
 });
 
-test('only an authorized activation can write and only the public envelope can be read', async () => {
+function catalogTransport() {
   const token = 'a'.repeat(64);
-  const url = 'https://catalog.lucidity.build';
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   function signed(sequence) {
     const payload = Buffer.from(JSON.stringify({ ...prior, sequence, issuedAt: new Date().toISOString(),
@@ -448,18 +452,26 @@ test('only an authorized activation can write and only the public envelope can b
       signature: sign(null, payload, privateKey).toString('base64') }) + '\n';
   }
   const before = signed(1), raw = signed(2);
-  const env = { CATALOG: memoryBucket(before), CATALOG_WRITE_TOKEN: token,
-    CATALOG_PUBLIC_KEYS: JSON.stringify({ fixture: publicKey.export({ type: 'spki', format: 'pem' }) }) };
+  const keys = { fixture: publicKey.export({ type: 'spki', format: 'pem' }) };
+  const env = { CATALOG: memoryBucket(before), CATALOG_WRITE_TOKEN: token, CATALOG_PUBLIC_KEYS: JSON.stringify(keys) };
   const send = (target, options) => worker.fetch(new Request(target, options), env);
+  const read = () => readCatalogs(send);
+  const verify = live => envelope(live, keys);
+  return { before, raw, token, send, read, verify };
+}
+
+test('only an authorized activation can write and only the public envelope can be read', async () => {
+  const { before, raw, token, send, read, verify } = catalogTransport();
+  const url = catalogOrigin;
   const activateWith = (value, guard = () => {}, transport = send) =>
-    activateOrigin(sha256(before), raw, { DESKTOP_CATALOG_WRITE_TOKEN: value }, guard, transport);
-  await assert.rejects(activateWith('b'.repeat(64)), /unconfirmed/);
+    activateOrigin(sha256(before), raw, { DESKTOP_CATALOG_WRITE_TOKEN: value }, guard, { send: transport, read, verify });
+  await assert.rejects(activateWith('b'.repeat(64)), /rejected \(HTTP 403\)/);
   await assert.rejects(activateWith(token, () => { throw Error('stale approval'); }), /stale approval/);
   await assert.rejects(activateWith(token, undefined, async () => new Response('wrong')), /exact signed/);
   assert.equal(await (await send(url + catalogPath)).text(), before);
   await activateWith(token, undefined, (endpoint, options) => {
     assert.equal(endpoint, url + '/activate');
-    assert.equal(options.redirect, 'error');
+    assert.equal(options.redirect, 'manual');
     return send(endpoint, options);
   });
   const response = await send(url + catalogPath);
@@ -469,4 +481,133 @@ test('only an authorized activation can write and only the public envelope can b
   assert.equal((await send(url + '/activate', { method: 'POST', body: 'x'.repeat(262145),
     headers: { authorization: 'Bearer ' + token } })).status, 413);
   await assert.rejects(readCatalogs(async target => catalogResponse(target.startsWith(url) ? raw : before)), /disagree/);
+});
+
+test('activation sends one POST and only confirms a lost response with the exact live signed bytes', async t => {
+  for (const [scenario, expected] of [
+    ['normal response'], ['lost response'], ['lost body'],
+    ['failed write', /exact signed catalog/], ['stale route', /disagree/], ['cached route', /bypass caching/],
+    ['unavailable route', /unavailable/], ['malformed route', /encoded data/], ['invalid signature', /Invalid catalog signature/],
+    ['expired approval', /stale approval/], ['changed main', /main changed/], ['explicit rejection', /HTTP 409/],
+    ['redirect', /HTTP 302/], ['wrong digest', /did not confirm/], ['pre-write error', /checkout changed/],
+  ]) await t.test(scenario, async () => {
+    const { before, raw, token, send, verify } = catalogTransport();
+    let posts = 0, guards = 0, verified = 0;
+    const reads = [];
+    const guard = () => {
+      guards++;
+      if (scenario === 'pre-write error') throw Error('checkout changed');
+      if (scenario === 'expired approval' && guards === 2) throw Error('stale approval');
+      if (scenario === 'changed main' && guards === 2) throw Error('main changed');
+    };
+    const run = activateOrigin(sha256(before), raw, { DESKTOP_CATALOG_WRITE_TOKEN: token }, guard, {
+      async send(url, options) {
+        posts++;
+        assert.equal(options.method, 'POST');
+        assert.deepEqual(JSON.parse(options.body), { expected: sha256(before), raw });
+        if (scenario === 'failed write') throw Error('socket closed before the write');
+        const response = await send(url, options);
+        assert.equal(response.status, 200);
+        if (scenario === 'normal response') return response;
+        if (scenario === 'explicit rejection') return new Response(null, { status: 409 });
+        if (scenario === 'redirect') return Response.redirect(catalogOrigin + '/other');
+        if (scenario === 'wrong digest') return new Response('wrong');
+        if (scenario === 'lost body') return new Response(new ReadableStream({ start: controller => controller.error(Error('body lost')) }));
+        throw Error('socket closed after commit');
+      },
+      read: () => readCatalogs(async (url, options) => {
+        reads.push(url);
+        assert.equal(options.cache, 'no-store');
+        if (url.startsWith(catalogOrigin)) {
+          if (scenario === 'stale route') return catalogResponse(before);
+          if (scenario === 'cached route') return new Response(raw, { headers: {
+            'X-Lucidity-Catalog': 'r2-v1', 'Cache-Control': 'max-age=60, x-no-store',
+          } });
+          if (scenario === 'unavailable route') return new Response(null, { status: 503 });
+          if (scenario === 'malformed route') return new Response(Uint8Array.of(0xff), { headers: catalogResponse(raw).headers });
+        }
+        return send(url, options);
+      }),
+      verify(live) {
+        verified++;
+        verify(scenario === 'invalid signature' ? live.replace(/"signature":"[^"]+"/, '"signature":""') : live);
+      },
+    });
+    if (expected) await assert.rejects(run, expected);
+    else await run;
+    assert.equal(posts, scenario === 'pre-write error' ? 0 : 1);
+    const explicitFailure = ['explicit rejection', 'redirect', 'wrong digest', 'pre-write error'].includes(scenario);
+    assert.deepEqual(reads, explicitFailure ? [] : ['https://api.lucidity.build', 'https://api.lucidity.my', catalogOrigin].map(url => url + catalogPath));
+    const recheckedRelease = !expected || ['expired approval', 'changed main'].includes(scenario);
+    assert.equal(verified, recheckedRelease || scenario === 'invalid signature' ? 1 : 0);
+    assert.equal(guards, recheckedRelease ? 2 : 1);
+  });
+});
+
+test('the Windows baseline returns a receipt after a lost response only with live bytes and current approval', async t => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const keys = { fixture: publicKey.export({ type: 'spki', format: 'pem' }) };
+  const signCatalog = manifest => {
+    const bytes = Buffer.from(JSON.stringify(manifest));
+    return JSON.stringify({ keyId: 'fixture', payload: bytes.toString('base64'), signature: sign(null, bytes, privateKey).toString('base64') });
+  };
+  const before = signCatalog({ ...prior, daemons: [{ artifact: { version: '0.19.0', platforms: ['win32-x64'] }, ...compatibility }] });
+  const previousSha256 = sha256(before), keyJson = JSON.stringify(keys), keysSha256 = sha256(keyJson);
+  const seal = { manifestSha256: 'd'.repeat(64) };
+  const baseline = { version: baselineSource.daemonVersion, platforms: ['win32-x64'], runtimeArchives: { 'win32-x64': {} } };
+  const build = { baseline: baselineSource, release: baseline, releaseId: baselineReleaseId(seal), seal, catalogKeysSha256: keysSha256 };
+  const owner = { login: 'release-owner', id: 7 };
+  const environment = { name: 'desktop-catalog', id: 61 };
+  const archiveRun = { ...workflowRun(42, '.github/workflows/verify-daemon-archives.yml'), run_attempt: 1,
+    head_branch: 'dev', display_title: runTitle(baseline.version, baseline.runtimeArchives) };
+  const token = 'a'.repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), 'baseline-activation-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const revoked of [false, true]) await t.test(revoked ? 'approval changes' : 'approval stays current', async () => {
+    const env = { RUNNER_TEMP: directory, GITHUB_JOB: 'preflight', GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+      RUNNER_OS: 'Linux', GITHUB_REPOSITORY: repository, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+      GITHUB_SHA: source.commit, RELEASE_COMMIT: source.commit, GITHUB_WORKFLOW_SHA: source.commit, GITHUB_RUN_ATTEMPT: '1',
+      GITHUB_WORKFLOW_REF: `${repository}/${baselineCatalogWorkflow}@refs/heads/main`, GITHUB_RUN_ID: '66',
+      BASELINE_CATALOG_PLAN: JSON.stringify({ archiveVerificationRun: 42, baselineArtifact: 43, baselineEvidence: 44,
+        baselineRun: 40, prereleaseRun: 7, previousSha256, keysSha256 }), DESKTOP_CATALOG_PUBLIC_KEYS: keyJson,
+      DESKTOP_RELEASE_OWNER: owner.login, DESKTOP_CATALOG_WRITE_TOKEN: token,
+      DESKTOP_CATALOG_SIGNING_KEY: 'fixture', DESKTOP_CATALOG_KEY_ID: 'fixture' };
+    const bucket = memoryBucket(before);
+    let posts = 0, postReads = 0;
+    const services = {
+      get(route) {
+        if (route.startsWith('contents/')) return { sha: source.tree };
+        return {
+          'actions/runs/42': archiveRun,
+          'actions/runs/42/attempts/1/jobs': { jobs: [{ name: 'SHA-512 of the public files', conclusion: 'success', run_attempt: 1, labels: ['ubuntu-latest'] }] },
+          'environments/desktop-catalog': { id: environment.id, deployment_branch_policy: { custom_branch_policies: true },
+            protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: owner }] }] },
+          'environments/desktop-catalog/deployment-branch-policies': { total_count: 1, branch_policies: [{ name: 'main', type: 'branch' }] },
+          'actions/runs/66/approvals': [{ state: revoked && posts ? 'rejected' : 'approved', user: owner, environments: [environment] }],
+        }[route];
+      },
+      readCheckout: () => source, checkMain() {}, checkApproval() {}, parseCatalog: value => value,
+      catalogDaemonSupported: () => true, verifyManifest: value => ({ manifest: envelope(value, keys) }), signCatalog,
+      stageBaseline: async () => ({ build, release: baseline, paths: {} }),
+      readLive: () => readCatalogs(async () => {
+        if (posts) postReads++;
+        return catalogResponse(bucket.objects.get('internal.json'));
+      }),
+      activate: (expected, signed, env, guard, options) => activateOrigin(expected, signed, env, guard, {
+        ...options, async send(url, input) {
+          posts++;
+          const response = await worker.fetch(new Request(url, input), { CATALOG: bucket, CATALOG_WRITE_TOKEN: token, CATALOG_PUBLIC_KEYS: keyJson });
+          assert.equal(response.status, 200);
+          throw Error('response lost');
+        },
+      }),
+    };
+    const { proof } = await preflightBaselineCatalog(env, services);
+    const activation = activateBaselineCatalog({ ...env, GITHUB_JOB: 'catalog', CHECKED_BASELINE: proof }, services);
+    if (revoked) await assert.rejects(activation, /release owner must approve desktop-catalog/);
+    else assert.deepEqual(await activation, { catalogSha256: sha256(bucket.objects.get('internal.json')),
+      sequence: prior.sequence + 1, releaseId: build.releaseId });
+    assert.equal(posts, 1);
+    assert.equal(postReads, 3);
+  });
 });

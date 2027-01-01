@@ -117,10 +117,9 @@ async function baselineCatalog(env, { parseCatalog, catalogDaemonSupported, veri
     assert(env.DESKTOP_CATALOG_SIGNING_KEY && env.DESKTOP_CATALOG_KEY_ID, 'Configure the catalog signing identity');
     const signed = (await signCatalog(next, { keys, keyId: env.DESKTOP_CATALOG_KEY_ID,
       privateKey: env.DESKTOP_CATALOG_SIGNING_KEY, artifacts: staged.paths, previous: previousRaw })) + '\n';
-    assert.deepEqual(verifyManifest(signed, { keys, channel: 'internal' }).manifest, next, 'Signed baseline catalog differs');
-    await activate(plan.previousSha256, signed, env, guard);
-    assert.equal(await readLive(), signed, 'The baseline envelope is not live on both API hosts');
-    verifyManifest(signed, { keys, channel: 'internal' });
+    const verifySigned = value => verifyManifest(value, { keys, channel: 'internal' });
+    assert.deepEqual(verifySigned(signed).manifest, next, 'Signed baseline catalog differs');
+    await activate(plan.previousSha256, signed, env, guard, { verify: verifySigned, read: readLive });
     return { catalogSha256: sha256(signed), sequence: next.sequence, releaseId: staged.build.releaseId };
   } finally {
     await rm(root, { recursive: true, force: true });
