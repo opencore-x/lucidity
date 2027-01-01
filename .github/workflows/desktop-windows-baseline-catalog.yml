@@ -1,0 +1,57 @@
+name: Desktop Windows baseline catalog
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full current main SHA with exact Desktop Prerelease approval
+        required: true
+        type: string
+      baseline:
+        description: Reviewed baseline-only predecessor plan JSON
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: desktop-hosted-distribution
+  cancel-in-progress: false
+
+jobs:
+  catalog:
+    name: Sign and activate the Windows baseline predecessor
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && github.run_attempt == '1'
+    environment: desktop-catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/desktop...
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: pnpm --filter '@lucidity/daemon...' build
+      - name: Verify evidence and activate the append-only predecessor
+        id: activate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          BASELINE_CATALOG_PLAN: ${{ inputs.baseline }}
+          DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+          DESKTOP_RELEASE_OWNER: ${{ vars.DESKTOP_RELEASE_OWNER }}
+          DESKTOP_CATALOG_KEY_ID: ${{ vars.DESKTOP_CATALOG_KEY_ID }}
+          DESKTOP_CATALOG_ORIGIN: ${{ vars.DESKTOP_CATALOG_ORIGIN }}
+          DESKTOP_CATALOG_KNOWN_HOSTS: ${{ vars.DESKTOP_CATALOG_KNOWN_HOSTS }}
+          DESKTOP_CATALOG_SIGNING_KEY: ${{ secrets.DESKTOP_CATALOG_SIGNING_KEY }}
+          DESKTOP_CATALOG_SSH_KEY: ${{ secrets.DESKTOP_CATALOG_SSH_KEY }}
+        run: node scripts/desktop-release/windows-baseline-catalog.mjs
