@@ -45,7 +45,8 @@ that release. Mobile EAS builds only run when asked for in that message.
    upload the archives, catalog, then publish. Details in [desktop distribution](../../../docs/desktop-distribution.md)
    and [daemon updates](../../../docs/daemon-updates.md#assemble-the-desktop-setup-payload).
    - Use the hosted workflows on the approved `main` commit in this order.
-     Run **Desktop managed daemon input**, then **Desktop runtime inputs**,
+     Run **Desktop managed daemon input**, then **Desktop runtime inputs**
+     with the managed run ID,
      then **Desktop hosted signing** with approval in the `desktop-release`
      environment. Use the
      [hosted signing guide](../../../docs/desktop-distribution.md#hosted-mac-signing)

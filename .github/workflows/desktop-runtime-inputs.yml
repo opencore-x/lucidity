@@ -7,10 +7,6 @@ on:
         description: Successful Desktop managed daemon input workflow run
         required: true
         type: string
-      managed_artifact_id:
-        description: Immutable managed archive artifact from that run
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -58,8 +54,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLATFORM: ${{ matrix.platform }}
           MANAGED_RUN_ID: ${{ inputs.managed_run_id }}
-          MANAGED_ARTIFACT_ID: ${{ inputs.managed_artifact_id }}
-        run: node scripts/desktop-release/hosted-runtime-inputs.mjs "$PLATFORM" "$MANAGED_RUN_ID" "$MANAGED_ARTIFACT_ID" "$RUNNER_TEMP/desktop-runtime-inputs"
+        run: node scripts/desktop-release/hosted-runtime-inputs.mjs "$PLATFORM" "$MANAGED_RUN_ID" "$RUNNER_TEMP/desktop-runtime-inputs"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-runtime-inputs-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.platform }}

@@ -81,9 +81,9 @@ async function fixture(t) {
     get(endpoint) {
       if (endpoint === 'actions/runs/42') return runtimes;
       if (endpoint === 'actions/runs/41') return managedRun;
-      if (endpoint === 'actions/runs/42/artifacts?per_page=100') return { artifacts: published };
+      if (endpoint === 'actions/runs/42/artifacts?per_page=100') return { total_count: published.length, artifacts: published };
       assert.equal(endpoint, 'actions/runs/41/artifacts?per_page=100');
-      return { artifacts: [artifact(managedRun, 49, 'desktop-managed-input-41-1', Buffer.from('managed'))] };
+      return { total_count: 1, artifacts: [artifact(managedRun, 49, 'desktop-managed-input-41-1', Buffer.from('managed'))] };
     },
     async download(artifact, file) {
       downloads.push(artifact.id);

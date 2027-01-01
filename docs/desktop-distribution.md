@@ -299,8 +299,9 @@ the Desktop Prerelease receipt again. The workflow and download do not use Apple
 credentials. Continue with payload assembly and runtime verification before
 signing the catalog or publishing downloads.
 
-The **Desktop runtime inputs** workflow accepts that managed run and artifact
-ID on the same approved `main` commit. It prepares Apple Silicon and Intel
+The **Desktop runtime inputs** workflow accepts the managed run ID on the
+same approved `main` commit and resolves its unique attempt-specific artifact.
+It prepares Apple Silicon and Intel
 inputs on `macos-26` and Windows x64 inputs on `windows-latest`. Each job
 checks the pinned official Node archive against the committed SHA-256 and
 checks the executing Node version and architecture before locked npm

@@ -35,7 +35,7 @@ runs:
     - name: Check Desktop release handoffs and publication order
       if: contains(fromJSON(inputs.packages), '@lucidity/desktop')
       shell: bash
-      run: node --test scripts/desktop-release/runtime-artifacts.test.mjs scripts/desktop-release/publish.test.mjs
+      run: node --test scripts/desktop-release/managed-input.test.mjs scripts/desktop-release/runtime-artifacts.test.mjs scripts/desktop-release/publish.test.mjs
     - shell: bash
       run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
     - shell: bash
