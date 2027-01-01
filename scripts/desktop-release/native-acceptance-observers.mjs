@@ -15,7 +15,7 @@ async function localId(root, name, expected) {
   assert(uuid.test(actual) && actual === expected, 'Running identity differs from the observed data root');
 }
 
-export async function observeManagedDesktop(app, { account, daemon, profile, daemonData, previous }, wait = until) {
+export async function observeManagedDesktop(app, { account, daemon, profile, daemonData, previous, requireIdle = false }, wait = until) {
   const request = desktopRequest(app);
   const view = await wait(async () => {
     const current = await request('connection');
@@ -24,7 +24,8 @@ export async function observeManagedDesktop(app, { account, daemon, profile, dae
   }, 600_000);
   const local = await request('computerSetupInfo');
   const { id: computer, pairedAt } = view.presence.computer;
-  assert(local.verifiedLocal === true && local.computerId === computer && !local.activeWork,
+  const idle = requireIdle ? local.activeWork === false : !local.activeWork;
+  assert(local.verifiedLocal === true && local.computerId === computer && idle,
     'Desktop could not verify the idle local computer');
   const observed = { account, computer, pairedAt, device: view.device?.id };
   if (previous) assert(Object.keys(observed).every(key => observed[key] === previous[key]),

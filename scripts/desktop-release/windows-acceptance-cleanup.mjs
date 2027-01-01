@@ -91,10 +91,17 @@ export async function runWindowsAcceptanceScope(paths, ops, run, mayTeardown = (
     },
     async recordUpdater(release) {
       assert(installed, 'Verify the installed Tester before observing its daemon');
+      assert(!updater, 'The Windows updater has already been recorded');
       const next = await ops.ownedUpdater(release);
       const state = await next.inspect();
       assert.equal(state.version, 'previous', 'Expected the exact observed Windows updater definition');
       updater = next;
+    },
+    async assertUpdaterRunning() {
+      assert(updater, 'Expected the recorded Windows updater');
+      await ops.assertOwnedTrees();
+      const state = await updater.inspect();
+      assert(state.version === 'previous' && state.running === true, 'The recorded Windows updater changed or stopped');
     },
     async stopUpdater() {
       assert(updater, 'Expected the recorded Windows updater before shutdown');

@@ -4,7 +4,8 @@ import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs
 import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
-import { runWindowsFreshScenario } from '../../../scripts/desktop-release/native-acceptance-windows.mjs';
+import { runWindowsFreshScenario, runWindowsReadinessScenario, runWindowsUpgradeScenario }
+  from '../../../scripts/desktop-release/native-acceptance-windows.mjs';
 import { approve, emptyAccount, redeem } from '../../../scripts/desktop-release/rehearsal/flow.mjs';
 import { assertTesterRegistration, assertWindowsAcceptanceTree, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
   windowsAcceptanceModuleArgs, windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, withWindowsAcceptanceCleanup }
@@ -46,7 +47,8 @@ function fixture() {
       events.push('install');
       dirs.add(paths.app);
       dirs.add(paths.profile);
-      state.rows = registry(installer.name === 'baseline.exe' ? '0.7.0' : version);
+      const installedVersion = { 'baseline.exe': '0.7.0', 'reviewed-baseline.exe': '0.7.1' }[installer.name] ?? version;
+      state.rows = registry(installedVersion);
       return paths.executable;
     },
     installerDigest: async () => state.digest,
@@ -297,17 +299,28 @@ test('a partial install or unverified detach can never pass cleanup', async () =
 const hostedWindows = process.platform === 'win32' && process.arch === 'x64' &&
   process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
 
-function freshScenario(failure) {
+function windowsScenario(failure, scenario = 'fresh') {
   const f = fixture();
   const seal = 'f'.repeat(64);
   const identity = { account: 'account', user: 'user', ticket: 'fixture' };
   const observed = { account: identity.account, computer: 'computer', device: 'device', pairedAt: 'paired' };
-  const source = { version, daemon: '0.20.0' };
+  const source = { version, daemon: '0.20.1' };
+  const baseline = scenario === 'fresh' ? undefined : {
+    version: '0.7.1', daemon: '0.19.1', path: temp + '\\reviewed-baseline.exe',
+    installer: { path: 'reviewed-baseline.exe', size: 11, sha512: 'B'.repeat(86) + '==' },
+    daemonSetupSha256: 'a'.repeat(64),
+    async verifyInstalled(resources) {
+      assert.equal(resources, paths.app + '\\resources');
+      f.events.push('baseline seal');
+      return this.daemonSetupSha256;
+    },
+  };
+  const initial = baseline ?? { ...source, daemonSetupSha256: seal };
   const code = '1234567890ABCDEF12345678';
   const paired = { auth: 'signed-in', connected: true, workReady: true, account: { id: identity.account },
     localComputerId: observed.computer, device: { id: observed.device }, presence: {
       computer: { id: observed.computer, pairedAt: observed.pairedAt }, daemonConnected: true,
-      runtime: { managedUpdates: 1, appVersion: source.daemon },
+      runtime: { managedUpdates: 1, appVersion: initial.daemon },
     } };
   let view = { auth: 'signed-out' };
   const candidate = {
@@ -350,7 +363,9 @@ function freshScenario(failure) {
       return true;
     },
   };
-  const browser = { async navigate() {}, async evaluate(fn, ...args) {
+  let browserSession = 0;
+  const browser = session => ({ async navigate() {}, async evaluate(fn, ...args) {
+    assert.equal(browserSession, session, 'Approval must use the open Chrome profile');
     if (fn === redeem) assert.equal(args[0], identity.ticket);
     if (fn === approve) view = { ...paired, presence: { computer: null } };
     if (fn === emptyAccount) {
@@ -359,16 +374,24 @@ function freshScenario(failure) {
     }
     if (String(fn).includes('Clerk.signOut')) f.events.push('browser sign-out');
     return true;
-  } };
+  } });
   const install = f.ops.install;
   f.ops.install = async input => {
-    assert.deepEqual(input, { directory: temp, installer: { name: 'tester.exe', size: 10, sha512: candidate.installer.sha512 } });
+    assert.equal(browserSession, 0, 'Chrome still uses installer scratch');
+    const installingBaseline = input.installer.name === baseline?.installer.path;
+    const installer = installingBaseline ? baseline.installer : candidate.installer;
+    assert.deepEqual(input, { directory: temp, installer: { name: installer.path, size: installer.size ?? 10, sha512: installer.sha512 } });
+    if (scenario === 'upgrade' && !installingBaseline) {
+      f.events.push('replace');
+      if (failure === 'task stopped') f.state.running = false;
+      if (failure === 'task replaced') f.state.task = 'foreign';
+    }
     return install(input);
   };
   const own = f.ops.ownedUpdater;
   f.ops.ownedUpdater = async release => {
     f.events.push('updater ownership');
-    assert.deepEqual(release, { daemon: source.daemon, seal });
+    assert.deepEqual(release, { daemon: initial.daemon, seal: initial.daemonSetupSha256 });
     if (failure === 'ownership') throw Error('ownership');
     if (failure === 'lost pairing') view = { ...paired, presence: { computer: null } };
     if (failure === 'foreign device') view = { ...paired, device: { id: 'different' } };
@@ -381,30 +404,80 @@ function freshScenario(failure) {
       f.state.running = false;
     } };
   };
+  const reopened = { ...app };
   const ops = {
     withinScope: (run, { mayTeardown }) => runWindowsAcceptanceScope(paths, f.ops, run, mayTeardown),
-    stat: async input => { assert.equal(input, candidate.path); return { isFile: () => true, size: 10 }; },
+    stat: async input => {
+      if (input === baseline?.path) return { isFile: () => true, size: 11 };
+      assert.equal(input, candidate.path);
+      return { isFile: () => true, size: 10 };
+    },
     async openSession(input) {
       assert.deepEqual(input, { binary: paths.executable, root: paths.root, profile: paths.profile });
       f.events.push('launch');
       f.state.process = true;
-      return { app, browser, async closeBrowser() {
-        f.events.push('close browser');
-        if (failure === 'browser') throw Error('browser');
-      } };
+      browserSession = 1;
+      return { app, browser: browser(1),
+        async reopenDesktop() {
+          assert(!f.state.process && browserSession === 0);
+          f.events.push('reopen app');
+          view = { ...view, presence: { ...view.presence, runtime: { managedUpdates: 1, appVersion: source.daemon } } };
+          f.state.process = true;
+          return reopened;
+        },
+        async reopenBrowser() {
+          assert.equal(browserSession, 0);
+          f.events.push('reopen browser');
+          if (failure === 'browser recovery') throw Error('browser recovery');
+          browserSession = 2;
+          return browser(2);
+        },
+        async closeBrowser() {
+          f.events.push('close browser');
+          if (failure === 'browser') throw Error('browser');
+          browserSession = 0;
+        },
+      };
     },
     async observe(desktop, input) {
-      assert.equal(desktop, app);
-      assert.deepEqual(input, { account: identity.account, daemon: source.daemon, profile: paths.profile, daemonData: paths.daemon });
+      const prior = desktop === app;
+      assert.equal(desktop, prior ? app : reopened);
+      assert.deepEqual(input, { account: identity.account, daemon: prior ? initial.daemon : source.daemon,
+        profile: paths.profile, daemonData: paths.daemon, ...(scenario === 'upgrade' ? { requireIdle: true } : {}),
+        ...(prior ? {} : { previous: observed }) });
+      assert.equal(view.presence.runtime.appVersion, input.daemon);
       f.events.push('idle workbench');
-      return observed;
+      if (prior || failure !== 'changed pairing') return observed;
+      view.presence.computer = { ...view.presence.computer, pairedAt: 'new pairing' };
+      return { ...observed, pairedAt: 'new pairing' };
+    },
+    makeRetention() {
+      assert.equal(scenario, 'upgrade');
+      return {
+        async prepare(desktop, scope) {
+          assert.equal(desktop, app);
+          assert.deepEqual(scope, { ...observed, daemon: baseline.daemon });
+          f.events.push('prepare retention');
+        },
+        async verify(desktop, scope) {
+          assert.equal(desktop, reopened);
+          assert.deepEqual(scope, { ...observed, daemon: source.daemon });
+          f.events.push('verify retention');
+          if (failure === 'missing retained data') throw Error('missing retained data');
+        },
+        async cleanup(desktop, scope) {
+          assert.equal(desktop, reopened);
+          assert.deepEqual(scope, { ...observed, daemon: source.daemon });
+          f.events.push('restore retention');
+        },
+      };
     },
   };
-  return { ...f, input: { source, candidate, identity }, ops };
+  return { ...f, input: { source, candidate: scenario === 'readiness' ? undefined : candidate, baseline, identity }, ops };
 }
 
 test('fresh Windows observation binds the installed seal and paired updater through scoped teardown', async () => {
-  const f = freshScenario();
+  const f = windowsScenario();
   assert.equal(await runWindowsFreshScenario(f.input, f.ops), undefined);
   assert.deepEqual(f.events, ['install', 'seal', 'launch', 'pair', 'idle workbench', 'updater ownership',
     'disconnect', 'sign out', 'browser sign-out', 'close app', 'close browser', 'stop daemon', 'detach', 'uninstall', 'daemon', 'scratch']);
@@ -417,7 +490,7 @@ test('fresh Windows observation fails closed when a release step or cleanup is u
     close: /close/, browser: /browser/, lingering: /app is still using the scope/, shutdown: /shutdown/ };
   for (const [failure, error] of Object.entries(failures)) {
     await t.test(failure, async () => {
-      const f = freshScenario(failure);
+      const f = windowsScenario(failure);
       await assert.rejects(runWindowsFreshScenario(f.input, f.ops), error);
       if (failure === 'seal') {
         assert.deepEqual(f.events, ['install', 'seal', 'uninstall', 'scratch']);
@@ -431,11 +504,58 @@ test('fresh Windows observation fails closed when a release step or cleanup is u
       }
     });
   }
-  const f = freshScenario();
+  const f = windowsScenario();
   await assert.rejects(runWindowsFreshScenario({ ...f.input, candidate: {
     ...f.input.candidate, path: temp + '\\replacement.exe',
   } }, f.ops), /exact staged Windows installer/);
   assert.deepEqual(f.events, []);
+});
+
+test('Windows readiness verifies the baseline seal and tears down its paired updater', async () => {
+  const f = windowsScenario(undefined, 'readiness');
+  assert.equal(await runWindowsReadinessScenario(f.input, f.ops), undefined);
+  assert.deepEqual(f.events, ['install', 'baseline seal', 'launch', 'pair', 'idle workbench', 'updater ownership',
+    'disconnect', 'sign out', 'browser sign-out', 'close app', 'close browser', 'stop daemon', 'detach', 'uninstall', 'daemon', 'scratch']);
+
+  const bad = windowsScenario(undefined, 'readiness');
+  bad.input.baseline.installer.size++;
+  await assert.rejects(runWindowsReadinessScenario(bad.input, bad.ops), /baseline size differs/);
+  assert.deepEqual(bad.events, []);
+});
+
+test('Windows upgrade reopens the same installation and stops the retained baseline updater', async () => {
+  const f = windowsScenario(undefined, 'upgrade');
+  assert.equal(await runWindowsUpgradeScenario(f.input, f.ops), undefined);
+  assert.deepEqual(f.events, ['install', 'baseline seal', 'launch', 'pair', 'idle workbench', 'updater ownership',
+    'prepare retention', 'close app', 'close browser', 'replace', 'install', 'seal', 'reopen app', 'idle workbench',
+    'verify retention', 'restore retention', 'reopen browser', 'disconnect', 'sign out', 'browser sign-out', 'close app',
+    'close browser', 'stop daemon', 'detach', 'uninstall', 'daemon', 'scratch']);
+});
+
+test('Windows readiness and upgrade reject each other’s inputs before installation', async () => {
+  const readiness = windowsScenario(undefined, 'readiness');
+  const upgrade = windowsScenario(undefined, 'upgrade');
+  await assert.rejects(runWindowsUpgradeScenario(readiness.input, readiness.ops), /requires the reviewed baseline and staged candidate/);
+  await assert.rejects(runWindowsReadinessScenario(upgrade.input, upgrade.ops), /requires only the reviewed baseline/);
+  assert.deepEqual([...readiness.events, ...upgrade.events], []);
+});
+
+test('Windows upgrade withholds native teardown when replacement or retention cannot be proved', async t => {
+  for (const [failure, expected] of [
+    ['browser', /browser/], ['seal', /seal differs/], ['task stopped', /updater changed or stopped/], ['task replaced', /foreign updater task/],
+    ['changed pairing', /changed the observed pairing/], ['missing retained data', /missing retained data/],
+    ['browser recovery', /browser recovery/],
+  ]) await t.test(failure, async () => {
+    const f = windowsScenario(failure, 'upgrade');
+    await assert.rejects(runWindowsUpgradeScenario(f.input, f.ops), expected);
+    if (failure === 'browser') assert(!f.events.includes('replace'));
+    else if (failure === 'browser recovery') assert(f.events.includes('disconnect') && f.events.includes('sign out'));
+    else assert(f.events.includes('browser sign-out'));
+    if (failure === 'changed pairing') assert(!f.events.includes('disconnect'));
+    if (!['missing retained data', 'browser recovery'].includes(failure)) assert(!f.events.includes('restore retention'));
+    assert(!f.events.some(event => ['stop daemon', 'detach', 'uninstall', 'daemon', 'scratch'].includes(event)));
+    assert(f.dirs.has(paths.daemon));
+  });
 });
 
 test('Windows scope refuses shutdown before an updater has been recorded', async () => {
