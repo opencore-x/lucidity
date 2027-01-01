@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, execFileSync, fork } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
-import { copyFile, mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -25,15 +25,23 @@ import { fileDigest } from '../../../scripts/desktop-release/runtime-artifacts.m
 
 const run = promisify(execFile);
 const scriptPath = fileURLToPath(import.meta.url);
+const progressName = 'fixture-supervisor-stage';
+const progress = new Set(['entry loaded', 'supervisor loaded', 'supervisor lease held', 'daemon ready',
+  'bootstrap rejected', 'checking eligibility', 'eligibility declined', 'eligibility failed',
+  'publishing control', 'publication failed', 'control published']);
 
 // Called by the scheduled fixture entry copied into the prepared-runtime tree.
 // The child uses a real lease and IPC exit, with no relay or account activity.
 export async function fixtureSupervisor(configPath) {
   const managed = dirname(configPath), daemonDirectory = dirname(managed), home = dirname(daemonDirectory);
+  const mark = stage => writeFile(join(managed, progressName), stage);
+  await mark('supervisor loaded');
   const owner = new DaemonLease(join(managed, 'journal', 'owner'));
+  await mark('supervisor lease held');
   const child = fork(scriptPath, ['--fixture-child', daemonDirectory], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   const exited = once(child, 'exit');
   assert.deepEqual(await Promise.race([once(child, 'message'), exited]), ['ready']);
+  await mark('daemon ready');
   let draining;
   const drain = () => draining ??= (async () => {
     child.send('drain');
@@ -45,15 +53,29 @@ export async function fixtureSupervisor(configPath) {
   });
   const handover = createHandoverShutdown({ prepareHandover: drain, async cancelHandover() { throw Error('Unexpected cancel'); } },
     lifetime.stop, () => { process.exitCode = 1; });
+  let failure = 'bootstrap rejected';
   try {
     let published = false;
-    await enableWindowsDesktopHandover(readUpdateBootstrap(configPath), {
+    const config = readUpdateBootstrap(configPath);
+    failure = 'eligibility failed';
+    await mark('checking eligibility');
+    await enableWindowsDesktopHandover(config, {
       platform: process.platform, arch: process.arch, home, daemonDirectory, configPath,
       entry: process.argv[1], node: process.execPath, systemRoot: process.env.SystemRoot,
-    }, async () => { await lifetime.enableHandoverControl(); published = true; });
-    assert(published, 'Fixture supervisor was ineligible');
+    }, async () => {
+      failure = 'publication failed';
+      await mark('publishing control');
+      await lifetime.enableHandoverControl();
+      published = true;
+    });
+    await mark(published ? 'control published' : 'eligibility declined');
+    if (!published) {
+      await lifetime.stop();
+      process.exitCode = 1;
+    }
   } catch {
-    await lifetime.stop();
+    try { await mark(failure); }
+    finally { await lifetime.stop(); }
     process.exitCode = 1;
   }
 }
@@ -66,7 +88,12 @@ async function prepareFixture(home) {
   const entry = join(runtime, 'dist', 'updateService.js');
   await mkdir(dirname(entry), { recursive: true });
   await mkdir(join(runtime, 'bin'));
-  const contents = `import { fixtureSupervisor } from ${JSON.stringify(import.meta.url)};\nawait fixtureSupervisor(process.argv[2]);\n`;
+  const contents = `import { writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+await writeFile(join(dirname(process.argv[2]), '${progressName}'), 'entry loaded');
+const { fixtureSupervisor } = await import(${JSON.stringify(import.meta.url)});
+await fixtureSupervisor(process.argv[2]);
+`;
   await writeFile(entry, contents);
   await writeFile(join(runtime, 'dist', 'index.js'), '');
   await writeFile(join(runtime, 'bin', 'lucidity.js'), '');
@@ -104,6 +131,22 @@ async function until(check, failure) {
   throw Error(failure);
 }
 
+async function diagnosePublication(task, managed, logs) {
+  const state = await task.inspect().catch(() => undefined);
+  if (state?.version === 'previous') console.log(`Windows handover fixture matching task ${state.running ? 'running' : 'idle'}`);
+  else console.log('Windows handover fixture task state unverified');
+  const marker = join(managed, progressName);
+  const info = await lstat(marker).catch(() => undefined);
+  if (info?.isFile() && info.nlink === 1 && info.size <= 64 && await realpath(marker) === marker) {
+    const stage = await readFile(marker, 'utf8');
+    if (progress.has(stage)) console.log(`Windows handover fixture checkpoint ${stage}`);
+  } else console.log('Windows handover fixture supervisor checkpoint absent');
+  for (const [label, file] of [['launcher', 'updater-launch-error.log'], ['supervisor stderr', 'updater.err.log']]) {
+    const info = await lstat(join(logs, file)).catch(() => undefined);
+    if (info?.isFile() && info.size > 0) console.log(`Windows handover fixture ${label} log nonempty`);
+  }
+}
+
 async function fixture() {
   const env = process.env;
   assert(process.platform === 'win32' && process.arch === 'x64' && env.RUNNER_ENVIRONMENT === 'github-hosted' &&
@@ -132,10 +175,15 @@ async function fixture() {
   execFileSync(plan.start.command, plan.start.args, { timeout: 30_000, stdio: 'pipe' });
   console.log('Windows handover fixture task started');
   const control = join(managed, 'handover-control');
-  await until(async () => {
-    try { await readHandoverControl(control); return true; }
-    catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
-  }, 'Windows handover fixture never published');
+  try {
+    await until(async () => {
+      try { await readHandoverControl(control); return true; }
+      catch (error) { if (error.code !== 'ENOENT') throw error; return false; }
+    }, 'Windows handover fixture never published');
+  } catch (error) {
+    await diagnosePublication(task, managed, logs).catch(() => console.log('Windows handover fixture diagnostics incomplete'));
+    throw error;
+  }
   assert.deepEqual(await task.inspect(), { version: 'previous', running: true });
   const proveStopped = await withStoppedOwnership();
   console.log('Windows handover fixture verified private control and active task');
