@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DaemonUpdateStatusSchema } from '@lucidity/shared';
-import { readUpdateBootstrap } from './updates/bootstrapConfig.js';
+import { readUpdateBootstrap, readUpdateBootstrapInput, UpdateBootstrapSchema } from './updates/bootstrapConfig.js';
 import { prepareUpdateBootstrap } from './updates/bootstrap.js';
 import { migrateUpdateService } from './updates/migrateService.js';
 import { installUpdateService } from './updates/installService.js';
@@ -29,7 +29,8 @@ export async function runUpdateCli(args: string[]) {
     console.log('Service definition saved. No service was started; native readiness is not yet verified.');
     return;
   }
-  const config = readUpdateBootstrap(path);
+  const bootstrapInput = readUpdateBootstrapInput(path);
+  const config = UpdateBootstrapSchema.parse(bootstrapInput);
   if (command === 'setup') {
     const { runSetup } = await import('./setup/server.js');
     if (app) {
@@ -37,11 +38,11 @@ export async function runUpdateCli(args: string[]) {
       const install = await prepareDesktopUpdateService(config);
       await runSetup({ app, background: { install } });
     } else {
-      const prepared = await prepareUpdateBootstrap(config);
+      const prepared = await prepareUpdateBootstrap(bootstrapInput);
       await runSetup({ background: { install: async () => { await installUpdateService(prepared.configPath); } } });
     }
   } else if (command === 'prepare') {
-    const prepared = await prepareUpdateBootstrap(config);
+    const prepared = await prepareUpdateBootstrap(bootstrapInput);
     console.log(`Prepared ${config.release.version}. No service was started.\nConfiguration: ${prepared.configPath}`);
   } else if (command === 'migrate') {
     console.log(`Standalone migration: ${await migrateUpdateService(path)}`);

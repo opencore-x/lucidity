@@ -17,7 +17,8 @@ const config = {
 
 test('bootstrap pins its release, keys, paths and channel with a bounded polling interval', () => {
   const parsed = UpdateBootstrapSchema.parse(config);
-  assert.equal(parsed.pollSeconds, 300);
+  assert.equal(parsed.pollSeconds, 3600);
+  assert.equal(UpdateBootstrapSchema.parse({ ...config, pollSeconds: 300 }).pollSeconds, 300);
   assert.deepEqual(parsed.release, config.release);
   for (const override of [{ pollSeconds: 0 }, { pollSeconds: 86401 }, { directory: './relative' },
     { npmCli: 'npm' }, { directory: '/tmp/invalid\0' }, { channel: 'unknown' }, { extra: 'unrecognized' },

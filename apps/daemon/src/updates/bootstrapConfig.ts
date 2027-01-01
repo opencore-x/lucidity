@@ -19,12 +19,16 @@ export const UpdateBootstrapSchema = z.object({
     catch { return false; }
   }, 'Expected bootstrap-trusted Ed25519 public keys'),
   release: DaemonReleaseSchema,
-  pollSeconds: z.number().int().min(30).max(86400).default(300),
+  pollSeconds: z.number().int().min(30).max(86400).default(3600),
 }).strict();
 
 export type UpdateBootstrap = z.infer<typeof UpdateBootstrapSchema>;
 
-export function readUpdateBootstrap(path: string): UpdateBootstrap {
+export function readUpdateBootstrapInput(path: string): unknown {
   if (!isAbsolute(path) || statSync(path).size > 64 * 1024) throw new Error('Expected a bounded absolute bootstrap configuration');
-  return UpdateBootstrapSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+export function readUpdateBootstrap(path: string): UpdateBootstrap {
+  return UpdateBootstrapSchema.parse(readUpdateBootstrapInput(path));
 }
