@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { copyFile, lstat, mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { windowsTesterProduct } from '../../apps/desktop/scripts/installer-config.mjs';
 import { installMac, macApp } from './install-mac.mjs';
-import { installWindows } from './install-windows.mjs';
+import { installWindows, verifyWindowsProductVersion } from './install-windows.mjs';
 import { fileDigest } from './runtime-artifacts.mjs';
 
 const windowsExe = windowsTesterProduct + '.exe';
@@ -33,12 +32,7 @@ async function install({ file, size, sha512, destination, version, windows }) {
   const childEnv = Object.fromEntries(names.filter(name => env[name] !== undefined).map(name => [name, env[name]]));
   const binary = await installWindows({ directory: path.dirname(file),
     installer: { name: path.basename(file), size, sha512 }, destination, executable: windowsExe, env: childEnv });
-  const powerShell = path.join(env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const actual = execFileSync(powerShell, ['-NoProfile', '-NonInteractive', '-Command',
-    '(Get-Item -LiteralPath $env:LUCIDITY_TEST_BINARY -ErrorAction Stop).VersionInfo.ProductVersion'], {
-    env: { ...childEnv, LUCIDITY_TEST_BINARY: binary }, encoding: 'utf8', timeout: 30_000,
-  }).trim();
-  assert(actual === version || actual === version + '.0', 'Installed Windows version differs');
+  verifyWindowsProductVersion(binary, version, childEnv);
   return { binary, resources: path.join(destination, 'resources') };
 }
 

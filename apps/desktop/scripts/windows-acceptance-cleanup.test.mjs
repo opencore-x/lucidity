@@ -132,6 +132,7 @@ test('scoped PowerShell arguments round-trip structured input without reading st
   const args = windowsAcceptanceScopeArgs('Write-Output $scope.root', input);
   assert.deepEqual(args.slice(0, -1), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
   const script = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+  assert.match(script, /\$PSModuleAutoLoadingPreference = 'None'/);
   assert.doesNotMatch(script, /ReadToEnd|ConvertFrom-Json|injected/);
   const fields = [...script.matchAll(/(\w+) = \[Text.Encoding\]::UTF8.GetString\(\[Convert\]::FromBase64String\('([A-Za-z0-9+/=]*)'\)\)/g)];
   assert.deepEqual(Object.fromEntries(fields.map(([, name, data]) => [name, Buffer.from(data, 'base64').toString('utf8')])), input);
@@ -225,6 +226,24 @@ test('scratch setup uses literal data, direct ACL construction and fixed checkpo
     'scratch ACL write', 'scratch ACL readback', 'scratch ACL verified',
   ]);
   assert.throws(() => windowsAcceptanceScratchArgs(scratch, 'S-1-5-18'), /per-user Windows login SID/);
+});
+
+test('a signed-out baseline yields evidence only after verified removal without an updater', async () => {
+  for (const leaveRegistration of [false, true]) {
+    const f = fixture();
+    if (leaveRegistration) f.ops.uninstall = async () => {};
+    const result = runWindowsAcceptanceScope(paths, f.ops, async scope => {
+      await scope.install(input, version);
+      f.events.push('smoke');
+      return { signedOut: true };
+    });
+    if (leaveRegistration) await assert.rejects(result, /registration remains/);
+    else {
+      assert.deepEqual(await result, { signedOut: true });
+      assert.deepEqual(f.events, ['install', 'smoke', 'uninstall', 'scratch']);
+      assert.equal(f.dirs.size, 0);
+    }
+  }
 });
 
 test('tears down an owned in-place upgrade after success or scenario failure', async t => {
@@ -616,57 +635,6 @@ $link.Save()
     check(inspect(folder, target), 0, /Desktop link validation/);
   } finally {
     await rm(home, { recursive: true });
-  }
-});
-
-test('hosted Windows classifies the previous stock CIM import failure', { skip: !hostedWindows, timeout: 20_000 }, async t => {
-  const { env, run } = await hostedPowerShell();
-  const result = run(windowsAcceptanceScopeArgs(String.raw`
-$stockModules = [IO.Path]::Combine($PSHOME, 'Modules')
-if ($stockModules -ine $scope.modules) { throw 'Unexpected system modules location' }
-$env:PSModulePath = $stockModules
-$PSModuleAutoLoadingPreference = 'None'
-[Console]::WriteLine('resolve stock CIM manifest')
-$directory = [IO.Path]::Combine($stockModules, 'CimCmdlets')
-$manifest = [IO.Path]::Combine($directory, 'CimCmdlets.psd1')
-try {
-  $directoryAttributes = [IO.File]::GetAttributes($directory)
-  $manifestAttributes = [IO.File]::GetAttributes($manifest)
-} catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
-  [Console]::WriteLine('stock CIM manifest missing')
-  return
-} catch {
-  [Console]::WriteLine('stock CIM manifest unavailable')
-  return
-}
-if (($directoryAttributes -band [IO.FileAttributes]::ReparsePoint) -or
-    ($manifestAttributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory))) {
-  [Console]::WriteLine('stock CIM manifest unsafe')
-  return
-}
-[Console]::WriteLine('import stock CIM manifest')
-try {
-  Import-Module -Name $manifest -ErrorAction Stop
-  [Console]::WriteLine('stock CIM imported')
-} catch {
-  switch ($_.CategoryInfo.Category.ToString()) {
-    'ObjectNotFound' { [Console]::WriteLine('stock CIM import missing dependency') }
-    'PermissionDenied' { [Console]::WriteLine('stock CIM import denied') }
-    'SecurityError' { [Console]::WriteLine('stock CIM import denied') }
-    default { [Console]::WriteLine('stock CIM import failed') }
-  }
-}
-`, { modules: env.PSModulePath }));
-  const phase = result.stdout.trim().split(/\r?\n/).at(-1);
-  if (result.error?.code === 'ETIMEDOUT' && ['resolve stock CIM manifest', 'import stock CIM manifest'].includes(phase)) {
-    t.diagnostic(`${phase} timed out`);
-  } else {
-    assert.equal(result.error?.code, undefined);
-    assert.equal(result.status, 0);
-    assert(['stock CIM manifest missing', 'stock CIM manifest unavailable', 'stock CIM manifest unsafe', 'stock CIM imported',
-      'stock CIM import missing dependency', 'stock CIM import denied', 'stock CIM import failed'].includes(phase),
-    'Expected a classified stock CIM probe outcome');
-    t.diagnostic(phase);
   }
 });
 

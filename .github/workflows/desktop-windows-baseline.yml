@@ -20,6 +20,7 @@ on:
       - 'scripts/desktop-release/windows-baseline.test.mjs'
       - 'scripts/desktop-release/windows-baseline-selection.test.mts'
       - 'scripts/desktop-release/install-windows.mjs'
+      - 'scripts/desktop-release/windows-acceptance-*.mjs'
 
 permissions:
   contents: read

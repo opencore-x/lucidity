@@ -85,6 +85,10 @@ archive, Windows runtime archive and build record. The separate
 with the ZIP ID and digest, EXE byte count and digests, exact daemon declaration,
 and the observed manifest and archive SHA-256 from the installed setup. The
 verification job checks the installed product version and signed-out launch.
+It runs the same isolated login, scheduler, registry, process and shortcut
+checks as signed-in acceptance. The receipt requires a verified uninstall
+and clean workspace. A partial install or unresolved ownership fails the job.
+Discard that VM and inspect the last reported phase before another attempt.
 The baseline verifier allows three minutes for silent NSIS completion. Its
 checks start after the installer exits successfully. The other Windows install
 paths keep their two-minute deadline.

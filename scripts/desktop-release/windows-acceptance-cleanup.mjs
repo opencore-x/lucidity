@@ -224,6 +224,7 @@ export function windowsAcceptanceScopeArgs(script, input) {
     return `  ${name} = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}'))`;
   });
   return boundedPowerShell(`$ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 [Console]::WriteLine('${scopeInputPhase}')
 $scope = @{
 ${entries.join('\n')}
@@ -244,6 +245,7 @@ export function windowsAcceptanceScratchArgs(root, expectedSid) {
   assert.match(expectedSid, localSid, 'Expected a per-user Windows login SID');
   const data = Buffer.from(root, 'utf8').toString('base64');
   return boundedPowerShell(`$ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 [Console]::WriteLine('${scratchPhases[0]}')
 $root = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${data}'))
 [Console]::WriteLine('${scratchPhases[1]}')
@@ -281,6 +283,7 @@ function powershellAt(binary, env, report) {
     assert(same(executable, binary), 'Expected the system Windows PowerShell executable');
     const commandArgs = modules.length ? windowsAcceptanceModuleArgs(args, modules, env.PSModulePath) : args;
     const checkpoints = [...modules.flatMap(modulePhases), ...phases];
+    const start = performance.now();
     report(operation);
     const child = execFile(binary, commandArgs, { env, windowsHide: true, maxBuffer: 16_384, timeout }, (error, stdout) => {
       const lines = stdout.split(/\r?\n/);
@@ -289,7 +292,11 @@ function powershellAt(binary, env, report) {
       const completed = trace.filter(phase => checkpoints.includes(phase));
       if (error) {
         const phase = trace.length ? ' at ' + trace.at(-1) : '';
-        reject(new Error(`Windows acceptance ${operation} ${error.killed ? 'timed out' : 'failed'}${phase}`));
+        const reason = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output limit exceeded' :
+          error.killed ? 'timed out' : 'failed';
+        const failure = `${operation} ${reason}${phase} elapsed-ms=${Math.round(performance.now() - start)}`;
+        report(failure);
+        reject(new Error(`Windows acceptance ${failure}`));
       } else if (completed.length !== checkpoints.length || completed.some((phase, index) => phase !== checkpoints[index])) {
         reject(new Error(`Windows acceptance ${operation} did not complete its checkpoints`));
       } else resolve(lines.filter(line => !trace.includes(line)).join('\n').trim());
@@ -398,7 +405,7 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {}, may
       assertAppExited: () => assertProcessesExited('', ''),
       async install({ directory, installer, baselineVerification }) {
         return installWindows({ directory, installer, destination: paths.app, executable: path.basename(paths.executable),
-          baselineVerification, report: baselineVerification ? report : undefined,
+          baselineVerification, report,
           env: { ...childEnv, GITHUB_ACTIONS: env.GITHUB_ACTIONS, RUNNER_ENVIRONMENT: env.RUNNER_ENVIRONMENT,
             RUNNER_OS: env.RUNNER_OS, RUNNER_TEMP: temp } });
       },

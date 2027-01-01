@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { repository } from '../prerelease/verify.mjs';
-import { windowsInstallerDeadline } from './install-windows.mjs';
+import { verifyWindowsProductVersion, windowsInstallerDeadline } from './install-windows.mjs';
 import { baselineHost, baselineInstallerEnv } from './windows-baseline-host.mjs';
 import { baselineArtifactName, baselineInstaller, baselineReleaseId, baselineWorkflow, verifyBaselineBuild, verifyBaselineInstaller,
   verifyBaselineReceipt } from './windows-baseline-receipt.mjs';
@@ -28,6 +28,22 @@ const build = { schema: 1, workflow, baseline: windowsBaseline, releaseId: basel
   release, seal, installer, catalogKeysSha256: hash('e') };
 const artifact = { id: 47, name: 'desktop-windows-baseline-21-1', digest: `sha256:${hash('f')}`, size: 100 };
 const installed = { version: '0.7.1', seal, release, signedOut: true };
+
+test('installed version check uses bounded direct file metadata without PowerShell module discovery', () => {
+  const binary = "D:\\O'Brien\\Tester.exe";
+  const check = actual => verifyWindowsProductVersion(binary, '0.7.1', { SystemRoot: 'C:\\Windows' }, (ps, args, options) => {
+    assert.equal(ps, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    assert.match(args.at(-1), /FileVersionInfo.*GetVersionInfo/);
+    assert.doesNotMatch(args.at(-1), /Get-Item|O'Brien/);
+    assert.equal(options.env.LUCIDITY_TEST_BINARY, binary);
+    assert.equal(options.stdio[0], 'ignore');
+    assert.equal(options.timeout, 30_000);
+    return actual;
+  });
+  check('0.7.1');
+  check('0.7.1.0\r\n');
+  for (const value of ['', '0.7.0', '0.7.1.2']) assert.throws(() => check(value), /version differs/);
+});
 
 test('only the baseline verifier opts into the three-minute NSIS deadline', () => {
   assert.equal(windowsInstallerDeadline(), 120_000);
