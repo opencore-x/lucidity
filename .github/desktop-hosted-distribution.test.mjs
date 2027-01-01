@@ -118,6 +118,25 @@ function workflowRun(id, path, head = source.commit) {
     run_attempt: 2, status: 'completed', conclusion: 'success', repository: repo, head_repository: repo };
 }
 
+test('one review can approve all three targets, but each target needs its own environment in the record', () => {
+  const owner = { login: 'release-owner', id: 731 };
+  const environments = nativeTargets.map(([target], i) => ({ name: `desktop-native-${target}`, id: 60 + i }));
+  const grouped = { state: 'approved', user: owner, environments: [...environments] };
+  const approvals = [grouped];
+  const get = route => {
+    if (route === 'actions/runs/66/approvals') return approvals;
+    if (route.endsWith('/deployment-branch-policies')) return { total_count: 1, branch_policies: [{ name: 'main', type: 'branch' }] };
+    const { id } = environments.find(({ name }) => route === `environments/${name}`);
+    return { id, deployment_branch_policy: { custom_branch_policies: true },
+      protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: owner }] }] };
+  };
+  for (const { name } of environments) requireOwnerApproval(get, 66, name, owner.login);
+  const last = grouped.environments.pop();
+  assert.throws(() => requireOwnerApproval(get, 66, last.name, owner.login), /must approve/);
+  approvals.unshift({ ...grouped, environments: [last] });
+  for (const { name } of environments) requireOwnerApproval(get, 66, name, owner.login);
+});
+
 function postCatalogFixture() {
   const catalogRunId = 420, freshRunId = 421, upgradeRunId = 422;
   const activation = { ...workflowRun(catalogRunId, distributionWorkflow), run_attempt: 1 };
@@ -153,7 +172,7 @@ function postCatalogFixture() {
     const start = [-50, 11, 52][phaseIndex];
     const jobs = [], uploaded = [];
     for (const [i, { target, label, platform, arch, identity, candidate }] of targets.entries()) {
-      const first = start + i * 10;
+      const first = start + i;
       const isReadiness = phase === 'readiness';
       const item = job(500 + phaseIndex * 10 + i, isReadiness ? `Native readiness (${target})` :
         `Native observation (${target}, ${phase})`, label, first, first + 9);
@@ -199,8 +218,11 @@ function postCatalogFixture() {
   return { records, routes, readiness, fresh, upgrade, input, targets, approvals, at };
 }
 
-test('publication verifies all six observations and independent approvals after activation', async () => {
-  const { input, approvals, routes } = postCatalogFixture();
+test('publication accepts overlapping jobs within each phase and verifies all six approvals and observations', async () => {
+  const { input, approvals, routes, readiness, fresh, upgrade } = postCatalogFixture();
+  for (const { jobs } of [readiness, fresh, upgrade]) {
+    assert(Date.parse(jobs[2].started_at) < Date.parse(jobs[0].completed_at));
+  }
   const proof = await verifyPostCatalogAcceptance(input);
   assert.equal(proof.catalog.id, 110);
   assert.deepEqual(proof.readiness.map(item => item.id), [111, 112, 113]);
@@ -210,12 +232,15 @@ test('publication verifies all six observations and independent approvals after 
   assert.throws(() => requireNativeAcceptanceWorkflow(input.get, source), /no usable hosted/);
 });
 
-test('upgrade can verify its own completed fresh proof before attempting another sign-in', async () => {
+test('upgrade waits for all fresh jobs and verifies its own fresh proof before sign-in', async () => {
   const { input, targets: [platform], fresh, at } = postCatalogFixture();
   const options = { ...input, ...platform, after: now + 10 * 60_000, before: Date.parse(at(52)),
     inputs: { plan, catalogRun: input.catalogRunId, catalogSha256: input.catalogSha256 } };
   assert.deepEqual(await verifyFreshObservation(options, 421), { run: 421, id: 121, digest });
-  await assert.rejects(verifyFreshObservation({ ...options, before: Date.parse(at(20)) }, 421), /finish before upgrade/);
+  await assert.rejects(verifyFreshObservation({ ...options, before: Date.parse(at(21)) }, 421), /must finish before upgrade/);
+  fresh.jobs[2].conclusion = 'skipped';
+  await assert.rejects(verifyFreshObservation(options, 421), /Invalid hosted job.*windows-x64/);
+  fresh.jobs[2].conclusion = 'success';
   fresh.jobs[0].steps[0].conclusion = 'failure';
   await assert.rejects(verifyFreshObservation(options, 421), /successful Observe/);
 });
@@ -233,7 +258,7 @@ test('publication rejects missing, replayed, unordered or mismatched evidence', 
     ['different candidate', f => { f.routes['actions/runs/421'].head_sha = source.tree; }, /exact main/],
     ['different workflow', f => { f.routes['actions/runs/421'].path = distributionWorkflow; }, /exact main/],
     ['fresh before activation', f => { f.fresh.jobs[0].started_at = f.at(9); }, /job chronology/],
-    ['upgrade while fresh runs', f => { f.upgrade.jobs[0].started_at = f.at(32); }, /job chronology/],
+    ['upgrade while another target is still fresh', f => { f.upgrade.jobs[0].started_at = f.at(21); }, /job chronology/],
     ['custom runner', f => { f.fresh.jobs[1].runner_group_name = 'Custom'; }, /Invalid hosted job/],
     ['wrong runner', f => { f.fresh.jobs[1].labels = ['macos-26']; }, /Invalid hosted job/],
     ['skipped upgrade', f => { f.upgrade.jobs[2].conclusion = 'skipped'; }, /Invalid hosted job/],

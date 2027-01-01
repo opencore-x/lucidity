@@ -5,7 +5,7 @@ import { sha256 } from '../infra/daemon-updates/activate-internal-catalog.mjs';
 import { nativeInputs, nativeJob, observeReviewedCatalog } from '../scripts/desktop-release/native-acceptance-driver.mjs';
 import { nativeAcceptanceWorkflow } from '../scripts/desktop-release/native-acceptance.mjs';
 
-test('the exact-main workflow serializes three protected targets with one scenario per dispatch', () => {
+test('the exact-main workflow lets three protected targets run in parallel within each dispatch', () => {
   const workflow = readFileSync(new URL('../' + nativeAcceptanceWorkflow, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   assert.match(workflow, /^on:\n  workflow_dispatch:\n/m);
   assert.match(workflow, /^permissions:\n  contents: read\n  actions: read$/m);
@@ -13,7 +13,8 @@ test('the exact-main workflow serializes three protected targets with one scenar
   assert.match(workflow, /options: \[readiness, fresh, upgrade\]/);
   assert.match(workflow, /group: desktop-native-acceptance\n  cancel-in-progress: false/);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main' && github\.sha == inputs\.commit && github\.run_attempt == '1'/);
-  assert.match(workflow, /max-parallel: 1\n      matrix:\n        target: \[macos-arm64, macos-x64, windows-x64\]/);
+  assert.match(workflow, /matrix:\n        target: \[macos-arm64, macos-x64, windows-x64\]/);
+  assert.doesNotMatch(workflow, /max-parallel:\s*[12]\b/);
   assert.match(workflow, /runs-on:.*'windows-latest'/);
   assert.match(workflow, /environment: desktop-native-\$\{\{ matrix.target \}\}/);
   assert.equal((workflow.match(/environment:/g) ?? []).length, 1);

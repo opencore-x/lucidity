@@ -67,13 +67,14 @@ export function nativeObservation({ source, inputs, context, candidate, identity
   };
 }
 
-function completedJob(get, run, name, label, after) {
-  const { jobs } = get(`actions/runs/${run.runId}/attempts/${run.attempt}/jobs?per_page=100`);
+const attemptJobs = (get, run) => get(`actions/runs/${run.runId}/attempts/${run.attempt}/jobs?per_page=100`).jobs;
+
+function completedJob(jobs, attempt, name, label, after) {
   const matches = jobs.filter(job => job.name === name);
   assert.equal(matches.length, 1, `Expected one hosted job: ${name}`);
   const [job] = matches;
   const started = Date.parse(job.started_at), finished = Date.parse(job.completed_at);
-  assert(job.run_attempt === run.attempt && job.status === 'completed' && job.conclusion === 'success' &&
+  assert(job.run_attempt === attempt && job.status === 'completed' && job.conclusion === 'success' &&
     job.runner_group_name === 'GitHub Actions' && job.labels?.includes(label) &&
     Number.isFinite(started) && Number.isFinite(finished) && finished >= started && started >= after,
   `Invalid hosted job or job chronology: ${name}`);
@@ -98,7 +99,7 @@ function originalNativeRun(get, source, id) {
 async function verifyReadinessJob({ get, readProof, source, predecessor, verifyBaseline, verifyNativeApproval, before }, run,
   [target, label, platform, arch]) {
   const id = run.runId;
-  const job = completedJob(get, run, `Native readiness (${target})`, label, 0);
+  const job = completedJob(attemptJobs(get, run), run.attempt, `Native readiness (${target})`, label, 0);
   const finished = Date.parse(job.completed_at);
   if (before !== undefined) assert(finished < before, 'Native readiness must finish before catalog activation');
   const { artifact, receipt } = await jobProof(get, readProof, run, source,
@@ -152,7 +153,7 @@ export async function verifyCatalogActivation({
   const activation = verifyInputRun(get(`actions/runs/${catalogId}`), catalogId, source, distributionWorkflow);
   assert.equal(activation.attempt, 1, 'Require the original catalog activation attempt');
   verifyCatalogApproval(catalogId);
-  const catalogJob = completedJob(get, activation, 'Sign and activate the internal catalog', 'ubuntu-latest', 0);
+  const catalogJob = completedJob(attemptJobs(get, activation), activation.attempt, 'Sign and activate the internal catalog', 'ubuntu-latest', 0);
   const { artifact, receipt } = await jobProof(get, readProof, activation, source,
     `desktop-catalog-${catalogId}-1`, catalogJob, 'catalog.json');
   assert.deepEqual(receipt,
@@ -174,14 +175,16 @@ function freshReference(run, artifact) {
   return { run: run.runId, id: artifact.id, digest: artifact.digest };
 }
 
+function observationJob(jobs, run, scenario, target, label, after) {
+  return completedJob(jobs, run.attempt, `Native observation (${target}, ${scenario})`, label, after + 1);
+}
+
 async function verifyObservation({ get, readProof, source, inputs, candidate, identity, verifyNativeApproval,
-  target, after, before, windowsBaseline, fresh }, run, scenario) {
+  target, windowsBaseline, fresh }, run, scenario, job) {
   const platformInfo = nativeTargets.find(([name]) => name === target);
   assert(platformInfo, 'Unknown native observation target');
-  const [, label, platform, arch] = platformInfo;
-  const job = completedJob(get, run, `Native observation (${target}, ${scenario})`, label, after + 1);
+  const [, , platform, arch] = platformInfo;
   const end = Date.parse(job.completed_at);
-  assert(before === undefined || end < before, 'Fresh observation must finish before upgrade starts');
   verifyNativeApproval(run.runId, target);
 
   const observed = completedStep(job, 'Observe real Desktop pairing and clean up');
@@ -198,7 +201,15 @@ async function verifyObservation({ get, readProof, source, inputs, candidate, id
 
 export async function verifyFreshObservation(input, runId) {
   const run = originalNativeRun(input.get, input.source, positiveId(runId));
-  const { artifact } = await verifyObservation(input, run, 'fresh');
+  assert(Number.isFinite(input.before), 'Require the upgrade job start time');
+  const jobs = attemptJobs(input.get, run);
+  const completed = nativeTargets.map(([target, label]) => observationJob(jobs, run, 'fresh', target, label, input.after));
+  assert(new Set(completed.map(job => positiveId(job.id))).size === nativeTargets.length &&
+    completed.every(job => Date.parse(job.completed_at) < input.before),
+    'All three distinct fresh observations must finish before upgrade starts');
+  const targetIndex = nativeTargets.findIndex(([target]) => target === input.target);
+  assert(targetIndex !== -1, 'Unknown native observation target');
+  const { artifact } = await verifyObservation(input, run, 'fresh', completed[targetIndex]);
   return freshReference(run, artifact);
 }
 
@@ -219,13 +230,13 @@ export async function verifyPostCatalogAcceptance({
   const native = [];
   const used = new Set([catalogArtifact.id, ...[...readiness.values()].map(({ artifact }) => artifact.id)]);
   const jobs = new Set();
-  const candidates = nativeTargets.map(([target, , platform]) => {
+  const candidates = nativeTargets.map(([target, label, platform]) => {
     const client = clients.find(item => item.platform + '-' + item.arch === target);
     const files = client?.files.filter(file => file.path.endsWith(platform === 'win32' ? '.exe' : '.dmg'));
     assert(files?.length === 1 && client.daemonSetupSha256, `Missing verified installer for ${target}`);
     const candidate = { installer: files[0], installerZipDigest: (platform === 'win32' ? artifacts.windows : artifacts.mac).digest,
       releaseId: client.releaseId, daemonSetupSha256: client.daemonSetupSha256 };
-    return { target, candidate, ...readiness.get(target) };
+    return { target, label, candidate, ...readiness.get(target) };
   });
   function remember({ artifact, job }) {
     assert(!used.has(artifact.id) && !jobs.has(job), 'A native job or artifact was reused');
@@ -236,16 +247,20 @@ export async function verifyPostCatalogAcceptance({
 
   const input = { get, readProof, source, inputs: { plan, catalogRun: catalogId, catalogSha256 }, verifyNativeApproval };
   const freshProofs = new Map();
-  for (const { target, candidate, identity } of candidates) {
-    const result = await verifyObservation({ ...input, target, candidate, identity, after: activationFinished }, fresh, 'fresh');
+  const freshJobs = attemptJobs(get, fresh);
+  for (const { target, label, candidate, identity } of candidates) {
+    const job = observationJob(freshJobs, fresh, 'fresh', target, label, activationFinished);
+    const result = await verifyObservation({ ...input, target, candidate, identity }, fresh, 'fresh', job);
     remember(result);
     freshProofs.set(target, result);
   }
   const after = Math.max(...[...freshProofs.values()].map(proof => proof.end));
-  for (const { target, candidate, identity, baseline } of candidates) {
+  const upgradeJobs = attemptJobs(get, upgrade);
+  for (const { target, label, candidate, identity, baseline } of candidates) {
+    const job = observationJob(upgradeJobs, upgrade, 'upgrade', target, label, after);
     const freshProof = freshReference(fresh, freshProofs.get(target).artifact);
-    remember(await verifyObservation({ ...input, target, candidate, identity, after,
-      windowsBaseline: baseline?.reference, fresh: freshProof }, upgrade, 'upgrade'));
+    remember(await verifyObservation({ ...input, target, candidate, identity,
+      windowsBaseline: baseline?.reference, fresh: freshProof }, upgrade, 'upgrade', job));
   }
   return { catalog: catalogArtifact, readiness: [...readiness.values()].map(({ artifact }) => artifact), native };
 }
