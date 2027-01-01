@@ -1,4 +1,4 @@
-# Import inside a route block in api.lucidity.my, before its fallback handler.
+# Import on api.lucidity.my and api.lucidity.build, before its fallback handler.
 # The public directory contains reviewed archives and signed catalogs only.
 @daemonArchives path_regexp daemonArchives ^/computer-releases/[0-9]+\.[0-9]+\.[0-9]+/lucidity-[0-9]+\.[0-9]+\.[0-9]+-(darwin|win32|linux)-(arm64|x64)\.tgz$
 handle @daemonArchives {
@@ -8,7 +8,23 @@ handle @daemonArchives {
 	file_server
 }
 
-@daemonCatalogs path /computer-releases/catalogs/internal.json /computer-releases/catalogs/beta.json /computer-releases/catalogs/stable.json
+# Keep both shipped URLs. The catalog Worker owns only this one read path.
+handle /computer-releases/catalogs/internal.json {
+	@other not method GET HEAD
+	respond @other 405
+	reverse_proxy https://catalog.lucidity.build {
+		header_up -Authorization
+		header_up -Cookie
+		header_up -Proxy-Authorization
+		header_up Host catalog.lucidity.build
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 10s
+		}
+	}
+}
+
+@daemonCatalogs path /computer-releases/catalogs/beta.json /computer-releases/catalogs/stable.json
 handle @daemonCatalogs {
 	root * /opt/apps/lucidity-updates/public
 	header Cache-Control no-store

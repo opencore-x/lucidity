@@ -77,8 +77,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHECKED_BASELINE: ${{ needs.preflight.outputs.proof }}
           DESKTOP_CATALOG_KEY_ID: ${{ vars.DESKTOP_CATALOG_KEY_ID }}
-          DESKTOP_CATALOG_ORIGIN: ${{ vars.DESKTOP_CATALOG_ORIGIN }}
-          DESKTOP_CATALOG_KNOWN_HOSTS: ${{ vars.DESKTOP_CATALOG_KNOWN_HOSTS }}
           DESKTOP_CATALOG_SIGNING_KEY: ${{ secrets.DESKTOP_CATALOG_SIGNING_KEY }}
-          DESKTOP_CATALOG_SSH_KEY: ${{ secrets.DESKTOP_CATALOG_SSH_KEY }}
+          DESKTOP_CATALOG_WRITE_TOKEN: ${{ secrets.DESKTOP_CATALOG_WRITE_TOKEN }}
         run: node scripts/desktop-release/windows-baseline-catalog.mjs activate

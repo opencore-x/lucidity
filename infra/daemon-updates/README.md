@@ -1,7 +1,7 @@
 # Direct daemon downloads
 
 Managed clients reject redirects and never contact npm to install dependencies.
-Signed catalogs stay on the existing API hostname and Caddy server. Runtime
+Catalog URLs stay on the existing API hosts. After the [internal catalog cutover](../../docs/desktop-hosted-distribution.md#internal-catalog-cutover), Caddy proxies only internal.json to a dedicated R2 Worker. Runtime
 archives for agent versions released after Desktop 0.7.0 live in Cloudflare R2
 at `https://downloads.lucidity.build`. Versions already in the catalog, up to the
 one shipped with Desktop 0.7.0, keep their API server URLs and files, because a
@@ -160,7 +160,7 @@ computer-releases/
   0.10.0/lucidity-0.10.0-darwin-arm64.tgz
   0.10.0/lucidity-0.10.0-darwin-x64.tgz
   0.10.0/lucidity-0.10.0-win32-x64.tgz
-  catalogs/internal.json
+  catalogs/beta.json
 ```
 
 The version is illustrative and these files are the versions published before
@@ -181,7 +181,7 @@ public files have passed the SHA-512 check above. For the files already on this
 server, an existing file is reusable only when its digest matches and is never
 replaced. Sign with `scripts/sign-update-catalog.mjs`, supplying the
 previous signed catalog, trusted public keys and the assembler's verified
-artifact map. Atomically replace the channel JSON only after native and
+artifact map. For the internal channel use the protected Worker activation above. For local channels, atomically replace the JSON only after native and
 compatibility acceptance and release approval. Never roll catalog sequence back;
 pause or withdraw through a new signed sequence.
 

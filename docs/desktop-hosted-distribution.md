@@ -29,62 +29,21 @@ signing. Configure these values only on `desktop-catalog`.
 | --- | --- |
 | Variable `DESKTOP_CATALOG_KEY_ID` | Trusted internal catalog signing key ID from the bootstrap key map |
 | Secret `DESKTOP_CATALOG_SIGNING_KEY` | PEM for that Ed25519 catalog signing key |
-| Variable `DESKTOP_CATALOG_ORIGIN` | Dedicated SSH account and production catalog origin host on port 22, in `user@host` form |
-| Variable `DESKTOP_CATALOG_KNOWN_HOSTS` | Origin SSH host key entry verified independently by the production operator |
-| Secret `DESKTOP_CATALOG_SSH_KEY` | Private key for the dedicated forced command |
+| Secret `DESKTOP_CATALOG_WRITE_TOKEN` | Dedicated random 32-byte bearer token encoded as 64 lowercase hex digits, shared only with the catalog Worker |
 
-Install [the activation program](../infra/daemon-updates/activate-internal-catalog.mjs)
-on the existing Linux catalog origin as
-`/usr/local/libexec/lucidity/activate-internal-catalog.mjs`, owned by root and
-readable by the origin deploy account. Use the origin's reviewed Node binary.
-Install the same trusted public key JSON as
-`/etc/lucidity/desktop-catalog-public-keys.json`, owned by root. The helper
-updates the existing production `internal.json` file and expects the existing
-file and both API routes to be in service.
+### Internal catalog cutover
 
-Use a dedicated unprivileged SSH login such as `lucidity-catalog`, with a
-root-controlled authorized keys file and no other authorized keys or login
-methods. The login needs only one passwordless sudo command, as the user that
-already owns the catalog directory. For an origin using `deploy` and
-`/usr/bin/node`, the corresponding sudoers rule and authorized key entry are:
+Both the Windows predecessor and the final release use the [same Worker](../infra/daemon-updates/catalog-worker.mjs). A separate private R2 bucket holds the signed envelope and its history. Caddy still serves both installed client URLs. Only the exact internal catalog read goes through the Worker. Routine activation uses HTTPS directly from the approved job. Neither a runner firewall change nor a DigitalOcean or R2 admin key is needed.
 
-```text
-lucidity-catalog ALL=(deploy) NOPASSWD: /usr/bin/node /usr/local/libexec/lucidity/activate-internal-catalog.mjs
-restrict,command="/usr/bin/sudo -n -u deploy /usr/bin/node /usr/local/libexec/lucidity/activate-internal-catalog.mjs" ssh-ed25519 <dedicated-public-key>
-```
+This is a one-time, separately approved infrastructure change. Before promoting a candidate that needs this path, rehearse with an isolated Worker, bucket, domain and fixture keys. Test concurrent writes from the same predecessor, stale digests, corrupt backups, response loss and both read routes. Require exactly one winner and a byte-identical backup. Keep the public runtime bucket and its credentials separate.
 
-Keep the SSH login out of the deploy and Caddy groups. Do not grant write
-access to the route, key configuration, code, or its containing directories.
-Create `/opt/apps/lucidity-updates/catalog-backups` outside the public tree,
-owned by the origin deploy account with mode 0700. The helper reads a bounded
-request, authenticates both envelopes with installed keys, compares the exact
-predecessor hash, and writes a private backup before atomically replacing
-`internal.json`. It uses `.internal-catalog.lock` in the catalog directory.
-Operators changing that catalog through the existing pause or rollback
-procedure must use the same exclusive lock. If the helper is killed and the
-lock remains, verify no writer is active and inspect the served hashes before
-removing the stale lock.
+1. Freeze catalog writers and save the current Caddy configuration and signed envelope privately. Verify both API URLs agree byte for byte and check the signature, sequence and expiry with the installed trust keys. Disable the old SSH writer before switching. Keep its previous configuration for recovery.
+2. Create the private `lucidity-desktop-catalog` bucket without public access, lifecycle deletion or runtime credentials. Seed only an absent `internal.json` with those exact bytes, including the final newline. Never overwrite a preexisting object. Read it back and compare the SHA-256.
+3. Review [the Worker configuration](../infra/daemon-updates/wrangler.jsonc) in the approved account. Bind only this bucket. Configure `CATALOG_PUBLIC_KEYS` with the reviewed JSON public key map and `CATALOG_WRITE_TOKEN` as a Worker secret. Keep the Ed25519 private key solely in the GitHub environment. Disable request body and authorization header logging. Use the protected environment for the matching write token. Verify the custom domain and TLS before routing clients.
+4. Compare `https://catalog.lucidity.build/computer-releases/catalogs/internal.json` with both existing URLs. Install and validate [the Caddy fragment](../infra/daemon-updates/downloads.caddy) on both API hosts, then reload with operator approval. Bypass caches for these exact paths. Require HTTP 200 without redirects, `X-Lucidity-Catalog: r2-v1`, `Cache-Control: no-store`, and identical authenticated bytes at all three addresses. Verify private backup paths are inaccessible.
+5. Before the first write, a failed cutover can restore the saved route and previous writer after disabling Worker writes and verifying the original hash. After a write, freeze writes and recover using the latest verified bytes on every route. Restore the old serving path only with those bytes. Never serve an older sequence. A policy correction needs a separately approved higher signed sequence. The append-only endpoint cannot pause, retire or withdraw releases.
 
-### Temporary access to the catalog origin
-
-The existing API origin uses temporary runner ingress for SSH. Arrange for a
-production firewall operator to watch the approved `desktop-catalog` job. The
-job prints `Catalog origin SSH access` with its public IPv4 `/32` and waits up
-to five minutes for TCP port 22. Identify the firewall attached to the
-catalog origin and, through the operator's existing DigitalOcean access, add
-an inbound SSH rule for that single `/32` on port 22. Preserve existing rules
-and avoid overlapping API and catalog deployments when they share that
-firewall. Keep the catalog environments free of the API deploy key and
-DigitalOcean token.
-[API runner ingress](api-deployment.md#github-configuration)
-
-Remove only the rule added for this run when `Catalog origin SSH step
-finished` appears, or when the job fails, times out, or is canceled. If the
-runner disappears, use the copied `/32` from the job log to remove the rule
-and verify it is gone before retrying. Keep broad GitHub runner ranges and
-public SSH access off the firewall. The catalog job uses IPv4 and verifies the
-pinned origin host key before sending the signed request.
-[DigitalOcean rule removal](https://docs.digitalocean.com/reference/doctl/reference/compute/firewall/remove-rules/)
+If activation times out, compare all three responses before doing anything else. A lost response may follow a successful write. The Worker checks the expected SHA-256, saves a create-only backup, then conditionally replaces the live object using the ETag read with the predecessor. A racing update fails closed. The release job still verifies the published bytes. See [R2 conditional writes](https://developers.cloudflare.com/r2/reference/consistency/#conditional-writes).
 
 `desktop-publication` uses the hosted job's repository token with
 `contents: write`. It does not need the origin, catalog signing, R2 or Apple

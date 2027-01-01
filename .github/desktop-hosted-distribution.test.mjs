@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { activate, sha256 } from '../infra/daemon-updates/activate-internal-catalog.mjs';
+import worker, { activate } from '../infra/daemon-updates/catalog-worker.mjs';
+import { catalogPath, sha256 } from '../infra/daemon-updates/activate-internal-catalog.mjs';
 import { runTitle } from '../scripts/daemon-archives/verify.mjs';
 import { distributionWorkflow, extendCatalog, locateInputs, readCatalogs, readPlan, requireDistributionRun,
-  requireOwnerApproval, verifyPublicEvidence, verifyWindowsEvidence, waitForCatalogOrigin } from '../scripts/desktop-release/hosted-distribution.mjs';
+  requireOwnerApproval, verifyPublicEvidence, verifyWindowsEvidence, activateOrigin } from '../scripts/desktop-release/hosted-distribution.mjs';
 import { repository } from '../scripts/prerelease/verify.mjs';
 import { acceptanceReceipt, activationReceipt, nativeAcceptanceWorkflow, readinessReceipt, requireNativeAcceptanceWorkflow,
   verifyNativeReadiness, verifyPostCatalogAcceptance } from '../scripts/desktop-release/native-acceptance.mjs';
@@ -50,6 +49,8 @@ test('the workflow keeps credentials and write access behind separate main-only 
   assert.doesNotMatch(preflight, /environment:|secrets\.|contents: write/);
   assert.match(catalog, /needs: preflight\n    if: inputs.phase == 'catalog'\n    environment: desktop-catalog/);
   assert.match(catalog, /secrets\.DESKTOP_CATALOG_SIGNING_KEY/);
+  assert.match(catalog, /secrets\.DESKTOP_CATALOG_WRITE_TOKEN/);
+  assert.doesNotMatch(yaml, /CATALOG_SSH|KNOWN_HOSTS/);
   assert.match(catalog, /CHECKED_READINESS_SHA256: \$\{\{ needs.preflight.outputs.readiness_sha256 \}\}/);
   assert.match(catalog, /desktop-catalog-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
   assert.doesNotMatch(catalog, /contents: write/);
@@ -336,11 +337,29 @@ test('enrollment appends platform generations, preserves policy, and retries wit
   assert.throws(() => extendCatalog(next, { ...release, integrity: 'changed' }, compatibility, clients, now), /another declaration/);
 });
 
-test('origin verifies signatures, uses compare-and-swap, and refuses retirement or pause changes', async t => {
-  const folder = await mkdtemp(join(tmpdir(), 'catalog-fixture-'));
-  t.after(() => rm(folder, { recursive: true, force: true }));
-  const path = join(folder, 'internal.json'), backups = join(folder, 'backups');
-  await mkdir(backups);
+function memoryBucket(before) {
+  const objects = new Map([['internal.json', before]]);
+  return {
+    objects,
+    async get(name) {
+      const raw = objects.get(name);
+      if (raw === undefined) return null;
+      return { etag: sha256(raw), size: Buffer.byteLength(raw), arrayBuffer: () => new Response(raw).arrayBuffer() };
+    },
+    async put(name, raw, { onlyIf }) {
+      if (name === 'internal.json') {
+        if (onlyIf.etagMatches !== sha256(objects.get(name))) return null;
+      } else {
+        assert.equal(onlyIf.get('If-None-Match'), '*');
+        if (objects.has(name)) return null;
+      }
+      objects.set(name, raw);
+      return { etag: sha256(raw) };
+    },
+  };
+}
+
+test('R2 verifies signatures, preserves policy and backs up before conditional replacement', async () => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const keys = { fixture: publicKey.export({ type: 'spki', format: 'pem' }) };
   const make = catalog => {
@@ -350,46 +369,69 @@ test('origin verifies signatures, uses compare-and-swap, and refuses retirement 
   const before = make(prior);
   const next = extendCatalog(prior, release, compatibility, clients, now);
   const raw = make(next), expected = sha256(before);
-  const request = { path, backups, keys, expected, raw, now };
-  await writeFile(path, before);
-  await assert.rejects(activate({ ...request, raw: make({ ...next, clients: [] }) }), /retire/);
-  await assert.rejects(activate({ ...request, raw: make({ ...next, withdrawnVersions: [] }) }), /policy/);
-  await assert.rejects(activate({ ...request, raw: JSON.stringify({ ...JSON.parse(raw), signature: '' }) }), /signature/);
-  await assert.rejects(activate({ ...request, expected: hash }), /changed since preflight/);
-  assert.equal(await readFile(path, 'utf8'), before);
-  assert.equal(await activate(request), sha256(raw));
-  assert.equal(await activate(request), sha256(raw));
-  assert.equal(await readFile(path, 'utf8'), raw);
-  assert.equal(await readFile(join(backups, expected + '.json'), 'utf8'), before);
+  const request = { keys, expected, raw, now };
+  const bucket = memoryBucket(before);
+  await assert.rejects(activate(bucket, { ...request, raw: make({ ...next, clients: [] }) }), /retire/);
+  await assert.rejects(activate(bucket, { ...request, raw: make({ ...next, withdrawnVersions: [] }) }), /policy/);
+  await assert.rejects(activate(bucket, { ...request, raw: JSON.stringify({ ...JSON.parse(raw), signature: '' }) }), /signature/);
+  await assert.rejects(activate(bucket, { ...request, expected: hash }), /changed since preflight/);
+  assert.equal(bucket.objects.get('internal.json'), before);
+  await assert.rejects(activate(bucket, { ...request, now: now + 31 * 86400_000 }), /validity/);
+  const conflict = memoryBucket(before);
+  conflict.objects.set('backups/' + expected + '.json', 'corrupt');
+  await assert.rejects(activate(conflict, request), /Backup mismatch/);
+  assert.equal(conflict.objects.get('internal.json'), before);
+  const results = await Promise.allSettled([activate(bucket, request), activate(bucket, {
+    ...request, raw: make({ ...next, issuedAt: new Date(now + 1000).toISOString() }),
+  })]);
+  assert.equal(results[0].value, sha256(raw));
+  assert.match(results[1].reason.message, /Concurrent/);
+  assert.equal(await activate(bucket, request), sha256(raw));
+  assert.equal(bucket.objects.get('internal.json'), raw);
+  assert.equal(bucket.objects.get('backups/' + expected + '.json'), before);
 });
 
+const catalogResponse = raw => new Response(raw, { headers: { 'X-Lucidity-Catalog': 'r2-v1', 'Cache-Control': 'no-store' } });
+
 test('both public API hosts must serve identical direct bounded bytes', async () => {
-  const same = async () => new Response('catalog');
+  const same = async () => catalogResponse('catalog');
+  await assert.rejects(readCatalogs(async () => new Response('catalog')), /has not switched/);
   assert.equal(await readCatalogs(same), 'catalog');
-  await assert.rejects(readCatalogs(async url => new Response(url)), /disagree/);
+  await assert.rejects(readCatalogs(async url => catalogResponse(url)), /disagree/);
   await assert.rejects(readCatalogs(async () => new Response('x', { status: 302 })), /unavailable/);
   await assert.rejects(readCatalogs(async () => new Response('x'.repeat(129 * 1024))), /size limit/);
 });
 
-test('the catalog job names only its runner IPv4 and waits for narrow origin access', async () => {
-  const logs = [], delays = [], hosts = [];
-  const deps = {
-    get: async url => {
-      assert.equal(url, 'https://api.ipify.org');
-      return new Response('192.0.2.31\n');
-    },
-    probe: async host => hosts.push(host) === 2,
-    wait: async ms => { delays.push(ms); },
-    log: message => { logs.push(message); },
-  };
-  await waitForCatalogOrigin('lucidity-catalog@origin.example', deps);
-  assert.deepEqual(hosts, ['origin.example', 'origin.example']);
-  assert.deepEqual(delays, [8000]);
-  assert.match(logs[0], /192\.0\.2\.31\/32 on TCP 22/);
-  const offline = { ...deps, probe: async () => false };
-  await assert.rejects(waitForCatalogOrigin('lucidity-catalog@origin.example', offline), /temporary runner firewall rule/);
-  assert.equal(delays.length, 30);
-  await assert.rejects(waitForCatalogOrigin('lucidity-catalog@origin.example', {
-    ...deps, get: async () => new Response('2001:db8::1'), probe: assert.fail,
-  }), /Expected the runner IPv4 address/);
+test('only an authorized activation can write and only the public envelope can be read', async () => {
+  const token = 'a'.repeat(64);
+  const url = 'https://catalog.lucidity.build';
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  function signed(sequence) {
+    const payload = Buffer.from(JSON.stringify({ ...prior, sequence, issuedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600000).toISOString() }));
+    return JSON.stringify({ keyId: 'fixture', payload: payload.toString('base64'),
+      signature: sign(null, payload, privateKey).toString('base64') }) + '\n';
+  }
+  const before = signed(1), raw = signed(2);
+  const env = { CATALOG: memoryBucket(before), CATALOG_WRITE_TOKEN: token,
+    CATALOG_PUBLIC_KEYS: JSON.stringify({ fixture: publicKey.export({ type: 'spki', format: 'pem' }) }) };
+  const send = (target, options) => worker.fetch(new Request(target, options), env);
+  const activateWith = (value, guard = () => {}, transport = send) =>
+    activateOrigin(sha256(before), raw, { DESKTOP_CATALOG_WRITE_TOKEN: value }, guard, transport);
+  await assert.rejects(activateWith('b'.repeat(64)), /unconfirmed/);
+  await assert.rejects(activateWith(token, () => { throw Error('stale approval'); }), /stale approval/);
+  await assert.rejects(activateWith(token, undefined, async () => new Response('wrong')), /exact signed/);
+  assert.equal(await (await send(url + catalogPath)).text(), before);
+  await activateWith(token, undefined, (endpoint, options) => {
+    assert.equal(endpoint, url + '/activate');
+    assert.equal(options.redirect, 'error');
+    return send(endpoint, options);
+  });
+  const response = await send(url + catalogPath);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(await response.text(), raw);
+  assert.equal((await send(url + '/backups/' + sha256(before) + '.json')).status, 404);
+  assert.equal((await send(url + '/activate', { method: 'POST', body: 'x'.repeat(262145),
+    headers: { authorization: 'Bearer ' + token } })).status, 413);
+  await assert.rejects(readCatalogs(async target => catalogResponse(target.startsWith(url) ? raw : before)), /disagree/);
 });

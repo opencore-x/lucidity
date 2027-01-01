@@ -2,13 +2,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createPublicKey } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
-import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { checkout, requireMain } from '../../apps/desktop/scripts/native-package-plan.mjs';
-import { sshRule } from '../../infra/api/runner-firewall.mjs';
-import { assertAppendOnly, limit, sha256 } from '../../infra/daemon-updates/activate-internal-catalog.mjs';
+import { assertAppendOnly, catalogOrigin, catalogPath, limit, sha256 } from '../../infra/daemon-updates/activate-internal-catalog.mjs';
 import { PLATFORMS } from '../daemon-archives/plan.mjs';
 import { runTitle } from '../daemon-archives/verify.mjs';
 import { api, repository } from '../prerelease/verify.mjs';
@@ -252,11 +249,11 @@ export function extendCatalog(previous, release, compatibility, clients, now = D
 }
 
 export async function readCatalogs(get = fetch) {
-  const feeds = await Promise.all(['build', 'my'].map(async domain => {
-    const response = await get(`https://api.lucidity.${domain}/computer-releases/catalogs/internal.json`, {
+  const feeds = await Promise.all(['https://api.lucidity.build', 'https://api.lucidity.my', catalogOrigin].map(async origin => {
+    const response = await get(origin + catalogPath, {
       redirect: 'error', signal: AbortSignal.timeout(30_000), cache: 'no-store',
     });
-    assert.equal(response.status, 200, `Internal catalog unavailable on api.lucidity.${domain}`);
+    assert.equal(response.status, 200, `Internal catalog unavailable on ${origin}`);
     let size = 0;
     const chunks = [];
     for await (const chunk of response.body) {
@@ -264,9 +261,11 @@ export async function readCatalogs(get = fetch) {
       assert(size <= limit, 'Public catalog exceeds size limit');
       chunks.push(chunk);
     }
-    return Buffer.concat(chunks).toString('utf8');
+    assert.equal(response.headers.get('X-Lucidity-Catalog'), 'r2-v1', `Catalog route has not switched to R2 on ${origin}`);
+    assert.match(response.headers.get('Cache-Control') ?? '', /\bno-store\b/i, 'Catalog must bypass caching');
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
   }));
-  assert.equal(feeds[0], feeds[1], 'Public catalogs disagree');
+  assert(feeds.every(raw => raw === feeds[0]), 'Public catalogs disagree with the R2 origin');
   return feeds[0];
 }
 
@@ -275,52 +274,17 @@ function historicCatalog(raw, keys, verify) {
   return verify(raw, { keys, channel: 'internal', now: Date.parse(payload.issuedAt) }).manifest;
 }
 
-function probeOrigin(host) {
-  return new Promise(resolve => {
-    const socket = connect({ host, port: 22, family: 4 });
-    function done(ready) {
-      socket.destroy();
-      resolve(ready);
-    }
-    socket.once('connect', () => done(true));
-    socket.once('error', () => done(false));
-    socket.setTimeout(2000, () => done(false));
+export async function activateOrigin(expected, raw, env, checkRelease, send = fetch) {
+  const token = env.DESKTOP_CATALOG_WRITE_TOKEN;
+  assert.match(token ?? '', /^[a-f0-9]{64}$/, 'Configure the protected catalog write token');
+  checkRelease();
+  const response = await send(catalogOrigin + '/activate', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000),
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ expected, raw }),
   });
-}
-
-export async function waitForCatalogOrigin(origin, { get = fetch, probe = probeOrigin, wait = pause, log = console.log } = {}) {
-  const response = await get('https://api.ipify.org', { redirect: 'error', signal: AbortSignal.timeout(15_000) });
-  assert(response.ok, 'Could not determine the catalog runner IPv4 address');
-  const [cidr] = sshRule((await response.text()).trim()).sources.addresses;
-  log(`Catalog origin SSH access: ${cidr} on TCP 22. Use the temporary ingress procedure in the runbook.`);
-  const host = origin.split('@')[1];
-  for (let attempt = 0; attempt < 30; attempt++) {
-    if (attempt) await wait(8000);
-    if (await probe(host)) return;
-  }
-  throw Error('Catalog origin SSH is unreachable. Check the temporary runner firewall rule.');
-}
-
-export async function activateOrigin(root, expected, raw, env, checkRelease) {
-  const { DESKTOP_CATALOG_ORIGIN: origin, DESKTOP_CATALOG_KNOWN_HOSTS: hosts, DESKTOP_CATALOG_SSH_KEY: secret } = env;
-  assert(/^[a-z_][a-z0-9_-]*@[a-z0-9][a-z0-9.-]+$/.test(origin ?? '') && hosts?.trim() && secret?.trim(),
-    'Configure the restricted catalog origin credential and pinned host key');
-  const hostKeys = join(root, 'known_hosts'), identity = join(root, 'origin_key');
-  try {
-    await waitForCatalogOrigin(origin);
-    checkRelease();
-    await writeFile(hostKeys, hosts.trim() + '\n', { flag: 'wx', mode: 0o600 });
-    await writeFile(identity, secret.trim() + '\n', { flag: 'wx', mode: 0o600 });
-    const result = execFileSync('ssh', ['-4', '-F', '/dev/null', '-T', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
-      '-o', 'StrictHostKeyChecking=yes', '-o', 'GlobalKnownHostsFile=/dev/null', '-o', `UserKnownHostsFile=${hostKeys}`,
-      '-o', 'ConnectTimeout=20', '-i', identity, origin], {
-      input: JSON.stringify({ expected, raw }), encoding: 'utf8', timeout: 60_000,
-    });
-    assert.equal(result.trim(), sha256(raw), 'Origin did not confirm the exact signed catalog');
-  } finally {
-    await rm(identity, { force: true });
-    console.log('Catalog origin SSH step finished. Remove any temporary runner firewall rule.');
-  }
+  assert.equal(response.status, 200, 'Catalog activation unconfirmed. Compare the origin and both API hosts before retrying');
+  assert.equal(await response.text(), sha256(raw), 'Origin did not confirm the exact signed catalog');
 }
 
 async function main(mode, env) {
@@ -453,7 +417,7 @@ async function main(mode, env) {
       assert(env.DESKTOP_CATALOG_SIGNING_KEY && env.DESKTOP_CATALOG_KEY_ID, 'Configure the catalog signing identity');
       signed = (await signReleaseCatalog(next, { keys, keyId: env.DESKTOP_CATALOG_KEY_ID,
         privateKey: env.DESKTOP_CATALOG_SIGNING_KEY, artifacts: paths, previous: raw })) + '\n';
-      await activateOrigin(root, plan.previousSha256, signed, env, () => {
+      await activateOrigin(plan.previousSha256, signed, env, () => {
         guard();
         requireOwnerApproval(api, env.GITHUB_RUN_ID, 'desktop-catalog', env.DESKTOP_RELEASE_OWNER);
       });
