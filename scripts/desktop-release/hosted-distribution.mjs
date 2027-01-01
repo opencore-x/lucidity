@@ -63,12 +63,12 @@ export function trustedKeys(raw, expected) {
   return sorted;
 }
 
-export function requireDistributionRun(source, env) {
+export function requireDistributionRun(source, env, workflow = distributionWorkflow) {
   const ref = 'refs/heads/main';
   assert(env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Linux' &&
     env.GITHUB_REPOSITORY === repository && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
     env.GITHUB_REF === ref && env.GITHUB_SHA === source.commit && env.RELEASE_COMMIT === source.commit &&
-    env.GITHUB_WORKFLOW_SHA === source.commit && env.GITHUB_WORKFLOW_REF === `${repository}/${distributionWorkflow}@${ref}` &&
+    env.GITHUB_WORKFLOW_SHA === source.commit && env.GITHUB_WORKFLOW_REF === `${repository}/${workflow}@${ref}` &&
     env.GITHUB_RUN_ATTEMPT === '1', 'Use a fresh Desktop hosted distribution dispatch on exact current main');
 }
 
@@ -116,7 +116,7 @@ export function locateInputs(get, source, plan) {
   return artifacts;
 }
 
-export function verifyPublicEvidence(get, source, id, release) {
+export function verifyPublicEvidence(get, source, id, release, { originalAttempt = false } = {}) {
   const runId = positiveId(id);
   const run = get(`actions/runs/${runId}`);
   assert(run.id === runId && run.path === verifyWorkflow && run.head_branch === 'dev' && run.event === 'workflow_dispatch' &&
@@ -130,6 +130,7 @@ export function verifyPublicEvidence(get, source, id, release) {
       'Public verifier source differs from the promoted release');
   }
   const attempt = positiveId(run.run_attempt);
+  if (originalAttempt) assert.equal(attempt, 1, 'Require the original public SHA-512 verification attempt');
   const { jobs } = get(`actions/runs/${runId}/attempts/${attempt}/jobs`);
   assert(jobs.some(job => job.name === 'SHA-512 of the public files' && job.conclusion === 'success' &&
     job.run_attempt === attempt && job.labels?.includes('ubuntu-latest')), 'Public SHA-512 job is missing or did not pass');
@@ -304,7 +305,7 @@ export async function waitForCatalogOrigin(origin, { get = fetch, probe = probeO
   throw Error('Catalog origin SSH is unreachable. Check the temporary runner firewall rule.');
 }
 
-async function activateOrigin(root, expected, raw, env, checkRelease) {
+export async function activateOrigin(root, expected, raw, env, checkRelease) {
   const { DESKTOP_CATALOG_ORIGIN: origin, DESKTOP_CATALOG_KNOWN_HOSTS: hosts, DESKTOP_CATALOG_SSH_KEY: secret } = env;
   assert(/^[a-z_][a-z0-9_-]*@[a-z0-9][a-z0-9.-]+$/.test(origin ?? '') && hosts?.trim() && secret?.trim(),
     'Configure the restricted catalog origin credential and pinned host key');
