@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { repository } from '../prerelease/verify.mjs';
+import { windowsInstallerDeadline } from './install-windows.mjs';
 import { baselineHost, baselineInstallerEnv } from './windows-baseline-host.mjs';
 import { baselineArtifactName, baselineInstaller, baselineReleaseId, baselineWorkflow, verifyBaselineBuild, verifyBaselineInstaller,
   verifyBaselineReceipt } from './windows-baseline-receipt.mjs';
@@ -27,6 +28,13 @@ const build = { schema: 1, workflow, baseline: windowsBaseline, releaseId: basel
   release, seal, installer, catalogKeysSha256: hash('e') };
 const artifact = { id: 47, name: 'desktop-windows-baseline-21-1', digest: `sha256:${hash('f')}`, size: 100 };
 const installed = { version: '0.7.1', seal, release, signedOut: true };
+
+test('only the baseline verifier opts into the three-minute NSIS deadline', () => {
+  assert.equal(windowsInstallerDeadline(), 120_000);
+  assert.equal(windowsInstallerDeadline(false), 120_000);
+  assert.equal(windowsInstallerDeadline(true), 180_000);
+  assert.throws(() => windowsInstallerDeadline(300_000), /explicit opt-in/);
+});
 
 test('Windows fixture installation gets OS directories without inheriting tokens or module paths', () => {
   const env = baselineInstallerEnv({ SystemRoot: 'C:\\Windows', WINDIR: 'C:\\Windows', ProgramData: 'C:\\ProgramData',

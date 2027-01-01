@@ -79,6 +79,9 @@ archive, Windows runtime archive and build record. The separate
 with the ZIP ID and digest, EXE byte count and digests, exact daemon declaration,
 and the observed manifest and archive SHA-256 from the installed setup. The
 verification job checks the installed product version and signed-out launch.
+The baseline verifier allows three minutes for silent NSIS completion. Its
+checks start after the installer exits successfully. The other Windows install
+paths keep their two-minute deadline.
 The PR rehearsal uses an ephemeral public key and separately named
 `desktop-windows-baseline-rehearsal-*` artifacts. Its independent verifier
 installs the exact rehearsal ZIP and reports the same installed checks. These

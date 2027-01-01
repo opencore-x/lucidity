@@ -103,7 +103,8 @@ async function observe(work: string, assets: string, build: ReturnType<typeof ve
   await verifyBaselineInstaller(join(assets, baselineInstaller), build.installer);
   const env = baselineInstallerEnv();
   const binary = await installWindows({ directory: assets, installer: build.installer, destination: join(work, 'installed'),
-    executable: `${windowsTesterProduct}.exe`, env, report: (phase: string) => console.log(`baseline-phase: ${phase}`) });
+    executable: `${windowsTesterProduct}.exe`, env, baselineVerification: true,
+    report: (phase: string) => console.log(`baseline-phase: ${phase}`) });
   const powerShell = join(env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const version = execFileSync(powerShell, ['-NoProfile', '-NonInteractive', '-Command',
     '(Get-Item -LiteralPath $env:LUCIDITY_TEST_BINARY -ErrorAction Stop).VersionInfo.ProductVersion'], {
@@ -122,6 +123,7 @@ async function observe(work: string, assets: string, build: ReturnType<typeof ve
   const result = await read(join(smoke, 'result.json'));
   assert(result.binary === binary && result.platform === 'win32' && result.arch === 'x64' &&
     result.signInGate === true && result.connection?.auth === 'signed-out', 'Missing signed-out installed baseline smoke');
+  console.log('baseline-phase: signed-out-launch-verified');
   return { version, seal: { manifestSha256: checked.id, archiveSha256: checked.archiveSha256 }, release, signedOut: true };
 }
 
