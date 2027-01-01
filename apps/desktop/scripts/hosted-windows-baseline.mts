@@ -104,7 +104,7 @@ async function observe(assets: string, build: ReturnType<typeof verifyBaselineBu
   const env = baselineInstallerEnv();
   const version = windowsBaseline.version;
   return withWindowsAcceptanceCleanup(async scope => {
-    const binary = await scope.install({ directory: assets, installer: build.installer, baselineVerification: true }, version);
+    const binary = await scope.install({ directory: assets, installer: build.installer }, version);
     verifyWindowsProductVersion(binary, version, env);
     console.log('baseline-phase: installed-version-verified');
     const checked = await verifier(join(scope.app, 'resources/daemon-setup')).verifyPayload('archive', build.seal);

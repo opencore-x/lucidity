@@ -399,8 +399,7 @@ function windowsScenario(failure, scenario = 'fresh') {
     assert.equal(browserSession, 0, 'Chrome still uses installer scratch');
     const installingBaseline = input.installer.name === baseline?.installer.path;
     const installer = installingBaseline ? baseline.installer : candidate.installer;
-    assert.deepEqual(input, { directory: temp, installer: { name: installer.path, size: installer.size ?? 10, sha512: installer.sha512 },
-      ...(installingBaseline && { baselineVerification: true }) });
+    assert.deepEqual(input, { directory: temp, installer: { name: installer.path, size: installer.size ?? 10, sha512: installer.sha512 } });
     if (scenario === 'upgrade' && !installingBaseline) {
       f.events.push('replace');
       if (failure === 'task stopped') f.state.running = false;
@@ -544,6 +543,11 @@ test('Windows readiness verifies the baseline seal and tears down its paired upd
 });
 
 test('Windows upgrade reopens the same installation and stops the retained baseline updater', async () => {
+  const bad = windowsScenario(undefined, 'upgrade');
+  bad.input.baseline.installer.size++;
+  await assert.rejects(runWindowsUpgradeScenario(bad.input, bad.ops), /baseline size differs/);
+  assert.deepEqual(bad.events, []);
+
   const f = windowsScenario(undefined, 'upgrade');
   assert.equal(await runWindowsUpgradeScenario(f.input, f.ops), undefined);
   assert.deepEqual(f.events, ['install', 'baseline seal', 'launch', 'pair', 'idle workbench', 'updater ownership',

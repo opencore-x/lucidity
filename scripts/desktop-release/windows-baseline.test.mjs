@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { repository } from '../prerelease/verify.mjs';
-import { verifyWindowsProductVersion, windowsInstallerDeadline } from './install-windows.mjs';
+import { installWindows, verifyWindowsProductVersion } from './install-windows.mjs';
 import { baselineHost, baselineInstallerEnv } from './windows-baseline-host.mjs';
 import { baselineArtifactName, baselineInstaller, baselineReleaseId, baselineWorkflow, verifyBaselineBuild, verifyBaselineInstaller,
   verifyBaselineReceipt } from './windows-baseline-receipt.mjs';
@@ -45,11 +46,49 @@ test('installed version check uses bounded direct file metadata without PowerShe
   for (const value of ['', '0.7.0', '0.7.1.2']) assert.throws(() => check(value), /version differs/);
 });
 
-test('only the baseline verifier opts into the three-minute NSIS deadline', () => {
-  assert.equal(windowsInstallerDeadline(), 120_000);
-  assert.equal(windowsInstallerDeadline(false), 120_000);
-  assert.equal(windowsInstallerDeadline(true), 180_000);
-  assert.throws(() => windowsInstallerDeadline(300_000), /explicit opt-in/);
+test('silent NSIS requires a successful exit within three minutes even with installed files present', {
+  skip: process.platform !== 'win32' || process.arch !== 'x64',
+}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'nsis-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const destination = join(directory, 'app');
+  const executable = 'Tester.exe';
+  const setup = join(destination, 'resources', 'daemon-setup');
+  await mkdir(setup, { recursive: true });
+  await writeFile(join(destination, executable), exe);
+  await writeFile(join(setup, 'manifest.json'), '{}');
+  await writeFile(join(setup, 'runtime.tgz'), exe);
+  const env = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_OS: 'Windows',
+    RUNNER_TEMP: tmpdir(), GH_TOKEN: 'fixture', GITHUB_TOKEN: 'fixture' };
+  const run = t.mock.method(childProcess, 'execFileSync', () => {});
+  for (const name of [baselineInstaller, 'Lucidity-Build-0.8.1-windows-x64.exe']) {
+    const file = join(directory, name);
+    await writeFile(file, exe);
+    const phases = [];
+    const input = { directory, destination, executable, installer: { ...installer, name }, env, report: phase => phases.push(phase) };
+    run.mock.resetCalls();
+    assert.equal(await installWindows(input), join(destination, executable));
+    const [command, args, options] = run.mock.calls[0].arguments;
+    assert.equal(command, file);
+    assert.deepEqual(args, ['/S', `/D=${destination}`]);
+    assert.equal(options.timeout, 180_000);
+    assert(!('GH_TOKEN' in options.env || 'GITHUB_TOKEN' in options.env));
+    assert.equal(phases[0], 'silent-install-start limit-ms=180000');
+    for (const failure of [{ code: 'ETIMEDOUT' }, { status: 1 }]) {
+      phases.length = 0;
+      run.mock.resetCalls();
+      run.mock.mockImplementationOnce(() => { throw Object.assign(Error('installer failed'), failure); });
+      await assert.rejects(installWindows(input), /did not complete/);
+      assert.equal(run.mock.callCount(), 1);
+      assert.equal(phases.length, 2);
+      assert.match(phases[1], failure.code === 'ETIMEDOUT'
+        ? /^silent-install-timeout .*expected-exe=present setup-manifest=present setup-archive=present$/
+        : /^silent-install-failed .*expected-exe=present$/);
+    }
+    await writeFile(file, Buffer.alloc(exe.length));
+    await assert.rejects(installWindows(input), /checksum differs/);
+    assert.equal(run.mock.callCount(), 1);
+  }
 });
 
 test('Windows fixture installation gets OS directories without inheriting tokens or module paths', () => {

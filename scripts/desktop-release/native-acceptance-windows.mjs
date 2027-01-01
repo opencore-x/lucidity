@@ -25,7 +25,6 @@ async function checkedInstaller(release, stat, requireSize) {
   return { release, input: {
     directory: path.dirname(release.path),
     installer: { name: release.installer.path, size: file.size, sha512: release.installer.sha512 },
-    ...(requireSize && { baselineVerification: true }),
   } };
 }
 
