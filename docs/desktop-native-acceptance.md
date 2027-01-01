@@ -141,10 +141,11 @@ Desktop and daemon roots. It uses a private scratch directory for the Tester
 installation and profile. After the verified installer runs, it records the
 exact per-user registry values and the scoped uninstaller's digest.
 
-The Windows observer still has to prove authenticated startup and ask the
-paired app to detach the test computer while it is idle. It must then close
-Desktop and stop the verified launcher, supervisor and daemon cleanly. The
-helper rechecks the expected task definition and holds both existing ownership
+The Windows fresh observer requires the exact installed seal and idle paired
+computer before requesting product disconnect and sign-out. It closes Desktop
+and Chrome before asking the recorded supervisor for an authenticated local
+drain and stop. The helper rechecks the expected task definition, verifies
+native process exit, and holds both existing ownership
 leases across task removal. It runs only the recorded per-user uninstaller,
 checks the task, registry and shortcuts again, and removes only its profile
 and daemon roots. A changed definition, active process, unobserved partial
@@ -161,5 +162,6 @@ local handover only after checking its private paths, the bundled Node and
 supervisor bytes, and the matching enabled and running task for the login SID.
 An ordinary hosted fixture uses a synthetic scheduled supervisor and daemon to
 check discovery, acknowledgement, native process and task exit, and both
-released ownership leases. Older staged daemons lack the endpoint. The release
-observer still requires the signed installer and daemon built with this support.
+released ownership leases through the same shutdown adapter as the observer.
+Older staged daemons lack the endpoint. The release observer still requires the
+signed installer and daemon built with this support and a live authenticated run.
