@@ -96,10 +96,8 @@ jobs:
           CHECKED_CLIENTS: ${{ needs.preflight.outputs.clients }}
           CHECKED_READINESS_SHA256: ${{ needs.preflight.outputs.readiness_sha256 }}
           DESKTOP_CATALOG_KEY_ID: ${{ vars.DESKTOP_CATALOG_KEY_ID }}
-          DESKTOP_CATALOG_ORIGIN: ${{ vars.DESKTOP_CATALOG_ORIGIN }}
-          DESKTOP_CATALOG_KNOWN_HOSTS: ${{ vars.DESKTOP_CATALOG_KNOWN_HOSTS }}
           DESKTOP_CATALOG_SIGNING_KEY: ${{ secrets.DESKTOP_CATALOG_SIGNING_KEY }}
-          DESKTOP_CATALOG_SSH_KEY: ${{ secrets.DESKTOP_CATALOG_SSH_KEY }}
+          DESKTOP_CATALOG_WRITE_TOKEN: ${{ secrets.DESKTOP_CATALOG_WRITE_TOKEN }}
         run: node scripts/desktop-release/hosted-distribution.mjs activate
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

@@ -122,7 +122,7 @@ function fixture({ approved = true, liveChanged = false, replaced = false, publi
       next = candidate;
       return signed.trimEnd();
     },
-    async activate(_, expected, envelope, _env, recheck) {
+    async activate(expected, envelope, _env, recheck) {
       recheck();
       assert.equal(expected, plan.previousSha256);
       assert.equal(envelope, signed);
@@ -188,5 +188,6 @@ test('the predecessor workflow uses only the shared protected catalog environmen
   assert.match(workflow, /^    needs: preflight$/m);
   assert.match(workflow, /^  group: desktop-hosted-distribution$/m);
   assert.match(workflow, /github\.sha == inputs\.commit && github\.run_attempt == '1'/);
-  assert.doesNotMatch(workflow, /contents: write|actions: write|hosted-distribution\.mjs (?:activate|publish)|R2_SECRET|desktop-publication/);
+  assert.match(workflow, /secrets\.DESKTOP_CATALOG_WRITE_TOKEN/);
+  assert.doesNotMatch(workflow, /CATALOG_SSH|KNOWN_HOSTS|contents: write|actions: write|hosted-distribution\.mjs (?:activate|publish)|R2_SECRET|desktop-publication/);
 });

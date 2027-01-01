@@ -4,6 +4,12 @@ Use the [hosted release workflow](../development-workflow.md) and the component 
 
 ## CI and npm
 
+### The Desktop catalog job timed out before reaching the origin
+
+The [baseline job](https://github.com/opencore-x/lucidity/actions/runs/53126050322/job/164512452502) and [its retry](https://github.com/opencore-x/lucidity/actions/runs/53140805838/job/164558523498) both waited for temporary SSH access. The operator could not retrieve the fresh runner address from the logs API in time. A new runner gets a different address. Do not retry the same handoff or open SSH broadly.
+
+After the [Worker cutover](../desktop-hosted-distribution.md#internal-catalog-cutover), check for the R2 response marker and compare both API URLs and the Worker before requesting approval. If a write lost its response, compare signed bytes before retrying. The loopback test uses Caddy 2.6.2 with a fixture origin. Removing all upstream headers with `header_up -*` closed the connection on that version. The explicit credential header removal passed the same test.
+
 ### The Windows baseline pairs a computer in the account but Desktop cannot verify it locally
 
 The [Windows 0.7.0 Tester rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52993160503/job/164080621936) completed sign-in, then timed out with `local-computer-mismatch`, `computer-setup: failed`, and `daemon-setup: idle`. Intel passed on the same rehearsal revision. Desktop setup verifies the saved `computer-id` and config owner, while the connection view gets its local identity from the daemon’s loopback editor endpoint. A paired account record can appear before the Windows scheduled task starts the daemon and publishes that endpoint.
