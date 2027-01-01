@@ -11,11 +11,8 @@ const version = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 /** Coordinate one staged fresh install. An incomplete authenticated session
  * leaves the installation intact for inspection. This never produces a receipt. */
 export async function runWindowsFreshScenario({ source, candidate, identity, stage = () => {}, report }, {
-  withinScope, openSession, stopManagedDaemon, stat = lstat,
-  pair = desktopPairing, observe = observeManagedDesktop,
+  withinScope, openSession, stat = lstat, observe = observeManagedDesktop,
 }) {
-  assert(typeof openSession === 'function' && typeof stopManagedDaemon === 'function',
-    'Verified Windows launch and graceful managed shutdown are required');
   assert(identity?.account && identity?.user && identity?.ticket, 'Require a disposable sign-in account');
   assert.match(source.version, version);
   assert.match(source.daemon, version);
@@ -44,11 +41,13 @@ export async function runWindowsFreshScenario({ source, candidate, identity, sta
     const { app, browser, closeBrowser } = await openSession({ binary, root: scope.root, profile: scope.profile });
     let pairing, observed;
     try {
-      pairing = pair(browser, identity, stage, { daemon: source.daemon, report });
+      pairing = desktopPairing(browser, identity, stage, { daemon: source.daemon, report, requireObservedDisconnect: true });
       await pairing.connect(app);
       observed = await observe(app, {
         account: identity.account, daemon: source.daemon, profile: scope.profile, daemonData: scope.daemon,
       });
+      assert(observed?.account === identity.account && observed.device && observed.computer && observed.pairedAt,
+        'Expected the observed Windows account, device and pairing');
       await scope.recordUpdater({ daemon: source.daemon, seal });
     } finally {
       try {
@@ -59,8 +58,10 @@ export async function runWindowsFreshScenario({ source, candidate, identity, sta
         finally { await closeBrowser(); }
       }
     }
+    // Product disconnect clears the relay pairing. The scheduled supervisor
+    // still owns the daemon and responds to authenticated local shutdown.
     stage('gracefully stop the verified Windows managed daemon');
-    await stopManagedDaemon({ observed, daemonData: scope.daemon, daemon: source.daemon, seal });
+    await scope.stopUpdater();
     canTeardown = true;
   }, { report: stage, mayTeardown: () => canTeardown });
 }
@@ -95,10 +96,7 @@ async function openWindowsSession({ binary, root, profile }) {
   }
 }
 
-// Invoke only with inputs from withNativeAcceptanceInputs. A trusted stop
-// driver for the installed supervisor is required before any install or launch.
-export function observeWindowsFreshAcceptance(input, { stopManagedDaemon } = {}) {
-  return runWindowsFreshScenario(input, {
-    withinScope: withWindowsAcceptanceCleanup, openSession: openWindowsSession, stopManagedDaemon,
-  });
+// Invoke only with inputs from withNativeAcceptanceInputs.
+export function observeWindowsFreshAcceptance(input) {
+  return runWindowsFreshScenario(input, { withinScope: withWindowsAcceptanceCleanup, openSession: openWindowsSession });
 }

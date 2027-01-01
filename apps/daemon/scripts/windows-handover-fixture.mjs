@@ -16,11 +16,11 @@ import { createUpdateServiceLifetime } from '../dist/updates/serviceLifetime.js'
 import { stoppedOwnership } from '../dist/updates/stoppedOwnership.js';
 import { assertWindowsTaskAbsent } from '../dist/updates/windowsBootstrapService.js';
 import { enableWindowsDesktopHandover } from '../dist/updates/windowsDesktopHandover.js';
-import { stopWindowsManagedSupervisor } from '../dist/updates/windowsManagedShutdown.js';
 import { windowsUpdateServicePlan } from '../dist/updates/windowsService.js';
 import { windowsTaskTeardown } from '../dist/updates/windowsTaskRegistration.js';
 import { desktopRehearsalEnv } from '../../../scripts/desktop-release/rehearsal/page.mjs';
-import { windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs } from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
+import { windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, windowsAcceptanceUpdater }
+  from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 import { inventoryInspection } from '../../../scripts/desktop-release/windows-acceptance-inventory.mjs';
 import { fileDigest } from '../../../scripts/desktop-release/runtime-artifacts.mjs';
 
@@ -172,14 +172,9 @@ async function fixture() {
   console.log(`Windows handover fixture standalone entry import ${importVerified ? 'verified' : 'failed'}`);
   const plan = windowsUpdateServicePlan({ home, node, supervisorEntry: entry, configPath, logs, userSid, systemRoot });
   const launcher = Buffer.from(plan.supportFiles[0].contents, 'utf16le').toString('base64');
-  const withStoppedOwnership = () => stoppedOwnership({ directory: managed, daemonDirectory,
-    async assertProcessesExited() {
-      await run(powershell, windowsAcceptanceScopeArgs(inventoryInspection, { root: home, daemon: daemonDirectory, launcher }),
-        { timeout: 25_000, windowsHide: true, maxBuffer: 16_384 });
-    },
-  });
+  let withStoppedOwnership;
   const task = windowsTaskTeardown({ sid: userSid, name, previous: plan.contents, systemRoot,
-    async withStoppedOwnership(operation) { return (await withStoppedOwnership())(operation); } });
+    async withStoppedOwnership(operation) { return withStoppedOwnership(operation); } });
   await registerUpdateService(plan);
   const state = await task.inspect();
   assert.deepEqual(state, { version: 'previous', running: false });
@@ -196,11 +191,17 @@ async function fixture() {
     throw error;
   }
   assert.deepEqual(await task.inspect(), { version: 'previous', running: true });
-  const proveStopped = await withStoppedOwnership();
+  withStoppedOwnership = await stoppedOwnership({ directory: managed, daemonDirectory,
+    async assertProcessesExited() {
+      await run(powershell, windowsAcceptanceScopeArgs(inventoryInspection, { root: home, daemon: daemonDirectory, launcher }),
+        { timeout: 25_000, windowsHide: true, maxBuffer: 16_384 });
+    },
+  });
+  const updater = windowsAcceptanceUpdater(managed, task, withStoppedOwnership, launcher);
   console.log('Windows handover fixture verified private control and active task');
-  await stopWindowsManagedSupervisor(managed, { inspect: task.inspect, assertStopped: () => proveStopped(async () => {}) });
+  await updater.stop();
   console.log('Windows handover fixture verified task exit and both ownership leases');
-  await task.detach();
+  await updater.detach();
   await assertWindowsTaskAbsent(powershell, name);
   await assert.rejects(readHandoverControl(control), { code: 'ENOENT' });
   await rm(home, { recursive: true });

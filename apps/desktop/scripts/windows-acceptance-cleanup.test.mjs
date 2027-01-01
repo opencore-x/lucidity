@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
 import { runWindowsFreshScenario } from '../../../scripts/desktop-release/native-acceptance-windows.mjs';
+import { approve, emptyAccount, redeem } from '../../../scripts/desktop-release/rehearsal/flow.mjs';
 import { assertTesterRegistration, assertWindowsAcceptanceTree, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
   windowsAcceptanceModuleArgs, windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, withWindowsAcceptanceCleanup }
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
@@ -302,6 +303,13 @@ function freshScenario(failure) {
   const identity = { account: 'account', user: 'user', ticket: 'fixture' };
   const observed = { account: identity.account, computer: 'computer', device: 'device', pairedAt: 'paired' };
   const source = { version, daemon: '0.20.0' };
+  const code = '1234567890ABCDEF12345678';
+  const paired = { auth: 'signed-in', connected: true, workReady: true, account: { id: identity.account },
+    localComputerId: observed.computer, device: { id: observed.device }, presence: {
+      computer: { id: observed.computer, pairedAt: observed.pairedAt }, daemonConnected: true,
+      runtime: { managedUpdates: 1, appVersion: source.daemon },
+    } };
+  let view = { auth: 'signed-out' };
   const candidate = {
     path: temp + '\\tester.exe', installer: { path: 'tester.exe', sha512: 'A'.repeat(86) + '==' }, daemonSetupSha256: seal,
     async verifyInstalled(resources) {
@@ -310,8 +318,48 @@ function freshScenario(failure) {
       return failure === 'seal' ? 'e'.repeat(64) : seal;
     },
   };
-  const app = { async closeWindow() { f.events.push('close app'); if (failure === 'close') throw Error('close'); } };
-  const browser = {};
+  const app = {
+    async closeWindow() {
+      f.events.push('close app');
+      if (failure === 'close') throw Error('close');
+      f.state.process = failure === 'lingering';
+    },
+    async evaluate(_fn, method, args) {
+      if (args === 'Sign in') view = { auth: 'waiting', approvalCode: code };
+      if (args === 'Use this computer') {
+        view = paired;
+        f.events.push('pair');
+        f.dirs.add(paths.daemon);
+        f.state.task = 'previous';
+        f.state.running = true;
+      }
+      if (method === 'connection') return view;
+      if (method === 'computerSetupInfo') return { computerId: observed.computer, verifiedLocal: true, activeWork: failure === 'busy' };
+      if (method === 'disconnectComputer') {
+        assert.deepEqual(args, { expectedComputerId: observed.computer, expectedPairedAt: observed.pairedAt });
+        f.events.push('disconnect');
+        if (failure === 'account') throw Error('account');
+        view = { ...paired, presence: { computer: null } };
+        if (failure === 'changed session') view.device = { id: 'different' };
+        return { status: 'disconnected' };
+      }
+      if (method === 'signOut') {
+        f.events.push('sign out');
+        return { auth: failure === 'sign-out' ? 'signed-in' : 'signed-out' };
+      }
+      return true;
+    },
+  };
+  const browser = { async navigate() {}, async evaluate(fn, ...args) {
+    if (fn === redeem) assert.equal(args[0], identity.ticket);
+    if (fn === approve) view = { ...paired, presence: { computer: null } };
+    if (fn === emptyAccount) {
+      assert.equal(args[0], identity.user);
+      assert.equal(args[2], identity.account);
+    }
+    if (String(fn).includes('Clerk.signOut')) f.events.push('browser sign-out');
+    return true;
+  } };
   const install = f.ops.install;
   f.ops.install = async input => {
     assert.deepEqual(input, { directory: temp, installer: { name: 'tester.exe', size: 10, sha512: candidate.installer.sha512 } });
@@ -322,7 +370,16 @@ function freshScenario(failure) {
     f.events.push('updater ownership');
     assert.deepEqual(release, { daemon: source.daemon, seal });
     if (failure === 'ownership') throw Error('ownership');
-    return own(release);
+    if (failure === 'lost pairing') view = { ...paired, presence: { computer: null } };
+    if (failure === 'foreign device') view = { ...paired, device: { id: 'different' } };
+    if (failure === 'foreign account') view = { ...paired, account: { id: 'different' } };
+    return { ...await own(release), async stop() {
+      assert.equal(f.state.task, 'previous');
+      assert.equal(f.state.running, true);
+      f.events.push('stop daemon');
+      if (failure === 'shutdown') throw Error('shutdown');
+      f.state.running = false;
+    } };
   };
   const ops = {
     withinScope: (run, { mayTeardown }) => runWindowsAcceptanceScope(paths, f.ops, run, mayTeardown),
@@ -330,40 +387,17 @@ function freshScenario(failure) {
     async openSession(input) {
       assert.deepEqual(input, { binary: paths.executable, root: paths.root, profile: paths.profile });
       f.events.push('launch');
+      f.state.process = true;
       return { app, browser, async closeBrowser() {
         f.events.push('close browser');
         if (failure === 'browser') throw Error('browser');
       } };
-    },
-    pair(actual, account, _stage, options) {
-      assert.equal(actual, browser);
-      assert.equal(account, identity);
-      assert.equal(options.daemon, source.daemon);
-      return {
-        async connect(desktop) {
-          assert.equal(desktop, app);
-          f.events.push('pair');
-          f.dirs.add(paths.daemon);
-          f.state.task = 'previous';
-        },
-        async cleanup(desktop, binding) {
-          assert.equal(desktop, app);
-          assert.equal(binding, observed);
-          f.events.push('disconnect and sign out');
-          if (failure === 'account') throw Error('account');
-        },
-      };
     },
     async observe(desktop, input) {
       assert.equal(desktop, app);
       assert.deepEqual(input, { account: identity.account, daemon: source.daemon, profile: paths.profile, daemonData: paths.daemon });
       f.events.push('idle workbench');
       return observed;
-    },
-    async stopManagedDaemon(input) {
-      assert.deepEqual(input, { observed, daemonData: paths.daemon, daemon: source.daemon, seal });
-      f.events.push('stop daemon');
-      if (failure === 'shutdown') throw Error('shutdown');
     },
   };
   return { ...f, input: { source, candidate, identity }, ops };
@@ -373,18 +407,24 @@ test('fresh Windows observation binds the installed seal and paired updater thro
   const f = freshScenario();
   assert.equal(await runWindowsFreshScenario(f.input, f.ops), undefined);
   assert.deepEqual(f.events, ['install', 'seal', 'launch', 'pair', 'idle workbench', 'updater ownership',
-    'disconnect and sign out', 'close app', 'close browser', 'stop daemon', 'detach', 'uninstall', 'daemon', 'scratch']);
+    'disconnect', 'sign out', 'browser sign-out', 'close app', 'close browser', 'stop daemon', 'detach', 'uninstall', 'daemon', 'scratch']);
 });
 
 test('fresh Windows observation fails closed when a release step or cleanup is unverified', async t => {
-  for (const failure of ['seal', 'ownership', 'account', 'close', 'browser', 'shutdown']) {
+  const failures = { seal: /seal/, ownership: /ownership/, account: /account/, busy: /idle local computer/,
+    'lost pairing': /observed signed-in computer/, 'foreign device': /different Desktop profile/,
+    'foreign account': /unverified account/, 'changed session': /session changed before sign-out/, 'sign-out': /signed-out/,
+    close: /close/, browser: /browser/, lingering: /app is still using the scope/, shutdown: /shutdown/ };
+  for (const [failure, error] of Object.entries(failures)) {
     await t.test(failure, async () => {
       const f = freshScenario(failure);
-      await assert.rejects(runWindowsFreshScenario(f.input, f.ops), new RegExp(failure));
+      await assert.rejects(runWindowsFreshScenario(f.input, f.ops), error);
       if (failure === 'seal') {
         assert.deepEqual(f.events, ['install', 'seal', 'uninstall', 'scratch']);
       } else {
         assert(f.events.includes('close browser'));
+        if (['busy', 'lost pairing', 'foreign device', 'foreign account'].includes(failure)) assert(!f.events.includes('disconnect'));
+        if (['foreign device', 'foreign account', 'changed session'].includes(failure)) assert(!f.events.includes('sign out'));
         assert.equal(f.events.includes('stop daemon'), failure === 'shutdown');
         assert(!f.events.some(event => ['detach', 'uninstall', 'daemon', 'scratch'].includes(event)));
         assert(f.dirs.has(paths.daemon));
@@ -392,11 +432,16 @@ test('fresh Windows observation fails closed when a release step or cleanup is u
     });
   }
   const f = freshScenario();
-  await assert.rejects(runWindowsFreshScenario(f.input, { ...f.ops, stopManagedDaemon: undefined }), /graceful managed shutdown/);
   await assert.rejects(runWindowsFreshScenario({ ...f.input, candidate: {
     ...f.input.candidate, path: temp + '\\replacement.exe',
   } }, f.ops), /exact staged Windows installer/);
   assert.deepEqual(f.events, []);
+});
+
+test('Windows scope refuses shutdown before an updater has been recorded', async () => {
+  const f = fixture();
+  await assert.rejects(runWindowsAcceptanceScope(paths, f.ops, scope => scope.stopUpdater()), /recorded Windows updater/);
+  assert.deepEqual(f.events, ['scratch']);
 });
 
 async function hostedPowerShell() {
