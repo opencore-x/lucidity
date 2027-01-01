@@ -21,6 +21,38 @@ export function desktopRehearsalEnv(source = process.env) {
   return Object.fromEntries(keys.filter(key => source[key] !== undefined).map(key => [key, source[key]]));
 }
 
+// Each page sends one command at a time. Never include a CDP payload in failures.
+export async function waitForDevTools(socket, command, timeout = 30_000) {
+  let timer;
+  try {
+    return await new Promise((resolve, reject) => {
+      const disconnected = () => reject(Error('Browser disconnected'));
+      socket.onclose = socket.onerror = disconnected;
+      timer = setTimeout(() => reject(Error(command ? 'Browser command timed out' : 'Browser connection timed out')), timeout);
+      if (!command) {
+        socket.onopen = () => resolve();
+        if (socket.readyState === WebSocket.OPEN) resolve();
+        else if (socket.readyState !== WebSocket.CONNECTING) disconnected();
+        return;
+      }
+      if (socket.readyState !== WebSocket.OPEN) return disconnected();
+      socket.onmessage = ({ data }) => {
+        try {
+          const message = JSON.parse(data);
+          if (message.id !== command.id) return;
+          if (message.error || !message.result || message.result.exceptionDetails) reject(Error('Browser operation failed'));
+          else resolve(message.result);
+        } catch { reject(Error('Invalid browser response')); }
+      };
+      try { socket.send(JSON.stringify(command)); }
+      catch { disconnected(); }
+    });
+  } finally {
+    clearTimeout(timer);
+    socket.onopen = socket.onerror = socket.onclose = socket.onmessage = null;
+  }
+}
+
 export async function page(binary, args, profile, url, cleanup, { reopen = false, forceClose = true } = {}) {
   if (reopen) {
     if (await realpath(profile) !== profile) throw Error('Expected the original disposable profile');
@@ -52,25 +84,9 @@ export async function page(binary, args, profile, url, cleanup, { reopen = false
   });
   const socket = new WebSocket(target);
   cleanup.push(() => socket.close());
-  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  await waitForDevTools(socket);
   let id = 0;
-  async function send(method, params) {
-    // Calls to this page are serialized.
-    const request = ++id;
-    let timer;
-    try {
-      return await new Promise((resolve, reject) => {
-        timer = setTimeout(() => reject(Error('Browser timeout')), 30_000);
-        socket.onmessage = ({ data }) => {
-          const message = JSON.parse(data);
-          if (message.id !== request) return;
-          if (message.error || message.result.exceptionDetails) reject(Error('Browser operation failed'));
-          else resolve(message.result);
-        };
-        socket.send(JSON.stringify({ id: request, method, params }));
-      });
-    } finally { clearTimeout(timer); }
-  }
+  const send = (method, params) => waitForDevTools(socket, { id: ++id, method, params });
   async function requireCleanExit(message) {
     await until(() => child.exitCode !== null || child.signalCode, 15_000);
     if (child.exitCode !== 0) throw Error(message);

@@ -53,6 +53,7 @@ jobs:
       - run: bash scripts/desktop-release/rehearsal/install.sh
         if: runner.os == 'macOS'
       - run: ./scripts/desktop-release/rehearsal/install-windows.ps1
+        timeout-minutes: 8
         if: runner.os == 'Windows'
       - run: node scripts/desktop-release/rehearsal/desktop.mjs launch
 
@@ -75,6 +76,7 @@ jobs:
       - run: bash scripts/desktop-release/rehearsal/install.sh
         if: runner.os == 'macOS'
       - run: ./scripts/desktop-release/rehearsal/install-windows.ps1
+        timeout-minutes: 8
         if: runner.os == 'Windows'
       - run: node scripts/desktop-release/rehearsal/desktop.mjs pair
         env:
