@@ -139,9 +139,12 @@ jq -n --arg commit "$MAIN_SHA" --arg release "$(jq -c . "$REVIEWED_PLAN")" \
 ```
 
 After approval the publisher rechecks the same evidence and active catalog.
-It verifies GitHub asset sizes and digests, marks the complete Mac draft
-Latest and switches the fixed Windows tester feed last. It then waits for
-`lucidity.build` to link to the expected two DMGs and tester EXE.
+It validates both channels and backs up the previous Windows feed before
+uploading. It verifies the Mac asset sizes and digests and confirms the Mac
+release is Latest before publishing Windows. It verifies the Windows assets
+and switches the fixed tester feed last. One bounded website check then waits
+for the same `lucidity.build` response to link to both exact DMGs and the
+exact tester EXE.
 
 If a job stops after a possible mutation, read back both catalogs, the Mac
 release and the Windows feed first. A new catalog dispatch requires new approval and
@@ -151,5 +154,8 @@ approval and the same successful proofs against the still-active catalog. Never 
 recovery. Use a new signed sequence for an approved pause or withdrawal.
 The Windows publisher tries to restore a verified previous feed if the switch
 leaves the feed missing. The workflow retains that backup as a seven-day
-Actions artifact. A website-link timeout after assets are published needs a
-separate link check as caches refresh.
+Actions artifact. If the website check times out after both GitHub channels
+are verified, confirm the Mac Latest tag and asset digests and read back the
+Windows tester feed and its target EXE. Then reload `https://lucidity.build/`
+and check all three exact links in the same page as caches refresh. This
+read-only follow-up needs no publication rerun.
