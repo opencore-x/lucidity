@@ -118,6 +118,18 @@ export function verifyInputArtifact(artifact, artifactId, run, source, name = ma
   assert(Number.isSafeInteger(artifact.size_in_bytes) && artifact.size_in_bytes > 0 && artifact.size_in_bytes <= maxBytes, 'Invalid artifact ZIP size');
 }
 
+export function findArtifacts(get, run, source, names, maxBytes, headBranch = 'main', { requireComplete = false } = {}) {
+  const { artifacts, total_count } = get(`actions/runs/${run.runId}/artifacts?per_page=100`);
+  assert(Array.isArray(artifacts) && (!requireComplete || total_count === artifacts.length), 'Incomplete workflow artifact listing');
+  return names.map(name => {
+    const matches = artifacts.filter(item => item.name === name);
+    assert.equal(matches.length, 1, `Expected one immutable artifact named ${name}`);
+    const [artifact] = matches;
+    verifyInputArtifact(artifact, positiveId(artifact.id), run, source, name, maxBytes, headBranch);
+    return { id: artifact.id, name, digest: artifact.digest, size: artifact.size_in_bytes };
+  });
+}
+
 export function verifyDesktopApproval(source, prereleaseRunId, checkApproval = approval) {
   assert.equal(checkApproval(source, expected => lookupApproval(expected, prereleaseRunId)), prereleaseRunId,
     'Desktop approval differs from the staged input');
@@ -136,16 +148,22 @@ export function fetchManagedInput({ runId, artifactId, npmCli, directory }, {
   get = api, download = artifactZip, readCheckout = checkout, checkMain = requireMain, checkApproval = approval,
 } = {}) {
   runId = positiveId(runId);
-  artifactId = positiveId(artifactId);
   assert(isAbsolute(npmCli) && lstatSync(npmCli).isFile(), 'Supply the absolute npm CLI from the target Node distribution');
   assert(isAbsolute(directory), 'Supply an absolute output directory');
   const source = readCheckout();
   checkMain(source);
   const run = verifyInputRun(get(`actions/runs/${runId}`), runId, source);
-  const artifact = get(`actions/artifacts/${artifactId}`);
-  verifyInputArtifact(artifact, artifactId, run, source);
-  const bundle = download(artifactId, artifact.size_in_bytes);
-  assert(bundle.length === artifact.size_in_bytes && `sha256:${hash('sha256', bundle, 'hex')}` === artifact.digest,
+  let artifact;
+  if (artifactId === undefined) {
+    [artifact] = findArtifacts(get, run, source, [managedArtifactName(runId, run.attempt)], maxZip, 'main', { requireComplete: true });
+  } else {
+    artifactId = positiveId(artifactId);
+    const metadata = get(`actions/artifacts/${artifactId}`);
+    verifyInputArtifact(metadata, artifactId, run, source);
+    artifact = { id: artifactId, size: metadata.size_in_bytes, digest: metadata.digest };
+  }
+  const bundle = download(artifact.id, artifact.size);
+  assert(bundle.length === artifact.size && `sha256:${hash('sha256', bundle, 'hex')}` === artifact.digest,
     'Artifact ZIP differs from GitHub metadata');
   const staging = mkdtempSync(join(tmpdir(), 'lucidity-managed-input-'));
   try {
