@@ -107,11 +107,12 @@ export function verifyInputRun(run, runId, source, workflow = managedWorkflow) {
   return { runId, attempt: positiveId(run.run_attempt), repositoryId: positiveId(run.repository.id) };
 }
 
-export function verifyInputArtifact(artifact, artifactId, run, source, name = managedArtifactName(run.runId, run.attempt), maxBytes = maxZip) {
+export function verifyInputArtifact(artifact, artifactId, run, source, name = managedArtifactName(run.runId, run.attempt),
+  maxBytes = maxZip, headBranch = 'main') {
   const owner = artifact.workflow_run;
   assert(artifact.id === artifactId && artifact.name === name &&
     artifact.expired === false && owner?.id === run.runId && owner?.head_sha === source.commit &&
-    owner?.head_branch === 'main' && owner?.repository_id === run.repositoryId && owner?.head_repository_id === run.repositoryId,
+    owner?.head_branch === headBranch && owner?.repository_id === run.repositoryId && owner?.head_repository_id === run.repositoryId,
   'Artifact belongs to another workflow run, attempt or source');
   assert.match(artifact.digest ?? '', /^sha256:[a-f0-9]{64}$/, 'Missing immutable artifact digest');
   assert(Number.isSafeInteger(artifact.size_in_bytes) && artifact.size_in_bytes > 0 && artifact.size_in_bytes <= maxBytes, 'Invalid artifact ZIP size');

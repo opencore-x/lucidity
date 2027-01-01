@@ -11,10 +11,9 @@ import { provisionHostedNode } from '../../../scripts/desktop-release/hosted-nod
 import { inspectManagedPack, positiveId } from '../../../scripts/desktop-release/managed-input.mjs';
 import { installWindows } from '../../../scripts/desktop-release/install-windows.mjs';
 import { findArtifacts, fileDigest, openArtifact } from '../../../scripts/desktop-release/runtime-artifacts.mjs';
-import { desktopRehearsalEnv } from '../../../scripts/desktop-release/rehearsal/page.mjs';
 import { baselineArtifactName, baselineEntries, baselineInstaller, baselineReleaseId, maxBaselineZip, runtimeArchive,
   sourceArchive, target, verifyBaselineBuild, verifyBaselineInstaller, verifyBaselineReceipt } from '../../../scripts/desktop-release/windows-baseline-receipt.mjs';
-import { baselineHost } from '../../../scripts/desktop-release/windows-baseline-host.mjs';
+import { baselineHost, baselineInstallerEnv } from '../../../scripts/desktop-release/windows-baseline-host.mjs';
 import { verifyHistoricalCheckout, windowsBaseline } from '../../../scripts/desktop-release/windows-baseline-source.mjs';
 import { api } from '../../../scripts/prerelease/verify.mjs';
 import { DesktopDaemonSetup } from '../src/daemonSetup.js';
@@ -29,24 +28,22 @@ const read = async (file: string) => JSON.parse(await readFile(file, 'utf8'));
 const write = (file: string, value: unknown) => writeFile(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
 const verifier = (payload: string) => new DesktopDaemonSetup({ payload, retained: '', managed: '',
   apiUrl: 'https://api.lucidity.build', target, view: () => ({ auth: 'signed-out', connected: false, presence: null }) });
-const runnerEnv = () => ({ ...desktopRehearsalEnv(), GITHUB_ACTIONS: process.env.GITHUB_ACTIONS,
-  RUNNER_ENVIRONMENT: process.env.RUNNER_ENVIRONMENT, RUNNER_OS: process.env.RUNNER_OS, RUNNER_TEMP: process.env.RUNNER_TEMP });
 
-function trust(workflow: unknown) {
-  if (workflow) return catalogTrust(process.env.DESKTOP_CATALOG_PUBLIC_KEYS!, process.env.DESKTOP_CATALOG_KEYS_SHA256!);
-  assert.equal(process.env.GITHUB_EVENT_NAME, 'pull_request', 'Rehearsal keys are only for PR checks');
+function trust() {
+  if (process.env.GITHUB_EVENT_NAME !== 'pull_request')
+    return catalogTrust(process.env.DESKTOP_CATALOG_PUBLIC_KEYS!, process.env.DESKTOP_CATALOG_KEYS_SHA256!);
   const { publicKey } = generateKeyPairSync('ed25519');
   const raw = JSON.stringify({ rehearsal: publicKey.export({ type: 'spki', format: 'pem' }) });
   return catalogTrust(raw, createHash('sha256').update(raw).digest('hex'));
 }
 
-async function prepare(work: string, historical: string, workflow: unknown) {
+async function prepare(work: string, historical: string) {
   verifyHistoricalCheckout(historical);
   requireSpace();
   await mkdir(work);
   const { archive, release } = inspectManagedPack({ commit: windowsBaseline.commit, tree: windowsBaseline.tree,
     daemon: windowsBaseline.daemonVersion }, join(historical, 'dist/npm-managed'), [target]);
-  const keyMap = trust(workflow);
+  const keyMap = trust();
   const node = await provisionHostedNode(target, join(work, 'toolchain'));
   const native = (script: string, config: string, output: string) => JSON.parse(execFileSync(node.nodeBinary,
     [`../daemon/scripts/${script}.mjs`, config, output],
@@ -99,25 +96,27 @@ async function collect(work: string, historical: string, workflow: unknown) {
   const assets = join(work, 'assets');
   await copyFile(file.source, join(assets, installer), constants.COPYFILE_EXCL);
   await write(join(assets, 'build.json'), build);
-  if (!workflow) await observe(work, assets, build);
+  console.log('baseline-phase: packed-installer-and-seal-verified');
 }
 
 async function observe(work: string, assets: string, build: ReturnType<typeof verifyBaselineBuild>) {
   await verifyBaselineInstaller(join(assets, baselineInstaller), build.installer);
-  const env = runnerEnv();
+  const env = baselineInstallerEnv();
   const binary = await installWindows({ directory: assets, installer: build.installer, destination: join(work, 'installed'),
-    executable: `${windowsTesterProduct}.exe`, env });
+    executable: `${windowsTesterProduct}.exe`, env, report: (phase: string) => console.log(`baseline-phase: ${phase}`) });
   const powerShell = join(env.SystemRoot!, 'System32/WindowsPowerShell/v1.0/powershell.exe');
   const version = execFileSync(powerShell, ['-NoProfile', '-NonInteractive', '-Command',
     '(Get-Item -LiteralPath $env:LUCIDITY_TEST_BINARY -ErrorAction Stop).VersionInfo.ProductVersion'], {
     env: { ...env, LUCIDITY_TEST_BINARY: binary }, encoding: 'utf8', timeout: 30_000,
   }).trim().replace(/^(\d+\.\d+\.\d+)\.0$/, '$1');
   assert.equal(version, windowsBaseline.version, 'Installed baseline version differs');
+  console.log('baseline-phase: installed-version-verified');
   const checked = await verifier(join(work, 'installed/resources/daemon-setup')).verifyPayload('archive', build.seal);
   assert('archiveSha256' in checked);
   const release = DaemonReleaseSchema.parse(checked.manifest.bootstrap.release);
   assert.deepEqual(release, build.release, 'Installed baseline daemon declaration differs');
   catalogTrust(JSON.stringify(checked.manifest.bootstrap.keys), build.catalogKeysSha256);
+  console.log('baseline-phase: installed-setup-seal-verified');
   const smoke = join(work, 'smoke');
   execFileSync(process.execPath, ['scripts/smoke.mjs', binary, smoke], { timeout: 180_000, env, stdio: 'inherit' });
   const result = await read(join(smoke, 'result.json'));
@@ -130,7 +129,10 @@ async function verify(work: string) {
   const host = baselineHost('verify');
   assert(host?.verifyJobId);
   const { workflow, verifyJobId } = host;
-  const [artifact] = findArtifacts(api, workflow.run, workflow.source, [baselineArtifactName(workflow.run.runId)], maxBaselineZip);
+  const rehearsal = workflow.rehearsal;
+  const artifactSource = rehearsal ? { commit: rehearsal.head } : workflow.source;
+  const [artifact] = findArtifacts(api, workflow.run, artifactSource, [baselineArtifactName(workflow.run.runId, rehearsal)],
+    maxBaselineZip, rehearsal?.branch);
   assert.equal(artifact.id, positiveId(process.env.BASELINE_ARTIFACT_ID), 'ZIP differs from the original build job upload');
   assert.equal(artifact.digest, `sha256:${process.env.BASELINE_ARTIFACT_DIGEST}`, 'ZIP digest differs from the original upload');
   await mkdir(work);
@@ -138,7 +140,7 @@ async function verify(work: string) {
   await mkdir(assets);
   const reader = await openArtifact(artifact, join(work, 'artifact.zip'), baselineEntries);
   const build = verifyBaselineBuild(reader.json('build.json'), workflow);
-  assert.equal(build.catalogKeysSha256, process.env.DESKTOP_CATALOG_KEYS_SHA256, 'Build used a different catalog key map');
+  if (!rehearsal) assert.equal(build.catalogKeysSha256, process.env.DESKTOP_CATALOG_KEYS_SHA256, 'Build used a different catalog key map');
   const exe = join(assets, baselineInstaller);
   await reader.extract(baselineInstaller, exe, build.installer.size);
   const release = DaemonReleaseSchema.parse(build.release);
@@ -148,11 +150,13 @@ async function verify(work: string) {
     assert.equal(`sha512-${await fileDigest(file, 'sha512', 'base64', declaration.bytes)}`, declaration.integrity,
       'Baseline daemon archive differs from the sealed declaration');
   }
+  console.log('baseline-phase: immutable-zip-and-runtime-verified');
   const installed = await observe(work, assets, build);
   const receipt = { schema: 1, build, artifact, verifyJobId, installed };
   verifyBaselineReceipt(receipt, { build, artifact, verifyJobId, installed });
   assert.deepEqual(baselineHost('verify'), host, 'Main or the original hosted job changed during verification');
   await write(join(work, 'receipt.json'), receipt);
+  console.log('baseline-phase: independent-verifier-passed');
 }
 
 const [mode, directory, source, workflowFile] = process.argv.slice(2);
@@ -164,11 +168,10 @@ try {
   assert.equal(await realpath(resolve(work, '..')), await realpath(process.env.RUNNER_TEMP!));
   assert(basename(work).startsWith('desktop-baseline'));
   if (mode === 'verify') await verify(work);
+  else if (mode === 'prepare' && source) await prepare(work, resolve(source));
   else {
-    assert(source && workflowFile && (mode === 'prepare' || mode === 'collect'));
-    const workflow = await read(workflowFile);
-    if (mode === 'prepare') await prepare(work, resolve(source), workflow);
-    else await collect(work, resolve(source), workflow);
+    assert(source && workflowFile && mode === 'collect');
+    await collect(work, resolve(source), await read(workflowFile));
   }
 } catch (error) {
   console.error((error as Error).message);
