@@ -92,14 +92,18 @@ credentials. Keep other workflows from taking over the Mac Latest feed.
 
 ## Review and run
 
-Confirm native acceptance for the exact packaged DMGs and Windows tester EXE
-on hosted infrastructure. Review fresh paired setup, a supported in-place
-upgrade, and retained profile and agent data. Windows staging includes a
-signed-out packaged install on the hosted runner. Record the remaining native
-acceptance separately with the exact installer digests before either approval.
-Review the notes for both channels. Windows notes replace the tester release
-body, including its unsigned warning, install instructions and historical
-links.
+Review the exact staged DMGs and Windows tester EXE, their bundled daemon
+receipts and the successful full public SHA-512 runtime verification. Review
+notes for both channels. Windows notes replace the tester release body,
+including its unsigned warning, install instructions and historical links.
+
+**Current blocker.** The authenticated native driver and disposable-account
+provisioning are outstanding. The ordinary Desktop and Windows staging jobs
+exercise signed-out launch. The Windows Prerelease fixture also verifies
+checksum rejection, real NSIS installation and an in-place upgrade with
+disposable files retained. The fixture does not produce release evidence.
+Catalog activation requires successful authenticated readiness on all three
+hosted targets on the exact candidate and current catalog predecessor.
 
 Create a plan JSON file using these fields.
 
@@ -109,40 +113,118 @@ Create a plan JSON file using these fields.
 | `signingRun` | Successful Desktop hosted signing run ID |
 | `windowsRun` | Successful Desktop Windows tester staging run ID using that signing run |
 | `archiveVerificationRun` | Successful **Verify daemon archives** run ID from the hosted runtime publication handoff |
+| `nativeReadinessRun` | Successful authenticated readiness run on the exact candidate and reviewed predecessor |
 | `keysSha256` | Reviewed sorted public key map SHA-256 used for hosted signing |
 | `previousSha256` | SHA-256 of the exact currently served internal catalog bytes, including any trailing newline |
 | `compatibility` | Reviewed daemon `clientProtocols`, `serverProtocols` and `features` arrays for this release |
-| `nativeAcceptance` | Object with `macDigest` and `windowsDigest` from GitHub's artifact ZIP metadata (`sha256:…`) and an `evidence` link to the exact native acceptance record in the source repository or Lucidity task |
+| `installerDigests` | Object with `mac` and `windows` SHA-256 digests from GitHub’s installer artifact ZIP metadata, including the `sha256:` prefix |
 | `macNotes`, `windowsNotes` | Reviewed public Markdown release bodies |
 
-The preflight links the native acceptance record for the owner's review. It
-checks the staging receipts and compares their ZIPs against the reviewed
-digests. The owner verifies paired setup and upgrade evidence before approving
-`desktop-catalog`. The public runtime verification is tied to the full runtime
-declaration digest, verifier source and successful job attempt.
+### Activate the catalog
 
-Dispatch once for the exact promoted candidate, after approval to release.
+The catalog preflight binds the staged receipts and full public runtime
+verification to the exact promoted candidate. Review that evidence before
+approving `desktop-catalog`. It also binds the immutable authenticated readiness
+receipts and checks them again after approval. The catalog job appends the exact release IDs,
+preserving existing clients, daemon declarations, URLs and rollout policy.
+A paused catalog blocks activation. Retirement, pause and rollback changes
+require separate approval and the existing catalog procedure.
 
 ```sh
 jq -n --arg commit "$MAIN_SHA" --arg release "$(jq -c . "$REVIEWED_PLAN")" \
-  '{commit: $commit, release: $release}' |
+  '{phase: "catalog", commit: $commit, release: $release}' |
   gh workflow run desktop-hosted-distribution.yml --repo opencore-x/lucidity --ref main --json
 ```
 
-The catalog job appends the exact release IDs, keeping every previous client,
-daemon, URL, withdrawal, and rollout policy. A paused catalog blocks this
-path. Retiring clients or changing pause or rollback state requires separate
-approval and the existing catalog procedure. After activation, both API hosts
-must serve the exact same authenticated envelope. Approve
-`desktop-publication` only after that check succeeds. The publisher verifies
-GitHub's installer asset sizes and digests, marks the complete Mac draft
-Latest, and switches the fixed Windows tester feed last. It waits for
+Both API hosts must serve the same authenticated catalog. Keep the successful
+catalog run ID and its immutable `desktop-catalog-<run>-1` receipt. It binds
+the live envelope SHA-256, exact source, reviewed plan and staged ZIPs.
+
+### Run hosted native acceptance
+
+Dispatch [Desktop native acceptance](desktop-native-acceptance.md) on the same
+current `main`. Use the original attempt for readiness and acceptance. Start
+a fresh dispatch after any failed observation or cleanup. Before catalog activation,
+the gate expects `Native readiness (macos-arm64)`, `Native readiness
+(macos-x64)` and `Native readiness (windows-x64)`. Each job uses the real
+Desktop sign-in and browser pairing actions against a supported published
+baseline. It verifies the expected account, the paired daemon and test
+cleanup before uploading `desktop-native-readiness-<run>-<attempt>-<target>`.
+Its only file is `acceptance.json` with schema 1, `source`, the predecessor
+`catalogSha256`, `run`, `attempt`, `job`, `target`, `platform`, `arch`, and
+true `checks.browserSignIn`, `checks.pairedSupportedDaemon` and
+`checks.cleanup`. A workflow file alone cannot unlock catalog activation.
+
+After the approved catalog job finishes, the gate expects three successful jobs named
+`Native acceptance (macos-arm64)`, `Native acceptance (macos-x64)`, and
+`Native acceptance (windows-x64)` on standard GitHub-hosted runners. Apple
+Silicon uses `macos-26`, Intel uses `macos-26-intel`, and Windows uses
+`windows-latest`. Mac signing still uses the existing Apple Silicon runner.
+The Mac jobs verify both observations from the same attempt before assembling
+each target receipt. Windows remains blocked on authenticated service startup
+and per-user cleanup. Both release gates require Windows to pass.
+
+An authorized operator must provision isolated test accounts with no real data
+and an approved path to supply short-lived, account-bound Clerk sign-in tickets
+to protected native jobs. Keep the production Clerk administration key and
+browser session state out of the runner inputs, logs and artifacts. Verify
+the expected account identity before approving the real browser pairing.
+Use a private browser handoff from the app's Sign in action to
+`/connect-computer`, then use the app's computer setup action and approve its
+pairing through the same browser session. Keep pairing links and tickets out
+of logs. Rendered signed-in state, connected daemon identity and retained data
+must be observed from the installed app and agent. The browser orchestration
+and private ticket delivery for this flow still need a real hosted proof.
+Use separate fresh and upgrade profiles and disposable agents. Pin the
+supported prior installer for each target. Revoke the test sessions, detach
+the disposable computers and clean up fixture data after the test.
+
+The producer must verify the active signed catalog on both hosts before and
+after the test, install the exact staged DMG or EXE, verify fresh paired setup,
+then verify an in-place upgrade from the supported prior version with the
+profile and daemon data retained. Upload one immutable
+`desktop-native-acceptance-<run>-<attempt>-<target>` ZIP per job with only
+`acceptance.json`. The receipt records:
+
+- `schema: 1`, `source` (commit, tree, parents, Desktop version and daemon
+  version), `catalogRun`, `catalogSha256`, `run`, `attempt` and `job`.
+- `target`, the actual Node `platform` and `arch`, `installer` (its receipt
+  `path` and `sha512`), `installerZipDigest`, `releaseId` and
+  `installedDaemonSeal`.
+- `checks` with `freshPairedSetup`, `inPlaceUpgrade`, `profileRetained` and
+  `daemonDataRetained` all true from observations of the installed candidate.
+
+The native producer and publication preflight use the same plan and activation
+receipt verifier. It checks the original catalog job's owner approval and
+requires the catalog artifact to have been created during that job. The named
+native workflow, hosted job, timing, source, run attempt, immutable ZIP,
+candidate inventory and exact current catalog are all checked. A signed-out
+smoke, manual link or an older candidate's evidence cannot qualify.
+
+### Approve installer publication
+
+Dispatch again with the same reviewed plan and the two successful run IDs.
+The publication preflight verifies the catalog receipt, the catalog owner's
+approval history and the three native proofs before the publication approval
+appears. Approve `desktop-publication` only after reviewing those results.
+
+```sh
+jq -n --arg commit "$MAIN_SHA" --arg release "$(jq -c . "$REVIEWED_PLAN")" \
+  --arg catalog_run_id "$CATALOG_RUN_ID" --arg native_acceptance_run_id "$NATIVE_ACCEPTANCE_RUN_ID" \
+  '{phase: "publish", commit: $commit, release: $release, catalog_run_id: $catalog_run_id, native_acceptance_run_id: $native_acceptance_run_id}' |
+  gh workflow run desktop-hosted-distribution.yml --repo opencore-x/lucidity --ref main --json
+```
+
+After approval the publisher rechecks the same evidence and active catalog.
+It verifies GitHub asset sizes and digests, marks the complete Mac draft
+Latest and switches the fixed Windows tester feed last. It then waits for
 `lucidity.build` to link to the expected two DMGs and tester EXE.
 
 If a job stops after a possible mutation, read back both catalogs, the Mac
-release and the Windows feed first. A new dispatch requires new approval and
+release and the Windows feed first. A new catalog dispatch requires new approval and
 the SHA-256 of the catalog then live. An enrolled exact candidate with a fresh
-catalog reuses that sequence. Never reinstall an old catalog envelope during
+catalog reuses that sequence. A publication retry requires a new publication
+approval and the same successful proofs against the still-active catalog. Never reinstall an old catalog envelope during
 recovery. Use a new signed sequence for an approved pause or withdrawal.
 The Windows publisher tries to restore a verified previous feed if the switch
 leaves the feed missing. The workflow retains that backup as a seven-day

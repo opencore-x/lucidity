@@ -210,7 +210,8 @@ async function run(args) {
   const pinned = process.env.DESKTOP_EXPECTED_CATALOG_SHA256;
   if (apply) {
     requireDistributionRun({ commit }, process.env);
-    assert.equal(process.env.GITHUB_JOB, 'publish', 'Use the protected hosted distribution publication job');
+    assert(process.env.GITHUB_JOB === 'publish' && process.env.RELEASE_PHASE === 'publish',
+      'Use the protected hosted distribution publication job');
     assert.match(pinned ?? '', /^[a-f0-9]{64}$/, 'Pin the activated internal catalog SHA-256');
   }
   assert(notesFile.endsWith('.md'), 'Supply reviewed public release notes in Markdown');

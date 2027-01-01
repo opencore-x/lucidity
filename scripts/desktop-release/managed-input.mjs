@@ -39,7 +39,7 @@ function archiveIdentity(file) {
   return { bytes: bytes.length, integrity: `sha512-${hash('sha512', bytes, 'base64')}` };
 }
 
-function releaseFor(archive, source) {
+function releaseFor(archive, source, platforms = PLATFORMS) {
   const pkg = JSON.parse(execFileSync(archiveTar, ['-xOf', archive, 'package/package.json'], {
     encoding: 'utf8', maxBuffer: maxReceipt, timeout: 30_000,
   }));
@@ -51,7 +51,7 @@ function releaseFor(archive, source) {
   assert(protocol === 1 && Number.isSafeInteger(stateEpoch) && stateEpoch >= 0, 'Expected the managed update contract');
   return {
     version: source.daemon, archiveUrl: `https://registry.npmjs.org/${packageName}/-/lucidity-${source.daemon}.tgz`,
-    ...archiveIdentity(archive), platforms: [...PLATFORMS], nodeMinimum: minimum, updateProtocol: protocol, stateEpoch,
+    ...archiveIdentity(archive), platforms: [...platforms], nodeMinimum: minimum, updateProtocol: protocol, stateEpoch,
   };
 }
 
@@ -79,15 +79,20 @@ function writeStage(directory, archive, files) {
   }
 }
 
-export function stageManagedInput({ source, run, prereleaseRunId, packed, directory }) {
+export function inspectManagedPack(source, packed, platforms) {
   assert.match(source.daemon, stableVersion);
   const filename = `opencorelabs-lucidity-${source.daemon}.tgz`;
   const report = json(join(packed, 'pack-report.json'));
   assert.deepEqual(report.source, { commit: source.commit, tree: source.tree, dirty: false }, 'Pack report is from different source');
   assert(report.name === packageName && report.version === source.daemon && report.filename === filename, 'Unexpected managed pack report');
   const archive = join(packed, filename);
-  const release = releaseFor(archive, source);
+  const release = releaseFor(archive, source, platforms);
   assert(report.size === release.bytes && report.integrity === release.integrity, 'Archive differs from its pack report');
+  return { archive, release };
+}
+
+export function stageManagedInput({ source, run, prereleaseRunId, packed, directory }) {
+  const { archive, release } = inspectManagedPack(source, packed);
   const receipt = receiptFor(source, run, prereleaseRunId, release);
   writeStage(directory, archive, { [receiptName]: receipt });
   return receipt;
@@ -102,11 +107,12 @@ export function verifyInputRun(run, runId, source, workflow = managedWorkflow) {
   return { runId, attempt: positiveId(run.run_attempt), repositoryId: positiveId(run.repository.id) };
 }
 
-export function verifyInputArtifact(artifact, artifactId, run, source, name = managedArtifactName(run.runId, run.attempt), maxBytes = maxZip) {
+export function verifyInputArtifact(artifact, artifactId, run, source, name = managedArtifactName(run.runId, run.attempt),
+  maxBytes = maxZip, headBranch = 'main') {
   const owner = artifact.workflow_run;
   assert(artifact.id === artifactId && artifact.name === name &&
     artifact.expired === false && owner?.id === run.runId && owner?.head_sha === source.commit &&
-    owner?.head_branch === 'main' && owner?.repository_id === run.repositoryId && owner?.head_repository_id === run.repositoryId,
+    owner?.head_branch === headBranch && owner?.repository_id === run.repositoryId && owner?.head_repository_id === run.repositoryId,
   'Artifact belongs to another workflow run, attempt or source');
   assert.match(artifact.digest ?? '', /^sha256:[a-f0-9]{64}$/, 'Missing immutable artifact digest');
   assert(Number.isSafeInteger(artifact.size_in_bytes) && artifact.size_in_bytes > 0 && artifact.size_in_bytes <= maxBytes, 'Invalid artifact ZIP size');

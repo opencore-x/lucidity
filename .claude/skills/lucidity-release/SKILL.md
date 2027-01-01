@@ -41,47 +41,24 @@ that release. Mobile EAS builds only run when asked for in that message.
    No local `npm login` is needed. The run goes green a few minutes before
    `npm view` shows the version, so poll before calling it failed. See [npm release](../../../docs/npm-release.md)
    and [automation handoff](../../../docs/release-automation-handoff.md).
-5. **Desktop installers.** The order is daemon archive, payload, installers,
-   upload the archives, catalog, then publish. Details in [desktop distribution](../../../docs/desktop-distribution.md)
-   and [daemon updates](../../../docs/daemon-updates.md#assemble-the-desktop-setup-payload).
-   - Use the hosted workflows on the approved `main` commit in this order.
-     Run **Desktop managed daemon input**, then **Desktop runtime inputs**,
-     then **Desktop hosted signing** with approval in the `desktop-release`
-     environment. Use the
-     [hosted signing guide](../../../docs/desktop-distribution.md#hosted-mac-signing)
-     for workflow inputs, credentials and output receipts. Follow the
-     [fresh Mac setup checks](../../../docs/desktop-distribution.md#test-a-fresh-mac-setup-before-publishing)
-     for each architecture before packing and again on the packaged app.
-     The managed archive is
-     not the npm tarball and is never published to npm; the catalog's runtime archives
-     are what clients download.
-   - For the unsigned Windows installer, follow the separate
-     [Windows tester runbook](../../../docs/desktop-distribution.md#opt-in-unsigned-windows-tester-channel).
-     Check that every installer release ID ends in `-setup-<digest>`. The payload's
-     `apiUrl` must equal the desktop default (`https://api.lucidity.build` from
-     0.5.2) or the app rejects it. Keep the bootstrap `feedUrl` on `api.lucidity.my`;
-     new archive URLs are on `downloads.lucidity.build`, the payload and catalog must
-     carry the same ones, and older catalog entries keep theirs. Mac installers are signed and notarized; Windows is the unsigned tester.
-   - Upload the runtime archives with `scripts/daemon-archives/publish.mjs DIR --publish`,
-     then run the `verify-daemon-archives.yml` command it prints and wait for green.
-     Don't download the full files to the Mac. Never activate a catalog before that run passes.
-   - Run `scripts/daemon-archives/retire.mjs CANDIDATE.json` on the next catalog
-     sequence. Retiring a Desktop build blocks its new work until it is updated, so
-     name the listed builds to Ankit before `--write`. Then sign with
-     `scripts/sign-update-catalog.mjs` (previous catalog, keys, artifact map), keeping
-     existing entries and adding the daemon and every new release ID, and replace
-     `catalogs/internal.json` last.
-   - Once it is live, run `scripts/daemon-archives/cleanup.mjs PUBLIC_KEYS`, check the
-     list, then add `--delete`. It keeps the newest four agent versions. Stop if the
-     bucket is over 8 GB. See [direct downloads](../../../infra/daemon-updates/README.md#runtime-archives-on-r2).
-   - Only then publish in `opencore-x/lucidity`. Create the GitHub release as a draft, upload the big files one
-     at a time (a 500 MB asset can time out with a 408, retry it alone), verify size and
-     digest, publish as Latest. Windows: versioned installer first, then replace
-     `tester-win32-x64.yml` last, release stays a prerelease. The website and
-     auto-update both follow those, so publishing earlier hands out installers whose
-     setup the catalog rejects. The first source-repository release needs a
-     manual in-place install for clients on the historical feed. Keep unrelated
-     GitHub releases from taking the Mac Desktop Latest feed.
+5. **Desktop installers.** Run hosted managed input, runtime inputs, and
+   Desktop signing with owner approval in `desktop-release`. Stage the exact
+   Windows tester and confirm all installers bundle the daemon. Preserve their
+   ZIP digests and receipts. Follow the [Desktop installer runbook](../../../docs/desktop-distribution.md).
+   - Publish immutable runtime archives with the protected hosted workflow.
+     Wait for the separate full public SHA-512 verification of the exact runtime
+     declaration. Preserve existing catalog entries and archive URLs.
+   - Verify a usable hosted native acceptance path is ready. Use the
+     [hosted distribution runbook](../../../docs/desktop-hosted-distribution.md)
+     to activate the catalog with separate `desktop-catalog` owner approval.
+     Read back the exact authenticated envelope on both API hosts.
+   - Run fresh paired setup and in-place upgrade with profile and daemon data
+     retention on the exact staged installers on hosted Apple Silicon, Intel
+     and Windows. Keep the immutable native receipts linked to the exact
+     candidate and active catalog. Signed-out staging leaves these tests pending.
+   - Use the separate publication phase and obtain owner approval in
+     `desktop-publication` after its evidence check. Keep the Mac draft and
+     Windows feed-last protections. Verify the live download links.
 6. **Mobile** uses the guarded scripts in the development workflow, never raw EAS.
 
 ## Done means checked

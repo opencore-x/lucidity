@@ -1,0 +1,162 @@
+name: Desktop native acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Current approved main commit (full SHA)
+        required: true
+        type: string
+      phase:
+        description: Pre-activation readiness or post-activation observations
+        required: true
+        type: choice
+        options: [readiness, acceptance]
+      prerelease_run:
+        description: Exact Desktop Prerelease approval run ID
+        required: true
+        type: string
+      catalog_sha256:
+        description: Reviewed predecessor (readiness) or active catalog envelope SHA-256
+        required: true
+        type: string
+      keys_sha256:
+        description: Reviewed sorted catalog key map SHA-256
+        required: true
+        type: string
+      windows_baseline_run:
+        description: Original official Windows baseline staging run ID (readiness only)
+        type: string
+      catalog_run:
+        description: Original catalog activation run ID (acceptance only)
+        type: string
+      release:
+        description: Exact catalog activation release plan JSON (acceptance only)
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: desktop-native-acceptance
+  cancel-in-progress: false
+
+jobs:
+  native:
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && github.run_attempt == '1' && (inputs.phase == 'readiness' || inputs.phase == 'acceptance')
+    name: ${{ matrix.scenario == 'readiness' && format('Native readiness ({0})', matrix.target) || format('Native observation ({0}, {1})', matrix.target, matrix.scenario) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [macos-arm64, macos-x64, windows-x64]
+        scenario: ${{ fromJSON(inputs.phase == 'readiness' && '["readiness"]' || '["fresh","upgrade"]') }}
+    runs-on: ${{ matrix.target == 'macos-arm64' && 'macos-26' || matrix.target == 'macos-x64' && 'macos-26-intel' || 'windows-latest' }}
+    environment: desktop-native-${{ matrix.scenario }}-${{ matrix.target }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/desktop...
+      - run: pnpm --filter '@lucidity/daemon...' build
+      - id: observe
+        name: Observe real Desktop pairing and clean up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          PRERELEASE_RUN: ${{ inputs.prerelease_run }}
+          CATALOG_SHA256: ${{ inputs.catalog_sha256 }}
+          KEYS_SHA256: ${{ inputs.keys_sha256 }}
+          WINDOWS_BASELINE_RUN: ${{ matrix.target == 'windows-x64' && inputs.windows_baseline_run || '' }}
+          CATALOG_RUN: ${{ inputs.catalog_run }}
+          RELEASE_PLAN: ${{ inputs.release }}
+          NATIVE_TARGET: ${{ matrix.target }}
+          NATIVE_SCENARIO: ${{ matrix.scenario }}
+          DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+          DESKTOP_RELEASE_OWNER: ${{ vars.DESKTOP_RELEASE_OWNER }}
+          EXPECTED_CLERK_USER: ${{ vars.DESKTOP_NATIVE_CLERK_USER }}
+          EXPECTED_ACCOUNT: ${{ vars.DESKTOP_NATIVE_ACCOUNT }}
+          CLERK_TICKET: ${{ secrets.DESKTOP_NATIVE_TICKET }}
+        working-directory: apps/desktop
+        run: node --import tsx ../../scripts/desktop-release/native-acceptance-driver.mjs
+      - name: Upload the completed target readiness receipt
+        if: matrix.scenario == 'readiness'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: desktop-native-readiness-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+          path: ${{ steps.observe.outputs.receipt }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload the completed native observation
+        if: matrix.scenario != 'readiness'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: desktop-native-observation-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}-${{ matrix.scenario }}
+          path: ${{ steps.observe.outputs.receipt }}
+          if-no-files-found: error
+          retention-days: 7
+
+  acceptance:
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit && github.run_attempt == '1' && inputs.phase == 'acceptance'
+    name: Native acceptance (${{ matrix.target }})
+    needs: native
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [macos-arm64, macos-x64, windows-x64]
+    runs-on: ${{ matrix.target == 'macos-arm64' && 'macos-26' || matrix.target == 'macos-x64' && 'macos-26-intel' || 'windows-latest' }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lucidity/desktop...
+      - run: pnpm --filter '@lucidity/daemon...' build
+      - id: assemble
+        name: Verify and assemble the target's native acceptance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          PRERELEASE_RUN: ${{ inputs.prerelease_run }}
+          CATALOG_SHA256: ${{ inputs.catalog_sha256 }}
+          KEYS_SHA256: ${{ inputs.keys_sha256 }}
+          CATALOG_RUN: ${{ inputs.catalog_run }}
+          RELEASE_PLAN: ${{ inputs.release }}
+          NATIVE_TARGET: ${{ matrix.target }}
+          NATIVE_SCENARIO: aggregate
+          DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+          DESKTOP_RELEASE_OWNER: ${{ vars.DESKTOP_RELEASE_OWNER }}
+        working-directory: apps/desktop
+        run: node --import tsx ../../scripts/desktop-release/native-acceptance-driver.mjs
+      - name: Upload the verified target acceptance receipt
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: desktop-native-acceptance-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
+          path: ${{ steps.assemble.outputs.receipt }}
+          if-no-files-found: error
+          retention-days: 7

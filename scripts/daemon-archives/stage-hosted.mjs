@@ -7,6 +7,7 @@ import { positiveId, verifyDesktopApproval, verifyInputArtifact, verifyInputRun 
 import { openArtifact } from '../desktop-release/runtime-artifacts.mjs';
 import { api } from '../prerelease/verify.mjs';
 import { archiveKey, archiveUrl, PLATFORMS } from './plan.mjs';
+import { stageWindowsBaselineArchives } from './stage-windows-baseline.mjs';
 import { archivesDigest } from './verify.mjs';
 
 const signingWorkflow = '.github/workflows/desktop-hosted-signing.yml';
@@ -66,13 +67,25 @@ export async function stageHostedArchives({ main, signingRunId, artifactId, prer
   }
 }
 
+export function stagePublicationArchives(input, services) {
+  if (input.mode === 'windows-baseline') {
+    assert(!input.signingRunId, 'Supply a baseline stage instead of a signing run');
+    return stageWindowsBaselineArchives(input, services);
+  }
+  assert(input.mode === 'desktop', 'Unknown runtime publication mode');
+  assert(!input.baselineRunId && !input.evidenceArtifactId, 'Baseline inputs require Windows baseline mode');
+  return stageHostedArchives(input, services);
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const { MAIN_SHA, SIGNING_RUN_ID, RUNTIME_ARTIFACT_ID, PRERELEASE_RUN_ID, RUNNER_TEMP, GITHUB_OUTPUT } = process.env;
+    const { MAIN_SHA, PUBLICATION_MODE, SIGNING_RUN_ID, BASELINE_RUN_ID, BASELINE_EVIDENCE_ARTIFACT_ID,
+      RUNTIME_ARTIFACT_ID, PRERELEASE_RUN_ID, RUNNER_TEMP, GITHUB_OUTPUT } = process.env;
     assert(isAbsolute(RUNNER_TEMP ?? '') && isAbsolute(GITHUB_OUTPUT ?? ''), 'Expected GitHub Actions runner paths');
     const parent = await mkdtemp(join(RUNNER_TEMP, 'desktop-runtime-publication-'));
     const directory = join(parent, 'release');
-    const metadata = await stageHostedArchives({ main: MAIN_SHA ?? '', signingRunId: SIGNING_RUN_ID,
+    const metadata = await stagePublicationArchives({ main: MAIN_SHA ?? '', mode: PUBLICATION_MODE ?? 'desktop',
+      signingRunId: SIGNING_RUN_ID, baselineRunId: BASELINE_RUN_ID, evidenceArtifactId: BASELINE_EVIDENCE_ARTIFACT_ID,
       artifactId: RUNTIME_ARTIFACT_ID, prereleaseRunId: PRERELEASE_RUN_ID, directory });
     for (const [name, value] of Object.entries({ ...metadata, directory }))
       await appendFile(GITHUB_OUTPUT, `${name}=${value}\n`);

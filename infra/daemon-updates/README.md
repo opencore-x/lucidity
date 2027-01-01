@@ -70,6 +70,52 @@ deleted. A computer with no supported build enrolled that still needs an update
 (below the catalog minimum, or on a withdrawn version) could be offered a deleted
 file and fail to download it. Installing the current Desktop build fixes that.
 
+### Windows Tester baseline archives
+
+The Windows Tester 0.7.1 baseline uses a Windows-only daemon 0.19.1 declaration.
+After official **Desktop Windows baseline staging** and its independent install
+verification both pass on approved `main`, the protected publisher accepts
+`publication_mode=windows-baseline`. Supply that exact main SHA and Desktop
+Prerelease run, the baseline workflow run ID, the baseline ZIP artifact ID and
+its installed evidence artifact ID. Use the original first attempt.
+
+Staging checks both artifact ZIP digests, the exact installed receipt, and the
+source tarball and Windows runtime SHA-512. The publisher receives only the
+Windows runtime file and the unchanged release declaration. Wait for
+**Verify daemon archives** to pass for the single Windows runtime and its
+declaration digest before requesting signed predecessor catalog approval.
+The rehearsal artifacts are for testing. Normal Desktop publication uses the
+existing signing inputs and requires the complete Desktop runtime matrix.
+
+### Windows Tester baseline predecessor
+
+After the exact public runtime passes full SHA-512 verification, the
+**Desktop Windows baseline catalog** workflow can append support for that
+Tester before authenticated readiness. It shares the `desktop-catalog`
+protected environment and catalog origin with normal Desktop distribution.
+An uncredentialed preflight shows the proposed append and public verifier run
+before the approval prompt. The protected job repeats the checks and compares
+the result with the preflight proof. The release owner approves the workflow
+separately on the exact approved
+`main` commit. Its `baseline` JSON takes `prereleaseRun`, `baselineRun`,
+`baselineArtifact`, `baselineEvidence`, `archiveVerificationRun`,
+`keysSha256` and `previousSha256`. Use the official baseline ZIP and
+independent install receipt from attempt 1, plus attempt 1 of the public
+verification run for the same runtime. Review `previousSha256` against the
+identical signed envelope on both public hosts and `keysSha256` against the
+bootstrap key map used by the staged installer.
+
+The only new entries are the staged Windows Tester 0.7.1 release ID and its
+Windows-only daemon 0.19.1. The daemon inherits the published 0.19.0
+compatibility declaration. Existing catalog policy, releases and
+recommendations are preserved. The signed activation digest is the
+predecessor for baseline readiness. Normal Desktop 0.8.0 activation and
+installer publication keep their own workflows and approvals.
+
+Existing Windows clients keep their 0.19.0 recommendation. An older Windows
+daemon that has recorded a failure for 0.19.0 can select 0.19.1 as a fallback
+under the existing selector. Review that behavior before catalog approval.
+
 ## API server hosting
 
 Install `downloads.caddy` as `/etc/caddy/lucidity-downloads.caddy` before using

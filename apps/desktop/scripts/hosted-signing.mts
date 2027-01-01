@@ -9,6 +9,7 @@ import { fetchManagedInput, positiveId, verifyDesktopApproval, verifyInputRun } 
 import { fetchVerifiedRuntime, fileDigest, findArtifacts, maxArtifactBytes, openArtifact,
   type preflightRuntimeInputs } from '../../../scripts/desktop-release/runtime-artifacts.mjs';
 import { requireHostedWindowsTester, verifyCompletedSigning, verifyTesterRelease } from '../../../scripts/desktop-release/windows-tester.mjs';
+import { installWindows } from '../../../scripts/desktop-release/install-windows.mjs';
 import { api } from '../../../scripts/prerelease/verify.mjs';
 import { assembleDaemonRelease } from '../../daemon/dist/updates/assembleRelease.js';
 import { finalizeDaemonSetup } from './finalize-daemon-payload.js';
@@ -215,12 +216,14 @@ async function stageWindowsTester(plan: RuntimePlan, trust: Trust, work: string)
   const evidence = join(packaging.output, 'evidence');
   await mkdir(evidence);
   const installed = join(work, 'installed-tester');
-  const installer = join(packaging.output, 'assets', `Lucidity-Build-${plan.source.version}-windows-x64.exe`);
+  const directory = join(packaging.output, 'assets');
+  const manifest = await read(join(directory, `tester-${plan.source.version}.json`));
+  const installer = manifest.assets.find((asset: { name: string }) => asset.name === `Lucidity-Build-${plan.source.version}-windows-x64.exe`);
+  assert(installer, 'The Windows tester manifest lacks its installer');
+  const binary = await installWindows({ directory, installer, destination: installed, executable: `${windowsTesterProduct}.exe` });
   const env = { ...process.env };
   delete env.GH_TOKEN;
   delete env.GITHUB_TOKEN;
-  execFileSync(installer, ['/S', `/D=${installed}`], { timeout: 120_000, stdio: 'inherit', env });
-  const binary = join(installed, `${windowsTesterProduct}.exe`);
   const installedSetup = new DesktopDaemonSetup({ payload: join(installed, 'resources', 'daemon-setup'), target: windowsTarget,
     apiUrl: 'https://api.lucidity.build', retained: '', managed: '', view: () => ({ auth: 'signed-out', connected: false, presence: null }) });
   const installedPayload = await installedSetup.verifyPayload('archive');
