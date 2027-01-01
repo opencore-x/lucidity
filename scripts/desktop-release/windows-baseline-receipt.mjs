@@ -11,7 +11,8 @@ export const baselineInstaller = `Lucidity-Build-${windowsBaseline.version}-wind
 export const sourceArchive = `lucidity-${windowsBaseline.daemonVersion}-source.tgz`;
 export const runtimeArchive = `lucidity-${windowsBaseline.daemonVersion}-${target}.tgz`;
 export const baselineEntries = ['build.json', baselineInstaller, sourceArchive, runtimeArchive];
-export const baselineArtifactName = runId => `desktop-windows-baseline-${runId}-1`;
+export const baselineArtifactName = (runId, rehearsal) =>
+  `desktop-windows-baseline${rehearsal ? '-rehearsal' : ''}-${runId}-1`;
 export const maxBaselineZip = 2562 * 1024 ** 2;
 const buildName = 'Build pinned Windows baseline';
 const verifyName = 'Verify installed Windows baseline';
@@ -19,20 +20,22 @@ const sha256 = /^[a-f0-9]{64}$/;
 const sha512 = /^[A-Za-z0-9+/]{86}==$/;
 const bounded = (size, max) => Number.isSafeInteger(size) && size > 0 && size <= max;
 
-export function baselineJobs(get, runId, source, complete = false) {
+export function baselineJobs(get, runId, source, { complete = false, rehearsal } = {}) {
   const run = get(`actions/runs/${runId}`);
+  const head = rehearsal?.head ?? source.commit;
+  const branch = rehearsal?.branch ?? 'main';
   assert(run.id === runId && run.run_attempt === 1 && run.path === baselineWorkflow &&
-    run.event === 'workflow_dispatch' && run.head_branch === 'main' && run.head_sha === source.commit &&
+    run.event === (rehearsal ? 'pull_request' : 'workflow_dispatch') && run.head_branch === branch && run.head_sha === head &&
     run.repository?.full_name === repository && run.head_repository?.full_name === repository &&
     run.repository.id === run.head_repository.id && (complete
       ? run.status === 'completed' && run.conclusion === 'success' : run.status === 'in_progress'),
-  'Require the original official baseline run on the approved main commit');
+  'Require the original official baseline run for the checked source');
   const { jobs } = get(`actions/runs/${runId}/attempts/1/jobs?per_page=100`);
   function job(name) {
     const matches = jobs.filter(item => item.name === name);
     assert.equal(matches.length, 1, `Expected one job named ${name}`);
     const [value] = matches;
-    assert(value.run_attempt === 1 && value.head_sha === source.commit &&
+    assert(value.run_attempt === 1 && value.head_sha === head &&
       value.labels?.length === 1 && value.labels[0] === 'windows-latest', 'Unexpected baseline runner or source');
     return value;
   }

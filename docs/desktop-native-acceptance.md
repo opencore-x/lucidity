@@ -79,7 +79,10 @@ archive, Windows runtime archive and build record. The separate
 with the ZIP ID and digest, EXE byte count and digests, exact daemon declaration,
 and the observed manifest and archive SHA-256 from the installed setup. The
 verification job checks the installed product version and signed-out launch.
-The PR rehearsal uses an ephemeral public key and uploads no staging receipts.
+The PR rehearsal uses an ephemeral public key and separately named
+`desktop-windows-baseline-rehearsal-*` artifacts. Its independent verifier
+installs the exact rehearsal ZIP and reports the same installed checks. These
+artifacts are ineligible for release or authenticated readiness.
 The fixed runtime needs separate immutable archive publication and signed
 predecessor catalog approval.
 Pin the resulting Windows installer in the readiness and upgrade jobs after

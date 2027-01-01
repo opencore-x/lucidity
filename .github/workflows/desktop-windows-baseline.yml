@@ -18,6 +18,7 @@ on:
       - 'apps/desktop/scripts/hosted-windows-baseline.mts'
       - 'scripts/desktop-release/windows-baseline-*.mjs'
       - 'scripts/desktop-release/windows-baseline.test.mjs'
+      - 'scripts/desktop-release/install-windows.mjs'
 
 permissions:
   contents: read
@@ -29,6 +30,7 @@ concurrency:
 
 env:
   HISTORICAL_SHA: 4eca2e1634280c301a7db74407aba82b6f3c95ae
+  BASELINE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
 
 jobs:
   build:
@@ -58,8 +60,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 22
-      - name: Bind the original run to the exact Prerelease approval
-        if: github.event_name == 'workflow_dispatch'
+      - name: Bind the original run and check main approval
         working-directory: tooling
         shell: bash
         env:
@@ -70,11 +71,8 @@ jobs:
         if: github.event_name == 'pull_request'
         working-directory: tooling
         shell: bash
-        env:
-          BASELINE_REHEARSAL_RELEASE: bfd5a427ea460c868cde98756dac227ac71cadde
         run: |
-          git fetch --no-tags --depth=1 origin "$BASELINE_REHEARSAL_RELEASE"
-          node scripts/desktop-release/windows-baseline-host.mjs > "$RUNNER_TEMP/baseline-workflow.json"
+          git fetch --no-tags --depth=1 origin bfd5a427ea460c868cde98756dac227ac71cadde
           node --test scripts/desktop-release/windows-baseline.test.mjs
       - name: Verify historical source and Windows install identity
         working-directory: tooling
@@ -101,7 +99,7 @@ jobs:
         env:
           DESKTOP_CATALOG_PUBLIC_KEYS: ${{ github.event_name == 'workflow_dispatch' && vars.DESKTOP_CATALOG_PUBLIC_KEYS || '' }}
           DESKTOP_CATALOG_KEYS_SHA256: ${{ inputs.catalog_keys_sha256 }}
-        run: node --import tsx scripts/hosted-windows-baseline.mts prepare "$RUNNER_TEMP/desktop-baseline" "$GITHUB_WORKSPACE/historical" "$RUNNER_TEMP/baseline-workflow.json"
+        run: node --import tsx scripts/hosted-windows-baseline.mts prepare "$RUNNER_TEMP/desktop-baseline" "$GITHUB_WORKSPACE/historical"
       - name: Package the historical Windows Tester installer
         working-directory: historical/apps/desktop
         shell: bash
@@ -123,23 +121,22 @@ jobs:
           node scripts/desktop-release/windows-baseline-host.mjs > "$RUNNER_TEMP/baseline-workflow-recheck.json"
           cmp "$RUNNER_TEMP/baseline-workflow.json" "$RUNNER_TEMP/baseline-workflow-recheck.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: github.event_name == 'workflow_dispatch'
         id: upload
         with:
-          name: desktop-windows-baseline-${{ github.run_id }}-1
+          name: desktop-windows-baseline${{ github.event_name == 'pull_request' && '-rehearsal' || '' }}-${{ github.run_id }}-1
           path: |
             ${{ runner.temp }}/desktop-baseline/assets/build.json
             ${{ runner.temp }}/desktop-baseline/assets/Lucidity-Build-0.7.1-windows-x64.exe
             ${{ runner.temp }}/desktop-baseline/assets/lucidity-0.19.1-source.tgz
             ${{ runner.temp }}/desktop-baseline/assets/lucidity-0.19.1-win32-x64.tgz
           compression-level: 0
-          retention-days: 14
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
           if-no-files-found: error
 
   verify:
     name: Verify installed Windows baseline
     needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    if: github.run_attempt == '1'
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -166,7 +163,7 @@ jobs:
         run: node --import tsx scripts/hosted-windows-baseline.mts verify "$RUNNER_TEMP/desktop-baseline-verification"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: desktop-windows-baseline-evidence-${{ github.run_id }}-1
+          name: desktop-windows-baseline${{ github.event_name == 'pull_request' && '-rehearsal' || '' }}-evidence-${{ github.run_id }}-1
           path: ${{ runner.temp }}/desktop-baseline-verification/receipt.json
-          retention-days: 14
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
           if-no-files-found: error

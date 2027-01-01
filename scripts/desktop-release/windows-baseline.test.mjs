@@ -5,8 +5,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { repository } from '../prerelease/verify.mjs';
-import { baselineHost } from './windows-baseline-host.mjs';
-import { baselineInstaller, baselineReleaseId, baselineWorkflow, verifyBaselineBuild, verifyBaselineInstaller,
+import { baselineHost, baselineInstallerEnv } from './windows-baseline-host.mjs';
+import { baselineArtifactName, baselineInstaller, baselineReleaseId, baselineWorkflow, verifyBaselineBuild, verifyBaselineInstaller,
   verifyBaselineReceipt } from './windows-baseline-receipt.mjs';
 import { verifyHistoricalCheckout, windowsBaseline } from './windows-baseline-source.mjs';
 
@@ -27,6 +27,14 @@ const build = { schema: 1, workflow, baseline: windowsBaseline, releaseId: basel
   release, seal, installer, catalogKeysSha256: hash('e') };
 const artifact = { id: 47, name: 'desktop-windows-baseline-21-1', digest: `sha256:${hash('f')}`, size: 100 };
 const installed = { version: '0.7.1', seal, release, signedOut: true };
+
+test('Windows fixture installation gets OS directories without inheriting tokens or module paths', () => {
+  const env = baselineInstallerEnv({ SystemRoot: 'C:\\Windows', WINDIR: 'C:\\Windows', ProgramData: 'C:\\ProgramData',
+    GH_TOKEN: 'fixture', GITHUB_TOKEN: 'fixture', PSModulePath: 'fixture', NODE_OPTIONS: 'fixture' });
+  assert.equal(env.WINDIR, 'C:\\Windows');
+  assert.equal(env.ProgramData, 'C:\\ProgramData');
+  for (const key of ['GH_TOKEN', 'GITHUB_TOKEN', 'PSModulePath', 'NODE_OPTIONS']) assert(!(key in env));
+});
 
 test('the historical checkout requires its pinned commit, tree and clean files', () => {
   const actual = [windowsBaseline.commit, windowsBaseline.tree, ''];
@@ -60,6 +68,25 @@ test('staging binds the exact approved main, build and verification jobs, and or
   assert.throws(() => check({}, { run_attempt: 2 }), /original official/);
   assert.throws(() => check({}, {}, { labels: ['self-hosted', 'windows-latest'] }), /runner/);
   assert.throws(() => check({ PRERELEASE_RUN_ID: '100' }), /99/);
+
+  const head = 'd'.repeat(40);
+  const branch = 'baseline-pr';
+  const rehearsal = { head, branch };
+  const rehearsalEnv = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REF: 'refs/pull/1141/merge',
+    BASELINE_PR_HEAD: head, GITHUB_HEAD_REF: branch, GITHUB_BASE_REF: 'dev' };
+  const rehearsalRun = { event: 'pull_request', head_branch: branch, head_sha: head };
+  const checkRehearsal = () => baselineHost('verify', {
+    env: { ...env, ...rehearsalEnv }, platform: 'win32', arch: 'x64', readCheckout: () => source,
+    checkMain: () => assert.fail('Rehearsal cannot use main approval'),
+    checkApproval: () => assert.fail('Rehearsal cannot use Prerelease approval'),
+    get: endpoint => endpoint.endsWith('/jobs?per_page=100')
+      ? { jobs: jobs.map(job => ({ ...job, head_sha: head })) } : { ...run, ...rehearsalRun },
+  });
+  const result = checkRehearsal();
+  assert.deepEqual(result.workflow.rehearsal, rehearsal);
+  assert(!Object.hasOwn(result.workflow, 'prereleaseRunId'));
+  assert.equal(baselineArtifactName(21, rehearsal), 'desktop-windows-baseline-rehearsal-21-1');
+  assert.throws(() => verifyBaselineBuild({ ...build, workflow: result.workflow }, workflow), /workflow source/);
 });
 
 test('baseline evidence rejects substituted source, runtime, ZIP, job and installed seal', () => {

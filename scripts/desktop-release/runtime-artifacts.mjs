@@ -25,13 +25,13 @@ const sha256 = /^[a-f0-9]{64}$/;
 const sha512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const artifactFiles = ['inputs.tgz', 'runtime-input.json'];
 
-export function findArtifacts(get, run, source, names, maxBytes) {
+export function findArtifacts(get, run, source, names, maxBytes, headBranch = 'main') {
   const { artifacts } = get(`actions/runs/${run.runId}/artifacts?per_page=100`);
   return names.map(name => {
     const matches = artifacts.filter(item => item.name === name);
     assert.equal(matches.length, 1, `Expected one immutable artifact named ${name}`);
     const [artifact] = matches;
-    verifyInputArtifact(artifact, positiveId(artifact.id), run, source, name, maxBytes);
+    verifyInputArtifact(artifact, positiveId(artifact.id), run, source, name, maxBytes, headBranch);
     return { id: artifact.id, name, digest: artifact.digest, size: artifact.size_in_bytes };
   });
 }
