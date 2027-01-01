@@ -52,9 +52,19 @@ export function assertTesterRegistration(rows, paths, version) {
   }
 }
 
-// No receipt is made here. Account detach, idle-work verification and graceful
-// shutdown belong to the caller, before this scope removes native state.
-export async function runWindowsAcceptanceScope(paths, ops, run) {
+export function windowsAcceptanceUpdater(managed, { inspect, detach }, withStoppedOwnership, launcher) {
+  return { inspect, detach, launcher, async stop() {
+    const { stopWindowsManagedSupervisor } = await import('../../apps/daemon/dist/updates/windowsManagedShutdown.js');
+    await stopWindowsManagedSupervisor(managed, {
+      inspect,
+      assertStopped: () => withStoppedOwnership(async () => {}),
+    });
+  } };
+}
+
+// The caller verifies idle work and removes the exact account pairing before
+// stopping the recorded updater. Native teardown verifies ownership again.
+export async function runWindowsAcceptanceScope(paths, ops, run, mayTeardown = () => true) {
   assert.equal((await ops.registry()).length, 0, 'The disposable login already has a Lucidity installer registration');
   await ops.assertTaskAbsent();
   await ops.assertShortcuts();
@@ -86,10 +96,14 @@ export async function runWindowsAcceptanceScope(paths, ops, run) {
       assert.equal(state.version, 'previous', 'Expected the exact observed Windows updater definition');
       updater = next;
     },
+    async stopUpdater() {
+      assert(updater, 'Expected the recorded Windows updater before shutdown');
+      await ops.assertOwnedTrees();
+      await ops.assertAppExited();
+      await updater.stop();
+    },
   };
-  try {
-    return await run(scope);
-  } finally {
+  async function teardown() {
     const rows = await ops.registry();
     const daemonExists = await ops.exists(paths.daemon);
     if (installed) {
@@ -120,6 +134,15 @@ export async function runWindowsAcceptanceScope(paths, ops, run) {
     await ops.remove(paths.root);
     await ops.assertTaskAbsent();
     assert(!await ops.exists(paths.daemon) && !await ops.exists(paths.root), 'Windows acceptance data remains after cleanup');
+  }
+  let completed = false;
+  try {
+    const result = await run(scope);
+    completed = true;
+    return result;
+  } finally {
+    if (mayTeardown()) await teardown();
+    else assert(!completed, 'Windows acceptance teardown did not have verified account and process cleanup');
   }
 }
 
@@ -314,7 +337,7 @@ export async function assertWindowsAcceptanceTree(directory, expected) {
 
 /** Use a disposable hosted login. Only a protected acceptance scenario may
  * supply approved installer inputs and perform authenticated observations. */
-export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = {}) {
+export async function withWindowsAcceptanceCleanup(run, { report = () => {}, mayTeardown } = {}) {
   const env = process.env;
   assert(process.platform === 'win32' && process.arch === 'x64' && env.GITHUB_ACTIONS === 'true' &&
     env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Windows' && env.RUNNER_ARCH === 'X64',
@@ -379,12 +402,12 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = 
         const config = readUpdateBootstrap(configPath);
         assert(same(config.directory, paths.managed) && config.release.version === daemon &&
           config.bundledRuntime?.manifestSha256 === seal &&
-          inside(path.join(paths.daemon, 'desktop-bootstrap'), config.bundledRuntime.directory),
+          same(config.bundledRuntime.directory, path.join(paths.daemon, 'desktop-bootstrap', seal)),
         'The updater does not use the observed bundled daemon');
-        const node = await retainedSupervisorNode(config);
         const { cwd } = await preparedDaemonRuntime(path.join(paths.managed, 'runtimes'), config.release);
         const supervisorEntry = path.join(cwd, 'dist', 'updateService.js');
         await assertPrivateControlPath(supervisorEntry, false, true);
+        const node = await retainedSupervisorNode(config, supervisorEntry);
         const plan = windowsUpdateServicePlan({ home, node, supervisorEntry, configPath,
           logs: path.join(paths.daemon, 'logs'), userSid: sid, systemRoot });
         const launcher = Buffer.from(plan.supportFiles[0].contents, 'utf16le').toString('base64');
@@ -394,7 +417,7 @@ export async function withWindowsAcceptanceCleanup(run, { report = () => {} } = 
         const teardown = windowsTaskTeardown({ sid, name: task, systemRoot, previous: plan.contents, withStoppedOwnership },
           (binary, script, input) => runPowerShell('updater task ownership or detach', binary, encodedPowerShell(script), input,
             { modules: ['utility'] }));
-        return { ...teardown, launcher };
+        return windowsAcceptanceUpdater(paths.managed, teardown, withStoppedOwnership, launcher);
       },
       async assertOwnedTrees() {
         report('scoped directory ownership');
@@ -413,7 +436,7 @@ if ($process.ExitCode -ne 0) { throw 'Scoped Tester uninstall failed' }
 `, { exe: paths.uninstaller, root: paths.root }, { timeout: 120_000, modules: ['management'] });
       },
       remove: root => rm(root, { recursive: true }),
-    }, run);
+    }, run, mayTeardown);
   } finally {
     // Preflight can fail before the callback. Remove only an empty scratch in
     // that case and preserve any install state that refused verified cleanup.

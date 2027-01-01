@@ -184,7 +184,7 @@ async function connect(app, browser, identity, stage, { report, registrationTime
 }
 
 export function desktopPairing(browser, identity, stage, {
-  report = () => {}, registrationTimeoutMs = 600_000, daemon = '0.19.0',
+  report = () => {}, registrationTimeoutMs = 600_000, daemon = '0.19.0', requireObservedDisconnect = false,
 } = {}) {
   let startedSignIn = false;
   let attemptedSetup = false;
@@ -194,7 +194,7 @@ export function desktopPairing(browser, identity, stage, {
       markSetup: () => { attemptedSetup = true; },
     }),
     cleanup: (app, observed) => startedSignIn
-      ? cleanupAccount(desktopRequest(app), browser, identity, attemptedSetup, observed) : undefined,
+      ? cleanupAccount(desktopRequest(app), browser, identity, attemptedSetup, observed, requireObservedDisconnect) : undefined,
   };
 }
 
@@ -220,17 +220,23 @@ export async function run(app, browser, identity, stage, options = {}) {
   }
 }
 
-async function cleanupAccount(request, browser, { user, account }, attemptedSetup, observed) {
+async function cleanupAccount(request, browser, { user, account }, attemptedSetup, observed, requireObservedDisconnect) {
   let view;
+  const strict = requireObservedDisconnect && Boolean(observed);
   try {
     if (attemptedSetup) {
       view = await request('connection');
       if (observed) assert(view.device?.id === observed.device, 'Cleanup device differs from the observed profile');
       const host = view.presence?.computer;
+      if (strict) {
+        assert(view.auth === 'signed-in' && view.account?.id === account && host,
+          'Expected the observed signed-in computer before disconnect');
+      }
       if (host) {
         const info = await request('computerSetupInfo');
-        assert(view.account?.id === account && info.verifiedLocal && !info.activeWork &&
-          info.computerId === host.id && host.pairedAt);
+        const idle = strict ? info.verifiedLocal === true && info.activeWork === false : info.verifiedLocal && !info.activeWork;
+        assert(view.account?.id === account && idle &&
+          info.computerId === host.id && host.pairedAt, 'Cleanup requires the exact idle local computer');
         if (observed) assert(host.id === observed.computer && host.pairedAt === observed.pairedAt,
           'Cleanup computer differs from the observed pairing');
         const result = await request('disconnectComputer', {
@@ -244,6 +250,11 @@ async function cleanupAccount(request, browser, { user, account }, attemptedSetu
       assert((!attemptedSetup || view) && (!view || view.auth !== 'signed-in' || view.account?.id === account),
         'Refuse to revoke an unverified account');
       if (observed) assert(view?.device?.id === observed.device, 'Refuse to revoke a different Desktop profile');
+      if (strict) {
+        const current = await request('connection');
+        assert(current.auth === 'signed-in' && current.account?.id === account && current.device?.id === observed.device,
+          'The observed Desktop session changed before sign-out');
+      }
       assert.equal((await request('signOut')).auth, 'signed-out');
       assert(await browser.evaluate(emptyAccount, user, approval, account));
     } finally {
