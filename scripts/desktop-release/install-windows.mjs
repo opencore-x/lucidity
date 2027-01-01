@@ -4,8 +4,18 @@ import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { fileDigest } from './runtime-artifacts.mjs';
 
+export function windowsInstallerDeadline(baselineVerification = false) {
+  assert.equal(typeof baselineVerification, 'boolean', 'Baseline verification must be an explicit opt-in');
+  return baselineVerification ? 180_000 : 120_000;
+}
+
+async function filePresence(file) {
+  const info = await lstat(file).catch(() => undefined);
+  return info?.isFile() && info.size > 0 ? 'present' : 'absent';
+}
+
 /** Install verified NSIS bytes on the disposable Windows job's user account. */
-export async function installWindows({ directory, installer, destination, executable, env = process.env }) {
+export async function installWindows({ directory, installer, destination, executable, env = process.env, report, baselineVerification }) {
   assert(process.platform === 'win32' && process.arch === 'x64' && env.GITHUB_ACTIONS === 'true' &&
     env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Windows', 'Require disposable hosted Windows x64');
   assert(path.isAbsolute(directory) && path.isAbsolute(destination));
@@ -26,9 +36,33 @@ export async function installWindows({ directory, installer, destination, execut
   const childEnv = { ...env };
   delete childEnv.GH_TOKEN;
   delete childEnv.GITHUB_TOKEN;
-  execFileSync(installerPath, ['/S', `/D=${destination}`], { timeout: 120_000, stdio: 'inherit', env: childEnv });
   const binary = path.join(destination, executable);
+  const timeout = windowsInstallerDeadline(baselineVerification);
+  const started = performance.now();
+  report?.(`silent-install-start limit-ms=${timeout}`);
+  try {
+    execFileSync(installerPath, ['/S', `/D=${destination}`], { timeout, stdio: 'inherit', env: childEnv });
+  } catch (error) {
+    if (report) {
+      const elapsed = Math.round(performance.now() - started);
+      const outcome = error.code === 'ETIMEDOUT' ? 'timeout' : 'failed';
+      const exe = await filePresence(binary);
+      let resources = '';
+      if (baselineVerification && outcome === 'timeout') {
+        const setup = path.join(destination, 'resources', 'daemon-setup');
+        const [manifest, archive] = await Promise.all([
+          filePresence(path.join(setup, 'manifest.json')), filePresence(path.join(setup, 'runtime.tgz')),
+        ]);
+        resources = ` setup-manifest=${manifest} setup-archive=${archive}`;
+      }
+      report(`silent-install-${outcome} elapsed-ms=${elapsed} expected-exe=${exe}${resources}`);
+      throw Error('Silent Windows installer did not complete');
+    }
+    throw error;
+  }
+  report?.(`silent-install-returned elapsed-ms=${Math.round(performance.now() - started)}`);
   const info = await lstat(binary);
   assert(info.isFile() && info.size > 0, 'The expected installed executable is missing');
+  report?.('expected-installed-exe-present');
   return binary;
 }

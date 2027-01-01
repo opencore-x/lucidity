@@ -46,6 +46,56 @@ once the job starts. A failed or canceled job requires checking that no
 session or pairing remains, revoking anything left over and using a new
 ticket with a fresh dispatch. Ticket expiry alone does not end a session.
 
+## Windows 0.7.1 Tester staging preflight
+
+The proposed Windows baseline source is `a7779c00f040cd1691e00ec7b97d1ac7f1c466a9`
+on `desktop/windows-tester-0.7.1-shutdown-source`. It adds verified supervisor
+shutdown directly over `4eca2e1634280c301a7db74407aba82b6f3c95ae`, which starts
+from published 0.7.0 and carries the scheduler fixes from #1140. It keeps Desktop
+0.7.1, bundled daemon 0.19.1, the lockfile and Windows Tester install identity.
+The original `desktop/windows-tester-0.7.1-source` ref remains available with
+its [earlier rehearsal](https://github.com/opencore-x/lucidity/actions/runs/53096159053).
+
+From the trusted tooling checkout, fetch the baseline ref and run the
+credential-free source check before executing the historical build:
+
+```sh
+git fetch origin desktop/windows-tester-0.7.1-shutdown-source
+node scripts/desktop-release/windows-baseline-source.mjs "$RELEASE_COMMIT" \
+  a7779c00f040cd1691e00ec7b97d1ac7f1c466a9
+```
+
+After the workflow reaches approved `main`, run
+[Desktop Windows baseline staging](../.github/workflows/desktop-windows-baseline.yml)
+there with the exact Desktop Prerelease run ID and the reviewed catalog public
+key-map SHA-256. Use a fresh dispatch after failure. Only the first attempt can
+stage this build. Standard Windows x64 jobs bind both the approved workflow
+commit and tree and the pinned historical build commit and tree. They use a
+Windows-only daemon declaration. The existing Windows Tester workflow still
+requires its build source and signing run to match approved main.
+
+Review the successful build and verification jobs together. The
+`desktop-windows-baseline-<run>-1` ZIP contains the exact EXE, managed source
+archive, Windows runtime archive and build record. The separate
+`desktop-windows-baseline-evidence-<run>-1` artifact contains `receipt.json`
+with the ZIP ID and digest, EXE byte count and digests, exact daemon declaration,
+and the observed manifest and archive SHA-256 from the installed setup. The
+verification job checks the installed product version and signed-out launch.
+The baseline verifier allows three minutes for silent NSIS completion. Its
+checks start after the installer exits successfully. The other Windows install
+paths keep their two-minute deadline.
+The PR rehearsal uses an ephemeral public key and separately named
+`desktop-windows-baseline-rehearsal-*` artifacts. Its independent verifier
+installs the exact rehearsal ZIP and reports the same installed checks. These
+artifacts are ineligible for release or authenticated readiness.
+The fixed runtime needs separate immutable archive publication and signed
+predecessor catalog approval.
+Pin the resulting Windows installer in the readiness and upgrade jobs after
+its staging receipt is reviewed. The readiness job proves paired startup and
+teardown. The upgrade job keeps the install directory, profile and daemon data
+across replacement by the exact 0.8.0 Tester. The Mac baselines continue to use
+their existing reviewed pins.
+
 ## Reviewed inputs
 
 Use `commit`, `prerelease_run`, and `keys_sha256` for both phases. The first

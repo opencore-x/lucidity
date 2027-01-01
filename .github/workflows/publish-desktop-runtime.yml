@@ -11,12 +11,28 @@ on:
         description: Successful Desktop Prerelease approval run ID
         required: true
         type: string
-      signing_run_id:
-        description: Successful Desktop hosted signing run ID on that SHA
+      publication_mode:
+        description: Full Desktop release or pinned Windows Tester baseline
         required: true
+        default: desktop
+        type: choice
+        options:
+          - desktop
+          - windows-baseline
+      signing_run_id:
+        description: Desktop mode signing run ID on that SHA
+        required: false
+        type: string
+      baseline_run_id:
+        description: Windows baseline mode official staging run ID on that SHA
+        required: false
+        type: string
+      baseline_evidence_artifact_id:
+        description: Windows baseline mode independent installed evidence artifact ID
+        required: false
         type: string
       runtime_artifact_id:
-        description: Exact desktop-runtime-release artifact ID from that signing attempt
+        description: Exact runtime artifact ID from the signing or baseline staging run
         required: true
         type: string
 
@@ -48,13 +64,16 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: Stage the verified runtime archives from the signing attempt
+      - name: Stage runtime archives from the verified signing or baseline run
         id: stage
         env:
           GH_TOKEN: ${{ github.token }}
           MAIN_SHA: ${{ inputs.main_sha }}
           PRERELEASE_RUN_ID: ${{ inputs.prerelease_run_id }}
+          PUBLICATION_MODE: ${{ inputs.publication_mode }}
           SIGNING_RUN_ID: ${{ inputs.signing_run_id }}
+          BASELINE_RUN_ID: ${{ inputs.baseline_run_id }}
+          BASELINE_EVIDENCE_ARTIFACT_ID: ${{ inputs.baseline_evidence_artifact_id }}
           RUNTIME_ARTIFACT_ID: ${{ inputs.runtime_artifact_id }}
         run: node scripts/daemon-archives/stage-hosted.mjs
       - name: Confirm the approved revision is still main
