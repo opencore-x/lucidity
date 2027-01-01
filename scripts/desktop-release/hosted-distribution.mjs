@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createPublicKey } from 'node:crypto';
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -320,7 +319,7 @@ async function main(mode, env) {
   const { DaemonReleaseSchema, ReleaseCatalogSchema, catalogDaemonSupported } = await import('../../packages/shared/dist/index.js');
   const { verifyReleaseManifest } = await import('../../apps/daemon/dist/updates/releases.js');
   const { signReleaseCatalog } = await import('../../apps/daemon/dist/updates/signCatalog.js');
-  const { checkCatalog, tester } = await import('./candidate.mjs');
+  const { checkCatalog } = await import('./candidate.mjs');
   const root = await mkdtemp(join(env.RUNNER_TEMP, 'desktop-distribution-'));
   try {
     const readProof = (artifact, filename) => withArtifact(root, 'gate', artifact, [filename], reader => reader.json(filename));
@@ -376,23 +375,20 @@ async function main(mode, env) {
         return;
       }
       assert.equal(evidenceSha256, env.CHECKED_EVIDENCE_SHA256, 'Native evidence changed after publication preflight');
-      const keysPath = join(root, 'keys.json');
-      await writeFile(keysPath, JSON.stringify(keys), { flag: 'wx' });
-      const commands = [];
-      for (const [index, bundle] of bundles.entries()) {
-        const channel = index ? tester : 'mac-only';
-        const notesPath = join(root, channel + '.md');
-        await writeFile(notesPath, index ? plan.windowsNotes : plan.macNotes, { flag: 'wx' });
-        commands.push([channel, bundle.assets, notesPath, keysPath, ...bundle.paths]);
-      }
-      const publish = (args, apply = false) => execFileSync(process.execPath,
-        ['scripts/desktop-release/publish.mjs', ...args, ...(apply ? ['--publish'] : [])], {
-          stdio: 'inherit', env: { ...env, PRERELEASE_RUN_ID: String(plan.prereleaseRun),
-            DESKTOP_EXPECTED_CATALOG_SHA256: catalogSha256,
-            DESKTOP_WINDOWS_FEED_BACKUP: join(env.RUNNER_TEMP, 'desktop-windows-feed-backup') },
-        });
-      for (const args of commands) publish(args);
-      for (const args of commands) publish(args, true);
+      const { publishInstallers } = await import('./publish.mjs');
+      await publishInstallers({
+        mac: { plan: bundles[0].checked, notes: plan.macNotes },
+        windows: { plan: bundles[1].checked, notes: plan.windowsNotes },
+        backupDir: join(env.RUNNER_TEMP, 'desktop-windows-feed-backup'),
+        async guard() {
+          guard();
+          requireOwnerApproval(api, env.GITHUB_RUN_ID, 'desktop-publication', env.DESKTOP_RELEASE_OWNER);
+          const latest = await readCatalogs();
+          assert.equal(sha256(latest), catalogSha256, 'Catalog changed after hosted activation');
+          const { manifest } = verifyReleaseManifest(latest, { keys, channel: 'internal' });
+          checkCatalog(manifest, clients, source.daemon);
+        },
+      });
       return;
     }
 

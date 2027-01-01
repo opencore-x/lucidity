@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { feed, repo, tester } from './candidate.mjs';
-import { assertReleaseTarget, parseArgs, publish, verifyHandoff, verifyReleaseVersion, verifyWebsite } from './publish.mjs';
+import { assertReleaseTarget, publish, publishChannels, verifyHandoff, verifyReleaseVersion } from './publish.mjs';
 
 function fixture(windows = false) {
   const file = name => ({ name, size: 100, digest: 'sha256:' + name, state: 'uploaded' });
-  const plan = { tag: windows ? tester : 'desktop-v1.0.1', version: '1.0.1',
+  const plan = { tag: windows ? tester : 'desktop-v1.0.1', version: '1.0.1', commit: 'approved',
     files: (windows ? [feed, 'setup.exe', 'sums'] : ['arm.dmg', 'intel.dmg', 'sums']).map(file) };
   const previous = { ...file(feed), digest: 'sha256:previous' };
   const release = { tagName: plan.tag, isDraft: !windows, isPrerelease: windows,
@@ -30,16 +30,6 @@ function fixture(windows = false) {
   };
   return { plan, release, ops, history, previous };
 }
-
-test('dry run unless explicitly publishing one complete channel', () => {
-  const mac = ['mac-only', 'dir', 'notes.md', 'keys', 'arm', 'intel'];
-  assert.equal(parseArgs(mac).apply, false);
-  assert.equal(parseArgs([...mac, '--publish']).apply, true);
-  assert.equal(parseArgs([tester, ...mac.slice(1, -1), '--publish']).windows, true);
-  assert.throws(() => parseArgs([...mac, '--publish', '--publish']));
-  assert.throws(() => parseArgs([tester, ...mac.slice(1)]));
-  assert.throws(() => parseArgs([...mac, '--force']));
-});
 
 test('a timeout retries only the unfinished Mac asset and resumes without a second publication', async () => {
   const { ops, plan, history, release } = fixture();
@@ -143,14 +133,86 @@ test('recover the previous Windows feed after failed replacement, then report th
   assert(!history.includes('finish'));
 });
 
-test('website check waits for caches and checks both Mac links', async () => {
-  const { plan } = fixture();
-  let count = 0;
-  const page = async () => new Response(['arm.dmg', 'intel.dmg'].slice(0, ++count)
-    .map(n => `https://github.com/${repo}/releases/download/${plan.tag}/${n}`).join(' '));
-  await verifyWebsite(plan, page, async () => {});
-  assert.equal(count, 2);
-  await assert.rejects(verifyWebsite(fixture(true).plan, page, async () => {}), /still need verification/);
+function channels() {
+  const mac = fixture(), windows = fixture(true), operations = [];
+  for (const [name, { ops }] of [['mac', mac], ['windows', windows]]) {
+    const { finish, send } = ops;
+    ops.finish = plan => { operations.push(name + ':finish'); finish(plan); };
+    ops.send = (tag, file, replace) => {
+      operations.push(name + ':' + file.name);
+      return send(tag, file, replace);
+    };
+  }
+  const urls = [`https://github.com/${repo}/releases/download/${mac.plan.tag}/arm.dmg`,
+    `https://github.com/${repo}/releases/download/${mac.plan.tag}/intel.dmg`,
+    `https://github.com/${repo}/releases/download/${windows.plan.tag}/setup.exe`];
+  return { mac, windows, operations, urls };
+}
+
+const anchorPage = urls => new Response(urls.map(url => `<a href="${url}">Download</a>`).join(''));
+const noWebsite = { get: () => assert.fail('Website check started early'), wait: () => assert.fail('Website retry started early') };
+const writes = ['mac:arm.dmg', 'mac:intel.dmg', 'mac:sums', 'mac:finish',
+  'windows:setup.exe', 'windows:sums', 'windows:' + feed, 'windows:finish'];
+
+test('stale website links cannot delay the Windows feed switch', async () => {
+  const { mac, windows, operations, urls } = channels();
+  let requests = 0;
+  await publishChannels(mac, windows, {
+    get: async () => {
+      assert.deepEqual(operations, writes);
+      return anchorPage(++requests === 1 ? urls.slice(0, 2) : urls);
+    },
+    wait: async ms => assert.equal(ms, 60_000),
+  });
+  assert.equal(requests, 2);
+});
+
+test('both channels must validate before any GitHub write', async () => {
+  const { mac, windows, operations } = channels();
+  windows.ops.backup = async () => { throw Error('Windows feed cannot be backed up'); };
+  await assert.rejects(publishChannels(mac, windows, noWebsite), /cannot be backed up/);
+  assert.deepEqual(operations, []);
+});
+
+test('Mac GitHub failure or failed Latest readback stops Windows and website verification', async () => {
+  for (const failWrite of [true, false]) {
+    const { mac, windows, operations } = channels();
+    if (failWrite) mac.ops.finish = () => { throw Error('Mac release write failed'); };
+    else mac.ops.latest = () => 'older';
+    await assert.rejects(publishChannels(mac, windows, noWebsite),
+      failWrite ? /Mac release write failed/ : /older/);
+    assert.deepEqual(operations, failWrite ? writes.slice(0, 3) : writes.slice(0, 4));
+  }
+});
+
+test('a Windows feed change while Mac publishes stops the tester update', async () => {
+  const { mac, windows, operations } = channels();
+  const finish = mac.ops.finish;
+  mac.ops.finish = plan => {
+    finish(plan);
+    windows.release.assets[0] = { ...windows.release.assets[0], digest: 'unexpected-current-feed' };
+  };
+  await assert.rejects(publishChannels(mac, windows, noWebsite),
+    /Windows feed changed after validation/);
+  assert.deepEqual(operations, writes.slice(0, 4));
+});
+
+test('website verification requires all three exact links on one page and a timeout never repeats a write', async () => {
+  const { mac, windows, operations, urls } = channels();
+  let requests = 0, waits = 0;
+  const pages = [urls.slice(0, 2), urls.slice(2), [...urls.slice(0, 2), urls[2] + '.old']];
+  await assert.rejects(publishChannels(mac, windows, {
+    get: async () => {
+      assert.deepEqual(operations, writes);
+      const links = pages[requests++ % pages.length];
+      // Seeing the exact URL as text is not evidence of a download link.
+      return new Response((await anchorPage(links).text()) + `<p>${urls[2]}</p>`);
+    },
+    wait: async ms => { assert.equal(ms, 60_000); waits++; },
+  }), /Both GitHub channels were verified.*without rerunning publication/);
+  assert.deepEqual(operations, writes);
+  assert.equal(requests, 12);
+  assert.equal(waits, 11);
 });
 
 test('native packaging completion must cover this approval, source, channel and installer set', () => {
