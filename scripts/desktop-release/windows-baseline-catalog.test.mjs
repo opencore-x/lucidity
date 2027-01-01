@@ -7,8 +7,8 @@ import { sha256 } from '../../infra/daemon-updates/activate-internal-catalog.mjs
 import { archiveUrl } from '../daemon-archives/plan.mjs';
 import { runTitle } from '../daemon-archives/verify.mjs';
 import { repository } from '../prerelease/verify.mjs';
-import { activateBaselineCatalog, assertBaselineCatalogDelta, baselineCatalogWorkflow, extendBaselineCatalog,
-  readBaselineCatalogPlan } from './windows-baseline-catalog.mjs';
+import { activateBaselineCatalog, assertBaselineCatalogDelta, baselineCatalogProof, baselineCatalogWorkflow, extendBaselineCatalog,
+  preflightBaselineCatalog, readBaselineCatalogPlan } from './windows-baseline-catalog.mjs';
 import { baselineReleaseId, target } from './windows-baseline-receipt.mjs';
 import { windowsBaseline } from './windows-baseline-source.mjs';
 
@@ -76,6 +76,7 @@ function fixture({ approved = true, liveChanged = false, replaced = false, publi
     GITHUB_RUN_ID: '91', GITHUB_RUN_ATTEMPT: '1', BASELINE_CATALOG_PLAN: JSON.stringify(plan),
     DESKTOP_RELEASE_OWNER: 'fixture-owner', DESKTOP_CATALOG_PUBLIC_KEYS: publicKeys, RUNNER_TEMP: tmpdir(),
     DESKTOP_CATALOG_KEY_ID: 'test', DESKTOP_CATALOG_SIGNING_KEY: 'unused fixture',
+    CHECKED_BASELINE: baselineCatalogProof(source, plan, build, previous.sequence + 1),
   };
   const owner = { login: env.DESKTOP_RELEASE_OWNER, id: 44 };
   const repo = { id: 100, full_name: repository };
@@ -139,6 +140,21 @@ test('binds the official stage, public verifier and live predecessor before the 
   assert.equal(result.releaseId, build.releaseId);
 });
 
+test('preflight verifies the plan before owner approval without signing or activation', async () => {
+  const { env, services, calls } = fixture({ approved: false });
+  const result = await preflightBaselineCatalog({ ...env, GITHUB_JOB: 'preflight', DESKTOP_CATALOG_SIGNING_KEY: undefined }, services);
+  assert.equal(result.proof, env.CHECKED_BASELINE);
+  assert.equal(result.archiveVerificationRun, 72);
+  assert.equal(result.releaseId, build.releaseId);
+  assert.deepEqual(calls, { staged: 1, signed: 0, activated: 0 });
+});
+
+test('approved activation rejects a different preflight proof', async () => {
+  const { env, services, calls } = fixture();
+  await assert.rejects(activateBaselineCatalog({ ...env, CHECKED_BASELINE: '0'.repeat(64) }, services), /differs from the uncredentialed preflight/);
+  assert.deepEqual(calls, { staged: 1, signed: 0, activated: 0 });
+});
+
 test('refuses a PR, absent owner approval and the wrong reviewed predecessor before staging', async () => {
   const { env, services, calls } = fixture({ approved: false });
   await assert.rejects(activateBaselineCatalog({ ...env, GITHUB_EVENT_NAME: 'pull_request' }, services), /fresh Desktop/);
@@ -169,6 +185,7 @@ test('the predecessor workflow uses only the shared protected catalog environmen
   const workflow = readFileSync(new URL(`../../${baselineCatalogWorkflow}`, import.meta.url), 'utf8');
   assert.match(workflow, /^on:\n  workflow_dispatch:/m);
   assert.match(workflow, /^    environment: desktop-catalog$/m);
+  assert.match(workflow, /^    needs: preflight$/m);
   assert.match(workflow, /^  group: desktop-hosted-distribution$/m);
   assert.match(workflow, /github\.sha == inputs\.commit && github\.run_attempt == '1'/);
   assert.doesNotMatch(workflow, /contents: write|actions: write|hosted-distribution\.mjs (?:activate|publish)|R2_SECRET|desktop-publication/);
