@@ -43,6 +43,8 @@ test('managed readiness observes the account and both on-disk identities', async
   assert.deepEqual(await observeManagedDesktop(app, options, once), { account, computer, device, pairedAt });
   info = { ...local, activeWork: true };
   await assert.rejects(observeManagedDesktop(app, options, once), /idle local computer/);
+  info = { ...local, activeWork: undefined };
+  await assert.rejects(observeManagedDesktop(app, { ...options, requireIdle: true }, once), /idle local computer/);
   info = local;
   current = { ...view, account: { id: 'other' } };
   await assert.rejects(observeManagedDesktop(app, options, once), /different account/);
