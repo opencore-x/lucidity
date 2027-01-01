@@ -107,6 +107,7 @@ async function mainDriver(setStage) {
   verifyDesktopApproval(source, inputs.prereleaseRun);
   const aggregate = inputs.scenario === 'aggregate';
   if (aggregate) assert(!ticket, 'The aggregation job must not receive a sign-in ticket');
+  if (!aggregate) setStage('disposable account and unexpired ticket');
   const identity = aggregate ? undefined : credentials({ ...env, CLERK_TICKET: ticket });
   const notes = { stage: setStage, report: (phase, status) => console.log(`${phase}: ${status}`) };
   const directory = env.RUNNER_TEMP;

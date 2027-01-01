@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { waitForDevTools } from '../scripts/desktop-release/rehearsal/page.mjs';
-import { approval, approve, credentials, paired, redeem, requestLink, run } from '../scripts/desktop-release/rehearsal/flow.mjs';
+import { approval, approve, credentials, desktopPairing, paired, redeem, requestLink, run } from '../scripts/desktop-release/rehearsal/flow.mjs';
 
 const user = 'user_fixture', account = 'aaaaaaaa-abcd-abcd-abcd-123456789abc';
 const code = '1234567890ABCDEF12345678';
@@ -33,7 +33,7 @@ test('ordinary launch has no ticket and only a reviewed dev dispatch can request
 test('short-lived ticket and two independent account identifiers are required', () => {
   const input = { ticket, userId: user, issuedAt: 100, expiresAt: 700 };
   const env = { CLERK_TICKET: JSON.stringify(input), EXPECTED_CLERK_USER: user, EXPECTED_ACCOUNT: account };
-  assert.deepEqual(credentials(env, 101), { user, account, ticket });
+  assert.deepEqual(credentials(env, 101), { user, account, ticket, expiresAt: 700 });
   for (const now of [99, 700]) assert.throws(() => credentials(env, now));
   for (const key of Object.keys(env)) assert.throws(() => credentials({ ...env, [key]: '' }, 101));
   for (const override of [{ expiresAt: 701 }, { issuedAt: undefined }, { userId: 'user_other' }, { ticket: 'bad' }]) {
@@ -125,7 +125,7 @@ test('exercise the driver with in-memory pages, including failure diagnostics an
       if (String(fn).includes('Clerk.signOut')) calls.push('logout');
       return true;
     } };
-    const result = run(app, browser, mode === 'launch' ? undefined : { user, account, ticket: 'fixture' }, () => {}, {
+    const result = run(app, browser, mode === 'launch' ? undefined : { user, account, ticket: 'fixture', expiresAt: Math.floor(Date.now() / 1000) + 600 }, () => {}, {
       report: (phase, status) => diagnostics.push([phase, status]), registrationTimeoutMs: 0,
     });
     if (mode === 'failure') await assert.rejects(result, /lost response/);
@@ -187,4 +187,24 @@ test('browser operations match the request and fail immediately and privately on
   await assert.rejects(closed, /disconnected/);
   socket.readyState = WebSocket.CLOSED;
   await assert.rejects(waitForDevTools(socket, command), /disconnected/);
+});
+
+test('a ticket expiring during installation or browser navigation never reaches Clerk', async () => {
+  for (const expiredAtLaunch of [true, false]) {
+    const identity = { user, account, ticket, expiresAt: expiredAtLaunch ? 1 : Math.floor(Date.now() / 1000) + 60 };
+    const stages = [], calls = [];
+    const browser = {
+      async navigate() { identity.expiresAt = 1; },
+      async evaluate(fn) { if (fn === redeem) calls.push('redeem'); return true; },
+    };
+    const app = { async evaluate(fn, method, input) {
+      if (method === 'connection') return { auth: 'signed-out', approvalCode: code };
+      if (input === 'Sign in') calls.push('sign-in');
+      return true;
+    } };
+    const pairing = desktopPairing(browser, identity, stage => stages.push(stage));
+    await assert.rejects(pairing.connect(app), /Expired sign-in ticket/);
+    assert.match(stages.at(-1), /ticket expired/);
+    assert.deepEqual(calls, expiredAtLaunch ? [] : ['sign-in']);
+  }
 });
