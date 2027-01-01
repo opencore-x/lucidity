@@ -187,11 +187,12 @@ audit and native installation/launch against the committed candidate. Verify an
 installed N-to-N+1 download and normal-quit upgrade, including preserved profile
 data, before calling automatic updates working or inviting another tester.
 
-Run the workflow on approved current `main` with `signing_run_id`,
-`runtime_run_id` and the reviewed `catalog_keys_sha256` used for signing. The
-successful hosted signing run must match that commit and runtime matrix. The
-job verifies the archive bytes, finalizes the bundled Windows daemon payload,
-builds the tester, then installs and launches it with an isolated signed-out
+Run the workflow on approved current `main` with `signing_run_id` and the
+reviewed `catalog_keys_sha256` used for signing. The job authenticates the
+Windows runtime receipt from that signing attempt and matches its input
+matrix against GitHub. It fetches the Windows build input and verifies all final
+runtime archive bytes before finalizing the bundled Windows daemon payload.
+It builds the tester, then installs and launches it with an isolated signed-out
 profile on the disposable VM. The smoke test checks the installed payload and
 sign-in screen. Paired setup, profile retention and an actual upgrade still
 require separate acceptance before publication.

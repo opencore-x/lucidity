@@ -46,8 +46,7 @@ that release. Mobile EAS builds only run when asked for in that message.
    and [daemon updates](../../../docs/daemon-updates.md#assemble-the-desktop-setup-payload).
    - Use the hosted workflows on the approved `main` commit in this order.
      Run **Desktop managed daemon input**, then **Desktop runtime inputs**
-     with the managed run ID,
-     then **Desktop hosted signing** with approval in the `desktop-release`
+     with the managed run ID, then **Desktop hosted signing** with approval in the `desktop-release`
      environment. Use the
      [hosted signing guide](../../../docs/desktop-distribution.md#hosted-mac-signing)
      for workflow inputs, credentials and output receipts. Follow the
@@ -57,8 +56,9 @@ that release. Mobile EAS builds only run when asked for in that message.
      not the npm tarball and is never published to npm; the catalog's runtime archives
      are what clients download.
    - Run **Desktop Windows tester staging** on the same approved `main` commit
-     with the successful signing run, runtime run and reviewed catalog key-map
-     digest. Keep the installer and its matching evidence artifact. The hosted
+     with the successful signing run and reviewed catalog key-map digest.
+     The Windows runtime receipt identifies the input matrix. Keep the
+     installer and its matching evidence artifact. The hosted
      signed-out install and launch check is one part of acceptance. Record paired
      setup, profile retention and an in-place upgrade for the exact installers
      on hosted infrastructure. See the

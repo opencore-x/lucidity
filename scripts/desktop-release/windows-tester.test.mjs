@@ -32,13 +32,15 @@ test('tester packaging requires the exact active native Windows hosted job', () 
 test('final runtime must come from the approved and successful signing attempt', () => {
   const jobs = [['Verify runtime input matrix', 'ubuntu-latest'], ['Pack verified Windows runtime', 'windows-latest'],
     ['Sign Mac installers', 'macos-26']].map(([name, label]) => ({
-    name, labels: [label], status: 'completed', conclusion: 'success', run_attempt: 2,
+    name, labels: [label], status: 'completed', conclusion: 'success', run_id: 27, run_attempt: 2,
   }));
   const reviews = [{ state: 'approved', environments: [{ name: 'desktop-release' }] }];
   const verify = (steps, approvals) => verifyCompletedSigning({ runId: 27, attempt: 2 },
-    path => path === 'actions/runs/27/attempts/2/jobs?per_page=100' ? { jobs: steps } : approvals);
-  verify(jobs, reviews);
-  assert.throws(() => verify(jobs.slice(0, 2), reviews), /Missing successful signing job/);
+    path => path === 'actions/runs/27/attempts/2/jobs?per_page=100' ? { jobs: steps, total_count: steps.length } : approvals);
+  assert.equal(verify(jobs, reviews), jobs[1]);
+  assert.throws(() => verify(jobs.slice(0, 2), reviews), /Expected one signing job/);
+  assert.throws(() => verify([...jobs, jobs[1]], reviews), /Expected one signing job/);
+  assert.throws(() => verify(jobs.map(j => ({ ...j, run_id: 28 })), reviews), /Missing successful signing job/);
   assert.throws(() => verify(jobs.map(j => ({ ...j, run_attempt: 1 })), reviews), /Missing successful signing job/);
   assert.throws(() => verify(jobs, []), /approval is missing/);
 });
