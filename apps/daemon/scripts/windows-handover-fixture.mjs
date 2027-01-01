@@ -41,7 +41,9 @@ export async function fixtureSupervisor(configPath) {
   await mark('supervisor lease held');
   const child = fork(scriptPath, ['--fixture-child', daemonDirectory], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   const exited = once(child, 'exit');
-  assert.deepEqual(await Promise.race([once(child, 'message'), exited]), ['ready']);
+  // Node includes the optional IPC handle after the message payload.
+  const [message] = await Promise.race([once(child, 'message'), exited]);
+  assert.equal(message, 'ready');
   await mark('daemon ready');
   let draining;
   const drain = () => draining ??= (async () => {
