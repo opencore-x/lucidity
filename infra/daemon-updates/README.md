@@ -70,6 +70,23 @@ deleted. A computer with no supported build enrolled that still needs an update
 (below the catalog minimum, or on a withdrawn version) could be offered a deleted
 file and fail to download it. Installing the current Desktop build fixes that.
 
+### Windows Tester baseline archives
+
+The Windows Tester 0.7.1 baseline uses a Windows-only daemon 0.19.1 declaration.
+After official **Desktop Windows baseline staging** and its independent install
+verification both pass on approved `main`, the protected publisher accepts
+`publication_mode=windows-baseline`. Supply that exact main SHA and Desktop
+Prerelease run, the baseline workflow run ID, the baseline ZIP artifact ID and
+its installed evidence artifact ID. Use the original first attempt.
+
+Staging checks both artifact ZIP digests, the exact installed receipt, and the
+source tarball and Windows runtime SHA-512. The publisher receives only the
+Windows runtime file and the unchanged release declaration. Wait for
+**Verify daemon archives** to pass for the single Windows runtime and its
+declaration digest before requesting signed predecessor catalog approval.
+The rehearsal artifacts are for testing. Normal Desktop publication uses the
+existing signing inputs and requires the complete Desktop runtime matrix.
+
 ## API server hosting
 
 Install `downloads.caddy` as `/etc/caddy/lucidity-downloads.caddy` before using
