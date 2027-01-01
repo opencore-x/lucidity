@@ -1,5 +1,6 @@
 import { writeFileSync, renameSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { homedir } from 'node:os';
 import { DAEMON_UPDATE_PROTOCOL } from '@lucidity/shared';
 import { CONFIG_DIR, loadConfig } from '../config.js';
 import { computerId } from '../room/computer.js';
@@ -19,6 +20,7 @@ import { retainInstallations } from './retention.js';
 import { publishHandoverControl } from './handoverDiscovery.js';
 import { createUpdateServiceLifetime } from './serviceLifetime.js';
 import { createHandoverShutdown } from './handoverShutdown.js';
+import { enableWindowsDesktopHandover } from './windowsDesktopHandover.js';
 
 /** The bootstrap installer must prepare its initial slot before invoking this service. */
 export function startUpdateService(configPath: string) {
@@ -97,8 +99,7 @@ export function startUpdateService(configPath: string) {
       .finally(() => { if (!stopped) timer = setTimeout(tick, config.pollSeconds * 1000); });
   };
   const lifetime = createUpdateServiceLifetime({
-    // Explicit API only; ordinary startup and bootstrap JSON cannot enable this.
-    // A trusted installer must first establish config.directory's parent trust.
+    // Only the explicitly verified Windows Desktop startup enables this API.
     publishControl: () => publishHandoverControl(join(config.directory, 'handover-control'), handover),
     stopPolling: () => { stopped = true; clearTimeout(timer); },
     stopConnection: () => connection!.stop(),
@@ -110,6 +111,12 @@ export function startUpdateService(configPath: string) {
     process.exitCode = 1;
   });
   tick();
+  void enableWindowsDesktopHandover(config, {
+    platform: process.platform, arch: process.arch, home: homedir(), daemonDirectory: CONFIG_DIR,
+    configPath, entry: process.argv[1], node: process.execPath, systemRoot: process.env.SystemRoot,
+  }, lifetime.enableHandoverControl).catch(() => {
+    console.error('[updater] Could not enable verified Windows Desktop handover');
+  });
   return {
     prepareHandover: handover.prepareHandover,
     cancelHandover: handover.cancelHandover,

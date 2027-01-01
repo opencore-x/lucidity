@@ -45,9 +45,9 @@ export async function readHandoverControl(directory: string) {
   } finally { await file.close(); }
 }
 
-/** Explicit opt-in only: production runner/service registration is not wired.
- * The installer must establish the parent trust boundary. Publisher ownership is
- * OS-released, separate from durable handover ownership; closing never cancels it.
+/** Explicit opt-in only. The caller establishes the parent trust boundary.
+ * Publisher ownership is OS-released and separate from durable handover
+ * ownership. Closing the endpoint never cancels it.
  * Interrupted temporary files are private and are deliberately not swept here. */
 export async function publishHandoverControl(directory: string, service: Parameters<typeof startHandoverControl>[0]) {
   await preparePrivateControlDirectory(directory);

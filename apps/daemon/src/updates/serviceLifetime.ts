@@ -7,8 +7,8 @@ type Resources = {
   closeJournal(): void;
 };
 
-/** Own discovery and service shutdown as one lifetime. Publication is explicitly
- * opted into by a trusted installer/helper integration, never by ordinary startup.
+/** Own discovery and service shutdown as one lifetime. Only an integration that
+ * verifies its installation and owner may explicitly opt into publication.
  * Journal ownership is released only after service.stop proves child shutdown. */
 export function createUpdateServiceLifetime(resources: Resources) {
   let stopped = false;
