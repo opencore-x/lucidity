@@ -8,7 +8,8 @@ import { requireHostedSigningHost, signingRun, signingWorkflow } from '../../../
 import { fetchManagedInput, positiveId, verifyDesktopApproval, verifyInputRun } from '../../../scripts/desktop-release/managed-input.mjs';
 import { fetchVerifiedRuntime, fileDigest, findArtifacts, maxArtifactBytes, openArtifact,
   type preflightRuntimeInputs } from '../../../scripts/desktop-release/runtime-artifacts.mjs';
-import { requireHostedWindowsTester, verifyCompletedSigning, verifyTesterRelease } from '../../../scripts/desktop-release/windows-tester.mjs';
+import { fetchWindowsRuntime, requireHostedWindowsTester, verifyCompletedSigning, verifyTesterRelease,
+  windowsRuntimeReceipt } from '../../../scripts/desktop-release/windows-tester.mjs';
 import { installWindows } from '../../../scripts/desktop-release/install-windows.mjs';
 import { api } from '../../../scripts/prerelease/verify.mjs';
 import { assembleDaemonRelease } from '../../daemon/dist/updates/assembleRelease.js';
@@ -67,18 +68,6 @@ async function pack(plan: RuntimePlan, bundle: Bundle, platform: string, nodeVer
   return result;
 }
 
-function windowsReceipt(plan: RuntimePlan, trust: Trust, artifact: unknown) {
-  return {
-    schema: 1,
-    platform: windowsTarget,
-    commit: plan.source.commit, tree: plan.source.tree,
-    runtimeRun: plan.run,
-    managed: plan.managed,
-    catalogTrustSha256: trust.sha256,
-    artifact: DaemonRuntimeArchiveSchema.parse(artifact),
-  };
-}
-
 async function packWindows(plan: RuntimePlan, trust: Trust, work: string) {
   assert(process.platform === 'win32' && process.arch === 'x64', 'Require a native Windows x64 runtime packer');
   signingRun(plan.source, 'windows');
@@ -87,32 +76,16 @@ async function packWindows(plan: RuntimePlan, trust: Trust, work: string) {
   await mkdir(handoff, { mode: 0o700 });
   const result = await pack(plan, bundle, windowsTarget, nodeVersion, join(handoff, 'runtime.tgz'));
   requireMain(plan.source);
-  await write(join(handoff, 'runtime.json'), windowsReceipt(plan, trust, result.artifact));
+  await write(join(handoff, 'runtime.json'), windowsRuntimeReceipt(plan, trust.sha256,
+    DaemonRuntimeArchiveSchema.parse(result.artifact)));
   await rm(bundle.directory, { recursive: true, force: true });
-}
-
-async function fetchWindows(plan: RuntimePlan, trust: Trust, work: string, run: RuntimePlan['run'], expectedId?: number) {
-  const name = `desktop-windows-runtime-${run.runId}-${run.attempt}`;
-  const [artifact] = findArtifacts(api, run, plan.source, [name], maxArtifactBytes);
-  if (expectedId !== undefined)
-    assert.equal(artifact.id, expectedId, 'Windows artifact differs from the successful native job');
-  const zip = join(work, 'windows.zip'), output = join(work, 'windows.tgz');
-  try {
-    const reader = await openArtifact(artifact, zip, ['runtime.tgz', 'runtime.json']);
-    const receipt = reader.json('runtime.json');
-    assert.deepEqual(receipt, windowsReceipt(plan, trust, receipt.artifact), 'Windows runtime differs from the verified matrix or catalog trust');
-    assert.equal(receipt.artifact.archiveUrl, archiveUrl(plan.managed.release.version, windowsTarget), 'Wrong Windows archive URL');
-    await reader.extract('runtime.tgz', output, receipt.artifact.bytes);
-    assert.equal(`sha512-${await fileDigest(output, 'sha512', 'base64', receipt.artifact.bytes)}`, receipt.artifact.integrity,
-      'Windows runtime digest differs from the native packing receipt');
-    return { platform: windowsTarget, artifact: receipt.artifact, release: plan.managed.release, output };
-  } finally { await rm(zip, { force: true }); }
 }
 
 async function prepareMac(plan: RuntimePlan, trust: Trust, work: string) {
   const run = requireHostedSigningHost(plan.source);
   requireSpace();
-  const windows = await fetchWindows(plan, trust, work, run, positiveId(required('WINDOWS_ARTIFACT_ID')));
+  const { runtime: windows } = await fetchWindowsRuntime({ source: plan.source, run, catalogTrustSha256: trust.sha256, work,
+    expectedPlan: plan, expectedId: positiveId(required('WINDOWS_ARTIFACT_ID')) });
   const candidates = [];
   for (const platform of macTargets) {
     const prepared = await setup(plan, platform, trust, work);
@@ -169,15 +142,17 @@ async function signMac(work: string) {
     await copyFile(join(build.installer, 'artifact.json'), join(receipts, `${build.platform}.json`));
 }
 
-async function fetchTesterRelease(plan: RuntimePlan, trust: Trust, work: string) {
+async function fetchTesterRelease(source: ReturnType<typeof checkout>, trust: Trust, work: string) {
   const signingId = positiveId(required('DESKTOP_SIGNING_RUN_ID'));
-  const run = verifyInputRun(api(`actions/runs/${signingId}`), signingId, plan.source, signingWorkflow);
-  verifyCompletedSigning(run);
-  const windows = await fetchWindows(plan, trust, work, run);
+  const run = verifyInputRun(api(`actions/runs/${signingId}`), signingId, source, signingWorkflow);
+  const windowsJob = verifyCompletedSigning(run);
+  const { plan, runtime: windows } = await fetchWindowsRuntime({ source, run, catalogTrustSha256: trust.sha256, work, windowsJob });
+  verifyDesktopApproval(source, positiveId(plan.managed.prereleaseRunId));
   await rm(windows.output);
 
   const name = `desktop-runtime-release-${run.runId}-${run.attempt}`;
-  const [artifact] = findArtifacts(api, run, plan.source, [name], 3 * maxArtifactBytes + 514 * 1024 ** 2);
+  const [artifact] = findArtifacts(api, run, source, [name], 3 * maxArtifactBytes + 514 * 1024 ** 2,
+    'main', { requireComplete: true });
   const zip = join(work, 'runtime-release.zip');
   const version = plan.managed.release.version;
   const sourceName = `lucidity-${version}-source.tgz`;
@@ -194,14 +169,14 @@ async function fetchTesterRelease(plan: RuntimePlan, trust: Trust, work: string)
       assert.equal(`sha512-${await fileDigest(output, 'sha512', 'base64', bytes)}`, integrity, `Release digest differs for ${entry}`);
       await rm(output);
     }
-    return { release, run, artifact };
+    return { plan, release, run, artifact };
   } finally { await rm(zip, { force: true }); }
 }
 
-async function stageWindowsTester(plan: RuntimePlan, trust: Trust, work: string) {
-  requireHostedWindowsTester(plan.source);
+async function stageWindowsTester(source: ReturnType<typeof checkout>, trust: Trust, work: string) {
+  requireHostedWindowsTester(source);
   requireSpace();
-  const { release, run, artifact } = await fetchTesterRelease(plan, trust, work);
+  const { plan, release, run, artifact } = await fetchTesterRelease(source, trust, work);
   const { bundle } = await setup(plan, windowsTarget, trust, work);
   const payload = await finalizeDaemonSetup(bundle, release, join(work, 'final-windows'));
   await rm(bundle.directory, { recursive: true, force: true });
@@ -244,18 +219,20 @@ async function main() {
   assert(output && isAbsolute(output) && !extra.length && ['windows', 'prepare-mac', 'sign-mac', 'windows-tester'].includes(mode),
     'Usage: hosted-signing.mts windows|prepare-mac|sign-mac|windows-tester ABS_WORK_DIRECTORY');
   if (mode === 'sign-mac') return signMac(await realpath(output));
-  const plan = JSON.parse(required('DESKTOP_RUNTIME_PLAN')) as RuntimePlan;
   const source = checkout();
-  assert.deepEqual(source, plan.source);
   requireMain(source);
-  verifyDesktopApproval(source, plan.managed.prereleaseRunId);
   const trust = catalogTrust(required('DESKTOP_CATALOG_PUBLIC_KEYS'), required('DESKTOP_CATALOG_KEYS_SHA256'));
   await mkdir(output, { mode: 0o700 });
   try {
     const work = await realpath(output);
-    if (mode === 'windows') await packWindows(plan, trust, work);
-    else if (mode === 'windows-tester') await stageWindowsTester(plan, trust, work);
-    else await prepareMac(plan, trust, work);
+    if (mode === 'windows-tester') await stageWindowsTester(source, trust, work);
+    else {
+      const plan = JSON.parse(required('DESKTOP_RUNTIME_PLAN')) as RuntimePlan;
+      assert.deepEqual(source, plan.source);
+      verifyDesktopApproval(source, plan.managed.prereleaseRunId);
+      if (mode === 'windows') await packWindows(plan, trust, work);
+      else await prepareMac(plan, trust, work);
+    }
   } catch (error) {
     await rm(output, { recursive: true, force: true });
     throw error;

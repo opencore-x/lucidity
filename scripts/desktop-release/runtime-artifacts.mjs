@@ -13,8 +13,10 @@ import { api, repository } from '../prerelease/verify.mjs';
 import { zipCommand } from './archive-tools.mjs';
 import { nodeDistribution } from './hosted-node.mjs';
 import { runtimeReceipt } from './hosted-runtime-inputs.mjs';
-import { managedArtifactName, managedWorkflow, positiveId, verifyDesktopApproval,
-  verifyInputArtifact, verifyInputRun } from './managed-input.mjs';
+import { findArtifacts, managedArtifactName, managedWorkflow, positiveId, verifyDesktopApproval,
+  verifyInputRun } from './managed-input.mjs';
+
+export { findArtifacts } from './managed-input.mjs';
 
 const workflow = '.github/workflows/desktop-runtime-inputs.yml';
 const maxArchiveBytes = 1024 ** 3;
@@ -25,21 +27,10 @@ const sha256 = /^[a-f0-9]{64}$/;
 const sha512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const artifactFiles = ['inputs.tgz', 'runtime-input.json'];
 
-export function findArtifacts(get, run, source, names, maxBytes, headBranch = 'main') {
-  const { artifacts } = get(`actions/runs/${run.runId}/artifacts?per_page=100`);
-  return names.map(name => {
-    const matches = artifacts.filter(item => item.name === name);
-    assert.equal(matches.length, 1, `Expected one immutable artifact named ${name}`);
-    const [artifact] = matches;
-    verifyInputArtifact(artifact, positiveId(artifact.id), run, source, name, maxBytes, headBranch);
-    return { id: artifact.id, name, digest: artifact.digest, size: artifact.size_in_bytes };
-  });
-}
-
 function locateRuntimes(get, source, runId) {
   const run = verifyInputRun(get(`actions/runs/${runId}`), runId, source, workflow);
   const names = PLATFORMS.map(platform => `desktop-runtime-inputs-${runId}-${run.attempt}-${platform}`);
-  const artifacts = findArtifacts(get, run, source, names, maxArtifactBytes);
+  const artifacts = findArtifacts(get, run, source, names, maxArtifactBytes, 'main', { requireComplete: true });
   return { run, artifacts: Object.fromEntries(PLATFORMS.map((platform, i) => [platform, artifacts[i]])) };
 }
 
@@ -149,7 +140,8 @@ function verifyManagedRun(get, source, managed, checkApproval) {
   verifyDesktopApproval(source, positiveId(managed.prereleaseRunId), checkApproval);
   const run = verifyInputRun(get(`actions/runs/${positiveId(managed.runId)}`), managed.runId, source);
   assert.equal(run.attempt, managed.attempt, 'Managed archive attempt has changed');
-  const [artifact] = findArtifacts(get, run, source, [managedArtifactName(run.runId, run.attempt)], 514 * 1024 ** 2);
+  const [artifact] = findArtifacts(get, run, source, [managedArtifactName(run.runId, run.attempt)], 514 * 1024 ** 2,
+    'main', { requireComplete: true });
   return artifact;
 }
 
