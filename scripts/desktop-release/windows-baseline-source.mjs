@@ -32,9 +32,18 @@ export function verifyHistoricalCheckout(directory, run = execFileSync) {
   assert.equal(git('status', '--porcelain'), '', 'Historical checkout is dirty');
 }
 
+export function requireUpgradeVersions(desktop, daemon, npm) {
+  const stable = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+  assert.equal(daemon, npm, 'Managed and standalone daemon versions differ');
+  for (const [candidate, base] of [[desktop, windowsBaseline.version], [daemon, windowsBaseline.daemonVersion]]) {
+    assert.match(candidate, stable, 'Expected a stable candidate version');
+    assert(candidate.localeCompare(base, 'en', { numeric: true }) > 0, 'Candidate must upgrade the pinned baseline');
+  }
+}
+
 // Run from the trusted tooling checkout before executing anything in the historical source.
 export async function verifyWindowsBaselineSource(releaseCommit, baselineCommit, directory) {
-  assert.match(releaseCommit ?? '', /^[0-9a-f]{40}$/, 'Pin the full 0.8.0 release commit');
+  assert.match(releaseCommit ?? '', /^[0-9a-f]{40}$/, 'Pin the full candidate commit');
   assert.equal(baselineCommit, windowsBaseline.commit, 'Use the reviewed Windows baseline commit');
   if (directory) verifyHistoricalCheckout(directory);
   const baselineFile = path => directory
@@ -42,14 +51,13 @@ export async function verifyWindowsBaselineSource(releaseCommit, baselineCommit,
     : file(baselineCommit, path);
   if (!directory) assert.equal(git('rev-parse', `${baselineCommit}^{tree}`), windowsBaseline.tree, 'Unexpected Windows baseline tree');
   const releaseTree = git('rev-parse', `${releaseCommit}^{tree}`);
-  assert.equal(version(releaseCommit, 'apps/desktop/package.json'), '0.8.0', 'Expected the Desktop 0.8.0 release');
-  assert.equal(version(releaseCommit, 'npm/package.json'), '0.20.1', 'Expected the 0.8.0 managed daemon');
+  assert.equal(git('rev-parse', 'HEAD'), releaseCommit, 'Use the candidate tooling checkout');
+  requireUpgradeVersions(version(releaseCommit, 'apps/desktop/package.json'),
+    version(releaseCommit, 'apps/daemon/package.json'), version(releaseCommit, 'npm/package.json'));
   assert.equal(JSON.parse(baselineFile('apps/desktop/package.json')).version, windowsBaseline.version);
   for (const path of ['apps/daemon/package.json', 'npm/package.json'])
     assert.equal(JSON.parse(baselineFile(path)).version, windowsBaseline.daemonVersion);
 
-  assert.equal(file(releaseCommit, installerPath), file('HEAD', installerPath),
-    'Use the installer configuration from the release tooling checkout');
   assert.equal(baselineFile(identityPath), file(releaseCommit, identityPath),
     'The Windows Electron profile selection changed');
   const config = Buffer.from(baselineFile(installerPath)).toString('base64');

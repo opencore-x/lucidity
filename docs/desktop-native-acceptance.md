@@ -91,7 +91,7 @@ predecessor catalog approval.
 Pin the resulting Windows installer in the readiness and upgrade jobs after
 its staging receipt is reviewed. The readiness job proves paired startup and
 teardown. The upgrade job keeps the install directory, profile and daemon data
-across replacement by the exact 0.8.0 Tester. The Mac baselines continue to use
+across replacement by the exact candidate Tester. The PR rehearsal uses its own merge commit. Official staging requires the approved main commit. Both compare the install identity against the same pinned baseline and require newer stable Desktop and daemon versions. The Mac baselines continue to use
 their existing reviewed pins.
 
 ## Reviewed inputs
