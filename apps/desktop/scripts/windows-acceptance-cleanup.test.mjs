@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { lstat, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { windowsTesterProduct } from './installer-config.mjs';
 import { runWindowsFreshScenario, runWindowsReadinessScenario, runWindowsUpgradeScenario }
   from '../../../scripts/desktop-release/native-acceptance-windows.mjs';
 import { approve, emptyAccount, redeem } from '../../../scripts/desktop-release/rehearsal/flow.mjs';
-import { assertTesterRegistration, assertWindowsAcceptanceTree, runWindowsAcceptanceScope, windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
+import { assertTesterRegistration, assertWindowsAcceptanceTree, runWindowsAcceptanceScope, uninstallWindowsTester,
+  windowsAcceptancePaths, windowsAcceptancePowerShellEnv,
   windowsAcceptanceModuleArgs, windowsAcceptanceScopeArgs, windowsAcceptanceScratchArgs, withWindowsAcceptanceCleanup }
   from '../../../scripts/desktop-release/windows-acceptance-cleanup.mjs';
 import { parseWindowsRegistryInventory, registryInspection, registryPhases }
@@ -23,17 +27,17 @@ const tester = '672c4d75-c14f-5fad-841b-2676ea5f1800';
 const stable = '38c2a03a-a9fd-5d42-a6ca-6265d5659d4d';
 const version = '0.8.0';
 const input = { directory: temp, installer: { name: 'tester.exe', size: 1, sha512: 'fixture' } };
-const registry = version => {
-  const command = `"${paths.uninstaller}" /currentuser`;
+const registry = (version, layout = paths) => {
+  const command = `"${layout.uninstaller}" /currentuser`;
   return [
-    { kind: 'install', app: tester, user: true, location: paths.app, shortcut: windowsTesterProduct },
+    { kind: 'install', app: tester, user: true, location: layout.app, shortcut: windowsTesterProduct },
     { kind: 'uninstall', app: tester, user: true, name: windowsTesterProduct, version, command, quiet: command + ' /S' },
   ];
 };
 
-function fixture() {
+function fixture(layout = paths) {
   const events = [];
-  const dirs = new Set([paths.root]);
+  const dirs = new Set([layout.root]);
   const state = { rows: [], digest: 'owned', task: 'absent', running: false, process: false, linked: false };
   const ops = {
     registry: async () => state.rows,
@@ -45,11 +49,11 @@ function fixture() {
     async assertOwnedTrees() { assert(!state.linked, 'unsafe acceptance root'); },
     async install({ installer }) {
       events.push('install');
-      dirs.add(paths.app);
-      dirs.add(paths.profile);
+      dirs.add(layout.app);
+      dirs.add(layout.profile);
       const installedVersion = { 'baseline.exe': '0.7.0', 'reviewed-baseline.exe': '0.7.1' }[installer.name] ?? version;
-      state.rows = registry(installedVersion);
-      return paths.executable;
+      state.rows = registry(installedVersion, layout);
+      return layout.executable;
     },
     installerDigest: async () => state.digest,
     async ownedUpdater() {
@@ -61,15 +65,15 @@ function fixture() {
         async detach() { events.push('detach'); state.task = 'absent'; },
       };
     },
-    async uninstall() { events.push('uninstall'); dirs.delete(paths.app); state.rows = []; },
+    async uninstall() { events.push('uninstall'); dirs.delete(layout.app); state.rows = []; },
     async remove(root) {
-      events.push(root === paths.daemon ? 'daemon' : 'scratch');
-      if (root === paths.root) dirs.delete(paths.profile);
+      events.push(root === layout.daemon ? 'daemon' : 'scratch');
+      if (root === layout.root) dirs.delete(layout.profile);
       dirs.delete(root);
     },
   };
   const pair = async scope => {
-    dirs.add(paths.daemon);
+    dirs.add(layout.daemon);
     state.task = 'previous';
     await scope.recordUpdater({ daemon: '0.20.0', seal: 'f'.repeat(64) });
   };
@@ -244,6 +248,63 @@ test('a signed-out baseline yields evidence only after verified removal without 
       assert.equal(f.dirs.size, 0);
     }
   }
+});
+
+test('waits for one verified NSIS worker before checking for residue or releasing evidence', async t => {
+  for (const [scenario, failure] of [
+    ['delayed completion'], ['permanent residue', /registration remains/], ['nonzero exit', /uninstall failed/],
+    ['timeout', /timed out/], ['changed copy', /uninstaller copy changed/], ['changed ownership', /unsafe acceptance root/],
+    ['task reappeared', /existing updater task/],
+  ]) await t.test(scenario, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'Tester scratch '));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const app = join(root, 'app');
+    const layout = { ...paths, root, app, uninstaller: join(app, 'Uninstall Tester.exe') };
+    await mkdir(app);
+    await writeFile(layout.uninstaller, 'observed');
+    const f = fixture(layout);
+    f.state.digest = createHash('sha256').update('observed').digest('hex');
+    const env = { TEMP: root };
+    const phases = [];
+    const launch = t.mock.fn((exe, args, options) => {
+      assert.equal(exe, join(root, 'tester-uninstall.exe'));
+      assert.deepEqual(args, ['/currentuser', '/S', `_?=${app}`]);
+      assert.deepEqual(options, { argv0: `"${exe}"`, windowsVerbatimArguments: true, windowsHide: true,
+        cwd: root, env, stdio: 'ignore', timeout: 120_000 });
+      const child = new EventEmitter();
+      f.events.push('started');
+      setImmediate(() => {
+        f.events.push('finished');
+        f.dirs.delete(app);
+        if (scenario !== 'permanent residue') f.state.rows = [];
+        if (scenario === 'changed ownership') f.state.linked = true;
+        if (scenario === 'task reappeared') f.state.task = 'foreign';
+        child.killed = scenario === 'timeout';
+        child.emit('close', scenario === 'nonzero exit' ? 1 : 0, null);
+      });
+      return child;
+    });
+    f.ops.uninstall = installed => uninstallWindowsTester(layout, installed, {
+      env, launch, report: phase => phases.push(phase),
+      async assertPrivateControlPath(file, directory, parent) {
+        assert.deepEqual([file, directory, parent], [join(root, 'tester-uninstall.exe'), false, true]);
+        if (scenario === 'changed copy') await writeFile(file, 'replaced');
+        return lstat(file);
+      },
+    });
+    const result = runWindowsAcceptanceScope(layout, f.ops, async scope => {
+      await scope.install(input, version);
+      f.state.rows.push(...registry(version, layout)); // both registry views
+      return 'verified';
+    });
+    if (failure) await assert.rejects(result, failure);
+    else assert.equal(await result, 'verified');
+    assert.equal(launch.mock.callCount(), scenario === 'changed copy' ? 0 : 1);
+    assert.equal(phases.includes('Tester uninstaller exited successfully'),
+      !['nonzero exit', 'timeout', 'changed copy'].includes(scenario));
+    if (failure) assert(!f.events.includes('scratch'));
+    else assert.deepEqual(f.events, ['install', 'started', 'finished', 'scratch']);
+  });
 });
 
 test('tears down an owned in-place upgrade after success or scenario failure', async t => {
