@@ -498,7 +498,9 @@ journal write cannot authorize preparation or cancellation. Older strict journal
 readers reject a pending handover instead of starting through it; cancellation
 removes the temporary field entirely. A future replacement helper must use a
 supervisor that understands this state and still needs its own durable service
-replacement/rollback receipts. No external handover command is enabled yet.
+replacement/rollback receipts. The Windows x64 Desktop updater publishes
+owner-only local handover after verifying its installed bundle and running task.
+Standalone and other platform integrations still require separate activation.
 
 The helper transport is implemented separately in `handoverControl.ts`. An
 explicit caller can start an ephemeral IPv4 loopback server and hand its secret
