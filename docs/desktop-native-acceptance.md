@@ -57,9 +57,8 @@ the remaining seconds just before sending the ticket to Clerk. It rechecks that
 the expected account is unpaired before approving the browser pairing. Readiness, fresh and upgrade receipts
 bind the same account through digests, with the ticket and user identifiers
 kept out of logs, arguments, artifacts and dispatch inputs. Keep the issuing
-key off GitHub Actions. After a failed or canceled job, verify the account has
-no session or pairing left, revoke anything still present, then use a new
-ticket and dispatch. Ticket expiry alone does not end a session.
+key off GitHub Actions. Follow [failed-run recovery](#recover-a-failed-observation)
+before a fresh dispatch.
 
 ### Prepare a ticket off-runner
 
@@ -190,3 +189,19 @@ the exact installed builds preserve the two records.
 The Windows upgrade verifies the candidate setup seal separately from the
 retained baseline supervisor. Scoped teardown requires authenticated drain,
 native task and process exit, and release of both ownership leases.
+
+### Recover a failed observation
+
+Read the final observation stage and any separate cleanup diagnostics. On
+Windows, `windows-account-cleanup: unverified` means the Desktop detach,
+Desktop sign-out or empty pairing check could not be confirmed. It can appear
+after the candidate seal fails even if browser sign-out finished.
+
+Before a fresh dispatch, check the exact target's disposable identity in the
+Lucidity computer management view and in Clerk's session list. Remove only
+residual pairings for that account, revoke any unspent ticket and end any
+remaining sessions, including a session used for verification. Confirm the
+computer list is empty and Clerk shows no active sessions. Keep that target
+blocked if either check is inconclusive. Replace the ticket and start a new
+dispatch after cleanup. Ticket expiry or runner disposal alone cannot verify
+that an account is clear.

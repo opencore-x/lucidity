@@ -643,6 +643,23 @@ test('Windows upgrade withholds native teardown when replacement or retention ca
   });
 });
 
+test('a Windows upgrade seal failure survives the account cleanup diagnostics', async () => {
+  const f = windowsScenario('seal', 'upgrade');
+  const stages = [];
+  const diagnostics = [];
+  await assert.rejects(runWindowsUpgradeScenario({
+    ...f.input,
+    stage: value => stages.push(value),
+    report: (name, status) => diagnostics.push([name, status]),
+  }, f.ops), /Installed daemon seal differs from the verified installer/);
+  assert.equal(stages.at(-1), 'verify the installed replacement Windows Tester seal');
+  assert(stages.includes('disconnect the observed idle Windows computer and sign out'));
+  assert.deepEqual(diagnostics.filter(([name]) => name !== 'ticket-seconds-remaining'),
+    [['windows-account-cleanup', 'unverified']]);
+  assert(f.events.includes('pair') && f.events.includes('browser sign-out'));
+  assert(!f.events.some(event => ['reopen app', 'disconnect', 'sign out', 'stop daemon', 'detach', 'uninstall'].includes(event)));
+});
+
 test('Windows scope refuses shutdown before an updater has been recorded', async () => {
   const f = fixture();
   await assert.rejects(runWindowsAcceptanceScope(paths, f.ops, scope => scope.stopUpdater()), /recorded Windows updater/);

@@ -30,6 +30,10 @@ The [failed verifier](https://github.com/opencore-x/lucidity/actions/runs/531706
 
 [NSIS normally relaunches a temporary copy](https://nsis.sourceforge.io/Docs/Chapter3.html). Waiting for the original process can return before that copy finishes. The verifier now runs one digest-checked copy in private scratch outside the app directory. The final unquoted `_?=` argument pins the app directory and disables the relaunch. Check for `Tester uninstaller exited successfully` within the 120-second uninstall limit, then verify zero registrations, no shortcuts, app directory, scoped processes or updater task, and complete scoped cleanup. Any residue blocks the receipt. Discard the runner without retrying uninstall or deleting registry keys.
 
+### Windows upgrade verification fails after the baseline has paired
+
+The offline upgrade fixture reproduces a replacement seal mismatch after the original Desktop has closed. The browser can sign out while Desktop detach remains unverified. Check the final observation stage for the seal failure and the separate `windows-account-cleanup` result. Follow [failed-run recovery](../desktop-native-acceptance.md#recover-a-failed-observation) before preparing another ticket.
+
 ### A Node-only job fails to locate pnpm before its first script runs
 
 In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.
