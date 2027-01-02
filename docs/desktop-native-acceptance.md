@@ -90,6 +90,14 @@ commit and tree and the pinned historical build commit and tree. They use a
 Windows-only daemon declaration. The existing Windows Tester workflow still
 requires its build source and signing run to match approved main.
 
+After packing, official staging checks the Windows-only runtime declaration
+against the existing [full public SHA-512 verifier](https://github.com/opencore-x/lucidity/actions/runs/53117605147)
+before packaging NSIS. A match permits reusing that verifier and skipping the
+baseline archive upload. A mismatch stops the job. Keep the published bytes
+and review either reuse of the exact original bundle with its provenance or a
+new baseline daemon version before another build. The PR rehearsal logs its
+own declaration digest for comparison and produces rehearsal evidence only.
+
 Review the successful build and verification jobs together. The
 `desktop-windows-baseline-<run>-1` ZIP contains the exact EXE, managed source
 archive, Windows runtime archive and build record. The separate

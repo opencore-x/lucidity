@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { archivesDigest, runTitle } from '../daemon-archives/verify.mjs';
 import { repository } from '../prerelease/verify.mjs';
 import { installWindows, verifyWindowsProductVersion } from './install-windows.mjs';
-import { baselineHost, baselineInstallerEnv } from './windows-baseline-host.mjs';
+import { baselineHost, baselineInstallerEnv, checkBaselineRuntime } from './windows-baseline-host.mjs';
 import { baselineArtifactName, baselineInstaller, baselineReleaseId, baselineWorkflow, verifyBaselineBuild, verifyBaselineInstaller,
   verifyBaselineReceipt } from './windows-baseline-receipt.mjs';
 import { requireUpgradeVersions, verifyHistoricalCheckout, windowsBaseline } from './windows-baseline-source.mjs';
@@ -29,6 +30,34 @@ const build = { schema: 1, workflow, baseline: windowsBaseline, releaseId: basel
   release, seal, installer, catalogKeysSha256: hash('e') };
 const artifact = { id: 47, name: 'desktop-windows-baseline-21-1', digest: `sha256:${hash('f')}`, size: 100 };
 const installed = { version: '0.7.1', seal, release, signedOut: true };
+
+test('the baseline runtime check blocks NSIS on a different public declaration', async () => {
+  const yaml = await readFile(new URL('../../.github/workflows/desktop-windows-baseline.yml', import.meta.url), 'utf8');
+  const prepare = yaml.indexOf('- name: Prepare and seal the Windows-only runtime');
+  const check = yaml.indexOf('- name: Check the packed Windows baseline runtime');
+  const packageInstaller = yaml.indexOf('- name: Package the historical Windows Tester installer');
+  assert(prepare >= 0 && prepare < check && check < packageInstaller, 'Check the runtime before packaging');
+  const step = yaml.slice(check, packageInstaller);
+  assert.match(step, /node scripts\/desktop-release\/windows-baseline-host\.mjs .*prepared\.json/);
+  assert.doesNotMatch(step, /^\s+(?:if|continue-on-error):/m);
+  const workflowPath = '.github/workflows/verify-daemon-archives.yml';
+  const repo = { id: workflow.run.repositoryId, full_name: repository };
+  const verifier = { id: 53117605147, path: workflowPath, event: 'workflow_dispatch', head_branch: 'dev',
+    head_sha: 'd'.repeat(40), repository: repo, head_repository: repo, status: 'completed', conclusion: 'success',
+    display_title: runTitle(release.version, release.runtimeArchives), run_attempt: 1 };
+  const get = endpoint => {
+    if (endpoint === `actions/runs/${verifier.id}`) return verifier;
+    if (endpoint.startsWith('contents/')) return { sha: source.commit };
+    assert.equal(endpoint, `actions/runs/${verifier.id}/attempts/1/jobs`);
+    return { jobs: [{ name: 'SHA-512 of the public files', conclusion: 'success', run_attempt: 1, labels: ['ubuntu-latest'] }] };
+  };
+  const rebuilt = structuredClone(release);
+  rebuilt.runtimeArchives['win32-x64'].integrity = `sha512-${Buffer.alloc(64).toString('base64')}`;
+  assert.throws(() => checkBaselineRuntime(workflow, rebuilt, get), /not covered by published verifier 53117605147/);
+  assert.equal(checkBaselineRuntime(workflow, release, get), archivesDigest(release.runtimeArchives));
+  assert.equal(checkBaselineRuntime({ ...workflow, rehearsal: { head: source.commit } }, rebuilt,
+    () => assert.fail('Rehearsal must not consult live publication evidence')), archivesDigest(rebuilt.runtimeArchives));
+});
 
 test('installed version check uses bounded direct file metadata without PowerShell module discovery', () => {
   const binary = "D:\\O'Brien\\Tester.exe";
