@@ -16,9 +16,9 @@ const repo = 'opencore-x/lucidity';
 const s3Host = `${account}.r2.cloudflarestorage.com`;
 const env = {
   GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_OS: 'Linux', GITHUB_JOB: 'rehearse',
-  GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+  GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/dev', GITHUB_REF_PROTECTED: 'true',
   GITHUB_RUN_ATTEMPT: '1', GITHUB_RUN_ID: '14', GITHUB_SHA: commit, GITHUB_WORKFLOW_SHA: commit,
-  GITHUB_WORKFLOW_REF: `${repo}/${rehearsalWorkflow}@refs/heads/main`, CATALOG_REHEARSAL_COMMIT: commit,
+  GITHUB_WORKFLOW_REF: `${repo}/${rehearsalWorkflow}@refs/heads/dev`, CATALOG_REHEARSAL_COMMIT: commit,
   CATALOG_REHEARSAL_ORIGIN: rehearsalOrigin, CATALOG_REHEARSAL_BUCKET: rehearsalBucket,
   CATALOG_REHEARSAL_OWNER: owner.login, CATALOG_REHEARSAL_R2_ACCOUNT_ID: account,
   CATALOG_REHEARSAL_R2_ACCESS_KEY_ID: 'fixture-id', CATALOG_REHEARSAL_R2_SECRET_ACCESS_KEY: 'fixture-secret',
@@ -28,7 +28,8 @@ const env = {
 
 function fixture() {
   const objects = new Map(), calls = [], writes = [], activations = [];
-  const state = { approved: true, main: commit, workerRedirect: false, s3Redirect: false, differentBucket: false };
+  const state = { approved: true, dev: commit, protected: true, checkout: commit, environmentBranch: 'dev',
+    workerRedirect: false, s3Redirect: false, differentBucket: false };
   const bucket = {
     async get(key) {
       const raw = objects.get(key);
@@ -42,13 +43,14 @@ function fixture() {
     },
   };
   const deps = {
-    checkout: () => commit,
+    checkout: () => state.checkout,
     get(path) {
       return {
-        'git/ref/heads/main': { object: { sha: state.main } },
+        'branches/dev': { name: 'dev', protected: state.protected, commit: { sha: state.dev } },
         [`environments/${rehearsalEnvironment}`]: { id: 8, deployment_branch_policy: { custom_branch_policies: true },
           protection_rules: [{ type: 'required_reviewers', reviewers: [{ type: 'User', reviewer: owner }] }] },
-        [`environments/${rehearsalEnvironment}/deployment-branch-policies`]: { total_count: 1, branch_policies: [{ name: 'main', type: 'branch' }] },
+        [`environments/${rehearsalEnvironment}/deployment-branch-policies`]: { total_count: 1,
+          branch_policies: [{ name: state.environmentBranch, type: 'branch' }] },
         'actions/runs/14/approvals': [{ state: state.approved ? 'approved' : 'rejected', user: owner,
           environments: [{ id: 8, name: rehearsalEnvironment }] }],
       }[path];
@@ -67,7 +69,7 @@ function fixture() {
           CATALOG: state.differentBucket ? { get: async () => null } : bucket,
           CATALOG_WRITE_TOKEN: token, CATALOG_PUBLIC_KEYS: JSON.stringify(keys),
         });
-        if (state.revokeAfterWrite && response.ok && method === 'POST' && activations.length === 5) state.approved = false;
+        if (response.ok && method === 'POST' && activations.length === 5) state.afterWrite?.();
         return response;
       }
       assert.equal(url.host, s3Host);
@@ -97,7 +99,8 @@ test('the manual live rehearsal has a dedicated approval boundary and the PR fix
   const workflow = readFileSync(new URL(`../${rehearsalWorkflow}`, import.meta.url), 'utf8');
   assert.match(workflow, /^on:\n  workflow_dispatch:\n/m);
   assert.doesNotMatch(workflow, /pull_request|id-token|contents: write/);
-  assert.match(workflow, /github\.ref == 'refs\/heads\/main' && github\.sha == inputs\.commit/);
+  assert.match(workflow, /github\.ref == 'refs\/heads\/dev' && github\.ref_protected && github\.sha == inputs\.commit && github\.run_attempt == '1'/);
+  assert.doesNotMatch(workflow, /refs\/heads\/main/);
   assert.match(workflow, /^    environment: desktop-catalog-rehearsal$/m);
   const pr = readFileSync(new URL('./workflows/desktop-catalog-rehearsal.yml', import.meta.url), 'utf8');
   assert.doesNotMatch(pr, /secrets\.|environment:|hosted-catalog-rehearsal\.mjs/);
@@ -125,8 +128,12 @@ test('invalid resources, untrusted dispatches and missing approvals stop before 
     'wrong key': { CATALOG_REHEARSAL_KEY_SHA256: 'f'.repeat(64) },
     'missing token': { CATALOG_REHEARSAL_WRITE_TOKEN: '' },
     'PR execution': { GITHUB_EVENT_NAME: 'pull_request' },
-    'untrusted ref': { GITHUB_REF: 'refs/heads/dev' },
+    'main execution': { GITHUB_REF: 'refs/heads/main', GITHUB_WORKFLOW_REF: `${repo}/${rehearsalWorkflow}@refs/heads/main` },
+    'unprotected dispatch ref': { GITHUB_REF_PROTECTED: 'false' },
+    'untrusted ref': { GITHUB_REF: 'refs/heads/fixture' },
+    'other workflow': { GITHUB_WORKFLOW_REF: `${repo}/.github/workflows/other.yml@refs/heads/dev` },
     'different workflow checkout': { GITHUB_WORKFLOW_SHA: 'd'.repeat(40) },
+    'self-hosted runner': { RUNNER_ENVIRONMENT: 'self-hosted' },
     're-run': { GITHUB_RUN_ATTEMPT: '2' },
     'no run ID': { GITHUB_RUN_ID: undefined },
     'no approval record': { GITHUB_RUN_ID: '15' },
@@ -144,7 +151,10 @@ test('nonempty storage, redirects, a mismatched binding or a revoked approval fa
     ['Worker redirect', f => { f.state.workerRedirect = true; }, /must not redirect/, 0],
     ['wrong Worker binding', f => { f.state.differentBucket = true; }, /catalog unavailable/, 1],
     ['revoked approval', f => { f.state.approved = false; }, /must approve/, 0],
-    ['changed main', f => { f.state.main = 'e'.repeat(40); }, /reviewed main/, 0],
+    ['changed dev', f => { f.state.dev = 'e'.repeat(40); }, /reviewed protected dev/, 0],
+    ['changed checkout', f => { f.state.checkout = 'e'.repeat(40); }, /reviewed protected dev/, 0],
+    ['removed dev protection', f => { f.state.protected = false; }, /reviewed protected dev/, 0],
+    ['environment allows main', f => { f.state.environmentBranch = 'main'; }, /dev only/, 0],
   ]) await t.test(label, async () => {
     const f = fixture();
     arrange(f);
@@ -155,10 +165,15 @@ test('nonempty storage, redirects, a mismatched binding or a revoked approval fa
   });
 });
 
-test('revocation after the simulated lost response prevents successful completion', async () => {
-  const f = fixture();
-  f.state.revokeAfterWrite = true;
-  await assert.rejects(hostedCatalogRehearsal(env, f.deps), /must approve/);
-  assert.equal(f.activations.length, 5);
-  assert.deepEqual(f.writes, ['internal.json']);
+test('approval revocation or dev advancement after the simulated lost response blocks completion', async t => {
+  for (const [label, change, expected] of [
+    ['revoked approval', state => { state.approved = false; }, /must approve/],
+    ['dev advanced', state => { state.dev = 'e'.repeat(40); }, /reviewed protected dev/],
+  ]) await t.test(label, async () => {
+    const f = fixture();
+    f.state.afterWrite = () => change(f.state);
+    await assert.rejects(hostedCatalogRehearsal(env, f.deps), expected);
+    assert.equal(f.activations.length, 5);
+    assert.deepEqual(f.writes, ['internal.json']);
+  });
 });

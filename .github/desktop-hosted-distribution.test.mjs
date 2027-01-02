@@ -80,7 +80,10 @@ test('release input pins reviewed bytes and exact main workflow identity', () =>
     GITHUB_SHA: source.commit, RELEASE_COMMIT: source.commit, GITHUB_WORKFLOW_SHA: source.commit,
     GITHUB_WORKFLOW_REF: `${repository}/${distributionWorkflow}@refs/heads/main`, GITHUB_RUN_ATTEMPT: '1' };
   requireDistributionRun(source, env);
-  for (const changed of [{ GITHUB_REF: 'refs/heads/dev' }, { RELEASE_COMMIT: source.tree }, { GITHUB_RUN_ATTEMPT: '2' }])
+  for (const changed of [
+    { GITHUB_REF: 'refs/heads/dev', GITHUB_WORKFLOW_REF: `${repository}/${distributionWorkflow}@refs/heads/dev` },
+    { RELEASE_COMMIT: source.tree }, { GITHUB_RUN_ATTEMPT: '2' },
+  ])
     assert.throws(() => requireDistributionRun(source, { ...env, ...changed }), /fresh Desktop/);
 });
 
@@ -99,6 +102,10 @@ test('each protected stage requires the named owner and exact environment record
   const get = route => map[route];
   requireOwnerApproval(get, undefined, environment, owner);
   requireOwnerApproval(get, 66, environment, owner);
+  const branch = map[`environments/${environment}/deployment-branch-policies`].branch_policies[0];
+  branch.name = 'dev';
+  assert.throws(() => requireOwnerApproval(get, 66, environment, owner), /main only/);
+  branch.name = 'main';
   policy.protection_rules[0].prevent_self_review = true;
   requireOwnerApproval(get, 66, environment, owner);
   assert.throws(() => requireOwnerApproval(get, 66, environment, 'other'), /sole reviewer/);

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       commit:
-        description: Full reviewed main commit for the isolated rehearsal
+        description: Full reviewed protected dev commit for the isolated rehearsal
         required: true
         type: string
 
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   rehearse:
-    if: github.repository == 'opencore-x/lucidity' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.sha == inputs.commit
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && github.ref_protected && github.sha == inputs.commit && github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: desktop-catalog-rehearsal

@@ -4,9 +4,9 @@ import { createPrivateKey } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { signRequest } from '../../scripts/daemon-archives/r2.mjs';
-import { readCatalog, requireDistributionRun, requireOwnerApproval } from '../../scripts/desktop-release/hosted-distribution.mjs';
+import { readCatalog, requireOwnerApproval } from '../../scripts/desktop-release/hosted-distribution.mjs';
 import { positiveId } from '../../scripts/desktop-release/managed-input.mjs';
-import { api } from '../../scripts/prerelease/verify.mjs';
+import { api, repository } from '../../scripts/prerelease/verify.mjs';
 import { catalogPath, limit, sha256 } from './activate-internal-catalog.mjs';
 import { fixtureKeys, rehearseCatalog } from './catalog-rehearsal.mjs';
 
@@ -30,11 +30,18 @@ async function boundedText(response) {
 export async function hostedCatalogRehearsal(env, { get = api, fetch = globalThis.fetch,
   checkout = () => execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() } = {}) {
   const commit = env.CATALOG_REHEARSAL_COMMIT;
-  assert(/^[a-f0-9]{40}$/.test(commit ?? '') && env.GITHUB_JOB === 'rehearse', 'Require the reviewed hosted rehearsal job and commit');
-  requireDistributionRun({ commit }, { ...env, RELEASE_COMMIT: commit }, rehearsalWorkflow);
+  const ref = 'refs/heads/dev';
+  assert(/^[a-f0-9]{40}$/.test(commit ?? '') && env.GITHUB_JOB === 'rehearse' &&
+    env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Linux' &&
+    env.GITHUB_REPOSITORY === repository && env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+    env.GITHUB_REF === ref && env.GITHUB_REF_PROTECTED === 'true' && env.GITHUB_SHA === commit &&
+    env.GITHUB_WORKFLOW_SHA === commit && env.GITHUB_WORKFLOW_REF === `${repository}/${rehearsalWorkflow}@${ref}` &&
+    env.GITHUB_RUN_ATTEMPT === '1', 'Dispatch a fresh hosted catalog rehearsal on exact protected dev');
   const run = positiveId(env.GITHUB_RUN_ID);
   const guard = () => {
-    assert(checkout() === commit && get('git/ref/heads/main').object?.sha === commit, 'Rehearsal must still be on reviewed main');
+    const branch = get('branches/dev');
+    assert(checkout() === commit && branch.name === 'dev' && branch.protected === true && branch.commit?.sha === commit,
+      'Rehearsal must still be on reviewed protected dev');
     requireOwnerApproval(get, run, rehearsalEnvironment, env.CATALOG_REHEARSAL_OWNER);
   };
   guard();
