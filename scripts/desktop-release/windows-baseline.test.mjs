@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { archiveUrl } from '../daemon-archives/plan.mjs';
+import { archivesDigest } from '../daemon-archives/verify.mjs';
 import { repository } from '../prerelease/verify.mjs';
 import { installWindows, verifyWindowsProductVersion } from './install-windows.mjs';
-import { baselineHost, baselineInstallerEnv } from './windows-baseline-host.mjs';
+import { baselineHost, baselineInstallerEnv, checkBaselineRuntime } from './windows-baseline-host.mjs';
 import { baselineArtifactName, baselineInstaller, baselineReleaseId, baselineWorkflow, verifyBaselineBuild, verifyBaselineInstaller,
   verifyBaselineReceipt } from './windows-baseline-receipt.mjs';
 import { requireUpgradeVersions, verifyHistoricalCheckout, windowsBaseline } from './windows-baseline-source.mjs';
@@ -20,19 +22,53 @@ const installer = { name: baselineInstaller, size: exe.length, sha256: createHas
   sha512: createHash('sha512').update(exe).digest('base64') };
 const seal = { manifestSha256: hash('c'), archiveSha256: hash('d') };
 const integrity = `sha512-${installer.sha512}`;
-const release = { version: '0.19.1', archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.19.1.tgz',
+const version = windowsBaseline.daemonVersion;
+const release = { version, archiveUrl: `https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-${version}.tgz`,
   integrity, bytes: 8, platforms: ['win32-x64'], updateProtocol: 1, stateEpoch: 1, nodeMinimum: '22.13.0',
   runtimeArchives: { 'win32-x64': {
-    archiveUrl: 'https://downloads.lucidity.build/computer-releases/0.19.1/lucidity-0.19.1-win32-x64.tgz', integrity, bytes: 12,
+    archiveUrl: archiveUrl(version, 'win32-x64'), integrity, bytes: exe.length,
   } } };
 const build = { schema: 1, workflow, baseline: windowsBaseline, releaseId: baselineReleaseId(seal),
   release, seal, installer, catalogKeysSha256: hash('e') };
 const artifact = { id: 47, name: 'desktop-windows-baseline-21-1', digest: `sha256:${hash('f')}`, size: 100 };
-const installed = { version: '0.7.1', seal, release, signedOut: true };
+const installed = { version: windowsBaseline.version, seal, release, signedOut: true };
+
+test('the pre-NSIS baseline check rejects an occupied URL unless the public bytes match', async () => {
+  const yaml = await readFile(new URL('../../.github/workflows/desktop-windows-baseline.yml', import.meta.url), 'utf8');
+  const prepare = yaml.indexOf('- name: Prepare and seal the Windows-only runtime');
+  const check = yaml.indexOf('- name: Check the packed Windows baseline runtime');
+  const packageInstaller = yaml.indexOf('- name: Package the historical Windows Tester installer');
+  assert(prepare >= 0 && prepare < check && check < packageInstaller, 'Check the runtime before packaging');
+  const step = yaml.slice(check, packageInstaller);
+  assert.match(step, /node scripts\/desktop-release\/windows-baseline-host\.mjs .*prepared\.json/);
+  assert.doesNotMatch(step, /^\s+(?:if|continue-on-error):/m);
+  assert(yaml.includes(`HISTORICAL_SHA: ${windowsBaseline.commit}`));
+  for (const name of [baselineInstaller, `lucidity-${version}-source.tgz`, `lucidity-${version}-win32-x64.tgz`])
+    assert(yaml.includes(`/assets/${name}`));
+  const digest = archivesDigest(release.runtimeArchives);
+  const requests = [];
+  const probe = (status, bytes = exe) => async (url, options) => {
+    assert.equal(url, release.runtimeArchives['win32-x64'].archiveUrl);
+    requests.push(options.method ?? 'GET');
+    return options.method === 'HEAD' ? new Response(null, { status }) : new Response(bytes);
+  };
+  assert.deepEqual(await checkBaselineRuntime(workflow, release, probe(404)), { digest, evidence: 'public URL unclaimed' });
+  assert.deepEqual(requests.splice(0), ['HEAD']);
+  assert.deepEqual(await checkBaselineRuntime(workflow, release, probe(200)), { digest, evidence: 'already published with matching bytes' });
+  assert.deepEqual(requests.splice(0), ['HEAD', 'GET']);
+  await assert.rejects(checkBaselineRuntime(workflow, release, probe(200, Buffer.alloc(exe.length))), /SHA-512 differs/);
+  assert.deepEqual(requests.splice(0), ['HEAD', 'GET']);
+  for (const status of [301, 403, 500]) {
+    await assert.rejects(checkBaselineRuntime(workflow, release, probe(status)), /Could not establish/);
+    assert.deepEqual(requests.splice(0), ['HEAD']);
+  }
+  assert.deepEqual(await checkBaselineRuntime({ ...workflow, rehearsal: { head: source.commit } }, release,
+    () => assert.fail('Rehearsal must not consult the public archive')), { digest, evidence: 'rehearsal only' });
+});
 
 test('installed version check uses bounded direct file metadata without PowerShell module discovery', () => {
   const binary = "D:\\O'Brien\\Tester.exe";
-  const check = actual => verifyWindowsProductVersion(binary, '0.7.1', { SystemRoot: 'C:\\Windows' }, (ps, args, options) => {
+  const check = actual => verifyWindowsProductVersion(binary, '0.7.2', { SystemRoot: 'C:\\Windows' }, (ps, args, options) => {
     assert.equal(ps, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
     assert.match(args.at(-1), /FileVersionInfo.*GetVersionInfo/);
     assert.doesNotMatch(args.at(-1), /Get-Item|O'Brien/);
@@ -41,9 +77,9 @@ test('installed version check uses bounded direct file metadata without PowerShe
     assert.equal(options.timeout, 30_000);
     return actual;
   });
-  check('0.7.1');
-  check('0.7.1.0\r\n');
-  for (const value of ['', '0.7.0', '0.7.1.2']) assert.throws(() => check(value), /version differs/);
+  check('0.7.2');
+  check('0.7.2.0\r\n');
+  for (const value of ['', '0.7.1', '0.7.2.2']) assert.throws(() => check(value), /version differs/);
 });
 
 test('silent NSIS requires a successful exit within three minutes even with installed files present', {
@@ -178,8 +214,8 @@ test('installer digest binds the bytes even when a substitute has the same size'
 test('the approved candidate can advance independently of the pinned Tester baseline', () => {
   requireUpgradeVersions('0.8.1', '0.20.2', '0.20.2');
   requireUpgradeVersions('0.10.0', '0.21.0', '0.21.0');
-  assert.throws(() => requireUpgradeVersions('0.7.1', '0.20.2', '0.20.2'), /upgrade/);
-  assert.throws(() => requireUpgradeVersions('0.8.1', '0.19.1', '0.19.1'), /upgrade/);
+  assert.throws(() => requireUpgradeVersions('0.7.2', '0.20.2', '0.20.2'), /upgrade/);
+  assert.throws(() => requireUpgradeVersions('0.8.1', '0.19.2', '0.19.2'), /upgrade/);
   assert.throws(() => requireUpgradeVersions('0.8.1', '0.20.2', '0.20.1'), /differ/);
   assert.throws(() => requireUpgradeVersions('0.8.1-beta', '0.20.2', '0.20.2'), /stable/);
 });

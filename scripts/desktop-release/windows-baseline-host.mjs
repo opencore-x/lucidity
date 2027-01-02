@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkout, requireMain } from '../../apps/desktop/scripts/native-package-plan.mjs';
+import { checkout, json, requireMain } from '../../apps/desktop/scripts/native-package-plan.mjs';
+import { archiveUrl } from '../daemon-archives/plan.mjs';
+import { archivesDigest, verifyArchives } from '../daemon-archives/verify.mjs';
 import { api, repository } from '../prerelease/verify.mjs';
 import { positiveId, verifyDesktopApproval } from './managed-input.mjs';
 import { desktopRehearsalEnv } from './rehearsal/page.mjs';
-import { baselineJobs, baselineWorkflow } from './windows-baseline-receipt.mjs';
+import { baselineJobs, baselineWorkflow, target } from './windows-baseline-receipt.mjs';
+import { windowsBaseline } from './windows-baseline-source.mjs';
 
 export function baselineInstallerEnv(env = process.env) {
   return { ...desktopRehearsalEnv(env), WINDIR: env.WINDIR, ProgramData: env.ProgramData,
@@ -44,10 +47,35 @@ export function baselineHost(phase, { env = process.env, get = api, readCheckout
   return { workflow, ...(verify ? { verifyJobId: positiveId(verify.id) } : {}) };
 }
 
+export async function checkBaselineRuntime(workflow, { version, runtimeArchives: archives }, fetch = globalThis.fetch) {
+  assert.equal(version, windowsBaseline.daemonVersion, 'Unexpected baseline daemon version');
+  assert.deepEqual(Object.keys(archives), [target], 'Require the Windows-only baseline runtime');
+  const url = archiveUrl(version, target);
+  assert.equal(archives[target].archiveUrl, url, 'Unexpected Windows baseline archive URL');
+  const digest = archivesDigest(archives);
+  if (workflow.rehearsal) return { digest, evidence: 'rehearsal only' };
+
+  const response = await fetch(url, { method: 'HEAD', redirect: 'error', cache: 'no-store',
+    signal: AbortSignal.timeout(30_000) });
+  if (response.status === 404) return { digest, evidence: 'public URL unclaimed' };
+  assert.equal(response.status, 200, 'Could not establish whether the immutable Windows baseline archive exists');
+  try {
+    await verifyArchives({ version, digest, archives, fetch, attempts: 1, log: () => {} });
+  } catch (error) {
+    throw new Error(`Published Windows baseline archive did not verify for declaration ${digest}. Preserve the published archive. ${error.message}`, { cause: error });
+  }
+  return { digest, evidence: 'already published with matching bytes' };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    assert.equal(process.argv.length, 2);
-    console.log(JSON.stringify(baselineHost('build').workflow, null, 2));
+    const [prepared, ...extra] = process.argv.slice(2);
+    assert.equal(extra.length, 0, 'Supply at most one prepared runtime record');
+    const { workflow } = baselineHost('build');
+    if (prepared) {
+      const { digest, evidence } = await checkBaselineRuntime(workflow, json(prepared).release);
+      console.log(`Windows baseline runtime declaration SHA-256: ${digest} (${evidence})`);
+    } else console.log(JSON.stringify(workflow, null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
