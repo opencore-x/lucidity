@@ -64,7 +64,10 @@ async function prevalidate(plan, ops) {
   await ops.guard();
   const metadata = plan.files.find(file => file.name === feed);
   if (plan.tag === tester) assert(metadata, 'Missing Windows feed');
-  if (!ops.exists(plan.tag)) return { exists: false };
+  if (!ops.exists(plan.tag)) {
+    ops.verifyTarget(plan);
+    return { exists: false };
+  }
   const start = ops.view(plan.tag);
   inspectStart(plan, ops, start);
   const previous = plan.tag === tester ? await previousWindowsFeed(plan, ops, start, metadata) : undefined;
@@ -75,7 +78,10 @@ export async function publish(plan, ops, prepared) {
   const windows = plan.tag === tester;
   const exists = ops.exists(plan.tag);
   if (prepared) assert.equal(exists, prepared.exists, 'Desktop release appeared or disappeared after validation');
-  if (!exists) ops.create(plan);
+  if (!exists) {
+    ops.verifyTarget(plan);
+    ops.create(plan);
+  }
   const start = ops.view(plan.tag);
   if (prepared?.exists) assert.equal(start.isDraft, prepared.isDraft, 'Desktop release visibility changed after validation');
   inspectStart(plan, ops, start);
@@ -107,11 +113,15 @@ export async function publish(plan, ops, prepared) {
       throw error;
     }
   }
-  inspect(ops.view(plan.tag), plan, true);
-  ops.finish(plan);
+  const complete = ops.view(plan.tag);
+  inspect(complete, plan, true);
+  assert.equal(complete.isDraft, start.isDraft, 'Desktop release visibility changed during publication');
+  // The last edit may have succeeded even if the runner lost its response.
+  if (!windows || complete.isDraft || complete.body !== ops.notes) ops.finish(plan);
   const result = ops.view(plan.tag);
   inspect(result, plan, true);
-  assert(!result.isDraft);
+  assert.equal(result.isDraft, false);
+  if (windows) assert.equal(result.body, ops.notes, 'Windows tester notes differ from the approved release');
   if (!windows || start.isDraft) ops.verifyTarget(plan, result);
   if (!windows) assert.equal(ops.latest(), plan.tag);
 }
@@ -129,10 +139,10 @@ function github(notes, backupDir, guard) {
     return entries.trim() ? entries.trim().split('\n').map(line => JSON.parse(line)) : [];
   }
   return {
-    guard, wait: pause,
+    guard, notes, wait: pause,
     exists: tag => releases().some(r => r.tagName === tag),
     releases,
-    view: tag => JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets,targetCommitish')),
+    view: tag => JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets,targetCommitish,body')),
     latest: () => JSON.parse(gh('view', '--json', 'tagName')).tagName,
     create: p => gh('create', p.tag, '--draft', '--target', p.commit, '--latest=false',
       ...(p.tag === tester ? ['--prerelease', '--title', 'Lucidity Build Windows tester']
@@ -141,7 +151,7 @@ function github(notes, backupDir, guard) {
     verifyTarget(plan, release) {
       const ref = 'refs/tags/' + plan.tag;
       const output = command('git', ['ls-remote', '--tags', `https://github.com/${repo}.git`, ref, ref + '^{}']);
-      assertReleaseTarget(plan.commit, release, output);
+      assertReleaseTarget(plan, release, output);
     },
     async backup(current, version) {
       assert(current?.state === 'uploaded' && current.size < 65536, 'Windows feed missing or invalid');
@@ -163,15 +173,18 @@ function github(notes, backupDir, guard) {
   };
 }
 
-export function assertReleaseTarget(commit, release, refs) {
-  const target = new Map(refs.trim().split('\n').filter(Boolean).map(line => {
+export function assertReleaseTarget({ tag, commit }, release, refs) {
+  if (refs === '' && (!release || release.isDraft)) {
+    if (release) assert.equal(release.targetCommitish, commit, 'Desktop draft targets the wrong commit');
+    return;
+  }
+  const target = new Map(refs.trim().split('\n').map(line => {
     const [sha, ref] = line.split('\t');
     return [ref, sha];
   }));
-  const ref = 'refs/tags/' + release.tagName;
+  const ref = 'refs/tags/' + tag;
   const tagged = target.get(ref + '^{}') ?? target.get(ref);
-  if (release.isDraft && !tagged) assert.equal(release.targetCommitish, commit, 'Desktop draft targets the wrong commit');
-  else assert.equal(tagged, commit, 'Desktop release tag is not at the approved commit');
+  assert.equal(tagged, commit, 'Desktop release tag is not at the approved commit');
 }
 
 function newer(version, previous) {

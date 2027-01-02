@@ -6,10 +6,10 @@ import { installerConfig } from '../../apps/desktop/scripts/installer-config.mjs
 import { command } from '../prerelease/verify.mjs';
 
 export const windowsBaseline = Object.freeze({
-  commit: 'a7779c00f040cd1691e00ec7b97d1ac7f1c466a9',
-  tree: '801b259c12a30f47bdbac03facf0dc1fa259e4a5',
-  version: '0.7.1',
-  daemonVersion: '0.19.1',
+  commit: 'af27de1ed79174ce6be3f7d8e1175deffe510974',
+  tree: '528970914760ee4a3acec5431324b7db45de5ce0',
+  version: '0.7.2',
+  daemonVersion: '0.19.2',
 });
 
 const installerPath = 'apps/desktop/scripts/installer-config.mjs';
@@ -41,6 +41,10 @@ export function requireUpgradeVersions(desktop, daemon, npm) {
   }
 }
 
+export function requireCandidateUpgrade(source, readVersion = version) {
+  requireUpgradeVersions(source.version, readVersion(source.commit, 'apps/daemon/package.json'), source.daemon);
+}
+
 // Run from the trusted tooling checkout before executing anything in the historical source.
 export async function verifyWindowsBaselineSource(releaseCommit, baselineCommit, directory) {
   assert.match(releaseCommit ?? '', /^[0-9a-f]{40}$/, 'Pin the full candidate commit');
@@ -52,8 +56,8 @@ export async function verifyWindowsBaselineSource(releaseCommit, baselineCommit,
   if (!directory) assert.equal(git('rev-parse', `${baselineCommit}^{tree}`), windowsBaseline.tree, 'Unexpected Windows baseline tree');
   const releaseTree = git('rev-parse', `${releaseCommit}^{tree}`);
   assert.equal(git('rev-parse', 'HEAD'), releaseCommit, 'Use the candidate tooling checkout');
-  requireUpgradeVersions(version(releaseCommit, 'apps/desktop/package.json'),
-    version(releaseCommit, 'apps/daemon/package.json'), version(releaseCommit, 'npm/package.json'));
+  requireCandidateUpgrade({ commit: releaseCommit, version: version(releaseCommit, 'apps/desktop/package.json'),
+    daemon: version(releaseCommit, 'npm/package.json') });
   assert.equal(JSON.parse(baselineFile('apps/desktop/package.json')).version, windowsBaseline.version);
   for (const path of ['apps/daemon/package.json', 'npm/package.json'])
     assert.equal(JSON.parse(baselineFile(path)).version, windowsBaseline.daemonVersion);

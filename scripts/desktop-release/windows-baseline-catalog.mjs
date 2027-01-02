@@ -140,7 +140,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         `Append Tester \`${result.releaseId}\` and Windows daemon ${result.daemonVersion} at sequence ${result.sequence}.`,
         `Reviewed live predecessor SHA-256 \`${result.previousSha256}\`.`,
         `[Full public SHA-512 verification](https://github.com/${process.env.GITHUB_REPOSITORY}/actions/runs/${result.archiveVerificationRun}).`, '',
-        'An older Windows daemon that has recorded a failure for its recommended 0.19.0 can select the appended 0.19.1 as a fallback.',
+        `An older Windows daemon that has recorded a failure for its recommended 0.19.0 can select the appended ${result.daemonVersion} as a fallback.`,
       ].join('\n\n'));
     } else {
       const { signReleaseCatalog: signCatalog } = await import('../../apps/daemon/dist/updates/signCatalog.js');
