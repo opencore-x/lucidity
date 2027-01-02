@@ -28,7 +28,7 @@ Check `registration` for a missing versus different local identity and compare i
 
 The [timed scheduler probe](https://github.com/opencore-x/lucidity/actions/runs/53037293842/job/164227979994) isolated a Windows 0.7.0 startup failure to the `New-Object` step during automatic module discovery. Explicitly importing the stock Utility manifest let the same read-only inspection finish in 2.179 seconds. The current Windows scheduler inspection and registration scripts import that manifest from the Windows PowerShell executable’s module directory before using its commands. The hosted scheduler fixture checks the exact shared rehearsal allowlist against real task inspection, registration, identity refusal and cleanup.
 
-The published Windows 0.7.0 installer still contains its original scheduler script. Use the [pinned 0.7.1 Tester baseline](../desktop-native-acceptance.md) for Windows readiness and upgrades. The signed-out PR check must install, verify the version and setup seal, launch, and remove that build on a clean login before spending a ticket. A pass still requires separate signed-in testing for actual scheduler registration and daemon startup.
+The published Windows 0.7.0 installer still contains its original scheduler script. Use the [pinned Tester baseline](../desktop-native-acceptance.md#windows-072-tester-staging-preflight), currently Desktop 0.7.2 and daemon 0.19.2, for Windows readiness and upgrades. The signed-out PR check must install, verify the version and setup seal, launch, and remove that build on a clean login before spending a ticket. A pass still requires separate signed-in testing for actual scheduler registration and daemon startup.
 
 If the EXE takes too long, check the elapsed time and presence of the binary, manifest and archive. A partial extraction cannot pass. If cleanup stalls, check the last reported phase. The current inventory uses System.Management directly. Repeating the obsolete CimCmdlets import cannot verify either process or service cleanup.
 
@@ -38,6 +38,10 @@ The [failed verifier](https://github.com/opencore-x/lucidity/actions/runs/531706
 
 [NSIS normally relaunches a temporary copy](https://nsis.sourceforge.io/Docs/Chapter3.html). Waiting for the original process can return before that copy finishes. The verifier now runs one digest-checked copy in private scratch outside the app directory. The final unquoted `_?=` argument pins the app directory and disables the relaunch. Check for `Tester uninstaller exited successfully` within the 120-second uninstall limit, then verify zero registrations, no shortcuts, app directory, scoped processes or updater task, and complete scoped cleanup. Any residue blocks the receipt. Discard the runner without retrying uninstall or deleting registry keys.
 
+### Windows upgrade verification fails after the baseline has paired
+
+The offline upgrade fixture reproduces a replacement seal mismatch after the original Desktop has closed. The browser can sign out while Desktop detach remains unverified. Check the final observation stage for the seal failure and the separate `windows-account-cleanup` result. Follow [failed-run recovery](../desktop-native-acceptance.md#recover-a-failed-observation) before preparing another ticket.
+
 ### A Node-only job fails to locate pnpm before its first script runs
 
 In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52911022980/job/163808234998), setup-node found Node 22 and then failed to locate pnpm. The pinned action defaults to detecting the root package manager for caching. Set `package-manager-cache: false` in jobs using only Node built-ins. Check that the next hosted run reaches the script step.
@@ -45,6 +49,10 @@ In [the Apple Silicon rehearsal](https://github.com/opencore-x/lucidity/actions/
 ### The Desktop baseline rehearsal times out while setup is still running
 
 The [Intel rehearsal](https://github.com/opencore-x/lucidity/actions/runs/52987263613/job/164060748307) reported `computer-missing`, `preparing`, and `running` at its three-minute deadline. That deadline starts when Desktop opens local setup. It includes archive extraction, the installer's up-to-five-minute handoff, and Desktop's own registration wait. The rehearsal now gives the combined operation ten minutes within the 15-minute job. Verify managed daemon registration and account cleanup on the next protected run.
+
+### Desktop refuses a ticket before approval or redemption
+
+The Clerk Backend SDK returns `token` and `createdAt`. The runner expects `ticket`, `issuedAt` and `expiresAt`. Offline fixtures reject the raw response, mismatched users, expired windows and invalid time units. Use the [off-runner converter](../desktop-native-acceptance.md#prepare-a-ticket-off-runner) and check the remaining seconds reported just before redemption. If the window has expired, confirm cleanup and mint a new ticket for a fresh dispatch.
 
 ### Brand PNGs can differ slightly when regenerated on macOS and Linux.
 

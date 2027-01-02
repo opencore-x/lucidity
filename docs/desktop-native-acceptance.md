@@ -44,23 +44,49 @@ jobs can run concurrently within a phase.
 To approve all three together, wait until all three environments are pending
 review and the reviewer is ready. For each target, confirm its distinct
 disposable identity and mint a separate single-use Clerk sign-in ticket
-off-runner, with an expiry of at most 600 seconds. Pass each ticket JSON
-through stdin to that environment's `DESKTOP_NATIVE_TICKET` secret. Use
-`ticket` and `userId` from the issuance response and Unix seconds for
-`issuedAt` and `expiresAt`. In [Review deployments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments),
+off-runner, with an expiry of at most 600 seconds. Use the
+[ticket preparation step](#prepare-a-ticket-off-runner) for each environment's
+`DESKTOP_NATIVE_TICKET` secret. In [Review deployments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments),
 select the three prepared environments and approve promptly. The reviewer can
 also prepare and approve environments separately as they become ready. Remove
 each environment's ticket secret once its job starts.
 
 Queueing, preparation and installer work all count toward the time available
-for redemption. The driver checks expiry before requesting sign-in and before
-sending the ticket to Clerk. It rechecks that the expected account is unpaired
-before approving the browser pairing. Readiness, fresh and upgrade receipts
+for redemption. The driver checks expiry before requesting sign-in and reports
+the remaining seconds just before sending the ticket to Clerk. It rechecks that
+the expected account is unpaired before approving the browser pairing. Readiness, fresh and upgrade receipts
 bind the same account through digests, with the ticket and user identifiers
 kept out of logs, arguments, artifacts and dispatch inputs. Keep the issuing
-key off GitHub Actions. After a failed or canceled job, verify the account has
-no session or pairing left, revoke anything still present, then use a new
-ticket and dispatch. Ticket expiry alone does not end a session.
+key off GitHub Actions. Follow [failed-run recovery](#recover-a-failed-observation)
+before a fresh dispatch.
+
+### Prepare a ticket off-runner
+
+Configure the existing off-runner issuer to send one JSON object through a pipe.
+Set `response` to the Clerk Backend SDK sign-in token response, which has
+`token`, `userId` and `createdAt`. Set `expectedUserId` from the reviewed
+environment mapping and `expiresInSeconds` to the actual lifetime passed to
+Clerk. Keep the issuer key off Actions. With debug output and shell tracing off,
+substitute the existing issuer command below and set `TICKET_ENV` to the
+reviewed target environment. Use `DESKTOP_REHEARSAL_TICKET` for the baseline
+rehearsal. [Clerk Backend SDK token response](https://clerk.com/docs/reference/backend/types/backend-sign-in-token)
+
+```bash
+(
+  set +x
+  set -o pipefail
+  prepared=$(existing_issuer_command | node scripts/desktop-release/prepare-ticket.mjs) || exit 1
+  printf '%s\n' "$prepared" | gh secret set DESKTOP_NATIVE_TICKET --repo opencore-x/lucidity --env "$TICKET_ENV"
+)
+```
+
+The converter validates the expected user and an unambiguous creation time,
+maps `token` to `ticket`, and emits whole Unix seconds. An earlier JWT expiry
+shortens the window. Expired responses and lifetimes over 600 seconds fail
+before the secret is written. Clerk verifies the ticket on redemption.
+Approve only after the write succeeds. Keep
+the response and converted ticket in pipes and shell memory, with neither
+identifiers nor token values in command arguments, logs or files.
 
 ## Windows 0.7.2 Tester staging preflight
 
@@ -171,3 +197,19 @@ the exact installed builds preserve the two records.
 The Windows upgrade verifies the candidate setup seal separately from the
 retained baseline supervisor. Scoped teardown requires authenticated drain,
 native task and process exit, and release of both ownership leases.
+
+### Recover a failed observation
+
+Read the final observation stage and any separate cleanup diagnostics. On
+Windows, `windows-account-cleanup: unverified` means the Desktop detach,
+Desktop sign-out or empty pairing check could not be confirmed. It can appear
+after the candidate seal fails even if browser sign-out finished.
+
+Before a fresh dispatch, check the exact target's disposable identity in the
+Lucidity computer management view and in Clerk's session list. Remove only
+residual pairings for that account, revoke any unspent ticket and end any
+remaining sessions, including a session used for verification. Confirm the
+computer list is empty and Clerk shows no active sessions. Keep that target
+blocked if either check is inconclusive. Replace the ticket and start a new
+dispatch after cleanup. Ticket expiry or runner disposal alone cannot verify
+that an account is clear.

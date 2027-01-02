@@ -28,9 +28,11 @@ async function checkedInstaller(release, stat, requireSize) {
   } };
 }
 
-async function install(scope, { release, input }) {
+async function install(scope, { release, input }, stage, description) {
+  stage(`install the ${description}`);
   const binary = await scope.install(input, release.version);
   assert.equal(binary, scope.executable, 'Installer returned a different Windows executable');
+  stage(`verify the installed ${description} seal`);
   const seal = await release.verifyInstalled(path.join(scope.app, 'resources'));
   assert.equal(seal, release.daemonSetupSha256, 'Installed daemon seal differs from the verified installer');
   return seal;
@@ -45,7 +47,7 @@ function assertPairing(observed, account, previous) {
 
 // Failed authenticated scenarios leave the installation intact for inspection.
 // Successful scenarios complete only after the scope proves native teardown.
-async function runWindowsScenario({ source, candidate, baseline, identity, stage = () => {}, report }, {
+async function runWindowsScenario({ source, candidate, baseline, identity, stage: reportStage = () => {}, report }, {
   withinScope, openSession, stat = lstat, observe = observeManagedDesktop, makeRetention = upgradeRetention,
 }) {
   assert(identity?.account && identity?.user && identity?.ticket, 'Require a disposable sign-in account');
@@ -59,14 +61,19 @@ async function runWindowsScenario({ source, candidate, baseline, identity, stage
     'Require an older reviewed Windows Desktop and daemon baseline');
   }
 
+  let currentStage;
+  const stage = value => {
+    currentStage = value;
+    reportStage(value);
+  };
   let canTeardown = true;
   await withinScope(async scope => {
-    stage(prior ? 'install the reviewed Windows baseline' : 'install the staged Windows Tester');
-    const seal = await install(scope, first);
+    const seal = await install(scope, first, stage, prior ? 'reviewed Windows baseline' : 'staged Windows Tester');
 
     // Do not uninstall or remove data after an unresolved sign-in, failed
     // detach or failed shutdown, even if the processes happen to exit.
     canTeardown = false;
+    stage('launch the installed Windows Desktop and browser');
     const { app: initialApp, browser: initialBrowser, closeBrowser, reopenBrowser, reopenDesktop } = await openSession({
       binary: scope.executable, root: scope.root, profile: scope.profile,
     });
@@ -74,14 +81,13 @@ async function runWindowsScenario({ source, candidate, baseline, identity, stage
     const retained = upgrading ? makeRetention() : undefined;
     const roots = { account: identity.account, profile: scope.profile, daemonData: scope.daemon };
     let app = initialApp, browser = initialBrowser, before, retentionScope;
-    let failed = false;
+    let failure;
     async function closeDesktop() {
       const desktop = app;
       app = undefined;
       await desktop?.closeWindow();
     }
     async function disconnect() {
-      stage('disconnect the observed idle Windows computer and sign out');
       try {
         if (!browser) {
           browser = await reopenBrowser();
@@ -97,28 +103,42 @@ async function runWindowsScenario({ source, candidate, baseline, identity, stage
       }
       await pairing.cleanup(app, before, browser);
     }
+    async function clean(phase, diagnostic, run) {
+      stage(phase);
+      try { await run(); }
+      catch (error) {
+        failure ??= { phase, error };
+        report?.(diagnostic, 'unverified');
+      }
+    }
     try {
       await pairing.connect(app);
+      stage('verify the paired Windows workbench and daemon');
       const observed = await observe(app, { ...roots, daemon: first.release.daemon, ...(upgrading && { requireIdle: true }) });
       assertPairing(observed, identity.account);
       before = observed;
+      stage('verify the paired Windows updater');
       await scope.recordUpdater({ daemon: first.release.daemon, seal });
       if (upgrading) {
         await scope.assertUpdaterRunning();
         stage('prepare Windows app and daemon retention state');
         retentionScope = { ...before, daemon: prior.release.daemon };
         await retained.prepare(app, retentionScope);
+        stage('close Windows Desktop before replacement');
         await closeDesktop();
         retentionScope = undefined;
         // Both processes use scratch paths checked by the installer guard.
+        stage('close the Windows browser before replacement');
         await closeBrowser();
         browser = undefined;
-        stage('replace Windows Tester at the original install path');
-        await install(scope, target);
+        await install(scope, target, stage, 'replacement Windows Tester');
         // Desktop and the managed child can advance independently. The per-user
         // task still owns the retained baseline updater and its original leases.
+        stage('verify the retained Windows updater after replacement');
         await scope.assertUpdaterRunning();
+        stage('reopen the verified upgraded Windows Desktop');
         app = await reopenDesktop();
+        stage('verify the upgraded Windows pairing and daemon');
         const after = await observe(app, { ...roots, daemon: target.release.daemon, previous: before, requireIdle: true });
         assertPairing(after, identity.account, before);
         stage('verify retained Windows app and daemon state');
@@ -126,23 +146,18 @@ async function runWindowsScenario({ source, candidate, baseline, identity, stage
         await retained.verify(app, retentionScope);
       }
     } catch (error) {
-      failed = true;
-      throw error;
-    } finally {
-      try {
-        try {
-          if (app && retentionScope) await retained.cleanup(app, retentionScope);
-        } finally {
-          try { await disconnect(); }
-          finally {
-            try { await closeDesktop(); }
-            finally { if (browser) await closeBrowser(); }
-          }
-        }
-      } catch (error) {
-        if (!failed) throw error;
-        report?.('account-or-process-cleanup', 'failed');
-      }
+      failure = { phase: currentStage, error };
+    }
+    if (app && retentionScope) {
+      await clean('restore the disposable Windows app and daemon state', 'windows-retention-cleanup',
+        () => retained.cleanup(app, retentionScope));
+    }
+    await clean('disconnect the observed idle Windows computer and sign out', 'windows-account-cleanup', disconnect);
+    if (app) await clean('close the Windows Desktop after observation', 'windows-desktop-close', closeDesktop);
+    if (browser) await clean('close the Windows browser after observation', 'windows-browser-close', closeBrowser);
+    if (failure) {
+      stage(failure.phase);
+      throw failure.error;
     }
     // Product disconnect clears the relay pairing. The scheduled supervisor
     // still owns the daemon and responds to authenticated local shutdown.
