@@ -85,9 +85,14 @@ file and fail to download it. Installing the current Desktop build fixes that.
 ### Windows Tester baseline archives
 
 The Windows Tester 0.7.1 baseline uses a Windows-only daemon 0.19.1 declaration.
-After official **Desktop Windows baseline staging** and its independent install
-verification both pass on approved `main`, the protected publisher accepts
-`publication_mode=windows-baseline`. Supply that exact main SHA and Desktop
+The archive is already published. If official **Desktop Windows baseline
+staging** matches [public verifier 53117605147](https://github.com/opencore-x/lucidity/actions/runs/53117605147)
+and independent installation passes, skip the upload and use that verifier
+with the new exact-main staging evidence for predecessor registration.
+If the declaration differs, preserve the published archive and stop for review.
+
+For baseline archive publication, the protected publisher accepts
+`publication_mode=windows-baseline`. Supply the exact main SHA and Desktop
 Prerelease run, the baseline workflow run ID, the baseline ZIP artifact ID and
 its installed evidence artifact ID. Use the original first attempt.
 
@@ -116,6 +121,12 @@ independent install receipt from attempt 1, plus attempt 1 of the public
 verification run for the same runtime. Review `previousSha256` against the
 identical signed envelope on both public hosts and `keysSha256` against the
 bootstrap key map used by the staged installer.
+
+If an activation stops after the write might have happened, compare the
+authenticated live catalog with the verified installer release ID and exact
+daemon declaration. When both entries match, reconcile the existing append
+without another write. If both are absent, review the live digest before
+requesting a fresh first-attempt run. Stop for review if the entries disagree.
 
 The only new entries are the staged Windows Tester 0.7.1 release ID and its
 Windows-only daemon 0.19.1. The daemon inherits the published 0.19.0
