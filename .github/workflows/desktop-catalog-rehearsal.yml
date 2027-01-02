@@ -1,0 +1,40 @@
+name: Desktop catalog rehearsal
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/desktop-catalog-rehearsal.yml'
+      - 'infra/daemon-updates/**'
+      - 'scripts/desktop-release/hosted-distribution.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    name: Isolated catalog and proxy fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+      - name: Exercise the Worker with simulated R2
+        run: |
+          fixture="$RUNNER_TEMP/catalog-rehearsal"
+          mkdir "$fixture"
+          npm install --prefix "$fixture" --ignore-scripts --no-audit --no-fund miniflare@4.20260601.0
+          CATALOG_REHEARSAL_NODE_MODULES="$fixture/node_modules" node --test infra/daemon-updates/catalog-rehearsal.test.mjs
+      - name: Exercise both proxy hostnames against a loopback origin
+        run: |
+          fixture="$RUNNER_TEMP/catalog-caddy"
+          mkdir "$fixture"
+          sudo apt-get update -qq
+          cd "$fixture"
+          apt-get download caddy
+          dpkg-deb -x caddy_*.deb .
+          python3 "$GITHUB_WORKSPACE/infra/daemon-updates/test_downloads.py" "$fixture/usr/bin/caddy"
