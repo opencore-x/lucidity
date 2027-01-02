@@ -88,16 +88,22 @@ test('Desktop version approval ignores unrelated Latest tags and respects the le
 
 test('a new tag must point to the approved commit, including on a retry', () => {
   const draft = { tagName: 'desktop-v0.7.1', isDraft: true, targetCommitish: 'approved' };
-  const ref = 'refs/tags/' + draft.tagName;
-  assertReleaseTarget('approved', draft, '');
-  assert.throws(() => assertReleaseTarget('approved', { ...draft, targetCommitish: 'dev' }, ''), /wrong commit/);
-  assert.throws(() => assertReleaseTarget('approved', draft, 'dev\t' + ref), /approved commit/);
-  assertReleaseTarget('approved', { ...draft, isDraft: false }, 'tag-object\t' + ref + '\napproved\t' + ref + '^{}');
-  assert.throws(() => assertReleaseTarget('approved', { ...draft, isDraft: false }, ''), /approved commit/);
+  const plan = { tag: draft.tagName, commit: 'approved' };
+  const ref = 'refs/tags/' + plan.tag;
+  const published = { ...draft, isDraft: false };
+  assertReleaseTarget(plan, undefined, '');
+  assertReleaseTarget(plan, undefined, 'approved\t' + ref);
+  assertReleaseTarget(plan, draft, '');
+  assert.throws(() => assertReleaseTarget(plan, { ...draft, targetCommitish: 'dev' }, ''), /wrong commit/);
+  assert.throws(() => assertReleaseTarget(plan, draft, 'dev\t' + ref), /approved commit/);
+  for (const release of [undefined, draft, published])
+    assertReleaseTarget(plan, release, 'tag-object\t' + ref + '\napproved\t' + ref + '^{}');
+  assert.throws(() => assertReleaseTarget(plan, published, ''), /approved commit/);
 });
 
 test('Windows switches the feed last and keeps older downloads and prerelease status', async () => {
   const { ops, plan, history, release } = fixture(true);
+  ops.verifyTarget = () => assert.fail('The published tester tag stays on its original commit');
   await publish(plan, ops);
   assert.deepEqual(history, ['setup.exe', 'sums', 'guard', feed, 'finish']);
   assert(release.assets.some(a => a.name === 'older.exe'));
@@ -171,6 +177,34 @@ test('both channels must validate before any GitHub write', async () => {
   const { mac, windows, operations } = channels();
   windows.ops.backup = async () => { throw Error('Windows feed cannot be backed up'); };
   await assert.rejects(publishChannels(mac, windows, noWebsite), /cannot be backed up/);
+  assert.deepEqual(operations, []);
+});
+
+test('a conflicting orphan tag or failed lookup stops both channels before any write', async () => {
+  for (const scenario of ['mac', 'windows', 'lookup']) {
+    const { mac, windows, operations } = channels();
+    const { ops } = scenario === 'mac' ? mac : windows;
+    ops.exists = () => false;
+    ops.create = () => operations.push('draft');
+    ops.verifyTarget = (plan, release) => {
+      if (scenario === 'lookup') throw Error('lookup failed');
+      const ref = 'refs/tags/' + plan.tag;
+      const refs = scenario === 'mac' ? 'wrong\t' + ref : 'approved\t' + ref + '\nwrong\t' + ref + '^{}';
+      assertReleaseTarget(plan, release, refs);
+    };
+    await assert.rejects(publishChannels(mac, windows, noWebsite), /approved commit|lookup failed/);
+    assert.deepEqual(operations, []);
+  }
+});
+
+test('a tag that appears after validation is checked again before creating the draft', async () => {
+  const { mac, windows, operations } = channels();
+  mac.ops.exists = () => false;
+  mac.ops.create = () => operations.push('draft');
+  let checks = 0;
+  mac.ops.verifyTarget = (plan, release) =>
+    assertReleaseTarget(plan, release, ++checks === 1 ? '' : 'wrong\trefs/tags/' + plan.tag);
+  await assert.rejects(publishChannels(mac, windows, noWebsite), /approved commit/);
   assert.deepEqual(operations, []);
 });
 
