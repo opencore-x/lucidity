@@ -71,7 +71,7 @@ export function requireDistributionRun(source, env, workflow = distributionWorkf
 
 export function requireOwnerApproval(get, run, environment, owner) {
   const native = /^desktop-native-(?:macos-(?:arm64|x64)|windows-x64)$/.test(environment);
-  assert((audiences.includes(environment) || native) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''),
+  assert((audiences.includes(environment) || native || environment === 'desktop-catalog-rehearsal') && /^[a-zA-Z0-9-]+$/.test(owner ?? ''),
     'Set the release owner and protected environments');
   const policy = get(`environments/${environment}`);
   const reviewers = policy.protection_rules?.find(rule => rule.type === 'required_reviewers')?.reviewers;
@@ -247,24 +247,27 @@ export function extendCatalog(previous, release, compatibility, clients, now = D
   return next;
 }
 
+export async function readCatalog(origin, get) {
+  const response = await get(origin + catalogPath, {
+    redirect: 'error', signal: AbortSignal.timeout(30_000), cache: 'no-store',
+  });
+  assert.equal(response.status, 200, `Internal catalog unavailable on ${origin}`);
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    assert(size <= limit, 'Public catalog exceeds size limit');
+    chunks.push(chunk);
+  }
+  assert.equal(response.headers.get('X-Lucidity-Catalog'), 'r2-v1', `Catalog route has not switched to R2 on ${origin}`);
+  const directives = (response.headers.get('Cache-Control') ?? '').split(',');
+  assert(directives.some(directive => directive.trim().toLowerCase() === 'no-store'), 'Catalog must bypass caching');
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+}
+
 export async function readCatalogs(get = fetch) {
-  const feeds = await Promise.all(['https://api.lucidity.build', 'https://api.lucidity.my', catalogOrigin].map(async origin => {
-    const response = await get(origin + catalogPath, {
-      redirect: 'error', signal: AbortSignal.timeout(30_000), cache: 'no-store',
-    });
-    assert.equal(response.status, 200, `Internal catalog unavailable on ${origin}`);
-    let size = 0;
-    const chunks = [];
-    for await (const chunk of response.body) {
-      size += chunk.length;
-      assert(size <= limit, 'Public catalog exceeds size limit');
-      chunks.push(chunk);
-    }
-    assert.equal(response.headers.get('X-Lucidity-Catalog'), 'r2-v1', `Catalog route has not switched to R2 on ${origin}`);
-    const directives = (response.headers.get('Cache-Control') ?? '').split(',');
-    assert(directives.some(directive => directive.trim().toLowerCase() === 'no-store'), 'Catalog must bypass caching');
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
-  }));
+  const feeds = await Promise.all(['https://api.lucidity.build', 'https://api.lucidity.my', catalogOrigin]
+    .map(origin => readCatalog(origin, get)));
   assert(feeds.every(raw => raw === feeds[0]), 'Public catalogs disagree with the R2 origin');
   return feeds[0];
 }
