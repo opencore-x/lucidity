@@ -1,0 +1,80 @@
+name: Desktop catalog cutover
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Inspect legacy feeds, seed once, or verify routing before or after the switch
+        required: true
+        type: choice
+        options: [preflight, seed, before-switch, after-switch]
+      commit:
+        description: Full reviewed current main SHA
+        required: true
+        type: string
+      keys_sha256:
+        description: SHA-256 of the reviewed installed public key map
+        required: true
+        type: string
+      previous_sha256:
+        description: Reviewed predecessor digest from preflight (required except for preflight)
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RELEASE_COMMIT: ${{ inputs.commit }}
+  CATALOG_CUTOVER_PHASE: ${{ inputs.phase }}
+  CATALOG_CUTOVER_KEYS_SHA256: ${{ inputs.keys_sha256 }}
+  CATALOG_CUTOVER_PREVIOUS: ${{ inputs.previous_sha256 }}
+  DESKTOP_CATALOG_PUBLIC_KEYS: ${{ vars.DESKTOP_CATALOG_PUBLIC_KEYS }}
+
+jobs:
+  inspect:
+    name: Verify the catalog cutover inputs and routes
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.sha == inputs.commit && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Read and authenticate the catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node infra/daemon-updates/hosted-catalog-cutover.mjs
+
+  seed:
+    name: Create the absent private catalog object
+    needs: inspect
+    if: github.repository == 'opencore-x/lucidity' && github.event.repository.private == false && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.ref_protected && github.sha == inputs.commit && github.run_attempt == '1' && inputs.phase == 'seed'
+    environment: desktop-catalog
+    concurrency:
+      group: desktop-hosted-distribution
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Recheck approval and seed the reviewed predecessor once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_RELEASE_OWNER: ${{ vars.DESKTOP_RELEASE_OWNER }}
+          DESKTOP_CATALOG_SEED_ACCOUNT_ID: ${{ vars.DESKTOP_CATALOG_SEED_ACCOUNT_ID }}
+          DESKTOP_CATALOG_SEED_ACCESS_KEY_ID: ${{ secrets.DESKTOP_CATALOG_SEED_ACCESS_KEY_ID }}
+          DESKTOP_CATALOG_SEED_SECRET_ACCESS_KEY: ${{ secrets.DESKTOP_CATALOG_SEED_SECRET_ACCESS_KEY }}
+        run: node infra/daemon-updates/hosted-catalog-cutover.mjs

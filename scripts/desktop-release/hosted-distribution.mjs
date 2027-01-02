@@ -249,11 +249,7 @@ export function extendCatalog(previous, release, compatibility, clients, now = D
   return next;
 }
 
-export async function readCatalog(origin, get) {
-  const response = await get(origin + catalogPath, {
-    redirect: 'error', signal: AbortSignal.timeout(30_000), cache: 'no-store',
-  });
-  assert.equal(response.status, 200, `Internal catalog unavailable on ${origin}`);
+export async function readCatalogBytes(response) {
   let size = 0;
   const chunks = [];
   for await (const chunk of response.body) {
@@ -261,10 +257,20 @@ export async function readCatalog(origin, get) {
     assert(size <= limit, 'Public catalog exceeds size limit');
     chunks.push(chunk);
   }
-  assert.equal(response.headers.get('X-Lucidity-Catalog'), 'r2-v1', `Catalog route has not switched to R2 on ${origin}`);
+  return Buffer.concat(chunks);
+}
+
+export async function readCatalog(origin, get, expectedMarker = 'r2-v1') {
+  const response = await get(origin + catalogPath, {
+    redirect: 'error', signal: AbortSignal.timeout(30_000), cache: 'no-store',
+  });
+  assert(response.status === 200 && !response.redirected, `Internal catalog unavailable on ${origin}`);
+  const bytes = await readCatalogBytes(response);
+  assert.equal(response.headers.get('X-Lucidity-Catalog'), expectedMarker,
+    expectedMarker === null ? `Expected a legacy catalog route on ${origin}` : `Catalog route has not switched to R2 on ${origin}`);
   const directives = (response.headers.get('Cache-Control') ?? '').split(',');
   assert(directives.some(directive => directive.trim().toLowerCase() === 'no-store'), 'Catalog must bypass caching');
-  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
 export async function readCatalogs(get = fetch) {

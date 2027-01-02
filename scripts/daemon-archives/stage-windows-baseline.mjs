@@ -8,6 +8,7 @@ import { baselineArtifactName, baselineEntries, baselineJobs, maxBaselineZip, ru
   target, verifyBaselineBuild, verifyBaselineReceipt } from '../desktop-release/windows-baseline-receipt.mjs';
 import { api } from '../prerelease/verify.mjs';
 import { archivesDigest } from './verify.mjs';
+import { requireCandidateUpgrade } from '../desktop-release/windows-baseline-source.mjs';
 
 const maxEvidenceZip = 64 * 1024;
 const checkedArtifact = ({ id, digest, size_in_bytes: size, name }) => ({ id, name, digest, size });
@@ -38,14 +39,14 @@ async function extractArchive(reader, directory, name, declaration) {
 
 /** Authenticate the official staging evidence and extract only its two declared archives. */
 export async function stageVerifiedWindowsBaseline({ main, baselineRunId, artifactId, evidenceArtifactId, prereleaseRunId, directory }, {
-  get = api, readCheckout = checkout, checkMain = requireMain, checkApproval = verifyDesktopApproval, download,
+  get = api, readCheckout = checkout, checkMain = requireMain, checkApproval = verifyDesktopApproval, readVersion, download,
 } = {}) {
   const source = readCheckout();
   assert(/^[0-9a-f]{40}$/.test(main) && main === source.commit, 'Pin the full main SHA matching the checkout');
-  assert(source.version === '0.8.0' && source.daemon === '0.20.1', 'Expected the approved Desktop 0.8.0 source');
   checkMain(source);
   const approval = positiveId(prereleaseRunId);
   checkApproval(source, approval);
+  requireCandidateUpgrade(source, readVersion);
   const runId = positiveId(baselineRunId);
   const { run, build: buildJob, verify: verifyJob } = baselineJobs(get, runId, source, { complete: true });
   requireSuccessfulJob(buildJob, 'Check installer digests and packed setup seal');

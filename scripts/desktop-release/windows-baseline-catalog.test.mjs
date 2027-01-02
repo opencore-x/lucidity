@@ -16,9 +16,9 @@ const commit = 'a'.repeat(40);
 const tree = 'b'.repeat(40);
 const source = { commit, tree, version: '0.8.0', daemon: '0.20.1' };
 const integrity = `sha512-${Buffer.alloc(64).toString('base64')}`;
-const release = { version: '0.19.1', archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.19.1.tgz',
+const release = { version: '0.19.2', archiveUrl: 'https://registry.npmjs.org/@opencorelabs/lucidity/-/lucidity-0.19.2.tgz',
   bytes: 8, integrity, platforms: [target], nodeMinimum: '22.13.0', updateProtocol: 1, stateEpoch: 1,
-  runtimeArchives: { [target]: { archiveUrl: archiveUrl('0.19.1', target), bytes: 9, integrity } } };
+  runtimeArchives: { [target]: { archiveUrl: archiveUrl('0.19.2', target), bytes: 9, integrity } } };
 const seal = { manifestSha256: 'c'.repeat(64), archiveSha256: 'd'.repeat(64) };
 const build = { baseline: windowsBaseline, releaseId: baselineReleaseId(seal), seal, release };
 const { runtimeArchives: _archives, ...oldArtifact } = release;
@@ -36,8 +36,8 @@ test('appends only the pinned Windows Tester and the same-protocol daemon from t
   const next = extendBaselineCatalog(previous, build, Date.parse('2027-01-02'));
   assert.equal(next.sequence, 13);
   assert.deepEqual(next.daemons[1], { ...previous.daemons[0], artifact: release });
-  assert.deepEqual(next.clients[1], { ...previous.clients[0], id: build.releaseId, appVersion: '0.7.1',
-    generation: 6, minimumDaemon: '0.19.1', recommendedDaemon: '0.19.1' });
+  assert.deepEqual(next.clients[1], { ...previous.clients[0], id: build.releaseId, appVersion: '0.7.2',
+    generation: 6, minimumDaemon: '0.19.2', recommendedDaemon: '0.19.2' });
   assert.deepEqual(next.rollout, previous.rollout);
   assert.throws(() => extendBaselineCatalog(next, build), /already exists/);
   assert.throws(() => extendBaselineCatalog(previous, { ...build, releaseId: 'windows-0.8.0' }), /Unexpected Tester release identity/);
@@ -51,7 +51,7 @@ test('delta validation rejects changes to policy, old recommendations, or append
   policy.rollout.percent = 100;
   assert.throws(() => assertBaselineCatalogDelta(previous, policy, build), /change catalog policy/);
   const recommendation = structuredClone(next);
-  recommendation.clients[0].recommendedDaemon = '0.19.1';
+  recommendation.clients[0].recommendedDaemon = '0.19.2';
   assert.throws(() => assertBaselineCatalogDelta(previous, recommendation, build), /rewrite or retire a client/);
   const substitution = structuredClone(next);
   substitution.clients[1].recommendedDaemon = '0.20.1';
@@ -80,7 +80,7 @@ function fixture({ approved = true, liveChanged = false, replaced = false, publi
   };
   const owner = { login: env.DESKTOP_RELEASE_OWNER, id: 44 };
   const repo = { id: 100, full_name: repository };
-  const paths = { '0.19.1': '/source.tgz', '0.19.1:win32-x64': '/windows.tgz' };
+  const paths = { '0.19.2': '/source.tgz', '0.19.2:win32-x64': '/windows.tgz' };
   const calls = { staged: 0, signed: 0, activated: 0 };
   let next;
   let reads = 0;
@@ -113,7 +113,7 @@ function fixture({ approved = true, liveChanged = false, replaced = false, publi
       return { build: { ...build, catalogKeysSha256: keysSha256 }, release: replaced ? { ...release, bytes: 24 } : release, paths };
     },
     parseCatalog: value => value,
-    catalogDaemonSupported: (_, version) => version === '0.19.1',
+    catalogDaemonSupported: (_, version) => version === '0.19.2',
     verifyManifest: value => ({ manifest: value === signed ? next : previous }),
     async signCatalog(candidate, { artifacts, previous: signedPrevious }) {
       calls.signed++;
