@@ -132,8 +132,8 @@ test('rejects mismatched, unstable or non-upgrading candidates before reading ba
     ['0.8.1', '0.20.1', '0.20.2', /versions differ/],
     ['0.8.1-rc.1', '0.20.2', '0.20.2', /stable candidate/],
     ['0.8.1', '0.20.2-rc.1', '0.20.2-rc.1', /stable candidate/],
-    ['0.7.1', '0.20.2', '0.20.2', /must upgrade/],
-    ['0.8.1', '0.19.1', '0.19.1', /must upgrade/],
+    ['0.7.2', '0.20.2', '0.20.2', /must upgrade/],
+    ['0.8.1', '0.19.2', '0.19.2', /must upgrade/],
   ]) {
     await assert.rejects(stageVerifiedWindowsBaseline(input, { ...services,
       readCheckout: () => ({ ...source, version: desktop, daemon: npm }),
