@@ -8,6 +8,10 @@ Use the [hosted release workflow](../development-workflow.md) and the component 
 
 Git tags can exist without GitHub releases. In the offline publisher fixture, a conflicting `windows-tester` tag let Mac become Latest before Windows failed. The publisher now checks both targets before writing and checks again before creating a draft. Inspect the exact tag and its peeled commit for annotated tags. A published Windows tester keeps its original tag across versions. Run `node --test scripts/desktop-release/publish.test.mjs` to verify that a conflict or failed lookup during preflight leaves both channels untouched.
 
+### Windows publication lost the final GitHub response
+
+The offline publisher fixture reproduced a second release edit after GitHub had already accepted the first. Follow the [publication recovery checks](../desktop-hosted-distribution.md#approve-installer-publication) before requesting another approval. On re-entry the publisher checks the visible prerelease, every expected asset including the feed, and the approved notes. A complete match skips the edit and still verifies the final release and website links.
+
 ### The Desktop catalog job timed out before reaching the origin
 
 The [baseline job](https://github.com/opencore-x/lucidity/actions/runs/53126050322/job/164512452502) and [its retry](https://github.com/opencore-x/lucidity/actions/runs/53140805838/job/164558523498) both waited for temporary SSH access. The operator could not retrieve the fresh runner address from the logs API in time. A new runner gets a different address. Do not retry the same handoff or open SSH broadly.
