@@ -134,6 +134,11 @@ test('exercise the driver with in-memory pages, including failure diagnostics an
     else await result;
     assert.deepEqual(calls, mode === 'launch' ? [approval] :
       [requestLink(code), 'redeem', 'approve', 'disconnect', 'revoke', 'logout']);
+    if (mode !== 'launch') {
+      const [name, seconds] = diagnostics.shift();
+      assert.equal(name, 'ticket-seconds-remaining');
+      assert(Number.isInteger(seconds) && seconds >= 0 && seconds <= 600);
+    }
     const expected = [];
     if (registrationFails) {
       const registration = {

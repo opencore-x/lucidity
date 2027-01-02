@@ -18,10 +18,12 @@ export function credentials(env, now = Date.now() / 1000) {
 }
 
 function requireLiveTicket(identity, stage) {
-  if (!Number.isSafeInteger(identity.expiresAt) || identity.expiresAt <= Date.now() / 1000) {
+  const remaining = identity.expiresAt - Date.now() / 1000;
+  if (!Number.isSafeInteger(identity.expiresAt) || remaining <= 0) {
     stage('ticket expired before redemption, check cleanup and issue a fresh ticket');
     throw Error('Expired sign-in ticket');
   }
+  return Math.floor(remaining);
 }
 
 export function requestLink(code) {
@@ -149,8 +151,9 @@ async function connect(app, browser, identity, stage, { report, registrationTime
   if (!identity) return;
 
   const { ticket, user, account } = identity;
-  requireLiveTicket(identity, stage);
+  const remaining = requireLiveTicket(identity, stage);
   stage('single-use Clerk sign-in');
+  report('ticket-seconds-remaining', remaining);
   assert(await browser.evaluate(redeem, ticket, approval));
   await until(() => browser.evaluate(() => !!document.querySelector('#approve')));
   stage('account and approval code');
