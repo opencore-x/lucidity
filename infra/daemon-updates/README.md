@@ -84,14 +84,14 @@ file and fail to download it. Installing the current Desktop build fixes that.
 
 ### Windows Tester baseline archives
 
-The Windows Tester 0.7.1 baseline uses a Windows-only daemon 0.19.1 declaration.
-The archive is already published. If official **Desktop Windows baseline
-staging** matches [public verifier 53117605147](https://github.com/opencore-x/lucidity/actions/runs/53117605147)
-and independent installation passes, skip the upload and use that verifier
-with the new exact-main staging evidence for predecessor registration.
-If the declaration differs, preserve the published archive and stop for review.
+The Windows Tester 0.7.2 baseline uses a Windows-only daemon 0.19.2 declaration.
+The prior [0.19.1 public archive](https://github.com/opencore-x/lucidity/actions/runs/53117605147)
+stays intact. Before NSIS packaging, official staging checks the 0.19.2 URL.
+If it exists, staging downloads it and compares the complete size and SHA-512.
+A different file stops staging before packaging. The public check does not
+reserve the URL. The protected publisher still enforces immutable writes.
 
-For baseline archive publication, the protected publisher accepts
+After official staging and independent installation pass, the protected publisher accepts
 `publication_mode=windows-baseline`. Supply the exact main SHA and Desktop
 Prerelease run, the baseline workflow run ID, the baseline ZIP artifact ID and
 its installed evidence artifact ID. Use the original first attempt.
@@ -100,7 +100,10 @@ Staging checks both artifact ZIP digests, the exact installed receipt, and the
 source tarball and Windows runtime SHA-512. The publisher receives only the
 Windows runtime file and the unchanged release declaration. Wait for
 **Verify daemon archives** to pass for the single Windows runtime and its
-declaration digest before requesting signed predecessor catalog approval.
+declaration digest before requesting signed predecessor catalog approval. On
+retry, reuse an existing successful first-attempt verifier only when it matches
+that exact declaration and verifier source. A matching archive alone cannot
+authorize the catalog change.
 The rehearsal artifacts are for testing. Normal Desktop publication uses the
 existing signing inputs and requires the complete Desktop runtime matrix.
 
@@ -128,15 +131,15 @@ daemon declaration. When both entries match, reconcile the existing append
 without another write. If both are absent, review the live digest before
 requesting a fresh first-attempt run. Stop for review if the entries disagree.
 
-The only new entries are the staged Windows Tester 0.7.1 release ID and its
-Windows-only daemon 0.19.1. The daemon inherits the published 0.19.0
+The only new entries are the staged Windows Tester 0.7.2 release ID and its
+Windows-only daemon 0.19.2. The daemon inherits the published 0.19.0
 compatibility declaration. Existing catalog policy, releases and
 recommendations are preserved. The signed activation digest is the
 predecessor for baseline readiness. Normal Desktop 0.8.0 activation and
 installer publication keep their own workflows and approvals.
 
 Existing Windows clients keep their 0.19.0 recommendation. An older Windows
-daemon that has recorded a failure for 0.19.0 can select 0.19.1 as a fallback
+daemon that has recorded a failure for 0.19.0 can select 0.19.2 as a fallback
 under the existing selector. Review that behavior before catalog approval.
 
 ## API server hosting

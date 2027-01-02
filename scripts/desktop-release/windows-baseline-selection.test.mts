@@ -25,8 +25,8 @@ const previous = ReleaseCatalogSchema.parse({
 const seal = { manifestSha256: 'a'.repeat(64), archiveSha256: 'b'.repeat(64) };
 const build = {
   baseline: windowsBaseline, seal, releaseId: baselineReleaseId(seal),
-  release: { ...declaration('0.19.1', ['win32-x64']), runtimeArchives: { 'win32-x64': {
-    archiveUrl: 'https://downloads.lucidity.build/computer-releases/0.19.1/lucidity-0.19.1-win32-x64.tgz', integrity, bytes: 90,
+  release: { ...declaration('0.19.2', ['win32-x64']), runtimeArchives: { 'win32-x64': {
+    archiveUrl: 'https://downloads.lucidity.build/computer-releases/0.19.2/lucidity-0.19.2-win32-x64.tgz', integrity, bytes: 90,
   } } },
 };
 const next = ReleaseCatalogSchema.parse(extendBaselineCatalog(previous, build, Date.parse('2027-01-02')));
@@ -52,7 +52,7 @@ test('existing Windows, Intel, Apple Silicon and mobile-client selections keep t
 
 test('only the new Tester recommendation selects the baseline in ordinary upgrade selection', () => {
   const decision = selectDaemonRelease(next, installed('win32-x64', '0.19.0'), [device(build.releaseId)]);
-  assert.equal(decision.target?.version, '0.19.1');
+  assert.equal(decision.target?.version, '0.19.2');
   assert.deepEqual(decision.target?.platforms, ['win32-x64']);
 });
 
@@ -60,5 +60,5 @@ test('existing Windows clients can use the baseline as a fallback after a record
   const host = installed('win32-x64', '0.18.0', ['0.19.0']);
   const devices = [device('existing-tester')];
   assert.equal(selectDaemonRelease(previous, host, devices).reason, 'failed_release');
-  assert.equal(selectDaemonRelease(next, host, devices).target?.version, '0.19.1');
+  assert.equal(selectDaemonRelease(next, host, devices).target?.version, '0.19.2');
 });

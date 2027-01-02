@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  HISTORICAL_SHA: a7779c00f040cd1691e00ec7b97d1ac7f1c466a9
+  HISTORICAL_SHA: af27de1ed79174ce6be3f7d8e1175deffe510974
   BASELINE_PR_HEAD: ${{ github.event.pull_request.head.sha }}
 
 jobs:
@@ -150,9 +150,9 @@ jobs:
           name: desktop-windows-baseline${{ github.event_name == 'pull_request' && '-rehearsal' || '' }}-${{ github.run_id }}-1
           path: |
             ${{ runner.temp }}/desktop-baseline/assets/build.json
-            ${{ runner.temp }}/desktop-baseline/assets/Lucidity-Build-0.7.1-windows-x64.exe
-            ${{ runner.temp }}/desktop-baseline/assets/lucidity-0.19.1-source.tgz
-            ${{ runner.temp }}/desktop-baseline/assets/lucidity-0.19.1-win32-x64.tgz
+            ${{ runner.temp }}/desktop-baseline/assets/Lucidity-Build-0.7.2-windows-x64.exe
+            ${{ runner.temp }}/desktop-baseline/assets/lucidity-0.19.2-source.tgz
+            ${{ runner.temp }}/desktop-baseline/assets/lucidity-0.19.2-win32-x64.tgz
           compression-level: 0
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
           if-no-files-found: error

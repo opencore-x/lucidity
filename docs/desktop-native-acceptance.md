@@ -62,23 +62,23 @@ key off GitHub Actions. After a failed or canceled job, verify the account has
 no session or pairing left, revoke anything still present, then use a new
 ticket and dispatch. Ticket expiry alone does not end a session.
 
-## Windows 0.7.1 Tester staging preflight
+## Windows 0.7.2 Tester staging preflight
 
-The proposed Windows baseline source is `a7779c00f040cd1691e00ec7b97d1ac7f1c466a9`
-on `desktop/windows-tester-0.7.1-shutdown-source`. It adds verified supervisor
-shutdown directly over `4eca2e1634280c301a7db74407aba82b6f3c95ae`, which starts
-from published 0.7.0 and carries the scheduler fixes from #1140. It keeps Desktop
-0.7.1, bundled daemon 0.19.1, the lockfile and Windows Tester install identity.
-The original `desktop/windows-tester-0.7.1-source` ref remains available with
-its [earlier rehearsal](https://github.com/opencore-x/lucidity/actions/runs/53096159053).
+Windows Tester 0.7.2 and bundled daemon 0.19.2 are pinned to
+`af27de1ed79174ce6be3f7d8e1175deffe510974` on `desktop/windows-tester-0.7.2-source`.
+This commit changes only three version fields above the reviewed 0.7.1
+shutdown backport. It keeps the scheduler fixes, lockfile, and per-user
+Windows Tester install identity. The earlier 0.7.1 source refs and
+[staging evidence](https://github.com/opencore-x/lucidity/actions/runs/53108904083)
+remain separate.
 
 From the trusted tooling checkout, fetch the baseline ref and run the
 credential-free source check before executing the historical build:
 
 ```sh
-git fetch origin desktop/windows-tester-0.7.1-shutdown-source
+git fetch origin desktop/windows-tester-0.7.2-source
 node scripts/desktop-release/windows-baseline-source.mjs "$RELEASE_COMMIT" \
-  a7779c00f040cd1691e00ec7b97d1ac7f1c466a9
+  af27de1ed79174ce6be3f7d8e1175deffe510974
 ```
 
 After the workflow reaches approved `main`, run
@@ -90,13 +90,13 @@ commit and tree and the pinned historical build commit and tree. They use a
 Windows-only daemon declaration. The existing Windows Tester workflow still
 requires its build source and signing run to match approved main.
 
-After packing, official staging checks the Windows-only runtime declaration
-against the existing [full public SHA-512 verifier](https://github.com/opencore-x/lucidity/actions/runs/53117605147)
-before packaging NSIS. A match permits reusing that verifier and skipping the
-baseline archive upload. A mismatch stops the job. Keep the published bytes
-and review either reuse of the exact original bundle with its provenance or a
-new baseline daemon version before another build. The PR rehearsal logs its
-own declaration digest for comparison and produces rehearsal evidence only.
+After packing, official staging checks the canonical 0.19.2 runtime URL before
+packaging NSIS. A 404 permits staging. A populated URL must match the full
+declared size and SHA-512. Any other result stops packaging. Keep the published
+bytes and investigate a collision before another build. The PR rehearsal
+reports its own declaration digest and never checks the public archive.
+Catalog registration still requires the original hosted public verifier for
+the exact staged runtime.
 
 Review the successful build and verification jobs together. The
 `desktop-windows-baseline-<run>-1` ZIP contains the exact EXE, managed source
@@ -136,7 +136,7 @@ and expects the supported 0.19.0 managed daemon. Set `windows_baseline_run` to
 the original successful official staging run for this source and approval.
 Windows verifies the staging ZIP, independent installed receipt, and both setup
 seal digests. The signed predecessor must support that exact Tester client and
-0.19.1 daemon declaration. Both public hosts must serve
+0.19.2 daemon declaration. Both public hosts must serve
 the same authenticated catalog before and after real browser pairing, daemon
 readiness and scoped cleanup.
 

@@ -11,7 +11,7 @@ const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40) };
 const keysSha256 = 'c'.repeat(64);
 const time = minute => Date.UTC(2026, 11, 30, 18, minute);
 const iso = minute => new Date(time(minute)).toISOString();
-const name = 'Lucidity-Build-0.7.1-windows-x64.exe';
+const name = 'Lucidity-Build-0.7.2-windows-x64.exe';
 const bytes = Buffer.from('synthetic installer for the observer contract');
 const installer = { name, size: bytes.length, sha512: createHash('sha512').update(bytes).digest('base64') };
 
@@ -27,7 +27,7 @@ function fixture() {
   const built = job(41, 0, 4, 'Check installer digests and packed setup seal');
   const checked = job(42, 4, 8, 'Verify the exact ZIP, install its EXE and check the setup seal');
   const build = { workflow, catalogKeysSha256: keysSha256, installer, releaseId: 'fixture-baseline-release',
-    baseline: { version: '0.7.1' }, release: { version: '0.19.1', runtimeArchives: { 'win32-x64': { bytes: 10 } } },
+    baseline: { version: '0.7.2' }, release: { version: '0.19.2', runtimeArchives: { 'win32-x64': { bytes: 10 } } },
     seal: { manifestSha256: 'd'.repeat(64), archiveSha256: 'e'.repeat(64) } };
   const zip = (id, artifactName) => ({ id, name: artifactName, expired: false, digest: 'sha256:' + keysSha256, size_in_bytes: 1024,
     workflow_run: { id: run.runId, head_branch: 'main', head_sha: source.commit,
@@ -102,7 +102,7 @@ test('installed baseline reads the exact signed daemon declaration and the compl
   t.after(() => rm(directory, { recursive: true, force: true }));
   const keys = { fixture: 'fixture public key' };
   const catalog = { schema: 2, distributionPaused: false, withdrawnVersions: [], daemons: [{ artifact: f.build.release }],
-    clients: [{ id: f.build.releaseId, platform: 'windows', appVersion: '0.7.1', recommendedDaemon: '0.19.1', supported: true, protocols: [1] }] };
+    clients: [{ id: f.build.releaseId, platform: 'windows', appVersion: '0.7.2', recommendedDaemon: '0.19.2', supported: true, protocols: [1] }] };
   let opened = 0;
   const deps = {
     load: async () => f.contract,
@@ -124,7 +124,7 @@ test('installed baseline reads the exact signed daemon declaration and the compl
   };
   const input = { directory, stage, catalog, keys, catalogDaemonSupported: () => true };
   await withWindowsBaselineInstaller(input, async baseline => {
-    assert.equal(baseline.daemon, '0.19.1');
+    assert.equal(baseline.daemon, '0.19.2');
     assert.equal(await baseline.verifyInstalled('installed-resources'), f.build.seal.manifestSha256);
   }, deps);
   assert.deepEqual(await readdir(directory), []);
