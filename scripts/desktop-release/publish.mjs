@@ -113,11 +113,15 @@ export async function publish(plan, ops, prepared) {
       throw error;
     }
   }
-  inspect(ops.view(plan.tag), plan, true);
-  ops.finish(plan);
+  const complete = ops.view(plan.tag);
+  inspect(complete, plan, true);
+  assert.equal(complete.isDraft, start.isDraft, 'Desktop release visibility changed during publication');
+  // The last edit may have succeeded even if the runner lost its response.
+  if (!windows || complete.isDraft || complete.body !== ops.notes) ops.finish(plan);
   const result = ops.view(plan.tag);
   inspect(result, plan, true);
-  assert(!result.isDraft);
+  assert.equal(result.isDraft, false);
+  if (windows) assert.equal(result.body, ops.notes, 'Windows tester notes differ from the approved release');
   if (!windows || start.isDraft) ops.verifyTarget(plan, result);
   if (!windows) assert.equal(ops.latest(), plan.tag);
 }
@@ -135,10 +139,10 @@ function github(notes, backupDir, guard) {
     return entries.trim() ? entries.trim().split('\n').map(line => JSON.parse(line)) : [];
   }
   return {
-    guard, wait: pause,
+    guard, notes, wait: pause,
     exists: tag => releases().some(r => r.tagName === tag),
     releases,
-    view: tag => JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets,targetCommitish')),
+    view: tag => JSON.parse(gh('view', tag, '--json', 'tagName,isDraft,isPrerelease,assets,targetCommitish,body')),
     latest: () => JSON.parse(gh('view', '--json', 'tagName')).tagName,
     create: p => gh('create', p.tag, '--draft', '--target', p.commit, '--latest=false',
       ...(p.tag === tester ? ['--prerelease', '--title', 'Lucidity Build Windows tester']

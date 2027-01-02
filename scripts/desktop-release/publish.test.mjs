@@ -8,10 +8,11 @@ function fixture(windows = false) {
   const plan = { tag: windows ? tester : 'desktop-v1.0.1', version: '1.0.1', commit: 'approved',
     files: (windows ? [feed, 'setup.exe', 'sums'] : ['arm.dmg', 'intel.dmg', 'sums']).map(file) };
   const previous = { ...file(feed), digest: 'sha256:previous' };
-  const release = { tagName: plan.tag, isDraft: !windows, isPrerelease: windows,
+  const release = { tagName: plan.tag, isDraft: !windows, isPrerelease: windows, body: 'Previous notes',
     assets: windows ? [previous, file('older.exe')] : [] };
   const history = [];
   const ops = {
+    notes: 'Approved notes',
     exists: () => true,
     view: () => structuredClone(release),
     latest: () => plan.tag,
@@ -24,7 +25,7 @@ function fixture(windows = false) {
       return true;
     },
     guard: async () => history.push('guard'),
-    finish: () => { history.push('finish'); release.isDraft = false; },
+    finish: () => { history.push('finish'); release.isDraft = false; release.body = ops.notes; },
     wait: async () => history.push('wait'),
     backup: async () => previous,
   };
@@ -109,7 +110,19 @@ test('Windows switches the feed last and keeps older downloads and prerelease st
   assert(release.assets.some(a => a.name === 'older.exe'));
   assert(release.isPrerelease);
   await publish(plan, ops);
-  assert.deepEqual(history.slice(5), ['guard', 'finish']);
+  assert.deepEqual(history.slice(5), ['guard']);
+});
+
+test('a matching tester feed still requires approved notes and final readback', async () => {
+  const { ops, plan, release, history } = fixture(true);
+  release.assets = [...plan.files];
+  await publish(plan, ops);
+  assert.deepEqual(history, ['guard', 'finish']);
+  assert.equal(release.body, ops.notes);
+  ops.notes = 'Revised notes';
+  ops.finish = () => history.push('lost edit');
+  await assert.rejects(publish(plan, ops), /notes/);
+  assert.deepEqual(history.slice(2), ['guard', 'lost edit']);
 });
 
 test('a changed approval or concurrent feed update blocks the switch', async () => {
@@ -159,6 +172,29 @@ const anchorPage = urls => new Response(urls.map(url => `<a href="${url}">Downlo
 const noWebsite = { get: () => assert.fail('Website check started early'), wait: () => assert.fail('Website retry started early') };
 const writes = ['mac:arm.dmg', 'mac:intel.dmg', 'mac:sums', 'mac:finish',
   'windows:setup.exe', 'windows:sums', 'windows:' + feed, 'windows:finish'];
+
+test('a lost Windows publication response resumes with no writes and one website check', async () => {
+  const { mac, windows, operations, urls } = channels();
+  const { ops, release } = windows;
+  ops.exists = () => false;
+  ops.create = () => {
+    operations.push('windows:draft');
+    ops.exists = () => true;
+    release.isDraft = true;
+    release.assets = [];
+    release.body = ops.notes;
+  };
+  const finish = ops.finish;
+  ops.finish = plan => { finish(plan); throw Error('lost response'); };
+  await assert.rejects(publishChannels(mac, windows, noWebsite), /lost response/);
+  assert.deepEqual(operations, [...writes.slice(0, 4), 'windows:draft', ...writes.slice(4)]);
+  operations.length = 0;
+  ops.finish = finish;
+  let requests = 0;
+  await publishChannels(mac, windows, { get: async () => { requests++; return anchorPage(urls); } });
+  assert.equal(requests, 1);
+  assert.deepEqual(operations, []);
+});
 
 test('stale website links cannot delay the Windows feed switch', async () => {
   const { mac, windows, operations, urls } = channels();
