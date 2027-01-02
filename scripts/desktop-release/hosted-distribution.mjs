@@ -71,7 +71,8 @@ export function requireDistributionRun(source, env, workflow = distributionWorkf
 
 export function requireOwnerApproval(get, run, environment, owner) {
   const native = /^desktop-native-(?:macos-(?:arm64|x64)|windows-x64)$/.test(environment);
-  assert((audiences.includes(environment) || native || environment === 'desktop-catalog-rehearsal') && /^[a-zA-Z0-9-]+$/.test(owner ?? ''),
+  const rehearsal = environment === 'desktop-catalog-rehearsal';
+  assert((audiences.includes(environment) || native || rehearsal) && /^[a-zA-Z0-9-]+$/.test(owner ?? ''),
     'Set the release owner and protected environments');
   const policy = get(`environments/${environment}`);
   const reviewers = policy.protection_rules?.find(rule => rule.type === 'required_reviewers')?.reviewers;
@@ -79,9 +80,10 @@ export function requireOwnerApproval(get, run, environment, owner) {
   assert(reviewers?.length === 1 && reviewer?.type === 'User' && reviewer.reviewer?.login === owner &&
     Number.isSafeInteger(reviewer.reviewer.id) && reviewer.reviewer.id > 0,
   `Configure ${environment} with the release owner as sole reviewer`);
+  const branch = rehearsal ? 'dev' : 'main';
   const branches = get(`environments/${environment}/deployment-branch-policies`);
-  assert(policy.deployment_branch_policy?.custom_branch_policies && branches.total_count === 1 && branches.branch_policies[0]?.name === 'main' &&
-    branches.branch_policies[0]?.type === 'branch', `Restrict ${environment} to main only`);
+  assert(policy.deployment_branch_policy?.custom_branch_policies && branches.total_count === 1 && branches.branch_policies[0]?.name === branch &&
+    branches.branch_policies[0]?.type === 'branch', `Restrict ${environment} to ${branch} only`);
   if (run === undefined) return;
   // GitHub exposes the review record here. Disabling admin bypass is a separate environment setting.
   const latest = get(`actions/runs/${positiveId(run)}/approvals`)

@@ -89,9 +89,15 @@ test('a live native job must match exact main, attempt, matrix runner and protec
   };
   const args = { env, get: path => responses[path], platform: 'darwin', arch: 'arm64' };
   assert.equal(nativeJob({ commit }, 'readiness', args).job, 6);
-  for (const change of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_REF: 'refs/heads/dev' }, { RELEASE_COMMIT: 'x' }]) {
+  for (const change of [{ GITHUB_RUN_ATTEMPT: '2' }, {
+    GITHUB_REF: 'refs/heads/dev', GITHUB_WORKFLOW_REF: `${repo.full_name}/${nativeAcceptanceWorkflow}@refs/heads/dev`,
+  }, { RELEASE_COMMIT: 'x' }]) {
     assert.throws(() => nativeJob({ commit }, 'readiness', { ...args, env: { ...env, ...change } }), /exact main/);
   }
+  const branch = responses[`environments/${environment}/deployment-branch-policies`].branch_policies[0];
+  branch.name = 'dev';
+  assert.throws(() => nativeJob({ commit }, 'readiness', args), /main only/);
+  branch.name = 'main';
   assert.throws(() => nativeJob({ commit }, 'readiness', { ...args, platform: 'win32' }), /supported native runner/);
   assert.throws(() => nativeJob({ commit }, 'fresh', args), /one live native job/);
   job.labels = ['macos-15'];
