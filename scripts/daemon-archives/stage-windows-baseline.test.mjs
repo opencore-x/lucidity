@@ -18,7 +18,7 @@ import { archivesDigest, verifyArchives } from './verify.mjs';
 
 const hash = (algorithm, bytes, format = 'hex') => createHash(algorithm).update(bytes).digest(format);
 const sha512 = bytes => hash('sha512', bytes, 'base64');
-const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), version: '0.8.0', daemon: '0.20.1' };
+const source = { commit: 'a'.repeat(40), tree: 'b'.repeat(40), version: '0.8.1', daemon: '0.20.2' };
 const repo = { full_name: repository, id: 71 };
 const originalRun = { id: 21, run_attempt: 1, path: baselineWorkflow, event: 'workflow_dispatch', head_sha: source.commit,
   head_branch: 'main', repository: repo, head_repository: repo, status: 'completed', conclusion: 'success' };
@@ -82,6 +82,10 @@ async function fixture(t, { editBuild = () => {}, editAsset = () => {}, editRece
     readCheckout: () => source,
     checkMain: current => assert.deepEqual(current, source),
     checkApproval: (current, approval) => assert.deepEqual([current, approval], [source, 99]),
+    readVersion(commit, path) {
+      assert.deepEqual([commit, path], [source.commit, 'apps/daemon/package.json']);
+      return '0.20.2';
+    },
     get(endpoint) {
       if (endpoint === 'actions/runs/21') return run;
       if (endpoint === 'actions/runs/21/attempts/1/jobs?per_page=100') return { jobs };
@@ -120,6 +124,35 @@ test('catalog staging retains the two authenticated inputs without the installer
   assert.deepEqual(await readFile(staged.paths[version]), sourceBytes);
   assert.deepEqual(await readFile(staged.paths[`${version}:${target}`]), runtimeBytes);
   assert.deepEqual((await readdir(input.directory)).sort(), [sourceArchive, runtimeArchive].sort());
+});
+
+test('rejects mismatched, unstable or non-upgrading candidates before reading baseline artifacts', async t => {
+  const { input, services, downloads } = await fixture(t);
+  for (const [desktop, daemon, npm, error] of [
+    ['0.8.1', '0.20.1', '0.20.2', /versions differ/],
+    ['0.8.1-rc.1', '0.20.2', '0.20.2', /stable candidate/],
+    ['0.8.1', '0.20.2-rc.1', '0.20.2-rc.1', /stable candidate/],
+    ['0.7.1', '0.20.2', '0.20.2', /must upgrade/],
+    ['0.8.1', '0.19.1', '0.19.1', /must upgrade/],
+  ]) {
+    await assert.rejects(stageVerifiedWindowsBaseline(input, { ...services,
+      readCheckout: () => ({ ...source, version: desktop, daemon: npm }),
+      checkMain() {}, checkApproval() {}, readVersion: () => daemon,
+      get: () => assert.fail('Must reject the candidate before reading the baseline run'),
+    }), error);
+  }
+  assert.equal(downloads(), 0);
+});
+
+test('rejects an old-main baseline run or receipt for the patch candidate', async t => {
+  const { input, services, run, downloads } = await fixture(t, {
+    editBuild: build => { build.workflow.source.tree = 'd'.repeat(40); },
+  });
+  await assert.rejects(stageVerifiedWindowsBaseline(input, services), /workflow source, approval, job or attempt differs/);
+  const before = downloads();
+  run.head_sha = 'd'.repeat(40);
+  await assert.rejects(stageVerifiedWindowsBaseline(input, services), /original official baseline run/);
+  assert.equal(downloads(), before);
 });
 
 test('rejects rehearsal, reruns, wrong artifacts, unsuccessful jobs and missing approval before download', async t => {
